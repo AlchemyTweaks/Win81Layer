@@ -307,7 +307,7 @@ internal static class HubCatalog
 	// live control on the results page (one click there could take the shell away); they open their page instead.
 	internal static readonly HashSet<string> NoLiveTopHit = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
-		"launcher.logon", "launcher.runkey", "launcher.dominant", "launcher.taskbar", "launcher.suspend", "launcher.replacestart",
+		"launcher.logon", "launcher.bootcover", "launcher.runkey", "launcher.dominant", "launcher.taskbar", "launcher.suspend", "launcher.replacestart",
 		"launcher.lightrender", "launcher.softwarerender", "launcher.autorecover", "launcher.forcereboot"
 	};
 
@@ -697,6 +697,7 @@ internal static class HubCatalog
 
 			// ---- Launcher
 			R("launcher.logon", "Startup", "Start at sign-in", "Έναρξη κατά τη σύνδεση", "autostart logon task|αυτόματη εκκίνηση", Tg),
+			R("launcher.bootcover", "Startup", "Show the desktop instantly at sign-in", "Άμεση εμφάνιση της επιφάνειας εργασίας κατά τη σύνδεση", "boot cover startup sign in fast native taskbar preload|εκκίνηση σύνδεση γρήγορα εγγενής γραμμή", Tg),
 			R("launcher.runkey", "Startup", "Also add a Run-key entry", "Επιπλέον καταχώριση Run", "registry run autostart|μητρώο", Tg),
 			R("launcher.safemode", "Startup", "Safe mode", "Ασφαλής λειτουργία", "safe mode recovery|ασφαλής λειτουργία", In),
 			R("launcher.dominant", "Shell", "Dominant mode", "Κυρίαρχη λειτουργία", "takeover shell replace|αντικατάσταση κελύφους", Tg),

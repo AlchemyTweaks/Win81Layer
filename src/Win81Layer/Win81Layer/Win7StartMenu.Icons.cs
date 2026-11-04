@@ -219,6 +219,13 @@ internal static class W7Icons
         string key = Key(path, box, px);
         lock (Gate)
         {
+            // A row outside All Programs (a search result) wants what All Programs is holding: it goes now.
+            if (!HoldRequests && Held.Remove(key, out (string Key, string Path, int Box, int Px, string Name) wanted))
+            {
+                Work.Enqueue(wanted);
+                WakeWorker();
+                return;
+            }
             if (Pending.Contains(key) || (Cache.TryGetValue(key, out Entry cached) && !IsStale(cached)))
             {
                 return;
@@ -226,24 +233,13 @@ internal static class W7Icons
             if (!Synchronous)
             {
                 Pending.Add(key);
+                if (HoldRequests)
+                {
+                    Held[key] = (key, path, box, px, name);
+                    return;
+                }
                 Work.Enqueue((key, path, box, px, name));
-                _ui ??= Dispatcher.CurrentDispatcher;
-                if (_worker == null || !_worker.IsAlive)
-                {
-                    Thread t = new Thread(WorkerLoop)
-                    {
-                        IsBackground = true,
-                        Priority = ThreadPriority.BelowNormal,
-                        Name = "Win7 Start icons"
-                    };
-                    t.SetApartmentState(ApartmentState.STA);
-                    _worker = t;
-                    t.Start();
-                }
-                else
-                {
-                    Monitor.PulseAll(Gate);
-                }
+                WakeWorker();
                 return;
             }
         }
@@ -255,6 +251,70 @@ internal static class W7Icons
         }
     }
 
+    // Under the lock.
+    private static void WakeWorker()
+    {
+        _ui ??= Dispatcher.CurrentDispatcher;
+        if (_worker == null || !_worker.IsAlive)
+        {
+            Thread t = new Thread(WorkerLoop)
+            {
+                IsBackground = true,
+                Priority = ThreadPriority.BelowNormal,
+                Name = "Win7 Start icons"
+            };
+            t.SetApartmentState(ApartmentState.STA);
+            _worker = t;
+            t.Start();
+        }
+        else
+        {
+            Monitor.PulseAll(Gate);
+        }
+    }
+
+    // All Programs is built at the idle prewarm so that it opens at once, but few sessions open it (about 1 Start open in 12 in
+    // the log), and its icons cost about 0.75 s of CPU on the worker, most of it file opens in the kernel, at the worst moment
+    // of a boot. So what the prewarm asks for while this is set waits here until the menu first opens. A held request
+    // counts as pending: its row waits with an empty box, as it does for any queued load. UI thread only.
+    internal static bool HoldRequests;
+
+    private static readonly Dictionary<string, (string Key, string Path, int Box, int Px, string Name)> Held = new Dictionary<string, (string, string, int, int, string)>();
+
+    internal static int HeldCount
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return Held.Count;
+            }
+        }
+    }
+
+    // Read by the QA harness.
+    private static int _releaseCalls;
+
+    internal static int ReleaseCalls => Volatile.Read(ref _releaseCalls);
+
+    internal static void ReleaseHeld()
+    {
+        Interlocked.Increment(ref _releaseCalls);
+        lock (Gate)
+        {
+            if (Held.Count == 0)
+            {
+                return;
+            }
+            foreach ((string Key, string Path, int Box, int Px, string Name) item in Held.Values)
+            {
+                Work.Enqueue(item);
+            }
+            Held.Clear();
+            WakeWorker();
+        }
+    }
+
     internal static void Clear()
     {
         lock (Gate)
@@ -262,6 +322,7 @@ internal static class W7Icons
             Cache.Clear();
             Work.Clear();
             Pending.Clear();
+            Held.Clear();
         }
     }
 

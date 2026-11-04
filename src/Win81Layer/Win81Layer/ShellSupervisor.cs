@@ -19,6 +19,14 @@ internal static class ShellSupervisor
 
 	private static DateTime _lastRestartUtc = DateTime.MinValue;
 
+	// A shell ahead of Explorer at sign-in is not "Explorer is down".
+	internal const long StartupGraceMs = 30000L;
+
+	internal static bool WithinStartupGrace(long uptimeMs)
+	{
+		return uptimeMs < StartupGraceMs;
+	}
+
 	private static string StampPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "last-force-reboot.txt");
 
 	internal static void Tick(bool taskbarActive)
@@ -38,7 +46,7 @@ internal static class ShellSupervisor
 			}
 			else
 			{
-				if (DateTime.UtcNow - _lastRestartUtc < RestartCooldown)
+				if (WithinStartupGrace(BootTimeline.UptimeMs) || DateTime.UtcNow - _lastRestartUtc < RestartCooldown)
 				{
 					return;
 				}

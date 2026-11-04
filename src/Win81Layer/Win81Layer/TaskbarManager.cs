@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Forms;
@@ -31,6 +32,8 @@ public sealed class TaskbarManager
 	public bool IsActive => _active;
 	internal int BarCountForDiagnostics => _bars.Count;
 
+	internal IReadOnlyList<TaskbarWindow> Bars => _bars;
+
 	public event Action? StartRequested;
 
 	public event Action? StartPeekRequested;
@@ -44,6 +47,7 @@ public sealed class TaskbarManager
 		{
 			return;
 		}
+		BootTimeline.Mark("Activate enter");
 		Screen[] allScreens = Screen.AllScreens;
 		TaskbarWorkArea.BeginSession(allScreens);
 		AppBar.HideNativeTaskbar();
@@ -56,11 +60,18 @@ public sealed class TaskbarManager
 			_displayHooked = true;
 		}
 		Logger.Log($"Taskbar activated on {_bars.Count} monitor(s)");
+		BootTimeline.Mark("Activate exit");
+	}
+
+	// The monitor the user looks at first. Stable: the others keep their order.
+	internal static IEnumerable<Screen> InBarOrder(IEnumerable<Screen> screens)
+	{
+		return screens.OrderByDescending((Screen s) => s.Primary);
 	}
 
 	private void CreateBars(IEnumerable<Screen> screens)
 	{
-		foreach (Screen screen in screens)
+		foreach (Screen screen in InBarOrder(screens))
 		{
 			TaskbarWindow bar = new TaskbarWindow();
 			bar.StartRequested += delegate { StartRequested?.Invoke(); };

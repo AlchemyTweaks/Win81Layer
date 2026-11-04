@@ -563,6 +563,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		//IL_02f5: Unknown result type (might be due to invalid IL or missing references)
 		//IL_02fa: Unknown result type (might be due to invalid IL or missing references)
 		//IL_030d: Expected O, but got Unknown
+		BootTimeline.Mark("bar ctor enter");
 		_tasks = new ObservableCollection<TaskWindow>();
 		_visibleTasks = new ObservableCollection<TaskWindow>();
 		_overflowTasks = new ObservableCollection<TaskWindow>();
@@ -576,6 +577,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// the cached values, no COM poll per tick
 			_audioSub = AudioEndpointService.Shared.Subscribe(OnAudioEndpointChanged);
 		}
+		BootTimeline.Mark("bar after audio subscribe");
 		_perf = new PerfMonitor();
 		_appIcons = new ObservableCollection<TrayAppIcon>();
 		_appByKey = new Dictionary<string, TrayAppIcon>();
@@ -601,6 +603,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_groupTargetIdx = -1;
 		_clsSb = new StringBuilder(64);
 		InitializeComponent();
+		BootTimeline.Mark("bar after InitializeComponent");
 		// The clock and volume flyouts open where the Action Center does (the tray end of this bar's monitor); the right-click
 		// command popups and the network flyout stay anchored to their buttons.
 		ClockPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) => PlaceTrayFlyout(ClockPanel, popupSize, targetSize);
@@ -630,8 +633,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ToolbarHost.ItemsSource = _toolbars;
 		OverflowHost.ItemsSource = _overflowIcons;
 		PinnedHost.ItemsSource = _visiblePinItems;
+		long pinsStarted = Stopwatch.GetTimestamp();
 		RebuildPins();
+		BootTimeline.Mark("bar after RebuildPins", (long)Stopwatch.GetElapsedTime(pinsStarted).TotalMilliseconds, _allTiles.Count);
 		PinsChanged += RebuildPins;
+		PinIconResolved += OnPinIconResolved;
 		SeasonalIconsChanged += OnSeasonalIconsChanged;
 		SeasonalTrayChanged += OnSeasonalTrayChanged;
 		PerfModeChanged += ApplyPerfMode;
@@ -706,6 +712,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_autoHide = SettingsStore.Load().TaskbarAutoHide;
 		// Shared menu caches are warmed once by App (TaskbarContextMenu.Warm); only this bar's own menu is primed here.
 		Dispatcher.BeginInvoke((Action)PrimeTaskbarContextMenu, DispatcherPriority.ApplicationIdle);
+		BootTimeline.Mark("bar ctor exit");
 	}
 
 	private void PrimeTaskbarContextMenu()
@@ -1768,6 +1775,98 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
+	// The pins shown from PinIconCache at this start: the AppLoader thread resolves their real icons after its priority pass.
+	private static readonly List<PinnedApp> _pinsFromFile = new List<PinnedApp>();
+
+	private static event Action<string, ImageSource>? PinIconResolved;
+
+	internal static int QaPinIconSwaps;
+
+	private static string PinIconKey(string? iconPath, string? exePath, string? launchPath)
+	{
+		return iconPath + "|" + exePath + "|" + launchPath;
+	}
+
+	// AppLoader thread (STA), after its priority pass. The real icons, extracted off the UI thread; each button swaps when its
+	// icon lands (PinItem.Icon notifies). A pin with nothing better than a letter tile yet keeps the picture it has, and the
+	// +180 s re-resolve looks again. Frozen, so they can cross threads.
+	internal static void ResolvePinIconsFromFile(Dispatcher dispatcher)
+	{
+		PinnedApp[] pins;
+		lock (_pinsFromFile)
+		{
+			pins = _pinsFromFile.ToArray();
+			_pinsFromFile.Clear();
+		}
+		if (pins.Length == 0)
+		{
+			return;
+		}
+		bool replace81 = SettingsStore.Current.Replace81AppIcons;
+		List<(PinnedApp Pin, ImageSource Icon)> resolved = new List<(PinnedApp, ImageSource)>(pins.Length);
+		foreach (PinnedApp p in pins)
+		{
+			try
+			{
+				ImageSource real = AppInventory.EnsureVisibleOnDark((replace81 ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
+				if (real == null || IconResolver.IsBlank(real))
+				{
+					continue;
+				}
+				if (real is Freezable { CanFreeze: true, IsFrozen: false } unfrozen)
+				{
+					unfrozen.Freeze();
+				}
+				if (real is Freezable { IsFrozen: true })
+				{
+					resolved.Add((p, real));
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Pin icon failed '" + p.Name + "': " + ex.Message);
+			}
+		}
+		dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+		{
+			foreach ((PinnedApp p, ImageSource icon) in resolved)
+			{
+				string key = PinIconKey(p.IconPath, p.ExePath, p.LaunchPath);
+				if (_pinIconCache.ContainsKey(key))   // not when the cache was cleared meanwhile: that rebuild has real icons already
+				{
+					_pinIconCache[key] = icon;
+					PinIconCache.NoteReal(p, icon);
+					PinIconResolved?.Invoke(key, icon);
+					QaPinIconSwaps++;
+				}
+			}
+		});
+	}
+
+	private void OnPinIconResolved(string key, ImageSource icon)
+	{
+		foreach (PinnedTile tile in _allTiles)
+		{
+			if (tile.SeasonalKey == null && PinIconKey(tile.IconPath, tile.ExePath, tile.LaunchPath) == key)
+			{
+				tile.Icon = icon;
+			}
+		}
+		foreach (GroupTile group in _groups)
+		{
+			if (group.Members.Any((PinnedTile m) => PinIconKey(m.IconPath, m.ExePath, m.LaunchPath) == key))
+			{
+				try
+				{
+					group.Icon = GroupIcon(group);
+				}
+				catch
+				{
+				}
+			}
+		}
+	}
+
 	private static ImageSource CachedPinIcon(PinnedApp p, out string seasonalKey)
 	{
 		// A seasonal icon comes first, at the exact taskbar icon size and as supplied (no recolouring or letter tile).
@@ -1782,16 +1881,30 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			seasonalKey = null;
 		}
-		string key = p.IconPath + "|" + p.ExePath + "|" + p.LaunchPath;
+		string key = PinIconKey(p.IconPath, p.ExePath, p.LaunchPath);
 		if (_pinIconCache.TryGetValue(key, out ImageSource cached))
 		{
 			return cached;
 		}
-		ImageSource icon = (SettingsStore.Current.Replace81AppIcons ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p);
+		ImageSource fromFile = PinIconCache.TryGet(p);
+		if (fromFile != null)
+		{
+			_pinIconCache[key] = fromFile;
+			lock (_pinsFromFile)
+			{
+				_pinsFromFile.Add(p);
+			}
+			return fromFile;
+		}
+		ImageSource real = AppInventory.EnsureVisibleOnDark((SettingsStore.Current.Replace81AppIcons ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
 		// Guarantee a real, non-blank icon: EnsureVisibleOnDark for dark-glyph contrast, then EnsureNonBlank so a
 		// pin whose IconPath/ExePath/LaunchPath all fail (or resolve to a blank/white handle) shows a letter tile
 		// instead of a white circle. Never null now, so cache unconditionally.
-		icon = IconResolver.EnsureNonBlank(AppInventory.EnsureVisibleOnDark(icon), p.Name);
+		ImageSource icon = IconResolver.EnsureNonBlank(real, p.Name);
+		if (ReferenceEquals(icon, real))
+		{
+			PinIconCache.NoteReal(p, icon);
+		}
 		_pinIconCache[key] = icon;
 		return icon;
 	}
@@ -1812,7 +1925,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// QA: whether a pin's native icon is cached (by the same key CachedPinIcon uses).
 	internal static ImageSource QaCachedPinIcon(PinnedApp p)
 	{
-		return _pinIconCache.TryGetValue(p.IconPath + "|" + p.ExePath + "|" + p.LaunchPath, out ImageSource cached) ? cached : null;
+		return _pinIconCache.TryGetValue(PinIconKey(p.IconPath, p.ExePath, p.LaunchPath), out ImageSource cached) ? cached : null;
 	}
 
 	// QA: the icon a pin gets, and its seasonal key.
@@ -1948,11 +2061,45 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
+	private static int _pinIconPixels;
+
+	// A pin is drawn at 32 DIP at most, so 64 px is enough up to 200%; the highest monitor scale decides above that. The 256 px
+	// frame cost 256 KB of pixels per pin that nothing ever showed, and every per-pixel pass over the icon ran 16 times longer.
+	private static int PinIconPixels()
+	{
+		if (_pinIconPixels == 0)
+		{
+			double scale = 1.0;
+			foreach (System.Windows.Forms.Screen screen in System.Windows.Forms.Screen.AllScreens)
+			{
+				scale = Math.Max(scale, MonitorDpi.ScaleFor(screen.Bounds));
+			}
+			_pinIconPixels = Math.Max(64, (int)Math.Ceiling(32.0 * scale));
+		}
+		return _pinIconPixels;
+	}
+
+	// QA: a pin's own icon at a given size, prepared as the bar prepares it.
+	internal static ImageSource? QaPinIconAt(PinnedApp p, int px)
+	{
+		int kept = _pinIconPixels;
+		_pinIconPixels = px;
+		try
+		{
+			return AppInventory.EnsureVisibleOnDark(PinIcon(p));
+		}
+		finally
+		{
+			_pinIconPixels = kept;
+		}
+	}
+
 	private static ImageSource? PinIcon(PinnedApp p)
 	{
+		int px = PinIconPixels();
 		if (!string.IsNullOrEmpty(p.IconPath))
 		{
-			ImageSource i = AppInventory.LoadIcon(p.IconPath);
+			ImageSource i = AppInventory.LoadIcon(p.IconPath, px);
 			if (i != null)
 			{
 				return i;
@@ -1960,13 +2107,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		if (!string.IsNullOrEmpty(p.ExePath))
 		{
-			ImageSource i2 = AppInventory.LoadIcon(p.ExePath);
+			ImageSource i2 = AppInventory.LoadIcon(p.ExePath, px);
 			if (i2 != null)
 			{
 				return i2;
 			}
 		}
-		return AppInventory.LoadIcon(p.LaunchPath);
+		return AppInventory.LoadIcon(p.LaunchPath, px);
 	}
 
 	private void ApplyStartGlyph()
@@ -2156,13 +2303,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_tray.PerfVisible = SettingsStore.Load().PerfMonEnabled;
 		}
 		ApplyTaskbarColor();
+		BootTimeline.Mark("bar after ApplyTaskbarColor");
 		if (_softwareRender)
 		{
 			// Before the first frame: a hardware bar here would create monitor 2's own Direct3D device for the session.
 			UseSoftwareRender(HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle()));
 		}
 		Show();
+		BootTimeline.Mark("bar after Show");
 		PlaceOnScreen();
+		BootTimeline.Mark("bar after PlaceOnScreen");
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ReapplyAll), (DispatcherPriority)6, Array.Empty<object>());
 		// One short settle pass covers the appbar/work-area race. Settings and pins are already backed by durable,
 		// process-wide caches, so the former 6/20/60/130/190-second cold-boot reapply cascade only invalidated layout.
@@ -2218,6 +2368,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		};
 		StartMinuteClock();
 		Refresh();
+		BootTimeline.Mark("bar after Refresh");
 		void ReapplyAll()
 		{
 			if (!_stopped)
@@ -2657,6 +2808,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		_menuHost = null;
 		PinsChanged -= RebuildPins;
+		PinIconResolved -= OnPinIconResolved;
 		SeasonalIconsChanged -= OnSeasonalIconsChanged;
 		SeasonalTrayChanged -= OnSeasonalTrayChanged;
 		// The bar's tray icons go away with it: their seasonal display time is counted up to now (a rebuilt bar's new
@@ -3284,8 +3436,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		try
 		{
-			AppSettings s = SettingsStore.Load();
-			string sig = $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}";
+			string sig = ThemeSignature(SettingsStore.Load());
 			if (!string.Equals(sig, _lastThemeSig, StringComparison.Ordinal))
 			{
 				bool first = _lastThemeSig == null;
@@ -3299,6 +3450,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		catch
 		{
 		}
+	}
+
+	internal static string ThemeSignature(AppSettings s)
+	{
+		return $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}";
 	}
 
 	private double DpiScale()
@@ -4058,20 +4214,25 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		// Working-set trims and the native-host check no longer run here: IdleMaintenance trims when the shell is unused
 		// (off the UI thread) and NativeHostWarden keeps the native hosts dormant on a pool thread.
+		UiStallWatch.Mark("bar refresh: clock");
 		UpdateClockText();
 		if (_isPrimary)
 		{
+			UiStallWatch.Mark("bar refresh: tray");
 			UpdateTray();
 		}
 		if (_isPrimary && _refreshCount % 6 == 0)
 		{
+			UiStallWatch.Mark("bar refresh: wallpaper");
 			CheckWallpaperChanged();
 		}
 		if (_refreshCount % 6 == 0)
 		{
+			UiStallWatch.Mark("bar refresh: work area");
 			int thicknessPx = IsVertical ? _tbTargetW : _tbTargetH;
 			TaskbarWorkArea.EnsureReserved(_screen, _position, thicknessPx);
 		}
+		UiStallWatch.Mark("bar refresh: windows");
 		if (_gatherBusy)
 		{
 			_refreshAfterGather = true;
@@ -5000,6 +5161,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				try
 				{
 					ApplyTrayInfos(infos);
+					if (Interlocked.Exchange(ref _firstTrayTable, 1) == 0)
+					{
+						BootTimeline.Mark("first tray table", infos.Count);
+					}
 				}
 				finally
 				{
@@ -5013,6 +5178,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}, Array.Empty<object>());
 		});
 	}
+
+	private static int _firstTrayTable;
 
 	private void RefreshAppIcons()
 	{
@@ -12043,12 +12210,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		_clsSb.Clear();
 		GetClassName(w, _clsSb, _clsSb.Capacity);
-		switch (_clsSb.ToString())
+		if (NeverFullscreenClass(_clsSb.ToString()))
 		{
-		case "Progman":
-		case "WorkerW":
-		case "Shell_TrayWnd":
-		case "Shell_SecondaryTrayWnd":
 			return false;
 		}
 		if (!GetWindowRect(w, out var r))
@@ -12056,6 +12219,22 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return false;
 		}
 		return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom;
+	}
+
+	// The desktop, the tray hosts and the boot cover fill a monitor without being a fullscreen app: the bar must not hide
+	// for them. The cover above all, or the bars would hide themselves the moment they come up under it.
+	internal static bool NeverFullscreenClass(string className)
+	{
+		switch (className)
+		{
+		case "Progman":
+		case "WorkerW":
+		case "Shell_TrayWnd":
+		case "Shell_SecondaryTrayWnd":
+		case BootCover.CoverWindowClass:
+			return true;
+		}
+		return false;
 	}
 
 	// Static gate for the Charms edge-pull gesture: true when a TRUE-fullscreen window (a game or fullscreen video —

@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Win81Layer;
 
@@ -20,6 +22,94 @@ public static class LiveTiles
 
 	private static readonly Random _photoRng = new Random();
 
+	// The Desktop and Photo tiles' pictures: decoding them used to hold the UI thread at every start (the first picture in
+	// Pictures can be a 13 MB PNG, 35 MB once inflated), in Windows 7 Start mode for tiles nobody sees. A tile starts with the
+	// plain brush and a thread of its own decodes the picture; while Metro's visuals are deferred the tiles wait for the first
+	// show or preparation (HoldFaces), and a session that never goes there never decodes them.
+	private static readonly object _faceGate = new object();
+
+	private static readonly List<(AppEntry Entry, LiveKind Kind)> _heldFaces = new List<(AppEntry, LiveKind)>();
+
+	private static bool _holdFaces;
+
+	private static readonly Brush _faceFallback = MakeFaceFallback();
+
+	private static Brush MakeFaceFallback()
+	{
+		SolidColorBrush fallback = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF1F1F1F"));
+		((Freezable)fallback).Freeze();
+		return fallback;
+	}
+
+	internal static void HoldFaces(bool hold)
+	{
+		(AppEntry Entry, LiveKind Kind)[] waiting = Array.Empty<(AppEntry, LiveKind)>();
+		lock (_faceGate)
+		{
+			_holdFaces = hold;
+			if (!hold && _heldFaces.Count > 0)
+			{
+				waiting = _heldFaces.ToArray();
+				_heldFaces.Clear();
+			}
+		}
+		if (waiting.Length > 0)
+		{
+			LoadFaces(waiting);
+		}
+	}
+
+	private static void RequestFace(AppEntry entry, LiveKind kind)
+	{
+		lock (_faceGate)
+		{
+			if (_holdFaces)
+			{
+				_heldFaces.Add((entry, kind));
+				return;
+			}
+		}
+		LoadFaces(new[] { (entry, kind) });
+	}
+
+	private static void LoadFaces((AppEntry Entry, LiveKind Kind)[] faces)
+	{
+		Dispatcher? ui = Application.Current?.Dispatcher;
+		if (ui == null)
+		{
+			return;
+		}
+		Thread worker = new Thread(delegate ()
+		{
+			foreach ((AppEntry entry, LiveKind kind) in faces)
+			{
+				try
+				{
+					System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+					Brush face = kind == LiveKind.Desktop ? DesktopFace() : PhotoFace(0);
+					BootTimeline.Mark(kind == LiveKind.Desktop ? "Desktop face" : "Photo face", sw.ElapsedMilliseconds);
+					ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+					{
+						if (ReferenceEquals(entry.TileBrush, _faceFallback))
+						{
+							entry.TileBrush = face;
+						}
+					});
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("Live tile face failed: " + ex.Message);
+				}
+			}
+		})
+		{
+			IsBackground = true,
+			Priority = ThreadPriority.BelowNormal,
+			Name = "LiveTileFaces"
+		};
+		worker.Start();
+	}
+
 	public static TileVm Create(LiveKind kind)
 	{
 		switch (kind)
@@ -30,8 +120,9 @@ public static class LiveTiles
 			{
 				Name = "Desktop",
 				LaunchPath = "win81:desktop",
-				TileBrush = DesktopFace()
+				TileBrush = _faceFallback
 			};
+			RequestFace(deskEntry, LiveKind.Desktop);
 			return new TileVm
 			{
 				Entry = deskEntry,
@@ -46,8 +137,9 @@ public static class LiveTiles
 			{
 				Name = "Photos",
 				LaunchPath = pics,
-				TileBrush = PhotoFace(0)
+				TileBrush = _faceFallback
 			};
+			RequestFace(photoEntry, LiveKind.Photo);
 			return new TileVm
 			{
 				Entry = photoEntry,
@@ -175,9 +267,12 @@ public static class LiveTiles
 			if (!string.IsNullOrEmpty(wp) && File.Exists(wp))
 			{
 				string key = wp + "|" + File.GetLastWriteTimeUtc(wp).Ticks;
-				if (_deskFaceBrush != null && _deskFaceKey == key)
+				lock (_faceGate)
 				{
-					return _deskFaceBrush;
+					if (_deskFaceBrush != null && _deskFaceKey == key)
+					{
+						return _deskFaceBrush;
+					}
 				}
 				BitmapImage bmp = new BitmapImage();
 				bmp.BeginInit();
@@ -192,8 +287,11 @@ public static class LiveTiles
 					Stretch = Stretch.UniformToFill
 				};
 				((Freezable)ib).Freeze();
-				_deskFaceKey = key;
-				_deskFaceBrush = ib;
+				lock (_faceGate)
+				{
+					_deskFaceKey = key;
+					_deskFaceBrush = ib;
+				}
 				return ib;
 			}
 		}

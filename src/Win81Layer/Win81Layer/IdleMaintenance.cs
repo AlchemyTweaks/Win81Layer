@@ -18,13 +18,24 @@ internal static class ShellActivity
 	{
 		Interlocked.Exchange(ref _lastMs, Environment.TickCount64);
 	}
+
+	private static int _startOpened;
+
+	// True from the first time a Start (Metro or the Windows 7 menu) was shown: what the one compacting collection waits for.
+	internal static bool StartOpened => Volatile.Read(ref _startOpened) != 0;
+
+	internal static void NoteStartOpened()
+	{
+		Volatile.Write(ref _startOpened, 1);
+	}
 }
 
 // The trim decision, kept free of clocks and Win32 so it can be tested with a fake clock (--perfprobe unit).
 // One trim per idle episode: an episode starts with each shell interaction. It trims when no shell surface is open and
 // either the input has been idle for 2 minutes or the shell has not been used for 5 minutes, at most once per 10
 // minutes. Lock and display-off trim once (2 minutes apart at most, so lock/unlock flapping cannot thrash). Real memory
-// pressure trims at most once per 2 minutes.
+// pressure trims at most once per 2 minutes, and only after 10 s without input: a trim with the user at the mouse gave back
+// no private memory and the pages in use came straight back as faults.
 internal sealed class IdleTrimPolicy
 {
 	internal const long InputIdleMs = 120000L;
@@ -36,6 +47,12 @@ internal sealed class IdleTrimPolicy
 	internal const long PressureSpacingMs = 120000L;
 
 	internal const long AsleepSpacingMs = 120000L;
+
+	internal const long PressureInputIdleMs = 10000L;
+
+	internal const long FirstOpenCompactIdleMs = 10000L;
+
+	internal const long ReleaseCompactSpacingMs = 600000L;
 
 	internal enum Reason
 	{
@@ -52,6 +69,12 @@ internal sealed class IdleTrimPolicy
 
 	private bool _episodeTrimmed;
 
+	private bool _firstOpenCompacted;
+
+	private bool _releaseCompactWanted;
+
+	private long _lastReleaseCompactMs = long.MinValue / 2;
+
 	internal long LastTrimMs => _lastTrimMs;
 
 	internal Reason Evaluate(long now, long inputIdleMs, long lastShellActivityMs, bool surfaceOpen, bool pressure)
@@ -65,7 +88,7 @@ internal sealed class IdleTrimPolicy
 		{
 			return Reason.None;
 		}
-		if (pressure && now - _lastTrimMs >= PressureSpacingMs)
+		if (pressure && inputIdleMs >= PressureInputIdleMs && now - _lastTrimMs >= PressureSpacingMs)
 		{
 			return Reason.Pressure;
 		}
@@ -78,6 +101,38 @@ internal sealed class IdleTrimPolicy
 			return Reason.Idle;
 		}
 		return Reason.None;
+	}
+
+	// The first Start open is what leaves the GC with the most free regions (the search index, the first layout), and after
+	// it the shell allocates too little for any other collection to return them. So one compacting collection, once per
+	// process, when the surfaces are closed and nobody has touched the keyboard or mouse for a while. True once.
+	internal bool FirstOpenCompactDue(long inputIdleMs, bool startOpened, bool surfaceOpen)
+	{
+		if (_firstOpenCompacted || !startOpened || surfaceOpen || inputIdleMs < FirstOpenCompactIdleMs)
+		{
+			return false;
+		}
+		_firstOpenCompacted = true;
+		return true;
+	}
+
+	// The search index was given back: only now are there free regions again, and with the first collection spent nothing else
+	// would return them. So one more compacting collection, on the same terms and at most one per 10 minutes.
+	internal void NoteIndexReleased()
+	{
+		_releaseCompactWanted = true;
+	}
+
+	// True once per release (it waits for the 10 minutes, it is not lost).
+	internal bool ReleaseCompactDue(long now, long inputIdleMs, bool surfaceOpen)
+	{
+		if (!_releaseCompactWanted || surfaceOpen || inputIdleMs < FirstOpenCompactIdleMs || now - _lastReleaseCompactMs < ReleaseCompactSpacingMs)
+		{
+			return false;
+		}
+		_releaseCompactWanted = false;
+		_lastReleaseCompactMs = now;
+		return true;
 	}
 
 	internal Reason EvaluateAsleep(long now, bool surfaceOpen, Reason why)
@@ -143,6 +198,20 @@ internal sealed class IdleMaintenance : IDisposable
 		{
 			Trim(r, now, inputIdleMs);
 		}
+		else if (Volatile.Read(ref _trimming) == 0 && _policy.FirstOpenCompactDue(inputIdleMs, ShellActivity.StartOpened, open))
+		{
+			CompactFree("the first Start open");
+		}
+		else if (Volatile.Read(ref _trimming) == 0 && _policy.ReleaseCompactDue(now, inputIdleMs, open))
+		{
+			CompactFree("the search index went back");
+		}
+	}
+
+	// UI thread, when SystemSearchIndex.MaybeRelease has released the index.
+	internal void NoteIndexReleased()
+	{
+		_policy.NoteIndexReleased();
 	}
 
 	// Session lock or display off (UI thread): one trim, rate-limited.
@@ -202,6 +271,33 @@ internal sealed class IdleMaintenance : IDisposable
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 				}
 				NativeShell.TrimSelf();
+			}
+			catch
+			{
+			}
+			finally
+			{
+				Volatile.Write(ref _trimming, 0);
+			}
+		}, null);
+	}
+
+	// Off the UI thread; the blocking collection pauses the managed input hook for about 20 ms, which is why it waits for idle
+	// input. No working-set trim here: the pages stay, only the GC's free regions go back.
+	private void CompactFree(string after)
+	{
+		if (Interlocked.Exchange(ref _trimming, 1) != 0)
+		{
+			return;
+		}
+		ThreadPool.UnsafeQueueUserWorkItem(delegate
+		{
+			try
+			{
+				long before = GC.GetGCMemoryInfo().TotalCommittedBytes;
+				long started = Environment.TickCount64;
+				GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+				Logger.Log($"[idle] compacted after {after}: GC committed {before / 1048576} -> {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576} MB in {Environment.TickCount64 - started} ms");
 			}
 			catch
 			{

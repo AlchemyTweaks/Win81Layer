@@ -328,10 +328,33 @@ public static class TrayHostService
 		return list;
 	}
 
+	// How long the host waits for Explorer's own taskbar window before creating its Shell_TrayWnd.
+	internal const int ExplorerTrayWaitMs = 10000;
+
+	// A faster start can get here before Explorer. How Explorer takes an existing Shell_TrayWnd at its own start is unknown,
+	// and every boot so far created ours after Explorer's: keep it that way, for a bounded time. Pure seams for the test.
+	internal static bool WaitForExplorerTray(Func<bool> found, Action<int> sleep, int boundMs = ExplorerTrayWaitMs, int stepMs = 100)
+	{
+		for (int waited = 0; waited < boundMs; waited += stepMs)
+		{
+			if (found())
+			{
+				return true;
+			}
+			sleep(stepMs);
+		}
+		return found();
+	}
+
 	private static void ThreadMain()
 	{
 		try
 		{
+			if (!WaitForExplorerTray(() => AppBar.PrimaryNativeTaskbar() != IntPtr.Zero, Thread.Sleep))
+			{
+				Logger.Log($"TrayHost: Explorer's taskbar not found in {ExplorerTrayWaitMs / 1000} s; creating the host anyway");
+			}
+			BootTimeline.Mark("tray host after Explorer's tray");
 			_proc = TrayWndProc;
 			_childProc = DefProc;
 			nint hInst = GetModuleHandleW(null);

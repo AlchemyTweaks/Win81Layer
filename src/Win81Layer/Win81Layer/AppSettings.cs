@@ -84,6 +84,10 @@ public sealed class AppSettings
 
 	public bool RunFirstTask { get; set; }
 
+	// From the first moment of a sign-in a picture of the desktop and taskbar covers the monitors until the shell is up
+	// (Win81Boot.exe, BootCover). Takes effect at the next sign-in.
+	public bool BootCover { get; set; } = true;
+
 	public int AutoLockMinutes { get; set; }
 
 	public string ScreenshotApp { get; set; } = "";
@@ -123,9 +127,13 @@ public sealed class AppSettings
 	// The Action Center's "All settings" opens PC settings (Shift+click opens Windows Settings); false: Windows Settings.
 	public bool AllSettingsOpensHub { get; set; } = true;
 
-	// Lighter rendering: every window of the launcher renders in software (no Direct3D device at all). Less memory; read
-	// once at start, so a change needs a restart.
+	// Lighter rendering: the launcher renders in software, so no Direct3D device exists unless Metro Start is showing (see
+	// RenderDevice). Less memory; read once at start, so a change needs a restart.
 	public bool ProcessSoftwareRender { get; set; }
+
+	// The one-time move to Lighter rendering for Windows 7 Start users (SettingsStore.MigrateSoftwareRenderDefault): the old
+	// default false is written in every existing settings file, so it cannot tell a choice from the default.
+	public bool ProcessSoftwareRenderDefaultV1 { get; set; }
 
 	public string StartPattern { get; set; } = "waves";
 

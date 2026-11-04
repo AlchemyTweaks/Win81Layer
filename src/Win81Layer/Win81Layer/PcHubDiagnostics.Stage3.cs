@@ -45,6 +45,7 @@ internal static partial class PcHubDiagnostics
 			FixSearch();
 			StartMenuRows();
 			LighterRendering();
+			BootCoverRow();
 			IndexLifetime();
 			DeadCode();
 			ReviewChecks();
@@ -349,6 +350,73 @@ internal static partial class PcHubDiagnostics
 		{
 			w.Close();
 			over.ProcessSoftwareRender = before;
+			SettingsJournal.QaReset();
+		}
+	}
+
+	// The boot cover row under Startup: named in both languages, off the search page's live controls, disabled with a note when
+	// the stub is not next to the launcher; otherwise it writes the setting (here the override), tells the world and journals.
+	private static void BootCoverRow()
+	{
+		HubRow? row = HubCatalog.Row("launcher.bootcover");
+		bool names = row != null && row.Page == "launcher" && row.Card == "Startup" && row.Title == "Show the desktop instantly at sign-in" && row.TitleEl == "Άμεση εμφάνιση της επιφάνειας εργασίας κατά τη σύνδεση" && HubCatalog.NoLiveTopHit.Contains("launcher.bootcover");
+		AppSettings over = SettingsStore.DiagnosticsOverride!;
+		bool before = over.BootCover;
+		bool thereBefore = _s2.BootStubThere;
+		ToggleButton? Toggle(PcSettingsWindow win) => win.QaRowElement("launcher.bootcover") is FrameworkElement r ? PcSettingsWindow.Descendants<ToggleButton>(r).FirstOrDefault() : null;
+		try
+		{
+			_s2.BootStubThere = false;
+			bool disabled;
+			string note;
+			PcSettingsWindow w = Stage2Window("launcher");
+			try
+			{
+				ToggleButton? off = Toggle(w);
+				disabled = off != null && !off.IsEnabled && off.IsChecked != true;
+				note = w.QaRowElement("launcher.bootcover") is FrameworkElement r0 ? string.Join(" | ", PcSettingsWindow.Descendants<TextBlock>(r0).Select((TextBlock b) => b.Text)) : "";
+				w.QaSnapshot(Path.Combine(_out, "s3-launcher-bootcover-nostub.png"), 980.0, 760.0);
+			}
+			finally
+			{
+				w.Close();
+			}
+			bool noteOk = note.Contains("Win81Boot.exe is not next to the launcher", StringComparison.Ordinal);
+
+			_s2.BootStubThere = true;
+			over.BootCover = true;
+			SettingsJournal.QaReset();
+			w = Stage2Window("launcher");
+			try
+			{
+				ToggleButton? t = Toggle(w);
+				bool startsOn = t != null && t.IsEnabled && t.IsChecked == true;
+				string shown = w.QaRowElement("launcher.bootcover") is FrameworkElement r1 ? string.Join(" | ", PcSettingsWindow.Descendants<TextBlock>(r1).Select((TextBlock b) => b.Text)) : "";
+				w.QaSnapshot(Path.Combine(_out, "s3-launcher-bootcover.png"), 980.0, 760.0);
+				if (t != null)
+				{
+					t.IsChecked = false;
+				}
+				w.QaSettle();
+				for (int i = 0; i < 40 && _s2.BootCoverSet == null; i++)
+				{
+					System.Threading.Thread.Sleep(25);
+				}
+				bool written = !over.BootCover && _s2.BootCoverSet == false;
+				JournalEntry? entry = SettingsJournal.Last();
+				bool journaled = entry != null && entry.Id == "launcher.bootcover" && entry.BeforeText == "On" && entry.AfterText == "Off";
+				Check("boot-cover-row", names && disabled && noteOk && startsOn && written && journaled && shown.Contains("Takes effect at the next sign-in", StringComparison.Ordinal), $"both names and no live top hit={names}; no stub: disabled={disabled}, says so={noteOk}; stub there: on={startsOn}, off writes the setting and tells the world={written}, journaled={journaled}");
+			}
+			finally
+			{
+				w.Close();
+			}
+		}
+		finally
+		{
+			over.BootCover = before;
+			_s2.BootStubThere = thereBefore;
+			_s2.BootCoverSet = null;
 			SettingsJournal.QaReset();
 		}
 	}

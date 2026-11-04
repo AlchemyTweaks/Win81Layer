@@ -373,6 +373,22 @@ public static class SettingsStore
 		}
 	}
 
+	// Lighter rendering becomes the default for a Windows 7 Start user, once: that user does not need the Direct3D device (about
+	// 88 MB of private memory and 1570 handles). Metro Start users keep what they have. The toggle in PC settings stays the way
+	// back, and the guard flag means a later choice is honored, as with BootToStartMigratedV2.
+	internal static void MigrateSoftwareRenderDefault(AppSettings settings)
+	{
+		if (settings.ProcessSoftwareRenderDefaultV1)
+		{
+			return;
+		}
+		settings.ProcessSoftwareRenderDefaultV1 = true;
+		if (settings.Win7StartMenuEnabled)
+		{
+			settings.ProcessSoftwareRender = true;
+		}
+	}
+
 	private static void Normalize(AppSettings settings, bool rebindBundledPath)
 	{
 		// One-shot boot-to-desktop migration: older installs persisted BootToStart=true (the Metro Start screen
@@ -383,6 +399,10 @@ public static class SettingsStore
 		{
 			settings.BootToStart = false;
 			settings.BootToStartMigratedV2 = true;
+		}
+		if (!ReadOnlyDiagnostics)
+		{
+			MigrateSoftwareRenderDefault(settings);
 		}
 		settings.TrayOrder ??= new List<string>();
 		settings.TrayForceShown ??= new List<string>();

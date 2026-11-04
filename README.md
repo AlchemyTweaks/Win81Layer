@@ -27,6 +27,8 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Search for apps, settings, a calculator and place cards
 - Per user settings, applied without a restart where possible
 - Multi monitor support
+- Optional sign-in cover: a small native program shows the desktop and the bar
+  until the shell is ready, then fades away
 - Reversible by design. It changes per user settings and its own files only.
 
 ## Requirements
@@ -38,6 +40,14 @@ The app UI only. These are synthetic renders with sample data, not real content.
 
 ```
 dotnet build src/Win81Layer/Win81Layer.csproj -c Release
+```
+
+The sign-in cover is optional and builds on its own with the Visual C++ tools.
+Put the resulting `Win81Boot.exe` next to `Win81Layer.exe`. The shell works
+without it.
+
+```
+powershell -ExecutionPolicy Bypass -File src/Win81Boot/build.ps1
 ```
 
 ## Run

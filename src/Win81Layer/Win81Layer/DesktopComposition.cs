@@ -1016,6 +1016,8 @@ public static class DesktopComposition
 		{
 			return false;
 		}
+		// WS_EX_TOOLWINDOW: tool windows are never styled. The boot cover is one (and has no title), so the settle sweep and
+		// the foreground hook pass over it.
 		if ((GetWindowLong(h, -20) & 0x80) != 0)
 		{
 			return false;

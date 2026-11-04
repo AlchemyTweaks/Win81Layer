@@ -61,6 +61,10 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 
 	internal bool RunKeyOn;
 
+	internal bool BootStubThere;
+
+	internal bool? BootCoverSet;
+
 	internal HubCaps Caps = new HubCaps();
 
 	internal MonitorInfo[] Monitors = Array.Empty<MonitorInfo>();
@@ -387,6 +391,19 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 	{
 		Log("set runkey " + on);
 		RunKeyOn = on;
+	}
+
+	public bool ReadBootStub()
+	{
+		Log("get bootstub");
+		return BootStubThere;
+	}
+
+	public bool SetBootCover(bool on)
+	{
+		Log("set bootcover " + on);
+		BootCoverSet = on;
+		return true;
 	}
 
 	public void Launch(string file, string? args, bool uri, bool elevate)

@@ -111,6 +111,12 @@ internal interface ISettingsWorld
 
 	void SetRunKey(bool on);
 
+	// The boot cover: whether Win81Boot.exe ships next to the launcher, and the setting's side effects (boot.cfg says so at
+	// once, the scheduled task follows; schtasks: seconds, off the UI thread).
+	bool ReadBootStub();
+
+	bool SetBootCover(bool on);
+
 	// ---- Side effects ------------------------------------------------------------------------------------------------
 
 	// Starts a page, shell name or program. uri: opened through the shell as it is; otherwise file + args.
@@ -714,11 +720,26 @@ internal sealed partial class RealSettingsWorld : ISettingsWorld
 	public bool SetLogonTask(bool on)
 	{
 		bool ok = false;
-		Mutate("launcher.logon", delegate { ok = LogonTask.SetEnabled(on); });
+		Mutate("launcher.logon", delegate
+		{
+			ok = LogonTask.SetEnabled(on);
+			if (ok)
+			{
+				BootCover.ApplyLogonTask(on);
+			}
+		});
 		return ok;
 	}
 
 	public void SetRunKey(bool on) => Mutate("launcher.runkey", () => Autostart.SetEnabled(on));
+
+	public bool ReadBootStub() => File.Exists(BootCover.StubPath);
+
+	public bool SetBootCover(bool on)
+	{
+		Mutate("launcher.bootcover", () => BootCover.ApplySetting(on));
+		return true;
+	}
 
 	// ---- Side effects ------------------------------------------------------------------------------------------------
 

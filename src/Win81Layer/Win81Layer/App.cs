@@ -689,6 +689,7 @@ public partial class App : System.Windows.Application
 	// the definitive cure for the boot-wedge: a shell that fails to come up is simply relaunched until one does.
 	private void RunSupervisor()
 	{
+		BootTimeline.Mark("supervisor thread");
 		bool ownsSupervisor = false;
 		Mutex supervisorMutex = new Mutex(false, "Local\\Win81Layer.Supervisor.v2");
 		try
@@ -713,6 +714,7 @@ public partial class App : System.Windows.Application
 		System.DateTime supStart = System.DateTime.UtcNow;
 		bool gaveUp = false;   // hard cap hit THIS session: stay stood-down (native shell up) until the machine reboots (a new supervisor process resets this)
 		try { Logger.Log($"=== Supervisor started (pid {Environment.ProcessId}) ==="); } catch { }
+		BootTimeline.Mark("supervisor first log");
 		SupervisorForensicsStart();   // last-breath record, previous-instance verdict, session/DWM watch, shell exit codes
 		try { if (File.Exists(CleanExitMarkerPath)) { File.Delete(CleanExitMarkerPath); } } catch { }   // fresh boot Ã¢â€ â€™ run
 
@@ -735,12 +737,15 @@ public partial class App : System.Windows.Application
 				if (SupervisorShellHealthy())
 				{
 					SupervisorEnsureShellWatch();   // no-op while the launched shell is watched; covers a --healed restart
+					BootTimeline.Close("a healthy shell is up");   // nothing to write if the launch below already closed it
+					SupervisorHangSample(supStart);
 					System.Threading.Thread.Sleep(4000);   // healthy Ã¢â‚¬â€ keep watching
 					continue;
 				}
 				// Not healthy on the first read. Before killing anything, CONFIRM it is really down Ã¢â‚¬â€ a lone stale read
 				// can be a transient heartbeat-file race (WriteHeartbeat truncates then writes) or a brief UI freeze.
 				// Killing a healthy shell here would show the user a needless restart, which must never happen.
+				SupervisorHangSample(supStart);
 				bool reallyDown = SupervisorShellCount() == 0;
 				for (int i = 0; !reallyDown && i < 3; i++)
 				{
@@ -783,6 +788,7 @@ public partial class App : System.Windows.Application
 				{
 					gaveUp = true;   // terminal for this session: don't let the decaying counter resurrect a known-failing boot
 					Logger.Log($"Supervisor: {unhealthyBoots} unhealthy boots in window - safe-mode also failing; standing down to native shell until next reboot.");
+					BootCover.SignalReady("supervisor stand-down", shellUp: false);
 					try { ShellSupervisor.RecoverAfterOurExit(); } catch (Exception exRec) { Logger.Log("Supervisor stand-down restore failed: " + exRec.Message); }
 					System.Threading.Thread.Sleep(5000);
 					continue;
@@ -791,6 +797,7 @@ public partial class App : System.Windows.Application
 				string shellArgs = bootSafeMode ? "--autostart --managed --safe-mode" : "--autostart --managed";
 				System.DateTime launchUtc = System.DateTime.UtcNow;
 				int launchedPid = 0;
+				BootTimeline.Mark("shell launch call");
 				try
 				{
 					if (!InteractiveProcessLauncher.TryStartManagedShell(Environment.ProcessPath!, shellArgs, out launchedPid, out IntPtr shellHandle, out string launchError))
@@ -811,6 +818,8 @@ public partial class App : System.Windows.Application
 				{
 					_supManagedLaunchUtc = launchUtc;   // track for young-death detection (a heartbeat can be stamped mid-boot)
 					Logger.Log("Supervisor: shell is healthy.");
+					BootTimeline.Mark("shell healthy");
+					BootTimeline.Close("shell healthy");
 				}
 				else
 				{
@@ -826,6 +835,20 @@ public partial class App : System.Windows.Application
 				try { Logger.Log("Supervisor loop error: " + ex.Message); } catch { }
 				System.Threading.Thread.Sleep(3000);
 			}
+		}
+	}
+
+	// One look for the hang record, on the loop's own cadence: a stuck heartbeat gets a dump on a thread of its own (HangDump).
+	// The session-end question is asked directly: SupervisorSessionHold is for a shell that is down, and logs that it is.
+	private static void SupervisorHangSample(System.DateTime supStart)
+	{
+		try
+		{
+			HangDump.Sample(SessionEndPolicy.Hold(_supSession, System.DateTime.UtcNow, SessionEndPolicy.ShuttingDown()) != null || CleanExitInProgress(supStart));
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Supervisor hang sample failed: " + ex.Message);
 		}
 	}
 
@@ -1215,8 +1238,9 @@ public partial class App : System.Windows.Application
 	[DllImport("user32.dll")]
 	private static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO mi);
 
-	// Lighter rendering: every window of the process renders in software, so no Direct3D device is created (about 55-60
-	// MB less private memory and the GPU memory the device holds). Read once at start, before the first window.
+	// Lighter rendering: the process renders in software, so no Direct3D device exists unless Metro Start shows, see RenderDevice
+	// (about 88 MB less private memory and 1570 fewer handles, and the GPU memory the device holds). Read once at start, before
+	// the first window.
 	internal static bool ProcessSoftwareRendering { get; private set; }
 
 	internal static void ApplyProcessRenderMode(AppSettings s)
@@ -1227,7 +1251,7 @@ public partial class App : System.Windows.Application
 			{
 				RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
 				ProcessSoftwareRendering = true;
-				Logger.Log("Lighter rendering: every window renders in software (no Direct3D device)");
+				Logger.Log("Lighter rendering: software, no Direct3D device unless Metro Start shows");
 			}
 		}
 		catch (Exception ex)
@@ -1278,7 +1302,77 @@ public partial class App : System.Windows.Application
 		return monitor != 0 && GetMonitorInfo(monitor, ref mi) && (mi.dwFlags & 1u) == 0;   // not MONITORINFOF_PRIMARY
 	}
 
+	// What the supervisor process needs on its UI thread. WPF would call Shutdown() on every WM_QUERYENDSESSION (even one
+	// that is then cancelled); the guard answers the query itself so the supervisor's dispatcher survives a cancelled logoff.
+	// See WpfSessionGuard. It needs nothing from the application's resources.
+	internal bool PrepareSupervisorProcess(out string guardDetail)
+	{
+		ShutdownMode = ShutdownMode.OnExplicitShutdown;
+		guardDetail = "";
+		try
+		{
+			if (!WpfSessionGuard.TryInstall(this, out guardDetail))
+			{
+				Logger.Log("[forensics:supervisor] WPF end-session guard unavailable: " + guardDetail);
+				return false;
+			}
+			return true;
+		}
+		catch (Exception ex)
+		{
+			guardDetail = ex.Message;
+			return false;
+		}
+	}
+
+	public App()
+	{
+		BootTimeline.Mark("app ctor");
+	}
+
+	// Only what decides which process this is. The shell's start is a 17 KB method with hundreds of eager R2R fixups, all resolved
+	// before its first line runs (WinForms among them), so the supervisor must never enter it.
 	protected override void OnStartup(StartupEventArgs e)
+	{
+		BootTimeline.Mark("OnStartup first line");
+		base.OnStartup(e);
+		if (Array.IndexOf(e.Args, "--leansupervisortest") >= 0)
+		{
+			StartLeanSupervisorTest(e.Args);
+			return;
+		}
+		if (Array.IndexOf(e.Args, "--supervisor") >= 0)
+		{
+			StartSupervisorMode();
+			return;
+		}
+		OnShellStartup(e);
+	}
+
+	// The supervisor's route without the supervisor: read-only, nothing launched, no mutex, its own deadline, self-exit.
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private void StartLeanSupervisorTest(string[] args)
+	{
+		SettingsStore.ReadOnlyDiagnostics = true;
+		PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+		LeanSupervisorDiagnostics.Begin(this, args);
+	}
+
+	// The logon Task launches "--supervisor": a tiny, UI-less, COM-less process that keeps a HEALTHY shell running (launch,
+	// verify a fresh heartbeat, retry until healthy, monitor). This is the definitive cure for the boot-wedge: a shell that fails
+	// to come up is simply relaunched until one does. It runs on its own thread so this dispatcher keeps pumping: a blocked UI
+	// thread left the process's hidden windows hung, stalling every non-SMTO_ABORTIFHUNG broadcast. Program.Main brings it
+	// here without App.InitializeComponent: nothing it uses reads the application's resources.
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private void StartSupervisorMode()
+	{
+		BootTimeline.SetRole("supervisor");
+		PrepareSupervisorProcess(out _);
+		new Thread(RunSupervisor) { IsBackground = false, Name = "Supervisor" }.Start();
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private void OnShellStartup(StartupEventArgs e)
 	{
 		//IL_1adb: Unknown result type (might be due to invalid IL or missing references)
 		//IL_1ae0: Unknown result type (might be due to invalid IL or missing references)
@@ -1300,33 +1394,10 @@ public partial class App : System.Windows.Application
 		//IL_2fed: Unknown result type (might be due to invalid IL or missing references)
 		//IL_2ff2: Unknown result type (might be due to invalid IL or missing references)
 		//IL_3009: Expected O, but got Unknown
-		base.OnStartup(e);
-		// The logon Task launches "--supervisor": a tiny, UI-less, COM-less process that keeps a HEALTHY shell running
-		// (launch via Process.Start Ã¢â€ â€™ verify a fresh heartbeat Ã¢â€ â€™ retry until healthy Ã¢â€ â€™ monitor). This is the definitive
-		// cure for the boot-wedge: a shell that fails to come up is simply relaunched until one does.
-		// Checked before ShellTheme (no SystemEvents window) and run on its own thread so this dispatcher keeps pumping:
-		// a blocked UI thread left the process's hidden windows hung, stalling every non-SMTO_ABORTIFHUNG broadcast.
-		if (e.Args.Contains("--supervisor"))
-		{
-			ShutdownMode = ShutdownMode.OnExplicitShutdown;
-			// WPF would call Shutdown() on every WM_QUERYENDSESSION (even one that is then cancelled); the guard answers
-			// the query itself so the supervisor's dispatcher survives a cancelled logoff. See WpfSessionGuard.
-			try
-			{
-				if (!WpfSessionGuard.TryInstall(this, out string guardDetail))
-				{
-					Logger.Log("[forensics:supervisor] WPF end-session guard unavailable: " + guardDetail);
-				}
-			}
-			catch
-			{
-			}
-			new Thread(RunSupervisor) { IsBackground = false, Name = "Supervisor" }.Start();
-			return;
-		}
 		// Single light/dark authority: arm the OS preference hook and paint the semantic brush tokens before any
 		// window is shown, so the whole shell (menus, controls, tooltips, dialogs) opens in the correct theme.
 		try { ShellTheme.Initialize(); ShellTheme.ApplyResourceTokens(); } catch (Exception themeEx) { Logger.Log("ShellTheme init failed: " + themeEx.Message); }
+		BootTimeline.Mark("after ShellTheme");
 		if (e.Args.Contains("--metro-integration-test"))
 		{
 			SettingsStore.ReadOnlyDiagnostics = true;
@@ -1481,6 +1552,17 @@ public partial class App : System.Windows.Application
 			PerfProbeDiagnostics.Begin(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--bootcovertest"))
+		{
+			// Offscreen QA of the boot cover. Read-only: settings and state writes throw, the assets go to the given folder
+			// only, the task is checked as text and never registered, and the real ready event is never touched. The only
+			// process it starts is the stub with its test flags (a dry run or a far off-screen rect, its own event, its own
+			// folder), each ended by pid. It never starts a tray host, hook, supervisor or watchdog. Exits by itself.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			BootCoverDiagnostics.Begin(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--exitforensicstest"))
 		{
 			// Offscreen QA of the exit forensics and the session-end resilience. Read-only: settings and state writes
@@ -1523,6 +1605,8 @@ public partial class App : System.Windows.Application
 			return;
 		}
 		Logger.Log("=== Startup ===");
+		BootTimeline.SetRole("shell");
+		BootTimeline.Mark("=== Startup ===");
 		bool experimentAudit = e.Args.Contains("--experiments-audit");
 		bool persistenceSelfTest = e.Args.Contains("--persistence-selftest");
 		bool persistenceMigrate = e.Args.Contains("--persistence-migrate");
@@ -1564,6 +1648,7 @@ public partial class App : System.Windows.Application
 		if (!e.Args.Contains("--dwmdiag") && !e.Args.Contains("--dwmperf") && !e.Args.Contains("--flagtest") && !e.Args.Contains("--win7starttest") && !experimentAudit && !persistenceCli && !pcSettingsTest && !iconTest && !trayDump && !uxPanelTest && !compositionQueueTest && !dwmBlurGlassPolicyTest && !dwmBlurGlassDetach && !explorer81Test && !contextMenuTest && !startTransitionTest && !launchPerformanceTest && !clockCalendarTest && !soundFlyoutTest && !networkFlyoutTest && !actionCenterTest && !directionalArrowTest && !trayIconTest && !weatherTileTest && !pinDropTest)
 		{
 			try { NativeShell.ResumeAll(); } catch { }
+			BootTimeline.Mark("ResumeAll");
 		}
 		if (pinDropTest)
 		{
@@ -2745,6 +2830,7 @@ public partial class App : System.Windows.Application
 			}
 			Logger.Log("Self-heal (--healed): acquired the shell from the degraded instance.");
 		}
+		BootTimeline.Mark("mutex");
 		// Lighter rendering (PC settings > Launcher > Performance): set before the shell's first window, read once.
 		ApplyProcessRenderMode(SettingsStore.FastSnapshot);
 		object obj = _003C_003Ec._003C_003E9__30_2;
@@ -2801,6 +2887,7 @@ public partial class App : System.Windows.Application
 		// Exit forensics + session-end resilience (App.Forensics.cs): last-breath record, verdict on the previous shell,
 		// WPF end-session guard, session/DWM/display watch, console control events, supervisor exit watch.
 		ShellForensicsStart();
+		BootTimeline.Mark("ShellForensicsStart");
 		// COLD-BOOT FIX: kick an off-UI settings prime as early as possible so the taskbar's first re-apply and the
 		// Start screen build see the REAL saved settings (align=Center, custom wallpaper) instead of degraded defaults
 		// when the boot storm briefly locks settings.json. Fire-and-forget; the UI Load below stays fast, and the
@@ -2809,12 +2896,14 @@ public partial class App : System.Windows.Application
 		// thread — that thread can hold the settings lock across many cold-boot retries, so spawning it first could
 		// head-of-line block this Load (and thus first taskbar paint). Subsequent Loads then hit the warm cache.
 		AppSettings settings = SettingsStore.Load();
+		BootTimeline.Mark("first settings");
 		// A prepared profile transaction means the prior process stopped between prepare and commit. Restore its
 		// source slot before any taskbar/native-host decision is made, then continue from the reconciled settings.
 		try { ShellProfileManager.InitializeAndRecover(); } catch (Exception exRec) { Logger.Log("Profile InitializeAndRecover failed (continuing with current settings): " + exRec.Message); }
 		// Seasonal theme: load its restore point; an interrupted change is finished on a worker once Explorer is up.
 		try { SeasonalTheme.InitializeAndRecover(this); } catch (Exception exSeason) { Logger.Log("Seasonal InitializeAndRecover failed (continuing): " + exSeason.Message); }
 		settings = SettingsStore.Load();
+		BootTimeline.Mark("recoveries");
 		if (_isPrimary)
 		{
 			try
@@ -2843,6 +2932,7 @@ public partial class App : System.Windows.Application
 			catch
 			{
 			}
+			BootTimeline.Mark("native hide");
 		}
 		try
 		{
@@ -2939,18 +3029,123 @@ public partial class App : System.Windows.Application
 		// Alchemy "auto" follows light/dark mode; the handler ignores every other setting.
 		ShellTheme.Changed += PointerScheme.OnThemeChanged;
 		TaskbarWorkArea.RecoverFromUncleanExit();
+		BootTimeline.Mark("work-area recover");
 		Task.Run((Action)DwmBlurGlassBridge.EnsureOnDemandAutostartPolicy);
-		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(DesktopComposition.Resume), (DispatcherPriority)4, Array.Empty<object>());
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+		{
+			DesktopComposition.Resume();
+			BootTimeline.Mark("composition applied");
+		}, (DispatcherPriority)4, Array.Empty<object>());
+		// The bars come first, synchronously and with no dispatcher turn in between: nothing queued can run until OnStartup
+		// returns (the first frames do not pump), so every field below is still assigned before any closure on a bar can see it,
+		// which is what deferring this block would break. The user sees real pins and a clock sooner; Start and the panes follow.
+		TaskbarWindow.ExternalClock = true;
+		// Win11: become the real shell tray host so third-party tray icons carry their owner window + callback message
+		// and their OWN menus work (no-op on Win10/8.1, which keep the classic ToolbarWindow32 path). Hands the tray
+		// back to explorer on exit. Before the bars, or their first refresh takes the registry reader once.
+		// Fault isolation: a tray-takeover fault must not crash the whole shell; taskbar/Start keep working without it.
+		try
+		{
+			// What the state-aware seasonal tray icons learned is read off the UI thread before the first tray icon arrives.
+			if (SettingsStore.PeekSeasonalAppIcons().AppIcons && !SettingsStore.PeekSeasonalTrayOriginal()) { SeasonalTrayIcons.Preload(); }
+			if (!_safeMode) { TrayHostService.Start(); }   // safe mode: leave the native tray host in place
+			BootTimeline.Mark("TrayHost.Start");
+		}
+		catch (Exception exTray)
+		{
+			Logger.Log("Tray host init failed (shell continues): " + exTray.Message);
+		}
+		HookSecondaryMonitorPopupRendering();
+		// one entrance for every menu and submenu (83 ms fade + 4 DIP slide; calm motion fades only, Off is instant)
+		MenuMotion.Hook();
+		_taskbar = new TaskbarManager();
+		_taskbar.StartRequested += delegate
+		{
+			// Runs inside the bar's synchronous Click, so this is the mouse-up's own message time.
+			int pressTime = WindowUtil.MessageTime();
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+			{
+				ToggleStartAt(pressTime, "taskbar");
+			}, Array.Empty<object>());
+		};
+		_taskbar.StartPeekRequested += delegate
+		{
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+			{
+				StartScreen startScreen = _startScreen;
+				// Win7 opt-in: never peek the Metro Start (it would flash before the Win7 menu opens on release).
+				if (startScreen != null && !startScreen.IsVisible && !SettingsStore.Current.Win7StartMenuEnabled)
+				{
+					_startScreen.ShowPeek();
+				}
+			}, Array.Empty<object>());
+		};
+		_taskbar.StartPeekEnded += delegate(bool commit)
+		{
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+			{
+				if (SettingsStore.Current.Win7StartMenuEnabled)
+				{
+					// No Metro peek was shown; a committed hold-release (StartRequested is suppressed on holds) opens the Win7 menu.
+					if (commit)
+					{
+						ToggleStartAt(Environment.TickCount, "taskbar-hold");
+					}
+					return;
+				}
+				if (commit)
+				{
+					_startScreen?.CommitPeek();
+				}
+				else
+				{
+					_startScreen?.CancelPeek();
+				}
+			}, Array.Empty<object>());
+		};
+		if (settings.TaskbarEnabled)
+		{
+			// Activate() hides the native taskbar and builds ours; if it throws mid-build, re-assert the native
+			// taskbar so the user is never left with NO taskbar at all.
+			try
+			{
+				_taskbar.Activate();
+				BootCover.OnBarsCreated(_taskbar);
+			}
+			catch (Exception exTb)
+			{
+				Logger.Log("Taskbar activate failed - reverting to native taskbar: " + exTb.Message);
+				try { _taskbar.Deactivate(); } catch { }
+				try { AppBar.ShowNativeTaskbar(); } catch { }
+				BootCover.SignalReady("taskbar activate failed");
+			}
+			if (taskbarRuntimeTest)
+			{
+				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+				{
+					TaskbarRuntimeDiagnostics.Begin(this, _taskbar);
+				}, (DispatcherPriority)6, Array.Empty<object>());
+			}
+		}
+		else if (taskbarRuntimeTest)
+		{
+			Logger.Log("[taskbar-runtime-qa] cannot start because the taskbar is disabled");
+			Shutdown(1);
+		}
+		PinIconCache.Retire();   // from here on a pin that needs an icon gets a real one
 		// StartScreen is the CORE Metro surface; it has 30+ synchronous call sites, so isolating it to null would just
 		// move the crash to the first unguarded use. A ctor failure here is left FATAL by design — the supervisor +
 		// safe-mode hard-cap fall back to the native shell, which is safer than a half-null limping shell.
 		_startScreen = new StartScreen();
+		MainWindow = _startScreen;   // a bar was the first window this time; Application would have made that the main one
+		BootTimeline.Mark("StartScreen ctor");
 		GoogleAuth.ConnectionChanged += GoogleConnectionChanged;
 		// Fault isolation: the charm panes + charms bar are non-core and self-contained; a construction fault here must
 		// not abort the whole boot (taskbar + Start keep working; only charms/search/settings-pane degrade).
 		try
 		{
 		_settingsPane = new SettingsPane();
+		BootTimeline.Mark("SettingsPane ctor");
 		_settingsPane.PersonalizeRequested += delegate
 		{
 			_startScreen.ShowPersonalize();
@@ -2972,6 +3167,7 @@ public partial class App : System.Windows.Application
 		{
 			_startScreen.LaunchWorkspaceByName(name);
 		});
+		BootTimeline.Mark("SearchPane ctor");
 		_startScreen.SearchRequested += delegate
 		{
 			_searchPane.ShowPane();
@@ -3045,7 +3241,9 @@ public partial class App : System.Windows.Application
 			rows.Add(new CharmListPane.Row(59161, "Find more apps in the Store", null, delegate { CharmListPane.Launch("ms-windows-store:"); }));
 			return rows;
 		});
+		BootTimeline.Mark("CharmListPanes ctor");
 		_charmsBar = new CharmsBar();
+		BootTimeline.Mark("CharmsBar ctor");
 		_charmsBar.StartRequested += ToggleStart;
 		_charmsBar.SearchRequested += delegate
 		{
@@ -3072,6 +3270,7 @@ public partial class App : System.Windows.Application
 		try
 		{
 			_appSwitcher = new AppSwitcher();
+			BootTimeline.Mark("AppSwitcher ctor");
 			topLeft = delegate
 			{
 				_appSwitcher.ShowSwitcher();
@@ -3182,81 +3381,8 @@ public partial class App : System.Windows.Application
 				}
 			}, Array.Empty<object>());
 		};
-		HookSecondaryMonitorPopupRendering();
-		// one entrance for every menu and submenu (83 ms fade + 4 DIP slide; calm motion fades only, Off is instant)
-		MenuMotion.Hook();
-		_taskbar = new TaskbarManager();
-		_taskbar.StartRequested += delegate
-		{
-			// Runs inside the bar's synchronous Click, so this is the mouse-up's own message time.
-			int pressTime = WindowUtil.MessageTime();
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
-			{
-				ToggleStartAt(pressTime, "taskbar");
-			}, Array.Empty<object>());
-		};
-		_taskbar.StartPeekRequested += delegate
-		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
-			{
-				StartScreen startScreen = _startScreen;
-				// Win7 opt-in: never peek the Metro Start (it would flash before the Win7 menu opens on release).
-				if (startScreen != null && !startScreen.IsVisible && !SettingsStore.Current.Win7StartMenuEnabled)
-				{
-					_startScreen.ShowPeek();
-				}
-			}, Array.Empty<object>());
-		};
-		_taskbar.StartPeekEnded += delegate(bool commit)
-		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
-			{
-				if (SettingsStore.Current.Win7StartMenuEnabled)
-				{
-					// No Metro peek was shown; a committed hold-release (StartRequested is suppressed on holds) opens the Win7 menu.
-					if (commit)
-					{
-						ToggleStartAt(Environment.TickCount, "taskbar-hold");
-					}
-					return;
-				}
-				if (commit)
-				{
-					_startScreen?.CommitPeek();
-				}
-				else
-				{
-					_startScreen?.CancelPeek();
-				}
-			}, Array.Empty<object>());
-		};
-		if (settings.TaskbarEnabled)
-		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
-			{
-				// Activate() hides the native taskbar and builds ours; if it throws mid-build, re-assert the native
-				// taskbar so the user is never left with NO taskbar at all.
-				try
-				{
-					_taskbar.Activate();
-				}
-				catch (Exception exTb)
-				{
-					Logger.Log("Taskbar activate failed - reverting to native taskbar: " + exTb.Message);
-					try { _taskbar.Deactivate(); } catch { }
-					try { AppBar.ShowNativeTaskbar(); } catch { }
-				}
-				if (taskbarRuntimeTest)
-				{
-					TaskbarRuntimeDiagnostics.Begin(this, _taskbar);
-				}
-			}, (DispatcherPriority)6, Array.Empty<object>());
-		}
-		else if (taskbarRuntimeTest)
-		{
-			Logger.Log("[taskbar-runtime-qa] cannot start because the taskbar is disabled");
-			Shutdown(1);
-		}
+		// The boot cover never waits for its deadline on a path without bars (taskbar off, safe mode, Activate not run).
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)BootCover.IdleFallback, (DispatcherPriority)2, Array.Empty<object>());
 		_selfHealArgs = e.Args;   // stored so StartScreen can re-check after Profile.Load (dropped-tiles case)
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
@@ -3281,7 +3407,6 @@ public partial class App : System.Windows.Application
 		// idle and nearly stops while the session is locked or the display is off.
 		_idleMaintenance = new IdleMaintenance(AnyShellSurfaceOpen);
 		_shellClock = new ShellClock(((DispatcherObject)this).Dispatcher);
-		TaskbarWindow.ExternalClock = true;
 		_shellClock.Heartbeat = Heartbeat.Beat;   // UI-thread liveness stamp (stays OUTSIDE every guard)
 		_shellClock.Supervisor = delegate
 		{
@@ -3327,7 +3452,9 @@ public partial class App : System.Windows.Application
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ApplyShellProfileSignal), (DispatcherPriority)4, Array.Empty<object>());
 		});
 		WriteHeartbeat();   // initial stamp (section + file) so the watchdog has a baseline before it starts polling
+		BootTimeline.Mark("first heartbeat");
 		_shellClock.Start();
+		UiStallWatch.Start(((DispatcherObject)this).Dispatcher);
 		SystemEvents.DisplaySettingsChanged += delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
@@ -3379,6 +3506,7 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(Win81Window.ShowSample), (DispatcherPriority)6, Array.Empty<object>());
 		}
+		BootTimeline.Mark("before hook ctor");
 		_winHook = new WinKeyHook
 		{
 			ReplaceStartButton = settings.ReplaceStartMenu,
@@ -3386,6 +3514,7 @@ public partial class App : System.Windows.Application
 			ReplaceExplorerShortcut = settings.DominantMode,
 			DominantMode = settings.DominantMode
 		};
+		BootTimeline.Mark("hook ctor");
 		// Hot corners: armed by the mouse hook's zone changes instead of a 10 Hz poll; the poll comes back whenever the
 		// mouse hook is not installed.
 		_winHook.HooksInstalled += delegate
@@ -3728,44 +3857,47 @@ public partial class App : System.Windows.Application
 		// honoring the ReplaceSystemIcons setting. Apply is change-detected: it does a ONE-TIME icon-cache refresh when the
 		// authentic icons first apply, then no-ops on later boots (so it won't re-nuke the cache every boot).
 		Task.Run((Action)(() => { try { if (SettingsStore.Load().ReplaceSystemIcons) { SystemIcons81.Apply(); RecycleBinWatcher.Start(); } else { SystemIcons81.Restore(); } } catch (Exception ex) { Logger.Log("[sysicons] boot: " + ex.Message); } }));
-		// Win11: become the real shell tray host so third-party tray icons carry their owner window + callback message
-		// and their OWN menus work (no-op on Win10/8.1, which keep the classic ToolbarWindow32 path). Hands the tray
-		// back to explorer on exit.
-		// Fault isolation: both run synchronously in OnStartup, so a tray-takeover or icon-factory fault would crash the
-		// whole shell before the first heartbeat. Contain it — the tray is non-core; taskbar/Start keep working without it.
-		try
+		// Our own tray flag: the first use of GDI+ and a synchronous send to whichever Shell_TrayWnd wins, so a Background op,
+		// queued before the tray menu that attaches to it. Every use of _trayIcon is guarded for null.
+		// Fault isolation: an icon-factory fault must not take anything else with it; the tray is non-core.
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
-			// What the state-aware seasonal tray icons learned is read off the UI thread before the first tray icon arrives.
-			if (SettingsStore.PeekSeasonalAppIcons().AppIcons && !SettingsStore.PeekSeasonalTrayOriginal()) { SeasonalTrayIcons.Preload(); }
-			if (!_safeMode) { TrayHostService.Start(); }   // safe mode: leave the native tray host in place
-			_trayIcon = new NotifyIcon
+			try
 			{
-				Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent()),
-				Text = "Win81 Experience Layer",
-				Visible = true
-			};
-			// Re-tint the tray flag to the Start-menu accent whenever the theme changes (sync with Start).
-			TaskbarWindow.AccentChanged += delegate
-			{
-				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+				_trayIcon = new NotifyIcon
 				{
-					try
+					Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent()),
+					Text = "Win81 Experience Layer",
+					Visible = true
+				};
+				BootTimeline.Mark("NotifyIcon");
+				_trayIcon.DoubleClick += delegate
+				{
+					((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
+				};
+				// Re-tint the tray flag to the Start-menu accent whenever the theme changes (sync with Start).
+				TaskbarWindow.AccentChanged += delegate
+				{
+					((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 					{
-						if (_trayIcon != null)
+						try
 						{
-							System.Drawing.Icon prev = _trayIcon.Icon;
-							_trayIcon.Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent());
-							prev?.Dispose();
+							if (_trayIcon != null)
+							{
+								System.Drawing.Icon prev = _trayIcon.Icon;
+								_trayIcon.Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent());
+								prev?.Dispose();
+							}
 						}
-					}
-					catch (Exception exRt) { Logger.Log("Tray icon re-tint failed: " + exRt.Message); }
-				}, DispatcherPriority.Background, Array.Empty<object>());
-			};
-		}
-		catch (Exception exTray)
-		{
-			Logger.Log("Tray host/icon init failed (tray menu unavailable, shell continues): " + exTray.Message);
-		}
+						catch (Exception exRt) { Logger.Log("Tray icon re-tint failed: " + exRt.Message); }
+					}, DispatcherPriority.Background, Array.Empty<object>());
+				};
+			}
+			catch (Exception exTray)
+			{
+				Logger.Log("Tray icon init failed (tray menu unavailable, shell continues): " + exTray.Message);
+			}
+		}, DispatcherPriority.Background, Array.Empty<object>());
 		// These three submenu roots are hoisted to method scope because the AutoLockItem/ColorItem/MakeDensity local
 		// functions capture them; the deferred build closure below assigns them.
 		ToolStripMenuItem autoLockMenu = null!;
@@ -3779,6 +3911,7 @@ public partial class App : System.Windows.Application
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
 				try { NativeShell.SuspendShellHosts(); } catch { }
+				BootTimeline.Mark("hosts suspended");
 			}, DispatcherPriority.Background, Array.Empty<object>());
 		}
 		// Defer the ~680-line tray menu build off the synchronous startup path — taskbar first-paint is gated behind
@@ -4069,16 +4202,6 @@ public partial class App : System.Windows.Application
 		TrayMenuMetrics.Apply(menu);
 		if (_trayIcon != null) { _trayIcon.ContextMenuStrip = menu; }
 		}, (DispatcherPriority)4, Array.Empty<object>());
-		// _trayIcon may be null if the tray-host/NotifyIcon init above was caught (fault isolation). Guard the
-		// synchronous handler wire-up so a failed tray never crashes the OnStartup body (which runs pre-dispatcher,
-		// where an NRE would terminate the process instead of degrading).
-		if (_trayIcon != null)
-		{
-			_trayIcon.DoubleClick += delegate
-			{
-				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
-			};
-		}
 		_idleTrimTimer = new DispatcherTimer((DispatcherPriority)2)
 		{
 			Interval = TimeSpan.FromMilliseconds(45000L)
@@ -4200,6 +4323,11 @@ public partial class App : System.Windows.Application
 			// The opt-in Win7 menu is built at idle and kept hidden, so its first open is as fast as a warm one.
 			Dispatcher.BeginInvoke(new Action(PrewarmWin7Start), DispatcherPriority.ApplicationIdle);
 		}
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+		{
+			BootTimeline.Mark("first Loaded turn");
+		}, (DispatcherPriority)6, Array.Empty<object>());
+		BootTimeline.Mark("OnStartup exit");
 		ToolStripMenuItem AutoLockItem(string text, int minutes)
 		{
 			ToolStripMenuItem it2 = new ToolStripMenuItem(text)
@@ -4355,11 +4483,23 @@ public partial class App : System.Windows.Application
 	// Each part has its own guard, so one that keeps failing never stops the others.
 	private void OnShellMaintenance(long now, long inputIdleMs)
 	{
+		UiStallWatch.Mark("shell clock: maintenance");
 		try { _startScreen?.MaybeReleaseVisuals(now); } catch (Exception ex) { ShellClock.LogFailure("Start visual release", ex); }
 		// The Settings/Control Panel search index: given back after 5 min unused while neither Start nor PC settings is open.
-		try { SystemSearchIndex.MaybeRelease(now, _win7Start?.IsOpen == true || _pcSettings != null); } catch (Exception ex) { ShellClock.LogFailure("search index release", ex); }
+		try
+		{
+			if (SystemSearchIndex.MaybeRelease(now, _win7Start?.IsOpen == true || _pcSettings != null))
+			{
+				_idleMaintenance?.NoteIndexReleased();
+			}
+		}
+		catch (Exception ex)
+		{
+			ShellClock.LogFailure("search index release", ex);
+		}
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
+		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }
 		try
 		{
 			if (now - NativeHostWarden.LastPassMs >= ShellClock.WardenEveryMs(mode) && SettingsStore.FastSnapshot.SuspendNativeStart)
@@ -4487,6 +4627,7 @@ public partial class App : System.Windows.Application
 	// (win81:pcsettings?page=...&row=...) left by Start or the Windows 7 Start menu is taken too.
 	internal void OpenPcSettings(string? page)
 	{
+		UiStallWatch.Mark("PC settings open");
 		string? link = PcSettingsWindow.TakePendingLink();
 		(string? linkPage, string? linkRow) = HubCatalog.ParseUri(link);
 		page ??= linkPage;
@@ -4550,6 +4691,7 @@ public partial class App : System.Windows.Application
 	// decided first, with its own press-time debounce; otherwise this is the original Metro toggle (Metro stays default).
 	private void ToggleStartAt(int pressTime, string route)
 	{
+		UiStallWatch.Mark("Start toggle " + route);
 		ShellActivity.Stamp();
 		if (_startScreen == null)
 		{

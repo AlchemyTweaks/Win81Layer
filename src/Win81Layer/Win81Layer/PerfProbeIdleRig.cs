@@ -104,6 +104,11 @@ internal sealed class PerfProbeIdleRig
 		_maintenance?.Dispose();
 		_corners?.Dispose();
 		ShellClock.InputIdleOverride = null;
+		if (!_legacy)
+		{
+			UiStallWatch.QaStop();
+			BootCover.TestAssetDir = null;
+		}
 	}
 
 	// ----- new: hot corners armed by the hook (no hook here: the pointer is not in a zone, so nothing runs), one shell
@@ -151,9 +156,13 @@ internal sealed class PerfProbeIdleRig
 		// observation (cursor read; the window checks only when something looked silent) and the hot corners' clock tick.
 		long lastTripwire = Environment.TickCount64;
 		InputHookLiveness liveness = new InputHookLiveness();
+		// As App.OnShellMaintenance too: the boot cover's look at what its picture shows and its passes, here into the probe's
+		// own folder, with no bars to draw.
+		BootCover.TestAssetDir = Path.Combine(_outDir, "boot");
 		_clock.Maintenance = delegate(long now, long idle)
 		{
 			_maintenance.Tick(now, idle);
+			BootCover.Tick(now, idle, _clock.CurrentMode == ShellClock.Mode.Asleep, () => false, null);
 			if (now - lastTripwire >= 45000L)
 			{
 				lastTripwire = now;
@@ -182,8 +191,10 @@ internal sealed class PerfProbeIdleRig
 			{
 			}
 		};
+		UiStallWatch.Start(Dispatcher.CurrentDispatcher);
 		_clock.Start();
-		_schedule.Add("maintenance tick: idle trims, frame-hook tripwire every 45 s, hook liveness, hot-corner cursor check; tray volume on idle ticks between refreshes");
+		_schedule.Add("maintenance tick: idle trims, boot cover look and passes, frame-hook tripwire every 45 s, hook liveness, hot-corner cursor check; tray volume on idle ticks between refreshes");
+		_schedule.Add("UI stall watch: its own thread, looks at the clock's stamp no more often than the clock ticks");
 		_schedule.Add($"shell clock: {ShellClock.IntervalMs(ShellClock.Mode.Active)}/{ShellClock.IntervalMs(ShellClock.Mode.Idle)}/{ShellClock.IntervalMs(ShellClock.Mode.Asleep)} ms (active/idle/asleep), bars refresh {ShellClock.RefreshEveryMs(ShellClock.Mode.Active)}/{ShellClock.RefreshEveryMs(ShellClock.Mode.Idle)} ms, heartbeat every tick (file every 15 s)");
 		foreach (BarState b in bars)
 		{

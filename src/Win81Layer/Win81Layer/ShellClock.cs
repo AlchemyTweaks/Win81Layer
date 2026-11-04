@@ -205,6 +205,7 @@ internal sealed class ShellClock : IDisposable
 
 	internal void Tick()
 	{
+		UiStallWatch.NoteTick((int)_timer.Interval.TotalMilliseconds);
 		long now = Environment.TickCount64;
 		long idle = InputIdleMs();
 		if (_displayOff && !_locked && (_lastInputKnown || InputIdleOverride != null) && now - idle > _displayOffSinceMs + 500L)
@@ -219,6 +220,7 @@ internal sealed class ShellClock : IDisposable
 			Mode old = _mode;
 			_mode = m;
 			_timer.Interval = TimeSpan.FromMilliseconds(IntervalMs(m));
+			UiStallWatch.NoteInterval(IntervalMs(m));
 			if (old == Mode.Asleep)
 			{
 				_lastRefreshMs = long.MinValue / 2;   // wake: refresh everything on this tick
@@ -232,11 +234,13 @@ internal sealed class ShellClock : IDisposable
 		// others, so the supervisor, the maintenance and the input-hook checks keep running whatever a bar does.
 		if (m != Mode.Asleep)
 		{
+			UiStallWatch.Mark("shell clock: fast bars");
 			try { FastBars?.Invoke(); } catch (Exception ex) { LogFailure("fast bar tick", ex); }
 			if (now - _lastRefreshMs >= RefreshEveryMs(m))
 			{
 				_lastRefreshMs = now;
 				Refreshes++;
+				UiStallWatch.Mark("shell clock: bar refresh");
 				try { RefreshBars?.Invoke(); } catch (Exception ex) { LogFailure("bar refresh", ex); }
 			}
 			else if (m == Mode.Idle)
@@ -247,6 +251,7 @@ internal sealed class ShellClock : IDisposable
 		if (m != Mode.Active || now - _lastSupervisorMs >= SupervisorEveryMs)
 		{
 			_lastSupervisorMs = now;
+			UiStallWatch.Mark("shell clock: supervisor");
 			try { Supervisor?.Invoke(); } catch (Exception ex) { LogFailure("supervisor", ex); }
 		}
 		try { Maintenance?.Invoke(now, idle); } catch (Exception ex) { LogFailure("maintenance", ex); }

@@ -133,6 +133,30 @@ public sealed partial class Win7StartMenu
     }
 
     // Puts this instance in harness mode: never activated, never placed, side effects recorded.
+    // --perfprobe win7hold, on the real (not QA) prewarm: how many program rows of the main view and of All Programs have their
+    // icon, how many of those are letter tiles, and All Programs shown as the command row shows it, on the hidden window.
+    internal (int Main, int MainIcons, int All, int AllIcons, int Letters) QaIconCounts()
+    {
+        int main = 0, mainIcons = 0, all = 0, allIcons = 0;
+        foreach (W7Row row in _mainList.Children.OfType<W7Row>().Where((W7Row r) => r.IconBox > 0))
+        {
+            main++;
+            mainIcons += row.IconSource != null ? 1 : 0;
+        }
+        foreach (W7Row row in _allList.Children.OfType<W7Row>().Where((W7Row r) => r.IconBox > 0 && r.Payload is not TreeNode { Folder: not null }))
+        {
+            all++;
+            allIcons += row.IconSource != null ? 1 : 0;
+        }
+        return (main, mainIcons, all, allIcons, _letterRows.Count);
+    }
+
+    internal void QaShowAllPrograms()
+    {
+        _allMode = true;
+        RefreshList();
+    }
+
     internal void QaInit()
     {
         _qa = true;
@@ -407,6 +431,7 @@ public sealed partial class Win7StartMenu
 
         // Phase 2: every check, each starting from ShowMenu("qa").
         QaRunChecks(metroHashes);
+        QaCheckFirstOpenReleasesIcons();
 
         // Phase 3: outputs.
         Dismiss("qa done", instant: true);
@@ -601,6 +626,15 @@ public sealed partial class Win7StartMenu
             rtb.Render(root);
         }
         return rtb;
+    }
+
+    // The first open lets the icons go that the prewarm held back for All Programs. QA loads on the calling thread, so nothing is
+    // ever held here: what is checked is that ShowMenu makes the call. --perfprobe win7hold times what it lets go.
+    private void QaCheckFirstOpenReleasesIcons()
+    {
+        int before = W7Icons.ReleaseCalls;
+        ShowMenu("qa");
+        Check("first-open-releases-held-icons", W7Icons.ReleaseCalls == before + 1, $"ReleaseHeld calls by one ShowMenu: {W7Icons.ReleaseCalls - before}");
     }
 
     private void Check(string name, bool ok, string detail)

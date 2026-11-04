@@ -77,6 +77,27 @@ public sealed partial class PcSettingsWindow
 			}
 		}
 		pg.Add(logon);
+		bool bootStub = world.ReadBootStub();
+		FrameworkElement bootCover = ToggleRow("launcher.bootcover", s.BootCover && bootStub, delegate(bool on)
+		{
+			HubSettings.Update(delegate(AppSettings x) { x.BootCover = on; });
+			Task.Run(delegate
+			{
+				try
+				{
+					world.SetBootCover(on);
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("PC settings: boot cover: " + ex.Message);
+				}
+			});
+		}, "From the moment you sign in, shows a picture of your desktop and taskbar until the launcher is ready, and reads its files ahead of time. If the launcher does not come up, the normal Windows desktop appears after 45 seconds at most.", secondary: bootStub ? "Takes effect at the next sign-in" : "Win81Boot.exe is not next to the launcher");
+		if (!bootStub && Descendants<ToggleButton>(bootCover).FirstOrDefault() is ToggleButton bootToggle)
+		{
+			bootToggle.IsEnabled = false;
+		}
+		pg.Add(bootCover);
 		pg.Add(ToggleRow("launcher.runkey", world.ReadRunKey(), delegate(bool on)
 		{
 			Task.Run(delegate
@@ -156,8 +177,8 @@ public sealed partial class PcSettingsWindow
 	// The logon task's state, read once per window (schtasks takes up to seconds).
 	private bool? _logonTaskCached;
 
-	// Lighter rendering (every window in software, no Direct3D device): read once at start, so a change shows an inline
-	// "Restart now" until the running launcher matches it again.
+	// Lighter rendering (software, no Direct3D device unless Metro Start shows): read once at start, so a change shows an
+	// inline "Restart now" until the running launcher matches it again.
 	private FrameworkElement LighterRenderingRow(AppSettings s)
 	{
 		StackPanel host = new StackPanel();
@@ -179,7 +200,7 @@ public sealed partial class PcSettingsWindow
 		{
 			HubSettings.Update(delegate(AppSettings x) { x.ProcessSoftwareRender = on; });
 			Follow(on);
-		}, "Every window of the launcher is drawn without the graphics card: about 55-60 MB less memory, plus the graphics memory the launcher holds. Recommended with the Windows 7 Start menu; check that animations still look smooth to you.", secondary: "Uses less memory, needs a restart");
+		}, "The launcher is drawn without the graphics card, except Metro Start while it shows: about 60-90 MB less memory, plus the graphics memory the launcher holds. Recommended with the Windows 7 Start menu. Animations take about twice the processor time and can draw fewer frames, so check that they still look smooth to you.", secondary: "Uses less memory, needs a restart");
 		line = toggle is Grid g ? FindSecondary(g) : null;
 		host.Children.Add(toggle);
 		Button now = HubButton("Restart now", delegate { SettingsLink.Command(LogonTask.CanonicalExe); });

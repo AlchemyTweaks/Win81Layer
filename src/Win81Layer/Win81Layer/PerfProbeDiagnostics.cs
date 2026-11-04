@@ -59,7 +59,8 @@ internal static class PerfProbe
 // --perfprobe <outDir> <scenario> [--policy legacy|new] [--assume-idle] [--software-render]
 // Scenarios: mem (memory and decoded-pixel census), open (offscreen open latency with and without a preceding trim),
 // idle (timer wake-ups and context switches of the idle shell schedule), stall (UI dispatch delay while the periodic
-// maintenance runs). Every window stays offscreen (Left/Top <= -3000), is never activated and carries WS_EX_NOACTIVATE.
+// maintenance runs), firstbar (time to the first bar and to the first click, see PerfProbeDiagnostics.FirstBar.cs), deviceflip and
+// surfaces (Lighter rendering, see PerfProbeDiagnostics.Device.cs). Every window stays offscreen (Left/Top <= -3000), is never activated and carries WS_EX_NOACTIVATE.
 // The user state folder is hashed before and after; any difference fails the run. Self-exits at 100 s (hard at 115 s).
 internal static partial class PerfProbeDiagnostics
 {
@@ -130,10 +131,21 @@ internal static partial class PerfProbeDiagnostics
 			Finish(2);
 		};
 		soft.Start();
+		bool firstBar = _scenario == "firstbar";
+		if (firstBar)
+		{
+			FirstBarSync(args);
+		}
 		app.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)async delegate
 		{
 			try
 			{
+				if (firstBar)
+				{
+					await RunFirstBar();
+					Finish(0);
+					return;
+				}
 				_stateBefore = HashState();
 				AppSettings s = UserLikeSettings(SettingsStore.Load());
 				// --software-render: Lighter rendering on (through the override only), applied as App.OnStartup applies it
@@ -175,6 +187,15 @@ internal static partial class PerfProbeDiagnostics
 					break;
 				case "pcsettings":
 					await RunPcSettings();
+					break;
+				case "deviceflip":
+					await RunDeviceFlip();
+					break;
+				case "surfaces":
+					await RunSurfaces();
+					break;
+				case "win7hold":
+					await RunWin7Hold();
 					break;
 				default:
 					Note("unknown scenario " + _scenario);
@@ -1365,6 +1386,8 @@ internal static partial class PerfProbeDiagnostics
 		UnitMotionFirstFrame();
 		UnitNativeHostsExcludeNotificationHost();
 		UnitTrayMenuMetrics();
+		UnitSoftwareRenderMigration();
+		UnitWin7IconHold();
 		Report["unit"] = UnitResults.ToArray();
 		Report["unitPassed"] = UnitResults.Count(r => r.StartsWith("PASS", StringComparison.Ordinal));
 		Report["unitFailed"] = UnitResults.Count(r => r.StartsWith("FAIL", StringComparison.Ordinal));
@@ -1406,9 +1429,13 @@ internal static partial class PerfProbeDiagnostics
 		bool ok7 = p.Evaluate(2000 * S, 0L, stamp, false, false) == IdleTrimPolicy.Reason.Idle;
 		UnitCheck("trim-shell-unused-5min", ok7, "input active but the shell unused for 1200 s -> trim");
 		p.Trimmed(2000 * S);
-		bool ok8 = p.Evaluate(2060 * S, 0L, stamp, false, true) == IdleTrimPolicy.Reason.None
-			&& p.Evaluate(2121 * S, 0L, stamp, false, true) == IdleTrimPolicy.Reason.Pressure;
+		bool ok8 = p.Evaluate(2060 * S, 11 * S, stamp, false, true) == IdleTrimPolicy.Reason.None
+			&& p.Evaluate(2121 * S, 11 * S, stamp, false, true) == IdleTrimPolicy.Reason.Pressure;
 		UnitCheck("trim-pressure-rate-limited", ok8, "pressure 60 s after a trim -> no; 121 s after -> trim");
+		bool ok8b = p.Evaluate(2121 * S, 0L, stamp, false, true) == IdleTrimPolicy.Reason.None
+			&& p.Evaluate(2121 * S, 9 * S, stamp, false, true) == IdleTrimPolicy.Reason.None
+			&& p.Evaluate(2121 * S, 10 * S, stamp, false, true) == IdleTrimPolicy.Reason.Pressure;
+		UnitCheck("trim-pressure-waits-for-input-idle", ok8b, "pressure with input 0 s and 9 s ago -> no; 10 s ago -> trim");
 		p.Trimmed(2121 * S);
 		int lockTrims = 0;
 		for (int i = 0; i < 6; i++)
@@ -1424,6 +1451,23 @@ internal static partial class PerfProbeDiagnostics
 		UnitCheck("trim-lock-flapping-limited", ok9, $"6 locks within 90 s of a trim -> {lockTrims} trims; 121 s later -> trim");
 		bool ok10 = p.EvaluateAsleep(5000 * S, true, IdleTrimPolicy.Reason.DisplayOff) == IdleTrimPolicy.Reason.None;
 		UnitCheck("trim-display-off-not-under-surface", ok10, "display off with a surface open -> no trim");
+		IdleTrimPolicy c = new IdleTrimPolicy();
+		bool ok11 = !c.FirstOpenCompactDue(60 * S, startOpened: false, surfaceOpen: false);
+		UnitCheck("compact-waits-for-a-start-open", ok11, "input idle 60 s, no Start opened yet -> no collection");
+		bool ok12 = !c.FirstOpenCompactDue(60 * S, startOpened: true, surfaceOpen: true) && !c.FirstOpenCompactDue(9 * S, startOpened: true, surfaceOpen: false);
+		UnitCheck("compact-waits-for-idle", ok12, "surface open -> no; input idle 9 s -> no");
+		bool ok13 = c.FirstOpenCompactDue(10 * S, startOpened: true, surfaceOpen: false) && !c.FirstOpenCompactDue(600 * S, startOpened: true, surfaceOpen: false);
+		UnitCheck("compact-only-once", ok13, "input idle 10 s -> one collection; later -> never again");
+		IdleTrimPolicy rel = new IdleTrimPolicy();
+		long start = 100000 * S;
+		bool ok14 = !rel.ReleaseCompactDue(start, 60 * S, false);
+		UnitCheck("compact-release-needs-a-release", ok14, "input idle 60 s, nothing released -> no collection");
+		rel.NoteIndexReleased();
+		bool ok15 = !rel.ReleaseCompactDue(start, 9 * S, false) && !rel.ReleaseCompactDue(start, 60 * S, true) && rel.ReleaseCompactDue(start, 10 * S, false) && !rel.ReleaseCompactDue(start + S, 60 * S, false);
+		UnitCheck("compact-release-waits-for-idle", ok15, "released: input idle 9 s -> no; surface open -> no; input idle 10 s -> one; then none");
+		rel.NoteIndexReleased();
+		bool ok16 = !rel.ReleaseCompactDue(start + 300 * S, 60 * S, false) && !rel.ReleaseCompactDue(start + 599 * S, 60 * S, false) && rel.ReleaseCompactDue(start + 600 * S, 60 * S, false);
+		UnitCheck("compact-release-rate-limited", ok16, "released again after 5 min -> waits for 10 min since the last one, and is not lost");
 	}
 
 	private static void UnitShellClockCadence()
@@ -1454,10 +1498,13 @@ internal static partial class PerfProbeDiagnostics
 			clock.Tick();
 			bool t2 = clock.CurrentMode == ShellClock.Mode.Idle && ShellClock.WantKick && beats == 3 && sup == 2;
 			UnitCheck("clock-idle-backoff", t2, $"mode={clock.CurrentMode} wantKick={ShellClock.WantKick} beats={beats} supervisor={sup}");
+			UnitCheck("clock-stall-watch-new-interval", UiStallWatch.QaIntervalMs == ShellClock.IntervalMs(ShellClock.Mode.Idle), $"the tick that changed the mode judges the next gap by {UiStallWatch.QaIntervalMs} ms");
 			idle = 0L;
 			clock.Kick();
 			bool t3 = clock.CurrentMode == ShellClock.Mode.Active && beats == 4;
 			UnitCheck("clock-kick-resumes-active", t3, $"mode={clock.CurrentMode} beats={beats}");
+			bool poll = UiStallWatch.PollMsFor(1000) == 2000 && UiStallWatch.PollMsFor(3000) == 3000 && UiStallWatch.PollMsFor(5000) == 5000;
+			UnitCheck("clock-stall-watch-poll", poll, "looks every 2 s at a 1 s tick, then never more often than the clock");
 			ShellClock.WantKick = false;
 			clock.Dispose();
 			// A consumer that throws on every tick (a bar) stops none of the others.

@@ -171,6 +171,11 @@ public sealed partial class Win7StartMenu : Window
 
     public void ShowMenu(string route = "other")
     {
+        UiStallWatch.Mark("Windows 7 menu show " + route);
+        ShellActivity.NoteStartOpened();
+        // The boot does none of this work and a session that never opens Start stays free of it, while All Programs has its icons
+        // or nearly all of them by the time the user gets there. The work is on the icon worker, at below normal priority.
+        W7Icons.ReleaseHeld();
         Stopwatch total = Stopwatch.StartNew();
         // 1. Cancel any close in progress. A press while the menu is fading out reopens it from where the fade is.
         double reopenFrom = (IsVisible && _dismissing && !_hidePending) ? _root.Opacity : 0.0;
@@ -349,9 +354,10 @@ public sealed partial class Win7StartMenu : Window
     private bool _prewarmQueued;
 
     // Builds everything an open needs while the menu is hidden, at idle, so the first open is as fast as a warm one: the
-    // window handle, the palette, the main view and its layout for the primary monitor, All Programs, the icon requests
-    // for all of them (loaded on the icon worker), the account and the shortcut index (search target names and the All
-    // Programs folders; a tree built before the index is ready is built again when it arrives). Never shows the window.
+    // window handle, the palette, the main view and its layout for the primary monitor, All Programs, the main view's icons
+    // (loaded on the icon worker; All Programs' wait until the menu first opens, W7Icons.HoldRequests), the account and the
+    // shortcut index (search target names and the All Programs folders; a tree built before the index is ready is built
+    // again when it arrives). Never shows the window.
     internal void Prewarm()
     {
         if (_closed || IsVisible)
@@ -373,7 +379,15 @@ public sealed partial class Win7StartMenu : Window
             }
             _iconScale = scale;
             PrepareForShow(maxWindowDip, forOpen: false);
-            EnsureAllPrograms();
+            W7Icons.HoldRequests = true;
+            try
+            {
+                EnsureAllPrograms();
+            }
+            finally
+            {
+                W7Icons.HoldRequests = false;
+            }
             _root.Measure(new Size(_layout.W, _layout.H));
             _root.Arrange(new Rect(0.0, 0.0, _layout.W, _layout.H));
             _prewarmed = true;

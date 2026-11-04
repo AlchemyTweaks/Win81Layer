@@ -554,19 +554,27 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		{
 			_win7Mode = SettingsStore.FastSnapshot.Win7StartMenuEnabled;
 			_visualsDeferred = _win7Mode && !(PerfProbe.Active && PerfProbe.LegacyPolicy);
+			LiveTiles.HoldFaces(_visualsDeferred);
 			base.IsVisibleChanged += delegate(object _, DependencyPropertyChangedEventArgs e)
 			{
 				if ((bool)e.NewValue)
 				{
 					// catch-all for any show path (runs before the first frame is rendered)
+					ShellActivity.NoteStartOpened();
+					RenderDevice.SurfaceShown(this);
 					EnsureVisualsReady(chromeVisible: BgLayer.Visibility == Visibility.Visible);
 				}
 				else
 				{
 					_hiddenSinceMs = Environment.TickCount64;
+					RenderDevice.SurfaceHidden();
 				}
 			};
-			LoadUserAccount();
+			// A deferred Metro Start shows no account until RealizeDeferredVisuals.
+			if (!_visualsDeferred)
+			{
+				LoadUserAccount();
+			}
 			RefreshBackground();
 			SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 			LoadAppsOnStaThread();
@@ -620,7 +628,9 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			return;
 		}
 		_visualsDeferred = false;
+		LiveTiles.HoldFaces(false);
 		Stopwatch sw = Stopwatch.StartNew();
+		LoadUserAccount();
 		EnsureDeferredTileIconsLoaded();
 		if (_bgPending)
 		{
@@ -715,6 +725,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			_liveTiles?.ReleaseArt();
 			_prewarmed = false;
 			_visualsDeferred = true;
+			LiveTiles.HoldFaces(true);
 			Logger.Log("Start visuals released after 5 min hidden (Windows 7 Start mode)");
 		}
 		catch (Exception ex)
@@ -1048,8 +1059,15 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		StartScroller.Visibility = Visibility.Visible;
 	}
 
+	private bool _accountLoadStarted;
+
 	private async void LoadUserAccount()
 	{
+		if (_accountLoadStarted)
+		{
+			return;
+		}
+		_accountLoadStarted = true;
 		try
 		{
 			var (pic, name) = await UserAccount.LoadAsync();
@@ -2961,6 +2979,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				bool tileIconsLater = false;
 				((DispatcherObject)this).Dispatcher.Invoke((Action)delegate
 				{
+					BootTimeline.Mark("AppLoader op enter");
 					if (!apps.Any((AppEntry a) => a.LaunchPath == "win81:desktop"))
 					{
 						apps.Add(MakeDesktopAppEntry());
@@ -3024,7 +3043,8 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 					// Profile.Load has now run — re-check for a degraded/partial cold-boot layout (dropped tiles, which
 					// the early OnStartup self-heal check could not see) and arm the self-heal restart if needed.
 					try { (System.Windows.Application.Current as App)?.MaybeSelfHealAfterLayout(); } catch { }
-				});
+					BootTimeline.Mark("AppLoader op exit");
+				}, DispatcherPriority.Background);   // this thread can wait: at Send it held up the first click and the composition behind it
 				foreach (PinnedApp pin in TaskbarPins.Load())
 				{
 					if (!string.IsNullOrWhiteSpace(pin.LaunchPath))
@@ -3109,6 +3129,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				SetDeferredIconApps(deferred);
 				SetDeferredTileIcons(tileDeferred);
 				Logger.Log($"Priority icon loading finished: {priorityLoaded} {(tileIconsLater ? "taskbar" : "Start/taskbar")} apps; deferred={deferred.Count}" + (tileIconsLater ? $", tile-only waiting for Metro Start={tileDeferred.Count}" : string.Empty));
+				TaskbarWindow.ResolvePinIconsFromFile(((DispatcherObject)this).Dispatcher);
 			}
 			catch (Exception value2)
 			{
