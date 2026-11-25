@@ -1211,6 +1211,16 @@ public sealed partial class PcSettingsWindow : Window
 	}
 
 	// Builds the page on screen again (after the look changed) at the same scroll position.
+	// A setting on this page changed somewhere else (the app switcher's own menu): rebuild the page in place so its rows show
+	// the saved values. Nothing happens on another page or while a search shows.
+	internal void RefreshIfShowing(string pageId)
+	{
+		if (!_closed && string.Equals(_current, pageId, StringComparison.Ordinal))
+		{
+			RebuildCurrentPage();
+		}
+	}
+
 	private void RebuildCurrentPage()
 	{
 		if (_pageBuilder == null)

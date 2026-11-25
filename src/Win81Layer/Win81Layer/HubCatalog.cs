@@ -602,7 +602,8 @@ internal static class HubCatalog
 			R("taskbar.acbtn", "Buttons", "Show Action center button", "Κουμπί κέντρου ενεργειών", "action center quick settings|κέντρο ενεργειών", Tg),
 			R("taskbar.acpos", "Buttons", "Action center position", "Θέση κέντρου ενεργειών", "clock action center|ρολόι", Ch),
 			R("taskbar.hotcorners", "Corners & edges", "Hot corners", "Ενεργές γωνίες", "charms start corner|γωνίες", Tg),
-			R("taskbar.switcheredge", "Corners & edges", "App switcher edge reveal", "Εναλλαγή εφαρμογών από την άκρη", "left edge switcher|αριστερή άκρη", Tg),
+			R("taskbar.switcheredge", "Corners & edges", "Open the app switcher with the mouse", "Άνοιγμα της εναλλαγής εφαρμογών με το ποντίκι", "left edge switcher side panel open windows turn off|αριστερή άκρη πλαϊνό πάνελ ανοιχτά παράθυρα απενεργοποίηση", Tg),
+			R("taskbar.switchermode", "Corners & edges", "How the mouse opens the app switcher", "Πώς ανοίγει η εναλλαγή εφαρμογών με το ποντίκι", "left corner slide down edge switcher side panel|αριστερή γωνία άκρη πλαϊνό πάνελ", Ch),
 			R("taskbar.screenshot", "Corners & edges", "Screenshot app", "Εφαρμογή στιγμιότυπων", "share charm screenshot|στιγμιότυπο οθόνης", Ln),
 			R("taskbar.windows", "More", "Windows taskbar settings", "Ρυθμίσεις γραμμής εργασιών των Windows", "native taskbar|εγγενής γραμμή εργασιών", Ln, P("ms-settings:taskbar")),
 

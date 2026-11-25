@@ -9,8 +9,19 @@ public sealed class AppSettings
 	// App switcher (left-edge / top-left) mouse reveal. Off = open it only via Win+Tab or the taskbar Task View button.
 	public bool SwitcherEdgeReveal { get; set; } = true;
 
-	// How long the mouse must rest at the left edge before the switcher appears (ms). Higher = fewer accidental reveals.
+	// How long the mouse must rest at the left edge before the switcher appears (ms), in the "Edge" mode only. Higher = fewer
+	// accidental reveals.
 	public int SwitcherEdgeDwellMs { get; set; } = 900;
+
+	// How the mouse opens the switcher when SwitcherEdgeReveal is on. "CornerSlide" (the default): the top-left corner, then
+	// down along the left edge, Windows 8.1's gesture, which a pointer passing by does not make. "Edge": resting anywhere on
+	// the left edge or in the top-left corner, as before. Anything else reads as CornerSlide.
+	public string SwitcherRevealMode { get; set; } = "CornerSlide";
+
+	internal static bool SwitcherRevealIsEdge(string? mode)
+	{
+		return string.Equals(mode, "Edge", System.StringComparison.OrdinalIgnoreCase);
+	}
 
 	// Default to booting to the DESKTOP (Start closed). The user can re-enable "Open Start at launch" in PC Settings.
 	public bool BootToStart { get; set; } = false;

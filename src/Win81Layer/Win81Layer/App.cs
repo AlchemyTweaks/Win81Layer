@@ -426,20 +426,62 @@ public partial class App : System.Windows.Application
 		try { if (_hotCorners != null) { _hotCorners.Enabled = on && SettingsStore.FastSnapshot.SwitcherEdgeReveal; } } catch { }
 	}
 
-	// Turn the app-switcher mouse reveal (left edge + top-left corner) on/off live. When off, the switcher opens only
-	// via Win+Tab or the taskbar Task View button.
+	// Turn the app-switcher mouse reveal on/off live. When off, the switcher opens only via Win+Tab or the taskbar Task View
+	// button. The settings are already saved; on is SwitcherEdgeReveal.
 	public void ApplySwitcherEdge(bool on)
+	{
+		ApplySwitcherReveal();
+	}
+
+	// The switcher's mouse reveal from the saved settings, live: off, Windows 8.1's corner-then-down gesture, or the old
+	// anywhere-on-the-left-edge rest. Called by PC settings and by the switcher's own menu.
+	internal void ApplySwitcherReveal()
 	{
 		try
 		{
 			if (_hotCorners == null) return;
-			Action reveal = delegate { _appSwitcher?.ShowSwitcher(); };
-			_hotCorners.LeftEdge = on ? reveal : null;
-			_hotCorners.TopLeft = on ? reveal : null;
-			// Keep the poll stopped unless both gates allow a wired action (saves idle CPU).
-			_hotCorners.Enabled = on && SettingsStore.FastSnapshot.HotCornersEnabled;
+			AppSettings s = SettingsStore.FastSnapshot;
+			WireSwitcherReveal(_hotCorners, s, _switcherReveal ?? delegate { _appSwitcher?.ShowSwitcher(); });
+			// Keep the poll stopped unless both gates allow a wired action (saves idle CPU). Setting Enabled also hands the
+			// new zones to the mouse hook.
+			_hotCorners.Enabled = s.SwitcherEdgeReveal && s.HotCornersEnabled;
 		}
 		catch { }
+	}
+
+	private Action? _switcherReveal;
+
+	private static void WireSwitcherReveal(HotCorners corners, AppSettings s, Action reveal)
+	{
+		bool on = s.SwitcherEdgeReveal;
+		bool edge = on && AppSettings.SwitcherRevealIsEdge(s.SwitcherRevealMode);
+		corners.TopLeft = edge ? reveal : null;
+		corners.LeftEdge = edge ? reveal : null;
+		corners.CornerSlide = on && !edge ? reveal : null;
+		corners.LeftEdgeDwellTicks = System.Math.Max(2, s.SwitcherEdgeDwellMs / 100);
+	}
+
+	// The switcher's own menu: save how the mouse opens it, apply it at once.
+	private void SetSwitcherReveal(bool on, string mode)
+	{
+		SettingsStore.Update(delegate(AppSettings x)
+		{
+			x.SwitcherEdgeReveal = on;
+			x.SwitcherRevealMode = mode;
+			if (on)
+			{
+				x.HotCornersEnabled = true;   // the switcher is the only thing hot corners still open: a mouse choice must work
+			}
+		});
+		ApplySwitcherReveal();
+		try
+		{
+			_pcSettings?.RefreshIfShowing("taskbar");
+		}
+		catch
+		{
+		}
+		Logger.Log("App switcher: mouse reveal " + (on ? mode : "off") + " (from the switcher's menu)");
 	}
 
 	public void ApplyReplaceStartButton(bool on)
@@ -3286,6 +3328,21 @@ public partial class App : System.Windows.Application
 			{
 				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
 			};
+			_appSwitcher.RevealSettingRequested = delegate(bool on, string mode)
+			{
+				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+				{
+					SetSwitcherReveal(on, mode);
+				}, Array.Empty<object>());
+			};
+			_appSwitcher.RevealSettingsPageRequested = delegate
+			{
+				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+				{
+					PcSettingsWindow.SetPendingLink("win81:pcsettings?page=taskbar&row=taskbar.switcheredge");
+					OpenPcSettings(null);
+				}, Array.Empty<object>());
+			};
 		}
 		catch (Exception ex3)
 		{
@@ -3340,19 +3397,17 @@ public partial class App : System.Windows.Application
 				}
 			}, Array.Empty<object>());
 		};
-		_hotCorners = new HotCorners
-		{
-			// Charms NO LONGER opens from the top-right / bottom-right hot corners — that caused constant accidental
-			// activation (throwing the cursor toward Close, scrollbars, the clock or another monitor). Charms is now a
-			// deliberate action only: the right-edge pull gesture (see CharmsEdgeGesture) or Win+C. RightCorners left
-			// unset so the poll no longer triggers Charms.
-			TopLeft = settings.SwitcherEdgeReveal ? topLeft : null,
-			LeftEdge = settings.SwitcherEdgeReveal ? topLeft : null,
-			LeftEdgeDwellTicks = System.Math.Max(2, settings.SwitcherEdgeDwellMs / 100),
-			// The only wired corner actions (TopLeft/LeftEdge) are SwitcherEdgeReveal-gated above, so when reveal is off
-			// the 10Hz poll has nothing to do — stop it entirely to cut idle CPU.
-			Enabled = settings.HotCornersEnabled && settings.SwitcherEdgeReveal
-		};
+		// Charms NO LONGER opens from the top-right / bottom-right hot corners — that caused constant accidental
+		// activation (throwing the cursor toward Close, scrollbars, the clock or another monitor). Charms is now a
+		// deliberate action only: the right-edge pull gesture (see CharmsEdgeGesture) or Win+C. RightCorners left
+		// unset so the poll no longer triggers Charms. The switcher's reveal is the same kind of deliberate gesture by
+		// default (top-left corner, then down); the old rest anywhere on the left edge is a choice.
+		_switcherReveal = topLeft;
+		_hotCorners = new HotCorners();
+		WireSwitcherReveal(_hotCorners, settings, topLeft);
+		// The only wired actions are SwitcherEdgeReveal-gated, so when reveal is off the 10Hz poll has nothing to do —
+		// stop it entirely to cut idle CPU.
+		_hotCorners.Enabled = settings.HotCornersEnabled && settings.SwitcherEdgeReveal;
 		TaskbarWindow.SearchRequested += delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate

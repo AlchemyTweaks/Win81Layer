@@ -30,6 +30,13 @@ public sealed class HotCorners : IDisposable
 
 	public Action? LeftEdge;
 
+	// Windows 8.1's mouse gesture for the app switcher: the top-left corner, then down along the left edge. When set, the
+	// corner only arms it (CornerSlideGesture.WindowMs) and the edge below fires it at once; resting on the left edge alone,
+	// or in the corner alone, opens nothing. Used instead of TopLeft/LeftEdge, which then stay unset.
+	public Action? CornerSlide;
+
+	private readonly CornerSlideGesture _slide = new CornerSlideGesture();
+
 	private readonly DispatcherTimer _timer;
 
 	private readonly int[] _hits;
@@ -201,6 +208,15 @@ public sealed class HotCorners : IDisposable
 		{
 			return;
 		}
+		if (CornerSlide != null && (mask & (2 | 16)) != 0)
+		{
+			// The gesture answers the hook's report at once: a corner touched on the way past still arms it (no dwell to
+			// wait out), and the arrival on the edge below opens the switcher without the 50 ms first tick.
+			if (_slide.Step((mask & 2) != 0, (mask & 16) != 0, Environment.TickCount64))
+			{
+				FireSlide();
+			}
+		}
 		if (mask != 0)
 		{
 			StartDwell();
@@ -324,7 +340,30 @@ public sealed class HotCorners : IDisposable
 			|| (_inside[1] && _armed[1] && TopLeft != null)
 			|| (_inside[2] && _armed[2] && RightCorners != null)
 			|| (_inside[3] && _armed[3] && RightCorners != null)
-			|| (_inside[4] && _armed[4] && LeftEdge != null);
+			|| (_inside[4] && _armed[4] && LeftEdge != null)
+			|| (_inside[4] && CornerSlide != null && _slide.Armed(Environment.TickCount64));
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern short GetAsyncKeyState(int vKey);
+
+	private void FireSlide()
+	{
+		// A button held down is a drag, not the gesture: a window dragged into the top-left corner and down the edge is Windows'
+		// own snap preview, and the switcher must not open over it.
+		if ((GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0)
+		{
+			_slide.Reset();
+			return;
+		}
+		try
+		{
+			CornerSlide?.Invoke();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Hot corner action failed: " + ex);
+		}
 	}
 
 	// Zone rectangles (inclusive left/top, exclusive right/bottom) for the wired actions on the outer monitor edges, as
@@ -339,10 +378,14 @@ public sealed class HotCorners : IDisposable
 		{
 			return Array.Empty<int>();
 		}
-		return BuildZonesFor(_screens, _virtual, BottomLeft != null, TopLeft != null, RightCorners != null, LeftEdge != null);
+		bool slide = CornerSlide != null;
+		return BuildZonesFor(_screens, _virtual, BottomLeft != null, TopLeft != null || slide, RightCorners != null, LeftEdge != null || slide, slideStrip: slide);
 	}
 
-	internal static int[] BuildZonesFor(Rectangle[] screens, Rectangle virtualScreen, bool bottomLeft, bool topLeft, bool rightCorners, bool leftEdge)
+	// slideStrip: the corner-then-down gesture's strip (bit 32), the left column from the top-left corner down to the edge zone's
+	// end, CornerSize wide. It opens nothing; leaving it sideways is a zone change the hook reports, and the poll that follows
+	// drops the gesture's arm, so a trip from the corner through a window to the left edge does not open the switcher.
+	internal static int[] BuildZonesFor(Rectangle[] screens, Rectangle virtualScreen, bool bottomLeft, bool topLeft, bool rightCorners, bool leftEdge, bool slideStrip = false)
 	{
 		System.Collections.Generic.List<int> z = new System.Collections.Generic.List<int>(40);
 		foreach (Rectangle b in screens)
@@ -370,6 +413,10 @@ public sealed class HotCorners : IDisposable
 			if (leftEdge && leftOuter)
 			{
 				Add(z, OpenLow, b.Top + 49, b.Left + LeftEdgeSize + 1, b.Bottom - 48, 4);
+			}
+			if (slideStrip && leftOuter)
+			{
+				Add(z, OpenLow, topOuter ? OpenLow : b.Top, b.Left + CornerSize + 1, b.Bottom - 48, 5);
 			}
 		}
 		return z.ToArray();
@@ -509,6 +556,7 @@ public sealed class HotCorners : IDisposable
 		if (!GetCursorPos(out Point p))
 		{
 			for (int i = 0; i < _hits.Length; i++) { _hits[i] = 0; _armed[i] = true; _inside[i] = false; }
+			_slide.Reset();
 			return;
 		}
 		Rectangle b = _screens[0];
@@ -532,7 +580,24 @@ public sealed class HotCorners : IDisposable
 		// occasionally miss the second action while the first Charms dismissal was still completing.
 		Check(2, rightOuter && topOuter && p.X >= b.Right - CornerSize && p.Y <= b.Top + CornerSize, RightCorners, RightDwell, count);
 		Check(3, rightOuter && bottomOuter && p.X >= b.Right - CornerSize && p.Y >= b.Bottom - CornerSize, RightCorners, RightDwell, count);
-		Check(4, leftOuter && p.X <= b.Left + LeftEdgeSize && p.Y > b.Top + 48 && p.Y < b.Bottom - 48, LeftEdge, LeftEdgeDwellTicks, count);
+		bool onEdge = leftOuter && p.X <= b.Left + LeftEdgeSize && p.Y > b.Top + 48 && p.Y < b.Bottom - 48;
+		if (CornerSlide != null)
+		{
+			_inside[4] = onEdge;
+			bool inCorner = leftOuter && topOuter && p.X <= b.Left + CornerSize && p.Y <= b.Top + CornerSize;
+			if (!inCorner && !onEdge && (!leftOuter || p.X > b.Left + CornerSize))
+			{
+				_slide.Reset();   // left the strip sideways: the move was not a slide down the edge
+			}
+			else if (_slide.Step(inCorner, onEdge, Environment.TickCount64))
+			{
+				FireSlide();
+			}
+		}
+		else
+		{
+			Check(4, onEdge, LeftEdge, LeftEdgeDwellTicks, count);
+		}
 	}
 
 	private void Check(int index, bool inside, Action? action, int dwellTicks, bool count)
@@ -558,6 +623,9 @@ public sealed class HotCorners : IDisposable
 		}
 	}
 
+	// QA: the gesture's state, for the switcher's probe.
+	internal bool SlideArmed => _slide.Armed(Environment.TickCount64);
+
 	public void Dispose()
 	{
 		SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -569,5 +637,48 @@ public sealed class HotCorners : IDisposable
 			hook.HotZoneChanged = null;
 			hook.SetHotZones(Array.Empty<int>());
 		}
+	}
+}
+
+// The top-left-corner-then-down gesture, on its own so the probe can drive it with a fake clock. Pure: no Win32, no time.
+internal sealed class CornerSlideGesture
+{
+	// How long a touch of the corner stays good for the move down to the edge zone (which starts 49 px below the top).
+	internal const long WindowMs = 1500L;
+
+	private long _armedUntil;
+
+	private bool _armed;
+
+	// One look at the pointer. True: open now. The corner arms (also when touched on the way past), the edge zone below fires
+	// once per arm, resting on the edge without the corner does nothing, and an arm runs out after WindowMs.
+	internal bool Step(bool inCorner, bool onEdge, long nowMs)
+	{
+		if (inCorner)
+		{
+			_armed = true;
+			_armedUntil = nowMs + WindowMs;
+			return false;
+		}
+		if (!onEdge || !Armed(nowMs))
+		{
+			return false;
+		}
+		_armed = false;
+		return true;
+	}
+
+	internal bool Armed(long nowMs)
+	{
+		if (_armed && nowMs > _armedUntil)
+		{
+			_armed = false;
+		}
+		return _armed;
+	}
+
+	internal void Reset()
+	{
+		_armed = false;
 	}
 }

@@ -121,6 +121,14 @@ public sealed class AppSwitcher : Window
 	// Raised when the user clicks the bottom Start button; the owner (App) wires this to open the Start screen.
 	public Action? StartRequested;
 
+	// The panel's own menu (the "..." button and a right-click on the panel): how the mouse opens the switcher, or not at all
+	// (on, mode as in AppSettings.SwitcherRevealMode), and the PC settings row. Wired by App, which saves and applies it.
+	public Action<bool, string>? RevealSettingRequested;
+
+	public Action? RevealSettingsPageRequested;
+
+	private System.Windows.Controls.Button? _moreButton;
+
 	private const int DWM_TNP_RECTDESTINATION = 1;
 
 	private const int DWM_TNP_VISIBLE = 8;
@@ -197,7 +205,7 @@ public sealed class AppSwitcher : Window
 		_search = new System.Windows.Controls.TextBox
 		{
 			Height = 30.0,
-			Margin = new Thickness(8.0, 8.0, 8.0, 4.0),
+			Margin = new Thickness(8.0, 8.0, 2.0, 4.0),
 			Padding = new Thickness(6.0, 3.0, 6.0, 3.0),
 			FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
 			FontSize = 14.0,
@@ -228,8 +236,33 @@ public sealed class AppSwitcher : Window
 		{
 			Margin = new Thickness(0.0, 0.0, 0.0, 0.0)
 		};
+		searchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+		searchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		searchHost.Children.Add(_search);
 		searchHost.Children.Add(_searchHint);
+		// "...": how the mouse opens this panel, or turn that off. A right-click on the panel opens the same menu.
+		_moreButton = new System.Windows.Controls.Button
+		{
+			Content = "",
+			FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+			FontSize = 14.0,
+			Width = 28.0,
+			Height = 30.0,
+			Margin = new Thickness(0.0, 8.0, 6.0, 4.0),
+			Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(200, 200, 200)),
+			Background = System.Windows.Media.Brushes.Transparent,
+			BorderThickness = new Thickness(0.0),
+			Cursor = System.Windows.Input.Cursors.Hand,
+			FocusVisualStyle = null,
+			Template = MoreButtonTemplate(),
+			ToolTip = "Switcher options"
+		};
+		_moreButton.Click += delegate
+		{
+			ShowPanelMenu(_moreButton!, PlacementMode.Bottom);
+		};
+		Grid.SetColumn(_moreButton, 1);
+		searchHost.Children.Add(_moreButton);
 		_slideRoot = new DockPanel
 		{
 			LastChildFill = true
@@ -262,6 +295,17 @@ public sealed class AppSwitcher : Window
 			}
 		};
 		base.PreviewKeyDown += OnSwitcherKey;
+		// A right-click on the panel itself (not on a window entry, which has its own menu, nor in the search box) opens the
+		// panel's menu.
+		_slideRoot.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
+		{
+			if (e.Handled || _search.IsMouseOver)
+			{
+				return;
+			}
+			ShowPanelMenu(_slideRoot, PlacementMode.MousePoint);
+			e.Handled = true;
+		};
 		base.MouseMove += OnSwitcherMove;
 		base.MouseLeftButtonUp += OnSwitcherUp;
 		_proximity = new DispatcherTimer
@@ -1362,6 +1406,60 @@ public sealed class AppSwitcher : Window
 		menu.IsOpen = true;
 	}
 
+	// The panel's menu: the three ways the mouse can open it (one checked), its PC settings row, and a reminder that Win+Tab
+	// opens it whatever is chosen. Choosing "Only with Win+Tab" closes the panel at once.
+	private void ShowPanelMenu(UIElement target, PlacementMode placement)
+	{
+		AppSettings s = SettingsStore.FastSnapshot;
+		bool on = s.SwitcherEdgeReveal && s.HotCornersEnabled;   // with hot corners off the mouse opens nothing either way
+		bool edge = AppSettings.SwitcherRevealIsEdge(s.SwitcherRevealMode);
+		string mode = edge ? "Edge" : "CornerSlide";
+		System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
+		{
+			Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]
+		};
+		TaskbarContextMenu.ApplyTheme(menu);
+		menu.Items.Add(TaskbarContextMenu.Check("Open from the top-left corner, then down", on && !edge, delegate
+		{
+			RevealSettingRequested?.Invoke(true, "CornerSlide");
+		}));
+		menu.Items.Add(TaskbarContextMenu.Check("Open anywhere on the left edge", on && edge, delegate
+		{
+			RevealSettingRequested?.Invoke(true, "Edge");
+		}));
+		menu.Items.Add(TaskbarContextMenu.Check("Only with Win+Tab", !on, delegate
+		{
+			RevealSettingRequested?.Invoke(false, mode);
+			HideSwitcher();
+		}));
+		menu.Items.Add(TaskbarContextMenu.Sep());
+		menu.Items.Add(TaskbarContextMenu.Leaf("Switcher settings", delegate
+		{
+			HideSwitcher();
+			RevealSettingsPageRequested?.Invoke();
+		}));
+		_menuOpen = true;
+		menu.Closed += delegate
+		{
+			_menuOpen = false;
+		};
+		menu.PlacementTarget = target;
+		menu.Placement = placement;
+		menu.IsOpen = true;
+		QaPanelMenu = menu;
+	}
+
+	// QA: the panel's menu last shown, and a way to open it without a click.
+	internal System.Windows.Controls.ContextMenu? QaPanelMenu;
+
+	internal void QaShowPanelMenu()
+	{
+		if (_moreButton != null)
+		{
+			ShowPanelMenu(_moreButton, PlacementMode.Bottom);
+		}
+	}
+
 	private void ProximityCheck()
 	{
 		if (_menuOpen || (object)_dragInfo != null)
@@ -1472,6 +1570,12 @@ public sealed class AppSwitcher : Window
 		if (rest)
 		{
 			DarkRestPalette.WriteScrollBrushes(base.Resources);
+		}
+		if (_moreButton != null)
+		{
+			_moreButton.Foreground = SystemParameters.HighContrast ? System.Windows.SystemColors.ControlTextBrush
+				: rest ? DarkRestPalette.FieldInk
+				: new SolidColorBrush(System.Windows.Media.Color.FromRgb(200, 200, 200));
 		}
 		RefreshStartBarPalette();
 	}
@@ -1626,6 +1730,30 @@ public sealed class AppSwitcher : Window
 		};
 		hover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromRgb(232, 17, 35)), "bd"));
 		hover.Setters.Add(new Setter(System.Windows.Controls.Control.ForegroundProperty, System.Windows.Media.Brushes.White));
+		t.Triggers.Add(hover);
+		return t;
+	}
+
+	// The "..." button: a quiet lift on hover (the close buttons' red would read as "close the panel").
+	private static ControlTemplate MoreButtonTemplate()
+	{
+		ControlTemplate t = new ControlTemplate(typeof(System.Windows.Controls.Button));
+		FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border))
+		{
+			Name = "bd"
+		};
+		bd.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
+		cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+		bd.AppendChild(cp);
+		t.VisualTree = bd;
+		Trigger hover = new Trigger
+		{
+			Property = UIElement.IsMouseOverProperty,
+			Value = true
+		};
+		hover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromArgb(51, 255, 255, 255)), "bd"));
 		t.Triggers.Add(hover);
 		return t;
 	}

@@ -577,7 +577,14 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SwitcherEdgeReveal = on; });
 			HostApp?.ApplySwitcherEdge(on);
-		}, "Open the left-edge app switcher by pushing the mouse to the left edge. Win+Tab and the Task View button still open it when this is off."));
+		}, "Open the app switcher on the left with the mouse. Win+Tab and the Task View button open it either way. The \"...\" button on the switcher changes this too."));
+		string[] revealOpts = new string[2] { "Top-left corner, then down", "Anywhere on the left edge" };
+		pg.Add(ChoiceRow("taskbar.switchermode", revealOpts, AppSettings.SwitcherRevealIsEdge(s.SwitcherRevealMode) ? 1 : 0, delegate(int i)
+		{
+			string v = i == 1 ? "Edge" : "CornerSlide";
+			SettingsStore.Update(delegate(AppSettings x) { x.SwitcherRevealMode = v; });
+			HostApp?.ApplySwitcherReveal();
+		}, "Top-left corner, then down: the Windows 8.1 gesture, which a pointer passing by does not make. Anywhere on the left edge: resting there for about a second opens it.", width: 220.0));
 		string shotName = string.IsNullOrEmpty(s.ScreenshotApp) ? "Default" : Path.GetFileName(s.ScreenshotApp);
 		pg.Add(ActionRow("taskbar.screenshot", delegate
 		{

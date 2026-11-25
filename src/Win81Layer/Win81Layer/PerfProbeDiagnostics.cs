@@ -1376,6 +1376,7 @@ internal static partial class PerfProbeDiagnostics
 		UnitShellClockCadence();
 		UnitHotCornerZones();
 		UnitHotCornerOuterPush();
+		UnitCornerSlide();
 		UnitHookLiveness();
 		UnitShellClockAsleep();
 		UnitAumidCache();
@@ -1627,6 +1628,39 @@ internal static partial class PerfProbeDiagnostics
 		int[] z2 = HotCorners.BuildZonesFor(offset, System.Drawing.Rectangle.Union(offset[0], offset[1]), bottomLeft: true, topLeft: true, rightCorners: true, leftEdge: true);
 		bool gap = HotCorners.ZoneMask(-5, 100, z2) == 0 && HotCorners.ZoneMask(-1930, 150, z2) == 0 && HotCorners.ZoneMask(-1930, 600, z2) == 16;
 		UnitCheck("hotcorner-outer-push", bad == 0 && gap, $"{cases.Length} pushes past outer edges on two side-by-side monitors: {bad} wrong {first}; offset layout gap checks {gap}");
+	}
+
+	// The switcher's default mouse gesture (CornerSlideGesture): the top-left corner, then down along the left edge. A rest on
+	// the edge alone, the corner alone, or a move down that comes too late opens nothing; a real gesture opens it once.
+	private static void UnitCornerSlide()
+	{
+		CornerSlideGesture g = new CornerSlideGesture();
+		bool edgeAlone = !g.Step(false, true, 0L) && !g.Step(false, true, 5000L) && !g.Step(false, true, 60000L);
+		bool cornerAlone = !g.Step(true, false, 61000L) && !g.Step(true, false, 61500L);
+		g.Reset();
+		bool gesture = !g.Step(true, false, 70000L) && !g.Step(false, false, 70150L) && g.Step(false, true, 70300L);
+		bool once = !g.Step(false, true, 70400L) && !g.Step(false, true, 71000L);
+		bool again = !g.Step(true, false, 72000L) && g.Step(false, true, 72200L);
+		bool late = !g.Step(true, false, 80000L) && !g.Step(false, false, 80500L) && !g.Step(false, true, 80000L + CornerSlideGesture.WindowMs + 1L);
+		bool justInTime = !g.Step(true, false, 90000L) && g.Step(false, true, 90000L + CornerSlideGesture.WindowMs);
+		g.Step(true, false, 95000L);
+		g.Reset();
+		bool resetDisarms = !g.Step(false, true, 95100L);
+		// The zones the hook watches in this mode: the corner and the edge only, never the old rest-only behaviour's timer.
+		System.Drawing.Rectangle[] two = { new System.Drawing.Rectangle(0, 0, 1920, 1080), new System.Drawing.Rectangle(1920, 0, 1920, 1080) };
+		int[] z = HotCorners.BuildZonesFor(two, System.Drawing.Rectangle.Union(two[0], two[1]), bottomLeft: false, topLeft: true, rightCorners: false, leftEdge: true);
+		bool zones = HotCorners.ZoneMask(0, 0, z) == 2 && HotCorners.ZoneMask(0, 30, z) == 0 && HotCorners.ZoneMask(0, 60, z) == 16 && HotCorners.ZoneMask(1920, 0, z) == 0;
+		// With the strip (bit 32): the whole left column down to the edge zone's end is one zone, so leaving it sideways from
+		// anywhere between the corner and the edge is a change the hook reports; a point in a window is outside it.
+		int[] zs = HotCorners.BuildZonesFor(two, System.Drawing.Rectangle.Union(two[0], two[1]), bottomLeft: false, topLeft: true, rightCorners: false, leftEdge: true, slideStrip: true);
+		bool strip = HotCorners.ZoneMask(-400, -300, zs) == (2 | 32) && HotCorners.ZoneMask(0, 30, zs) == 32 && HotCorners.ZoneMask(6, 30, zs) == 32
+			&& HotCorners.ZoneMask(7, 30, zs) == 0 && HotCorners.ZoneMask(0, 600, zs) == (16 | 32) && HotCorners.ZoneMask(300, 20, zs) == 0
+			&& HotCorners.ZoneMask(0, 1050, zs) == 0 && HotCorners.ZoneMask(1925, 30, zs) == 0;
+		zones &= strip;
+		bool modes = AppSettings.SwitcherRevealIsEdge("Edge") && AppSettings.SwitcherRevealIsEdge("edge") && !AppSettings.SwitcherRevealIsEdge("CornerSlide")
+			&& !AppSettings.SwitcherRevealIsEdge(null) && !AppSettings.SwitcherRevealIsEdge("junk") && new AppSettings().SwitcherRevealMode == "CornerSlide";
+		UnitCheck("switcher-corner-slide", edgeAlone && cornerAlone && gesture && once && again && late && justInTime && resetDisarms && zones && modes,
+			$"edge alone opens nothing={edgeAlone}, corner alone={cornerAlone}, corner then down opens={gesture}, once per arm={once}, again after a new corner={again}, too late={late}, at the limit={justInTime}, reset disarms={resetDisarms}, zones={zones}, mode names and default={modes}");
 	}
 
 	// The input-hook liveness rules (InputHookLiveness) on scripted ticks.
