@@ -11205,7 +11205,18 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void AppendJumpList(System.Windows.Controls.ContextMenu menu, PinnedTile tile)
 	{
-		AppendJumpListForApp(menu, tile.Aumid ?? JumpListApi.GetAppId(tile.LaunchPath) ?? JumpListApi.GetAppId(tile.ExePath));
+		// A known AUMID is free; use it at once. Otherwise resolving it from the launch/exe path hits the shell
+		// (SHGetPropertyStoreFromParsingName), which can be slow or hang for some apps (a Chrome web-app such as a pinned
+		// PWA), so NEVER do it on the UI thread while the menu is being built - that froze the whole right-click "loading".
+		int insertAt = menu.Items.Count;
+		if (!string.IsNullOrEmpty(tile.Aumid))
+		{
+			AppendJumpListForApp(menu, tile.Aumid, insertAt);
+			return;
+		}
+		string? launchPath = tile.LaunchPath;
+		string? exePath = tile.ExePath;
+		ResolveAppIdThenAppend(menu, insertAt, () => JumpListApi.GetAppId(launchPath) ?? JumpListApi.GetAppId(exePath));
 	}
 
 	// A task button's jump list. The window's own AppUserModelID comes first: Word, VS Code, Squirrel / Electron apps
@@ -11214,6 +11225,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// (window properties, no window message).
 	private static void AppendJumpListForWindow(System.Windows.Controls.ContextMenu menu, nint hwnd, string? exe)
 	{
+		int insertAt = menu.Items.Count;
 		string? appId = null;
 		try
 		{
@@ -11222,16 +11234,68 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		catch
 		{
 		}
-		AppendJumpListForApp(menu, string.IsNullOrEmpty(appId) ? (JumpListApi.GetAppId(exe) ?? AumidForWindow(hwnd)) : appId);
+		if (!string.IsNullOrEmpty(appId))
+		{
+			AppendJumpListForApp(menu, appId, insertAt);
+			return;
+		}
+		// Same rule as the pinned path: the exe/window app-id fallback hits the shell and must not block the menu.
+		string? exePath = exe;
+		ResolveAppIdThenAppend(menu, insertAt, () => JumpListApi.GetAppId(exePath) ?? AumidForWindow(hwnd));
 	}
 
-	private static void AppendJumpListForApp(System.Windows.Controls.ContextMenu menu, string? appId)
+	// Resolve a jump-list app id OFF the UI thread (the shell lookups can be slow or hang for some apps), then fill the
+	// jump list in on the UI thread while the menu is still open. The menu itself opens instantly.
+	private static void ResolveAppIdThenAppend(System.Windows.Controls.ContextMenu menu, int insertAt, Func<string?> resolve)
+	{
+		Thread worker = new Thread(delegate()
+		{
+			string? appId = null;
+			try
+			{
+				appId = resolve();
+			}
+			catch
+			{
+			}
+			if (string.IsNullOrEmpty(appId))
+			{
+				return;
+			}
+			Dispatcher d = menu.Dispatcher;
+			if (d.HasShutdownStarted)
+			{
+				return;
+			}
+			string id = appId;
+			d.BeginInvoke((Action)delegate
+			{
+				if (menu.IsOpen)
+				{
+					AppendJumpListForApp(menu, id, insertAt);
+				}
+			}, DispatcherPriority.Background);
+		})
+		{
+			IsBackground = true,
+			Name = "JumpListAppId",
+			Priority = ThreadPriority.BelowNormal
+		};
+		worker.SetApartmentState(ApartmentState.STA);
+		worker.Start();
+	}
+
+	private static void AppendJumpListForApp(System.Windows.Controls.ContextMenu menu, string? appId, int insertAt = -1)
 	{
 		if (string.IsNullOrEmpty(appId))
 		{
 			return;
 		}
-		int insertAt = menu.Items.Count;
+		if (insertAt < 0)
+		{
+			insertAt = menu.Items.Count;
+		}
+		insertAt = Math.Min(insertAt, menu.Items.Count);
 		if (JumpListApi.TryGetRecentCached(appId, 8, out List<JumpList.Item> cached))
 		{
 			InsertJumpListItems(menu, cached, insertAt);
