@@ -18,7 +18,9 @@ internal static class TextPrompt
 			{
 				Title = caption ?? title,
 				Width = 400.0,
-				Height = 176.0,
+				// Size to the content height so the OK/Cancel row is never clipped by a fixed window height once the Metro
+				// theme sizes the field and buttons (that clipping was the "buttons cut off at the bottom" bug).
+				SizeToContent = SizeToContent.Height,
 				Owner = owner,
 				WindowStartupLocation = ((owner == null) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner),
 				ResizeMode = ResizeMode.NoResize,
@@ -40,8 +42,11 @@ internal static class TextPrompt
 			});
 			grid.RowDefinitions.Add(new RowDefinition
 			{
-				Height = new GridLength(1.0, GridUnitType.Star)
+				Height = GridLength.Auto
 			});
+			// Show the in-body prompt label only when the window caption differs from it; otherwise the caption and the
+			// label are identical (e.g. "Rename") and the text reads twice.
+			bool showLabel = caption != null && !string.Equals(caption, title, StringComparison.Ordinal);
 			TextBlock label = new TextBlock
 			{
 				Text = title,
@@ -61,8 +66,7 @@ internal static class TextPrompt
 			{
 				Orientation = Orientation.Horizontal,
 				HorizontalAlignment = HorizontalAlignment.Right,
-				VerticalAlignment = VerticalAlignment.Bottom,
-				Margin = new Thickness(0.0, 14.0, 0.0, 0.0)
+				Margin = new Thickness(0.0, 16.0, 0.0, 0.0)
 			};
 			Button ok = new Button
 			{
@@ -93,7 +97,10 @@ internal static class TextPrompt
 			Grid.SetRow(label, 0);
 			Grid.SetRow(box, 1);
 			Grid.SetRow(buttons, 2);
-			grid.Children.Add(label);
+			if (showLabel)
+			{
+				grid.Children.Add(label);
+			}
 			grid.Children.Add(box);
 			grid.Children.Add(buttons);
 			win.Content = grid;
