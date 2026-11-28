@@ -465,11 +465,21 @@ public static class AppInventory
 	[DllImport("shell32.dll")]
 	private static extern int SHGetPropertyStoreForWindow(nint hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
 
+	[DllImport("user32.dll")]
+	private static extern bool IsHungAppWindow(nint hwnd);
+
 	internal static string? GetWindowAppId(nint hwnd)
 	{
 		try
 		{
 			if (hwnd == IntPtr.Zero)
+			{
+				return null;
+			}
+			// SHGetPropertyStoreForWindow sends a message to the window's own thread and blocks until it answers, so a hung
+			// or suspended target would freeze whoever asked (the taskbar's right-click/hover runs this on the UI thread).
+			// A non-responsive window has no reliable AUMID to offer anyway: skip it and let the caller fall back to the exe.
+			if (IsHungAppWindow(hwnd))
 			{
 				return null;
 			}

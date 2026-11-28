@@ -5279,7 +5279,13 @@ public partial class App : System.Windows.Application
 		{
 			return;
 		}
-		if (Array.IndexOf(args, "--healed") >= 0 || !AppInventory.ColdBoot() || (!Profile.LoadWasDegraded && Profile.LastDropped <= 0 && !TaskbarPins.LoadWasDegraded && !AppInventory.LastLoadDegraded))
+		// A few saved tiles not resolving against a still-settling cold-boot AppsFolder (Profile.LastDropped > 0) is NOT a
+		// reason to restart: those tiles are kept as launchable placeholders, and the --healed relaunch re-enters cold boot
+		// and re-settles at the very same count, so the restart is futile and only flashes an uncovered second start. Only a
+		// genuinely degraded load self-heals: an unreadable profile/pins recovery (LoadWasDegraded), a profile that
+		// materialized under 60% of its tiles (Profile.cs sets LoadWasDegraded there too), or an inventory under 60% of
+		// baseline (AppInventory.LastLoadDegraded).
+		if (Array.IndexOf(args, "--healed") >= 0 || !AppInventory.ColdBoot() || (!Profile.LoadWasDegraded && !TaskbarPins.LoadWasDegraded && !AppInventory.LastLoadDegraded))
 		{
 			return;
 		}

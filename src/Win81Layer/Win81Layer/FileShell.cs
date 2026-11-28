@@ -10,6 +10,32 @@ namespace Win81Layer;
 
 internal static class FileShell
 {
+	private const uint SHCNE_CREATE = 2u;
+
+	private const uint SHCNF_PATHW = 5u;
+
+	private const uint SHCNF_FLUSH = 4096u;
+
+	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+	private static extern void SHChangeNotify(uint eventId, uint flags, string item1, nint item2);
+
+	// Tell the shell a .lnk was created so it shows up at once (on the Explorer-painted desktop a new file otherwise waits
+	// for a manual refresh). Flushed, on the thread pool, so a busy Explorer can never stall the caller.
+	private static void NotifyShortcutCreated(string path)
+	{
+		System.Threading.ThreadPool.UnsafeQueueUserWorkItem(delegate
+		{
+			try
+			{
+				SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSH, path, IntPtr.Zero);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Shortcut notify failed: " + ex.Message);
+			}
+		}, null);
+	}
+
 	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 	private struct SHFILEOPSTRUCT
 	{
@@ -487,6 +513,7 @@ internal static class FileShell
 					sc.TargetPath = targetPath;
 					sc.WorkingDirectory = (Directory.Exists(targetPath) ? targetPath : dir);
 					sc.Save();
+					NotifyShortcutCreated(lnk);
 				}
 				finally
 				{
@@ -592,6 +619,7 @@ internal static class FileShell
 					sc.TargetPath = targetPath;
 					sc.WorkingDirectory = Directory.Exists(targetPath) ? targetPath : (Path.GetDirectoryName(targetPath) ?? desktop);
 					sc.Save();
+					NotifyShortcutCreated(lnk);
 				}
 				finally
 				{

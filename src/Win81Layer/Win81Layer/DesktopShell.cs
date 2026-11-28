@@ -229,11 +229,14 @@ internal static class DesktopShell
 		{
 			try
 			{
-				Process.Start(new ProcessStartInfo("rundll32.exe")
+				// The authentic Explorer-hosted Create Shortcut wizard: it needs a healthy shell, so if it ever stops
+				// appearing, the log shows rundll32 did launch and the fault is Explorer-side, not here.
+				Process p = Process.Start(new ProcessStartInfo("rundll32.exe")
 				{
 					Arguments = "appwiz.cpl,NewLinkHere " + dir,
 					UseShellExecute = true
 				});
+				Logger.Log("New shortcut: launched the Create Shortcut wizard (rundll32 pid=" + (p?.Id.ToString() ?? "?") + ")");
 			}
 			catch (Exception ex)
 			{
