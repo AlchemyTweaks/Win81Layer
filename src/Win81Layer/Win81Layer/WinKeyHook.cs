@@ -937,19 +937,60 @@ public sealed class WinKeyHook : IDisposable
 
 	private void ClassifyDesktopRightClick(int x, int y)
 	{
+		bool empty = false;
 		try
 		{
-			if (DesktopHit.IsEmptyBackground(x, y))
-			{
-				DesktopRightClick?.Invoke(x, y);
-				return;
-			}
+			empty = EmptyBackgroundBounded(x, y, 400);
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("Desktop RC classify: " + ex.Message);
 		}
+		if (empty)
+		{
+			DesktopRightClick?.Invoke(x, y);
+			return;
+		}
+		// Over an icon, or the check did not answer in time: give the click back to Explorer so its native menu shows.
 		ReinjectRightClick(x, y);
+	}
+
+	// The empty-vs-icon test uses MSAA (AccessibleObjectFromPoint), which blocks on Explorer's UI thread and can hang for
+	// seconds when Explorer is busy (a taskbar fight, a display-driver reset) or for a specific item's accessibility
+	// provider. The right-click has ALREADY been swallowed by the time we get here, so a hang here eats the click and the
+	// menu never appears - exactly the "right-click does nothing and freezes on certain icons" report. Bound it: if the
+	// check does not answer quickly, treat the point as not-empty and re-inject, so the worst case is the native menu a
+	// moment later, never a lost click. The stuck probe is left on its own background thread; it returns or dies with us.
+	private static bool EmptyBackgroundBounded(int x, int y, int timeoutMs)
+	{
+		bool result = false;
+		ManualResetEventSlim done = new ManualResetEventSlim(false);
+		Thread probe = new Thread(delegate()
+		{
+			try
+			{
+				result = DesktopHit.IsEmptyBackground(x, y);
+			}
+			catch
+			{
+				result = false;
+			}
+			finally
+			{
+				try { done.Set(); } catch { }
+			}
+		})
+		{
+			IsBackground = true,
+			Name = "DesktopRCClassify"
+		};
+		probe.Start();
+		if (!done.Wait(timeoutMs))
+		{
+			Logger.Log("Desktop RC classify: accessibility check slow (> " + timeoutMs + " ms) - using the native menu");
+			return false;
+		}
+		return result;
 	}
 
 	private static void ReinjectRightClick(int x, int y)

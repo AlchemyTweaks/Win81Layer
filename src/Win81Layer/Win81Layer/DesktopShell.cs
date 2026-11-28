@@ -62,6 +62,101 @@ internal static class DesktopShell
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static extern bool IsClipboardFormatAvailable(uint format);
 
+	private struct POINT { public int X; public int Y; }
+
+	private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+	private struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
+	private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+
+	[DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
+
+	[DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, nint lParam);
+
+	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+
+	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder s, int max);
+
+	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out RECT r);
+
+	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
+
+	[DllImport("user32.dll")] private static extern bool BringWindowToTop(nint hwnd);
+
+	[DllImport("user32.dll")] private static extern bool MoveWindow(nint hwnd, int x, int y, int w, int h, bool repaint);
+
+	[DllImport("user32.dll")] private static extern nint MonitorFromPoint(POINT pt, uint flags);
+
+	[DllImport("user32.dll")] private static extern bool GetMonitorInfo(nint hMon, ref MONITORINFO mi);
+
+	// The native Create Shortcut wizard (class "NativeHWNDHost") launches via rundll32 but, started from the shell's own
+	// foreground, can open behind the launcher or on the primary monitor while the user right-clicked another. Bring it to
+	// the front and, if it landed on a different monitor than the click, re-centre it on the click's monitor so it is seen.
+	private static void SurfaceWizard(int rundllPid, POINT clickAt)
+	{
+		for (int waited = 0; waited < 3000; waited += 60)
+		{
+			System.Threading.Thread.Sleep(60);
+			nint found = IntPtr.Zero;
+			try
+			{
+				EnumWindows(delegate(nint hwnd, nint _)
+				{
+					if (GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid != (uint)rundllPid || !IsWindowVisible(hwnd))
+					{
+						return true;
+					}
+					System.Text.StringBuilder cls = new System.Text.StringBuilder(64);
+					GetClassName(hwnd, cls, 64);
+					if (cls.ToString() == "NativeHWNDHost")
+					{
+						found = hwnd;
+						return false;
+					}
+					return true;
+				}, IntPtr.Zero);
+			}
+			catch
+			{
+				return;
+			}
+			if (found == IntPtr.Zero)
+			{
+				continue;
+			}
+			try
+			{
+				nint clickMon = MonitorFromPoint(clickAt, 2u /*NEAREST*/);
+				if (GetWindowRect(found, out RECT wr))
+				{
+					POINT centre = new POINT { X = (wr.Left + wr.Right) / 2, Y = (wr.Top + wr.Bottom) / 2 };
+					if (MonitorFromPoint(centre, 2u) != clickMon)
+					{
+						MONITORINFO mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+						if (GetMonitorInfo(clickMon, ref mi))
+						{
+							int w = wr.Right - wr.Left;
+							int h = wr.Bottom - wr.Top;
+							int x = mi.rcWork.Left + ((mi.rcWork.Right - mi.rcWork.Left) - w) / 2;
+							int y = mi.rcWork.Top + ((mi.rcWork.Bottom - mi.rcWork.Top) - h) / 2;
+							MoveWindow(found, x, y, w, h, repaint: true);
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			ShellLaunch.AllowForeground();
+			BringWindowToTop(found);
+			SetForegroundWindow(found);
+			return;
+		}
+	}
+
 	// Flushed notify (the shell applies it at once) handed to the thread pool, so a hung Explorer can never stall the
 	// caller (a ShellLaunch worker, or RecycleBinWatcher while it holds its evaluation lock).
 	private static void NotifyFlushedAsync(uint eventId, string path)
@@ -225,18 +320,23 @@ internal static class DesktopShell
 	internal static void NewShortcut()
 	{
 		string dir = DesktopDir;
+		POINT clickAt = GetCursorPos(out POINT c) ? c : new POINT { X = 0, Y = 0 };
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				// The authentic Explorer-hosted Create Shortcut wizard: it needs a healthy shell, so if it ever stops
-				// appearing, the log shows rundll32 did launch and the fault is Explorer-side, not here.
+				// The authentic Explorer-hosted Create Shortcut wizard. Launched from the shell's own foreground it can open
+				// behind the launcher or on the wrong monitor, so SurfaceWizard brings it to the front where the user clicked.
 				Process p = Process.Start(new ProcessStartInfo("rundll32.exe")
 				{
 					Arguments = "appwiz.cpl,NewLinkHere " + dir,
 					UseShellExecute = true
 				});
 				Logger.Log("New shortcut: launched the Create Shortcut wizard (rundll32 pid=" + (p?.Id.ToString() ?? "?") + ")");
+				if (p != null)
+				{
+					SurfaceWizard(p.Id, clickAt);
+				}
 			}
 			catch (Exception ex)
 			{
