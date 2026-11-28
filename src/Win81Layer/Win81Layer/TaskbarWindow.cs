@@ -4046,6 +4046,24 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		return _screen.Bounds.Contains(sx, sy);
 	}
 
+	private System.Windows.Controls.ContextMenu? _pendingIconMenu;
+
+	// Show the launcher's own file context menu for a desktop icon at (sx, sy). Uses the same anchor and placement
+	// as the desktop menu, so it is reliable where Explorer's native icon menu is not under the shell takeover.
+	public void ShowFileMenu(int sx, int sy, string path, bool isDir)
+	{
+		try
+		{
+			_pendingIconMenu = FileContextMenu.Build(path, isDir);
+			ShowDesktopMenu(sx, sy);
+		}
+		catch (System.Exception ex)
+		{
+			_pendingIconMenu = null;
+			Logger.Log("ShowFileMenu failed: " + ex.Message);
+		}
+	}
+
 	public void ShowDesktopMenu(int sx, int sy)
 	{
 		//IL_0034: Unknown result type (might be due to invalid IL or missing references)
@@ -4125,7 +4143,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_menuHost.Top = (double)sy / dy;
 			_menuHost.Show();
 			_menuHost.Activate();
-			System.Windows.Controls.ContextMenu menu = DesktopContextMenu.Build();
+			System.Windows.Controls.ContextMenu menu = _pendingIconMenu ?? DesktopContextMenu.Build(); _pendingIconMenu = null;
 			menu.PlacementTarget = _menuHost;
 			menu.Placement = PlacementMode.Bottom;
 			menu.Closed += delegate
@@ -4145,7 +4163,27 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				if (PresentationSource.FromVisual(menu) is HwndSource hwndSource && hwndSource.Handle != IntPtr.Zero)
 				{
-					SetWindowPos(hwndSource.Handle, IntPtr.Zero, px, py, 0, 0, 21u);
+					int fx = px;
+					int fy = py;
+					System.Drawing.Rectangle mon = _screen.Bounds;
+					int mw = 0;
+					int mh = 0;
+					if (GetWindowRect(hwndSource.Handle, out RECT mr))
+					{
+						mw = mr.right - mr.left;
+						mh = mr.bottom - mr.top;
+					}
+					if (mw <= 0) { mw = (int)(menu.ActualWidth * dx); }
+					if (mh <= 0) { mh = (int)(menu.ActualHeight * dy); }
+					// Keep the whole menu on the monitor that was clicked: open left/up from the point when it would spill past the
+					// right or bottom edge, then clamp. Fixes the menu running onto the second monitor and being cut off.
+					if (fx + mw > mon.Right) { fx = px - mw; }
+					if (fx < mon.Left) { fx = mon.Left; }
+					if (fx + mw > mon.Right) { fx = mon.Right - mw; }
+					if (fy + mh > mon.Bottom) { fy = py - mh; }
+					if (fy < mon.Top) { fy = mon.Top; }
+					if (fy + mh > mon.Bottom) { fy = mon.Bottom - mh; }
+					SetWindowPos(hwndSource.Handle, IntPtr.Zero, fx, fy, 0, 0, 21u);
 				}
 			}, (DispatcherPriority)6, Array.Empty<object>());
 		}

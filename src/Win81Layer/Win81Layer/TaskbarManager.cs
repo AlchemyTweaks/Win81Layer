@@ -389,4 +389,22 @@ public sealed class TaskbarManager
 		}
 		bar?.ShowDesktopMenu(x, y);
 	}
+
+	public void ShowFileMenu(int x, int y, string path, bool isDir)
+	{
+		TaskbarWindow bar = null;
+		foreach (TaskbarWindow b in _bars)
+		{
+			if (b.ContainsScreenPoint(x, y))
+			{
+				bar = b;
+				break;
+			}
+		}
+		if (bar == null && _bars.Count > 0)
+		{
+			bar = _bars[0];
+		}
+		bar?.ShowFileMenu(x, y, path, isDir);
+	}
 }

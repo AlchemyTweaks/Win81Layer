@@ -352,6 +352,64 @@ internal static class DesktopShell
 		});
 	}
 
+	// Resolve a desktop icon's label (read via MSAA) to a real file or folder on the user or public Desktop, so the shell
+	// can show its OWN file context menu for it. Returns false for special items (Recycle Bin, This PC) that are not files.
+	internal static bool ResolveDesktopItem(string name, out string path, out bool isDir)
+	{
+		path = string.Empty;
+		isDir = false;
+		if (string.IsNullOrWhiteSpace(name))
+		{
+			return false;
+		}
+		string[] roots = new string[]
+		{
+			Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+			Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+		};
+		foreach (string dir in roots)
+		{
+			if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+			{
+				continue;
+			}
+			foreach (string ext in new string[] { ".lnk", ".url", ".exe", "" })
+			{
+				string cand = Path.Combine(dir, name + ext);
+				if (File.Exists(cand))
+				{
+					path = cand;
+					isDir = false;
+					return true;
+				}
+			}
+			string folder = Path.Combine(dir, name);
+			if (Directory.Exists(folder))
+			{
+				path = folder;
+				isDir = true;
+				return true;
+			}
+			// The icon label can differ from the file name only by a hidden extension; match on the stem as a fallback.
+			try
+			{
+				foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
+				{
+					if (string.Equals(Path.GetFileNameWithoutExtension(entry), name, StringComparison.OrdinalIgnoreCase))
+					{
+						path = entry;
+						isDir = Directory.Exists(entry);
+						return true;
+					}
+				}
+			}
+			catch
+			{
+			}
+		}
+		return false;
+	}
+
 	internal static void OpenTerminalHere()
 	{
 		string dir = DesktopDir;

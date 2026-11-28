@@ -3785,6 +3785,13 @@ public partial class App : System.Windows.Application
 				_taskbar?.ShowDesktopMenu(x, y);
 			}, Array.Empty<object>());
 		};
+			_winHook.DesktopIconRightClick += delegate(int x, int y, string path, bool isDir)
+			{
+				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+				{
+					_taskbar?.ShowFileMenu(x, y, path, isDir);
+				}, Array.Empty<object>());
+			};
 		// Deliberate right-edge -> left DRAG opens Charms (replacing the removed hot corners): it arms only on a
 		// mouse-down inside the thin OUTER-right edge zone, tracks the pointer progressively, and completes/cancels on
 		// release. Disabled under a true-fullscreen app. Win+C (above) still toggles it instantly.
