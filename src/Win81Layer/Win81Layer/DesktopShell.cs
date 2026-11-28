@@ -62,98 +62,96 @@ internal static class DesktopShell
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static extern bool IsClipboardFormatAvailable(uint format);
 
-	private struct POINT { public int X; public int Y; }
-
-	private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-	private struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
-
-	private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
-
-	[DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT pt);
-
-	[DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, nint lParam);
-
-	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-
-	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
-
-	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder s, int max);
-
-	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out RECT r);
-
-	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
-
-	[DllImport("user32.dll")] private static extern bool BringWindowToTop(nint hwnd);
-
-	[DllImport("user32.dll")] private static extern bool MoveWindow(nint hwnd, int x, int y, int w, int h, bool repaint);
-
-	[DllImport("user32.dll")] private static extern nint MonitorFromPoint(POINT pt, uint flags);
-
-	[DllImport("user32.dll")] private static extern bool GetMonitorInfo(nint hMon, ref MONITORINFO mi);
-
-	// The native Create Shortcut wizard (class "NativeHWNDHost") launches via rundll32 but, started from the shell's own
-	// foreground, can open behind the launcher or on the primary monitor while the user right-clicked another. Bring it to
-	// the front and, if it landed on a different monitor than the click, re-centre it on the click's monitor so it is seen.
-	private static void SurfaceWizard(int rundllPid, POINT clickAt)
+	private static bool LooksLikeUrl(string s)
 	{
-		for (int waited = 0; waited < 3000; waited += 60)
+		return Uri.TryCreate(s, UriKind.Absolute, out Uri? u) && u != null
+			&& (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeFtp
+				|| string.Equals(u.Scheme, "ftps", StringComparison.OrdinalIgnoreCase) || u.Scheme == Uri.UriSchemeMailto);
+	}
+
+	private static string DefaultShortcutName(string target, bool isUrl)
+	{
+		try
 		{
-			System.Threading.Thread.Sleep(60);
-			nint found = IntPtr.Zero;
-			try
+			if (isUrl)
 			{
-				EnumWindows(delegate(nint hwnd, nint _)
-				{
-					if (GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid != (uint)rundllPid || !IsWindowVisible(hwnd))
-					{
-						return true;
-					}
-					System.Text.StringBuilder cls = new System.Text.StringBuilder(64);
-					GetClassName(hwnd, cls, 64);
-					if (cls.ToString() == "NativeHWNDHost")
-					{
-						found = hwnd;
-						return false;
-					}
-					return true;
-				}, IntPtr.Zero);
+				string host = new Uri(target).Host;
+				if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) { host = host.Substring(4); }
+				return string.IsNullOrWhiteSpace(host) ? "Shortcut" : host;
 			}
-			catch
-			{
-				return;
-			}
-			if (found == IntPtr.Zero)
-			{
-				continue;
-			}
-			try
-			{
-				nint clickMon = MonitorFromPoint(clickAt, 2u /*NEAREST*/);
-				if (GetWindowRect(found, out RECT wr))
-				{
-					POINT centre = new POINT { X = (wr.Left + wr.Right) / 2, Y = (wr.Top + wr.Bottom) / 2 };
-					if (MonitorFromPoint(centre, 2u) != clickMon)
-					{
-						MONITORINFO mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-						if (GetMonitorInfo(clickMon, ref mi))
-						{
-							int w = wr.Right - wr.Left;
-							int h = wr.Bottom - wr.Top;
-							int x = mi.rcWork.Left + ((mi.rcWork.Right - mi.rcWork.Left) - w) / 2;
-							int y = mi.rcWork.Top + ((mi.rcWork.Bottom - mi.rcWork.Top) - h) / 2;
-							MoveWindow(found, x, y, w, h, repaint: true);
-						}
-					}
-				}
-			}
-			catch
-			{
-			}
-			ShellLaunch.AllowForeground();
-			BringWindowToTop(found);
-			SetForegroundWindow(found);
+			string trimmed = target.TrimEnd('\\', '/');
+			string leaf = Path.GetFileName(trimmed);
+			if (string.IsNullOrWhiteSpace(leaf)) { leaf = trimmed; }
+			string noext = Path.GetFileNameWithoutExtension(leaf);
+			return string.IsNullOrWhiteSpace(noext) ? (string.IsNullOrWhiteSpace(leaf) ? "Shortcut" : leaf) : noext;
+		}
+		catch
+		{
+			return "Shortcut";
+		}
+	}
+
+	private static string SanitizeFileName(string name)
+	{
+		foreach (char c in Path.GetInvalidFileNameChars())
+		{
+			name = name.Replace(c, '_');
+		}
+		name = name.Trim().TrimEnd('.');
+		return string.IsNullOrWhiteSpace(name) ? "Shortcut" : name;
+	}
+
+	private static string UniquePath(string dir, string name, string ext)
+	{
+		string path = Path.Combine(dir, name + ext);
+		int n = 2;
+		while (File.Exists(path))
+		{
+			path = Path.Combine(dir, name + " (" + n + ")" + ext);
+			n++;
+		}
+		return path;
+	}
+
+	// Writes the shortcut file directly: a .url internet shortcut for a web link, or a .lnk through WScript.Shell for a file,
+	// folder or program. The old rundll32 appwiz.cpl,NewLinkHere wizard opened but created nothing on this Windows build.
+	private static void CreateShortcutFile(string path, string target, bool isUrl)
+	{
+		if (isUrl)
+		{
+			File.WriteAllText(path, "[InternetShortcut]\r\nURL=" + target + "\r\n", new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 			return;
+		}
+		Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+		if ((object)shellType == null)
+		{
+			return;
+		}
+		dynamic shell = Activator.CreateInstance(shellType);
+		if ((object)shell == null)
+		{
+			return;
+		}
+		dynamic sc = null;
+		try
+		{
+			sc = shell.CreateShortcut(path);
+			sc.TargetPath = target;
+			try
+			{
+				string? dir = Path.GetDirectoryName(target);
+				if (Directory.Exists(target)) { sc.WorkingDirectory = target; }
+				else if (!string.IsNullOrEmpty(dir)) { sc.WorkingDirectory = dir; }
+			}
+			catch
+			{
+			}
+			sc.Save();
+		}
+		finally
+		{
+			try { if (sc != null) { Marshal.FinalReleaseComObject(sc); } } catch { }
+			try { Marshal.FinalReleaseComObject(shell); } catch { }
 		}
 	}
 
@@ -319,24 +317,31 @@ internal static class DesktopShell
 	// so the user browses for a target exactly like Explorer, no custom UI.
 	internal static void NewShortcut()
 	{
-		string dir = DesktopDir;
-		POINT clickAt = GetCursorPos(out POINT c) ? c : new POINT { X = 0, Y = 0 };
+		// Type a link or a file path, then a name; the shortcut is written on the desktop and shown at once. The prompts run
+		// on the UI thread (this is called from the desktop menu); the file write and shell notify run on a worker. This
+		// replaces the rundll32 appwiz.cpl,NewLinkHere wizard, which opened but created nothing on this Windows build.
+		string? target = TextPrompt.Show("Create shortcut: type a link or a file path", "");
+		if (string.IsNullOrWhiteSpace(target))
+		{
+			return;
+		}
+		target = target.Trim().Trim('"');
+		bool url = LooksLikeUrl(target);
+		string? name = TextPrompt.Show("Name the shortcut", DefaultShortcutName(target, url));
+		if (name == null)
+		{
+			return;
+		}
+		string finalName = SanitizeFileName(string.IsNullOrWhiteSpace(name) ? DefaultShortcutName(target, url) : name);
+		string finalTarget = target;
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				// The authentic Explorer-hosted Create Shortcut wizard. Launched from the shell's own foreground it can open
-				// behind the launcher or on the wrong monitor, so SurfaceWizard brings it to the front where the user clicked.
-				Process p = Process.Start(new ProcessStartInfo("rundll32.exe")
-				{
-					Arguments = "appwiz.cpl,NewLinkHere " + dir,
-					UseShellExecute = true
-				});
-				Logger.Log("New shortcut: launched the Create Shortcut wizard (rundll32 pid=" + (p?.Id.ToString() ?? "?") + ")");
-				if (p != null)
-				{
-					SurfaceWizard(p.Id, clickAt);
-				}
+				string path = UniquePath(DesktopDir, finalName, url ? ".url" : ".lnk");
+				CreateShortcutFile(path, finalTarget, url);
+				NotifyFlushedAsync(SHCNE_CREATE, path);
+				Logger.Log("New shortcut created: " + path + (url ? " (url)" : ""));
 			}
 			catch (Exception ex)
 			{

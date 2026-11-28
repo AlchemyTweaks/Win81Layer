@@ -11205,18 +11205,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void AppendJumpList(System.Windows.Controls.ContextMenu menu, PinnedTile tile)
 	{
-		// A known AUMID is free; use it at once. Otherwise resolving it from the launch/exe path hits the shell
-		// (SHGetPropertyStoreFromParsingName), which can be slow or hang for some apps (a Chrome web-app such as a pinned
-		// PWA), so NEVER do it on the UI thread while the menu is being built - that froze the whole right-click "loading".
-		int insertAt = menu.Items.Count;
-		if (!string.IsNullOrEmpty(tile.Aumid))
-		{
-			AppendJumpListForApp(menu, tile.Aumid, insertAt);
-			return;
-		}
-		string? launchPath = tile.LaunchPath;
-		string? exePath = tile.ExePath;
-		ResolveAppIdThenAppend(menu, insertAt, () => JumpListApi.GetAppId(launchPath) ?? JumpListApi.GetAppId(exePath));
+		// The "Recent" jump list is removed at the user's request: for some apps (a pinned Chrome web-app) the shell lookup
+		// behind it was slow, and the list is rarely used. The pinned menu now shows only the app's own actions. The
+		// AppendJumpListForApp / InsertJumpListItems helpers are left in place for QA and an easy re-enable.
 	}
 
 	// A task button's jump list. The window's own AppUserModelID comes first: Word, VS Code, Squirrel / Electron apps
@@ -11225,23 +11216,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// (window properties, no window message).
 	private static void AppendJumpListForWindow(System.Windows.Controls.ContextMenu menu, nint hwnd, string? exe)
 	{
-		int insertAt = menu.Items.Count;
-		string? appId = null;
-		try
-		{
-			appId = AppInventory.GetWindowAppId(hwnd);
-		}
-		catch
-		{
-		}
-		if (!string.IsNullOrEmpty(appId))
-		{
-			AppendJumpListForApp(menu, appId, insertAt);
-			return;
-		}
-		// Same rule as the pinned path: the exe/window app-id fallback hits the shell and must not block the menu.
-		string? exePath = exe;
-		ResolveAppIdThenAppend(menu, insertAt, () => JumpListApi.GetAppId(exePath) ?? AumidForWindow(hwnd));
+		// "Recent" jump list removed at the user's request (see AppendJumpList); a running window's menu shows only its own
+		// actions now.
+		_ = hwnd;
+		_ = exe;
 	}
 
 	// Resolve a jump-list app id OFF the UI thread (the shell lookups can be slow or hang for some apps), then fill the
