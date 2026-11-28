@@ -8,7 +8,7 @@ namespace Win81Layer;
 
 internal static class TextPrompt
 {
-	internal static string? Show(string title, string initial)
+	internal static string? Show(string title, string initial, string? caption = null)
 	{
 		try
 		{
@@ -16,9 +16,9 @@ internal static class TextPrompt
 			Window owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault((Window w) => w.IsActive);
 			Window win = new Window
 			{
-				Title = title,
+				Title = caption ?? title,
 				Width = 400.0,
-				Height = 168.0,
+				Height = 176.0,
 				Owner = owner,
 				WindowStartupLocation = ((owner == null) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner),
 				ResizeMode = ResizeMode.NoResize,
@@ -97,6 +97,18 @@ internal static class TextPrompt
 			grid.Children.Add(box);
 			grid.Children.Add(buttons);
 			win.Content = grid;
+			// Install the Metro 8.1 control theme on this window (implicit styles + theme tokens) so the buttons and the
+			// text box render with visible text and correct sizing - the same setup every other launcher dialog does via
+			// MetroPatternTheme.Apply. Without it, Metro81.AccentButton/Button resolve their template foreground to an
+			// unset value and the buttons show as tiny textless bars (the "New shortcut" dialog UI bug).
+			try
+			{
+				MetroPatternTheme.Apply(win);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("TextPrompt theme: " + ex.Message);
+			}
 			box.Loaded += delegate
 			{
 				box.SelectAll();

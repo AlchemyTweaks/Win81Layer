@@ -938,14 +938,20 @@ public sealed class WinKeyHook : IDisposable
 	private void ClassifyDesktopRightClick(int x, int y)
 	{
 		bool empty = false;
+		int role = -9;
+		long t0 = Environment.TickCount64;
 		try
 		{
-			empty = EmptyBackgroundBounded(x, y, 400);
+			empty = EmptyBackgroundBounded(x, y, 400, out role);
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("Desktop RC classify: " + ex.Message);
 		}
+		// Diagnostic: how the shell classified this exact right-click. role 33 = empty desktop list, 34 = an icon
+		// (reinject -> native menu), -1 MSAA failed, -2 not desktop, -9 the a11y check timed out. Lets us tell apart
+		// "icon misread as empty -> launcher menu" from "icon read right -> native menu is the slow/failing part".
+		Logger.Log("[rc-diag] pt=(" + x + "," + y + ") empty=" + empty + " role=" + role + " ms=" + (Environment.TickCount64 - t0) + " -> " + (empty ? "launcher-menu" : "reinject-native"));
 		if (empty)
 		{
 			DesktopRightClick?.Invoke(x, y);
@@ -961,19 +967,21 @@ public sealed class WinKeyHook : IDisposable
 	// menu never appears - exactly the "right-click does nothing and freezes on certain icons" report. Bound it: if the
 	// check does not answer quickly, treat the point as not-empty and re-inject, so the worst case is the native menu a
 	// moment later, never a lost click. The stuck probe is left on its own background thread; it returns or dies with us.
-	private static bool EmptyBackgroundBounded(int x, int y, int timeoutMs)
+	private static bool EmptyBackgroundBounded(int x, int y, int timeoutMs, out int role)
 	{
 		bool result = false;
+		int probedRole = -9;
 		ManualResetEventSlim done = new ManualResetEventSlim(false);
 		Thread probe = new Thread(delegate()
 		{
 			try
 			{
-				result = DesktopHit.IsEmptyBackground(x, y);
+				result = DesktopHit.IsEmptyBackground(x, y, out probedRole);
 			}
 			catch
 			{
 				result = false;
+				probedRole = -3;
 			}
 			finally
 			{
@@ -987,9 +995,11 @@ public sealed class WinKeyHook : IDisposable
 		probe.Start();
 		if (!done.Wait(timeoutMs))
 		{
+			role = -9;
 			Logger.Log("Desktop RC classify: accessibility check slow (> " + timeoutMs + " ms) - using the native menu");
 			return false;
 		}
+		role = probedRole;
 		return result;
 	}
 

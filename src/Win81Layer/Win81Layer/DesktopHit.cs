@@ -54,6 +54,16 @@ internal static class DesktopHit
 
 	internal static bool IsEmptyBackground(int sx, int sy)
 	{
+		return IsEmptyBackground(sx, sy, out _);
+	}
+
+	// Same classification, but also reports the MSAA role observed at the point so the right-click path can log exactly
+	// how the shell sees a given target. Role legend for the diagnostic: -2 = not the desktop; -1 = AccessibleObjectFromPoint
+	// failed/returned null; -4 = accRole was not an int; the shell-background list reports ROLE_SYSTEM_LIST (33) and a desktop
+	// icon reports ROLE_SYSTEM_LISTITEM (34). "Empty" is still role != 34 - behaviour is unchanged by the extra out value.
+	internal static bool IsEmptyBackground(int sx, int sy, out int role)
+	{
+		role = -2;
 		if (!IsDesktop(sx, sy))
 		{
 			return false;
@@ -66,11 +76,13 @@ internal static class DesktopHit
 				Y = sy
 			}, out var acc, out object child) != 0 || acc == null)
 			{
+				role = -1;
 				return false;
 			}
 			try
 			{
-				return !(acc.get_accRole(child) is int role && role == ROLE_SYSTEM_LISTITEM);
+				role = ((acc.get_accRole(child) is int r) ? r : (-4));
+				return role != ROLE_SYSTEM_LISTITEM;
 			}
 			finally
 			{
@@ -79,6 +91,7 @@ internal static class DesktopHit
 		}
 		catch
 		{
+			role = -3;
 			return false;
 		}
 	}

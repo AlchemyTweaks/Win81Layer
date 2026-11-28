@@ -313,21 +313,23 @@ internal static class DesktopShell
 		});
 	}
 
-	// Authentic Windows "New > Shortcut": launch the real Create Shortcut wizard (rundll32 appwiz.cpl,NewLinkHere)
-	// so the user browses for a target exactly like Explorer, no custom UI.
+	// Desktop "New > Shortcut": ask for a link or path and then a name with the launcher's own themed prompt, then write
+	// the shortcut straight to the desktop (.url for a web link, .lnk via WScript.Shell for a file/folder/program) and
+	// refresh so it shows at once. Replaces the old rundll32 appwiz.cpl,NewLinkHere wizard, which opened but created
+	// nothing on this Windows build.
 	internal static void NewShortcut()
 	{
 		// Type a link or a file path, then a name; the shortcut is written on the desktop and shown at once. The prompts run
 		// on the UI thread (this is called from the desktop menu); the file write and shell notify run on a worker. This
 		// replaces the rundll32 appwiz.cpl,NewLinkHere wizard, which opened but created nothing on this Windows build.
-		string? target = TextPrompt.Show("Create shortcut: type a link or a file path", "");
+		string? target = TextPrompt.Show("Create shortcut: type a link or a file path", "", "New shortcut");
 		if (string.IsNullOrWhiteSpace(target))
 		{
 			return;
 		}
 		target = target.Trim().Trim('"');
 		bool url = LooksLikeUrl(target);
-		string? name = TextPrompt.Show("Name the shortcut", DefaultShortcutName(target, url));
+		string? name = TextPrompt.Show("Name the shortcut", DefaultShortcutName(target, url), "New shortcut");
 		if (name == null)
 		{
 			return;
