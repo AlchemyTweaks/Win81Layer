@@ -83,14 +83,16 @@ internal static class FileContextMenu
 		bool isExe = !isDir && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 		// A shortcut to a program pins like the program (the launcher resolves its target, args and "Start in").
 		bool isLnk = !isDir && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+		bool isArchive = !isDir && ArchiveTools.IsArchive(path);
 		int key = (isDir ? 1 : 0)
 			| (isExe ? 2 : 0)
 			| (PinToStart != null ? 4 : 0)
 			| (PinToTaskbar != null ? 8 : 0)
-			| (isLnk ? 16 : 0);
+			| (isLnk ? 16 : 0)
+			| (isArchive ? 32 : 0);
 		if (!CachedMenus.TryGetValue(key, out ContextMenu? menu) || menu == null || menu.IsOpen)
 		{
-			menu = CreateMenu(isDir, isExe, isLnk, PinToStart != null, PinToTaskbar != null);
+			menu = CreateMenu(isDir, isExe, isLnk, PinToStart != null, PinToTaskbar != null, isArchive);
 			if (!menu.IsOpen)
 			{
 				CachedMenus[key] = menu;
@@ -130,7 +132,7 @@ internal static class FileContextMenu
 		return sub;
 	}
 
-	private static ContextMenu CreateMenu(bool isDir, bool isExe, bool isLnk, bool hasPinToStart, bool hasPinToTaskbar)
+	private static ContextMenu CreateMenu(bool isDir, bool isExe, bool isLnk, bool hasPinToStart, bool hasPinToTaskbar, bool isArchive)
 	{
 		ResourceDictionary res = Application.Current.Resources;
 		ContextMenu menu = new ContextMenu
@@ -216,7 +218,41 @@ internal static class FileContextMenu
 		{
 			FileShell.CreateShortcut(target.Path);
 		}));
-		menu.Items.Add(BuildSendToSub(capture));
+		// 7-Zip (when installed): compress / extract via 7zG.exe, which shows a progress window so the user can see
+		// when it finishes. Entries carry the authentic registered .7z/.zip shell icons so they are recognisable.
+		MenuItem ArchiveLeaf(string header, string ext, Action<MenuTarget> act)
+		{
+			MenuItem it = TaskbarContextMenu.LeafCaptured(header, 59621, capture, act);
+			System.Windows.Media.ImageSource? ic = TaskbarContextMenu.ShellExtIcon(ext);
+			if (ic != null)
+			{
+				it.Icon = new Image { Source = ic, Width = 16.0, Height = 16.0 };
+			}
+			return it;
+		}
+		if (ArchiveTools.Available)
+		{
+			MenuItem sevenZip = TaskbarContextMenu.Sub("7-Zip");
+			System.Windows.Media.ImageSource? z7 = TaskbarContextMenu.ShellExtIcon(".7z");
+			if (z7 != null)
+			{
+				sevenZip.Icon = new Image { Source = z7, Width = 16.0, Height = 16.0 };
+			}
+			if (isArchive)
+			{
+				sevenZip.Items.Add(ArchiveLeaf("Extract here", ".7z", delegate(MenuTarget t) { ArchiveTools.ExtractHere(t.Path); }));
+				sevenZip.Items.Add(ArchiveLeaf("Extract to folder", ".7z", delegate(MenuTarget t) { ArchiveTools.ExtractToFolder(t.Path); }));
+				sevenZip.Items.Add(TaskbarContextMenu.Sep());
+				sevenZip.Items.Add(ArchiveLeaf("Open with 7-Zip", ".7z", delegate(MenuTarget t) { ArchiveTools.Open(t.Path); }));
+			}
+			else
+			{
+				sevenZip.Items.Add(ArchiveLeaf("Compress to .7z", ".7z", delegate(MenuTarget t) { ArchiveTools.CompressTo(t.Path, "7z"); }));
+				sevenZip.Items.Add(ArchiveLeaf("Compress to .zip", ".zip", delegate(MenuTarget t) { ArchiveTools.CompressTo(t.Path, "zip"); }));
+			}
+			menu.Items.Add(sevenZip);
+		}
+				menu.Items.Add(BuildSendToSub(capture));
 		if ((isDir || isExe || isLnk) && hasPinToStart)
 		{
 			menu.Items.Add(TaskbarContextMenu.LeafCaptured("Pin to Start", 57665, capture, delegate(MenuTarget target)
