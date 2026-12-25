@@ -776,14 +776,19 @@ public partial class App : System.Windows.Application
 					System.Threading.Thread.Sleep(5000);   // terminal stand-down: native shell up; don't resurrect a known-failing boot
 					continue;
 				}
-				if (_prelaunchPid > 0)
+				if (EarlyShell.Note != null)
 				{
-					int ahead = _prelaunchPid;
-					_prelaunchPid = 0;
+					Logger.Log("Supervisor: early shell start failed, the normal path follows: " + EarlyShell.Note);
+					EarlyShell.Note = null;
+				}
+				if (EarlyShell.Pid > 0)
+				{
+					int ahead = EarlyShell.Pid;
+					EarlyShell.Pid = 0;
 					_supManagedPid = ahead;
-					SupervisorWatchShell(_prelaunchHandle, ahead);
+					SupervisorWatchShell(EarlyShell.Handle, ahead);
 					Logger.Log($"Supervisor: shell pid={ahead} was started ahead of the supervisor; waiting for a healthy heartbeat...");
-					SupervisorSettle(_prelaunchUtc, ahead);
+					SupervisorSettle(EarlyShell.StartedUtc, ahead);
 					continue;
 				}
 				if (SupervisorShellHealthy())

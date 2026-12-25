@@ -27,6 +27,43 @@ internal static class LeanSupervisorDiagnostics
 
 	private static readonly List<(string Name, bool Pass, string Detail)> Checks = new List<(string, bool, string)>();
 
+	private static int _loadedByEarlyStart;
+
+	private static string _earlyNames = "";
+
+	// The supervisor's first act for real, with a harmless program in the shell's place: a command prompt that ends at once
+	// with a known code. "old" as the third argument takes the launcher used before, to compare the two.
+	internal static void RehearseEarlyStart(string[] args)
+	{
+		string before = AssemblyNames();
+		string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+		if (Array.IndexOf(args, "old") >= 0)
+		{
+			OldLaunch(cmd);
+			return;
+		}
+		bool started = EarlyShell.Launch(cmd, "/c exit 7");
+		string after = AssemblyNames();
+		_loadedByEarlyStart = after.Split('\n').Length - before.Split('\n').Length;
+		_earlyNames = after.Replace('\n', ' ');
+		uint code = 0u;
+		bool ended = started && WaitForSingleObject(EarlyShell.Handle, 5000u) == 0u && GetExitCodeProcess(EarlyShell.Handle, out code);
+		Check("early-start-runs-a-program", ended && code == 7u, started ? "exit code " + code : EarlyShell.Note ?? "");
+		Check("early-start-loads-no-wpf", !after.Contains("Presentation") && !after.Contains("WindowsBase"), $"{_loadedByEarlyStart} more assemblies: {_earlyNames}");
+	}
+
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private static void OldLaunch(string cmd)
+	{
+		App.RehearseOldStart(cmd);
+	}
+
+	[DllImport("kernel32.dll")]
+	private static extern uint WaitForSingleObject(nint handle, uint ms);
+
+	[DllImport("kernel32.dll")]
+	private static extern bool GetExitCodeProcess(nint handle, out uint code);
+
 	private static void Check(string name, bool pass, string detail = "")
 	{
 		Checks.Add((name, pass, detail));

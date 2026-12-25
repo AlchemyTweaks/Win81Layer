@@ -13,8 +13,19 @@ internal static class Program
 		BootTimeline.Mark("main");
 		if (Array.IndexOf(args, "--supervisor") >= 0)
 		{
-			App.PrelaunchShell();
+			EarlyShell.Start();
 		}
+		else if (args.Length > 0 && args[0] == "--leansupervisortest")
+		{
+			LeanSupervisorDiagnostics.RehearseEarlyStart(args);
+		}
+		Run(args);
+	}
+
+	// Apart from Main, so that Main can start the shell before anything makes the runtime load App and with it WPF.
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private static void Run(string[] args)
+	{
 		if (IsLeanMode(args))
 		{
 			App app = new App();

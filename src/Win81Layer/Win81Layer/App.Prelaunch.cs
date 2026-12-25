@@ -6,46 +6,16 @@ using System.Threading;
 
 namespace Win81Layer;
 
-// The sign-in shortcut: the supervisor starts the shell as its very first act, before it builds its own application object.
-// Measured on real sign-ins the supervisor spent 3.5 to 5 s loading WPF before its launch call, and the shell (about 2 s of
-// its own) only started after that. RunSupervisor takes over the process started here and watches it like any other.
+// The supervisor's side of the sign-in shortcut (EarlyShell): the first wait for the shell it started.
 public partial class App
 {
-	private static int _prelaunchPid;
-
-	private static IntPtr _prelaunchHandle;
-
-	private static DateTime _prelaunchUtc;
-
-	internal static void PrelaunchShell()
+	// Only for --leansupervisortest: the way the shell was started before EarlyShell, up to the mark that ends it.
+	internal static void RehearseOldStart(string program)
 	{
-		try
+		if (SupervisorShellCount() >= 0 && UnhealthyBootCount() < SafeModeThreshold
+			&& InteractiveProcessLauncher.TryStartManagedShell(program, "/c exit 7", out _, out string _))
 		{
-			if (Mutex.TryOpenExisting("Local\\Win81Layer.Supervisor.v2", out Mutex? other))
-			{
-				other.Dispose();
-				return;   // another supervisor already looks after the shell
-			}
-			if (SupervisorShellCount() > 0 || UnhealthyBootCount() >= SafeModeThreshold)
-			{
-				return;   // a shell is up, or recent starts failed: the supervisor loop decides, with safe mode if needed
-			}
-			DateTime at = DateTime.UtcNow;
-			if (InteractiveProcessLauncher.TryStartManagedShell(Environment.ProcessPath!, "--autostart --managed", out int pid, out IntPtr handle, out string error))
-			{
-				_prelaunchUtc = at;
-				_prelaunchHandle = handle;
-				_prelaunchPid = pid;
-				BootTimeline.Mark("shell started ahead");
-			}
-			else
-			{
-				Logger.Log("Supervisor: early shell start failed, the normal path follows: " + error);
-			}
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("Supervisor: early shell start failed, the normal path follows: " + ex.Message);
+			BootTimeline.Mark("shell started ahead");
 		}
 	}
 

@@ -550,7 +550,9 @@ internal static partial class BootCover
 				list.Append("f|").Append(p).Append('\n');
 			}
 		}
-		foreach (string file in ours.Concat(windows))
+		// The few very large Windows files last: Windows keeps most of them in memory anyway, and the reading stops when the bars
+		// are up, so they no longer hold back what the shell is waiting for.
+		foreach (string file in ours.Concat(windows.OrderBy(IsLarge)))
 		{
 			list.Append("i|").Append(file).Append('\n');
 		}
@@ -562,6 +564,18 @@ internal static partial class BootCover
 			}
 		}
 		return list.ToString();
+	}
+
+	private static bool IsLarge(string file)
+	{
+		try
+		{
+			return new FileInfo(file).Length > 10L * 1024 * 1024;
+		}
+		catch
+		{
+			return false;
+		}
 	}
 
 	private static string BuildStamp(string dll)
