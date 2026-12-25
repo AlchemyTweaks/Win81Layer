@@ -41,11 +41,11 @@ public sealed partial class Win7StartMenu
     private readonly Dictionary<string, List<(W7Row Row, string Path, int Px)>> _iconWaiters = new Dictionary<string, List<(W7Row Row, string Path, int Px)>>(StringComparer.OrdinalIgnoreCase);
 
     // The three list containers (built in BuildRoot); _progList is the one shown.
-    private StackPanel _mainList = null!;
+    private Panel _mainList = null!;
 
-    private StackPanel _allList = null!;
+    private Panel _allList = null!;
 
-    private StackPanel _searchList = null!;
+    private Panel _searchList = null!;
 
     private const string LoadingText = "Loading programs\u2026";
 
@@ -98,6 +98,11 @@ public sealed partial class Win7StartMenu
     // All Programs (triangle), Back (mirrored triangle) or, in the search view, See more results (magnifier).
     private void UpdateCommandRow()
     {
+        if (Look.Premium)
+        {
+            UpdatePremiumHeading();
+            return;
+        }
         if (_view == View.Search)
         {
             _cmdRow.SetText("See more results");
@@ -155,7 +160,7 @@ public sealed partial class Win7StartMenu
     // persist, so they must not come back lit).
     private void ShowList(View v)
     {
-        StackPanel next = v == View.AllPrograms ? _allList : (v == View.Search ? _searchList : _mainList);
+        Panel next = v == View.AllPrograms ? _allList : (v == View.Search ? _searchList : _mainList);
         if (ReferenceEquals(next, _progList))
         {
             return;
@@ -237,7 +242,7 @@ public sealed partial class Win7StartMenu
                     rows++;
                 }
             }
-            if (rows * 22.0 > _layout.V + 0.5)
+            if (rows * RowHeight > _layout.V + 0.5)
             {
                 want = ScrollBarVisibility.Visible;
             }
@@ -269,7 +274,7 @@ public sealed partial class Win7StartMenu
 
     // Empties one container. Rows of that container stop waiting for icons and leave the letter-tile set; the other
     // containers keep theirs.
-    private void ClearRows(StackPanel panel)
+    private void ClearRows(Panel panel)
     {
         if (_iconWaiters.Count > 0)
         {
@@ -336,16 +341,18 @@ public sealed partial class Win7StartMenu
         if (keepHeight)
         {
             double pinsBlock = pinned.Count * 36.0 + (pinned.Count > 0 ? 9.0 : 0.0);
-            _recentMax = Math.Min(_recentMax, Math.Max(0, (int)Math.Floor((_layout.V - pinsBlock) / 36.0)));
+            _recentMax = Look.Premium
+                ? Math.Min(_recentMax, PremiumSuggestions(pinned.Count, _layout.V))
+                : Math.Min(_recentMax, Math.Max(0, (int)Math.Floor((_layout.V - pinsBlock) / 36.0)));
         }
         List<AppEntry> recent = RecentPrograms(apps, pinPaths, hidden, _recentMax);
         foreach (AppEntry a in pinned)
         {
-            _mainList.Children.Add(ProgramRow(a, W7Row.Kind.Program36, isRecent: false));
+            _mainList.Children.Add(ProgramRow(a, Look.Premium ? W7Row.Kind.Tile : W7Row.Kind.Program36, isRecent: false));
         }
         if (pinned.Count > 0 && recent.Count > 0)
         {
-            _mainList.Children.Add(PinSeparator());
+            _mainList.Children.Add(Look.Premium ? SuggestedHeader() : PinSeparator());
         }
         foreach (AppEntry a in recent)
         {
@@ -353,6 +360,10 @@ public sealed partial class Win7StartMenu
         }
         _mainPins = pinned.Count;
         _mainRecent = recent.Count;
+        if (Look.Premium)
+        {
+            UpdatePremiumHeading();
+        }
         _progScroll.ScrollToTop();
     }
 
@@ -629,7 +640,7 @@ public sealed partial class Win7StartMenu
 
     private void SetFolderIcon(W7Row row, bool open)
     {
-        int px = Math.Max(16, (int)Math.Round(16.0 * _iconScale, MidpointRounding.AwayFromZero));
+        int px = Math.Max(16, (int)Math.Round(row.IconBox * _iconScale, MidpointRounding.AwayFromZero));
         if (s_folderPx != px)
         {
             s_folderPx = px;
@@ -1290,6 +1301,16 @@ public sealed partial class Win7StartMenu
         return row;
     }
 
+    private static W7Row SuggestedHeader()
+    {
+        W7Row row = new W7Row(W7Row.Kind.Header24, onGlass: false)
+        {
+            Tag = "w7:header"
+        };
+        row.SetText("Suggested");
+        return row;
+    }
+
     // The 9 px block between pinned and recent rows, with a faded 1 px line at y 4.
     private static Border PinSeparator()
     {
@@ -1469,7 +1490,7 @@ public sealed partial class Win7StartMenu
     // the children of closed folders included, since they are kept).
     private void RefreshPlates()
     {
-        foreach (StackPanel? panel in new[] { _mainList, _allList, _searchList })
+        foreach (Panel? panel in new[] { _mainList, _allList, _searchList })
         {
             if (panel == null)
             {

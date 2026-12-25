@@ -88,7 +88,7 @@ public sealed partial class Win7StartMenu
 
     private W7Row _nameRow = null!;
 
-    private StackPanel _rightLinks = null!;
+    private Panel _rightLinks = null!;
 
     private ToolTip? _openTip;
 
@@ -122,6 +122,10 @@ public sealed partial class Win7StartMenu
     // fits, and at most what the work area allows with the overhang included.
     internal static LayoutInfo LayoutFor(int pins, int mru, double maxWindowDip, double rw)
     {
+        if (Look.Premium)
+        {
+            return PremiumLayout(pins, mru, maxWindowDip);
+        }
         double content = pins * 36.0 + ((pins > 0 && mru > 0) ? 9.0 : 0.0) + mru * 36.0;
         double vmax = Math.Floor(maxWindowDip) - Overhang - 101.0;
         bool collapse = vmax < VMin;
@@ -132,6 +136,10 @@ public sealed partial class Win7StartMenu
     // How many recent rows can show under the pins without making the window taller than the work area.
     internal static int RecentMaxFor(int pins, double maxWindowDip)
     {
+        if (Look.Premium)
+        {
+            return PremiumSuggestions(pins, Math.Max(160.0, Math.Floor(maxWindowDip) - Fixed - 2.0 * PremiumGap));
+        }
         double vmax = Math.Floor(maxWindowDip) - Overhang - 101.0;
         double pinsBlock = pins * 36.0 + (pins > 0 ? 9.0 : 0.0);
         return (int)Math.Clamp(Math.Floor((vmax - pinsBlock) / 36.0), 0.0, 10.0);
@@ -140,6 +148,11 @@ public sealed partial class Win7StartMenu
     // Applies V, Gh, Rw, W and H and every size-dependent position.
     private void ApplyLayout(LayoutInfo l)
     {
+        if (Look.Premium)
+        {
+            ApplyPremiumLayout(l);
+            return;
+        }
         _layout = l;
         double v = l.V;
         double gh = l.Gh;
@@ -179,6 +192,10 @@ public sealed partial class Win7StartMenu
 
     private UIElement BuildRoot()
     {
+        if (Look.Premium)
+        {
+            return BuildPremiumRoot();
+        }
         _rw = MeasureRw();
         double rw = _rw;
         Grid root = new Grid
@@ -358,7 +375,7 @@ public sealed partial class Win7StartMenu
 
     private Border BuildSearchBox()
     {
-        _searchBox = new Border
+        _searchBox = new RimBorder
         {
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -444,7 +461,7 @@ public sealed partial class Win7StartMenu
         {
             bool empty = string.IsNullOrEmpty(_search.Text);
             _searchCue.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-            _searchMag.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            _searchMag.Visibility = empty || Look.Premium ? Visibility.Visible : Visibility.Collapsed;
             _searchClear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             if (!_resetting)
             {
@@ -515,9 +532,9 @@ public sealed partial class Win7StartMenu
 
     private W7Row PlaceRow(string text, Action onClick, string? key = "", string? what = null, int glyph = 0)
     {
-        W7Row row = new W7Row(W7Row.Kind.Place31, onGlass: true)
+        W7Row row = new W7Row(W7Row.Kind.Place31, onGlass: !Look.Premium)
         {
-            Width = _rw - 13.0,
+            Width = Math.Max(0.0, _rw - 13.0),
             Tag = "w7:place",
             ToolTipFactory = W7ToolTip
         };
@@ -885,8 +902,8 @@ public sealed partial class Win7StartMenu
         "<Setter Property=\"Template\"><Setter.Value>" +
         "<ControlTemplate TargetType=\"ToolTip\">" +
         "<Grid SnapsToDevicePixels=\"True\" UseLayoutRounding=\"True\" TextOptions.TextFormattingMode=\"Display\">" +
-        "<Border Margin=\"2,2,0,0\" CornerRadius=\"2\" Background=\"{DynamicResource W7.TipShadow}\"/>" +
-        "<Border Margin=\"0,0,2,2\" CornerRadius=\"2\" BorderThickness=\"1\" BorderBrush=\"{DynamicResource W7.TipBorder}\" Background=\"{DynamicResource W7.TipBg}\" Padding=\"6,3\">" +
+        "<Border Margin=\"2,2,0,0\" CornerRadius=\"" + (Look.Premium ? "8" : "2") + "\" Background=\"{DynamicResource W7.TipShadow}\"/>" +
+        "<Border Margin=\"0,0,2,2\" CornerRadius=\"" + (Look.Premium ? "7" : "2") + "\" BorderThickness=\"1\" BorderBrush=\"{DynamicResource W7.TipBorder}\" Background=\"{DynamicResource W7.TipBg}\" Padding=\"" + (Look.Premium ? "10,6" : "6,3") + "\">" +
         "<ContentPresenter/>" +
         "</Border>" +
         "</Grid>" +

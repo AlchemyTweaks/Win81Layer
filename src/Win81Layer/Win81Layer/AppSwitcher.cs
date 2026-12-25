@@ -1718,6 +1718,7 @@ public sealed class AppSwitcher : Window
 			Name = "bd"
 		};
 		bd.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		bd.SetValue(Border.CornerRadiusProperty, Look.SmallRadius);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
 		cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -1743,6 +1744,7 @@ public sealed class AppSwitcher : Window
 			Name = "bd"
 		};
 		bd.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		bd.SetValue(Border.CornerRadiusProperty, Look.SmallRadius);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
 		cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);

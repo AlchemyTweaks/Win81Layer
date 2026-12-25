@@ -573,11 +573,13 @@ public sealed partial class PcSettingsWindow
 			if (_card == null)
 			{
 				_card = new StackPanel();
+				Look.SetClipRadius(_card, 9.0);
 				Border b = new Border
 				{
 					Background = P.Card,
 					BorderBrush = P.CardBorder,
 					BorderThickness = new Thickness(1.0),
+					CornerRadius = Look.CardRadius,
 					SnapsToDevicePixels = true,
 					Child = _card,
 					Margin = new Thickness(0.0, _headerPending || Column.Children.Count == 0 ? 0.0 : 12.0, 0.0, 0.0)
@@ -681,7 +683,7 @@ public sealed partial class PcSettingsWindow
 		+ "<Track.DecreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageUpCommand\" Focusable=\"False\" IsTabStop=\"False\" OverridesDefaultStyle=\"True\"><RepeatButton.Template><ControlTemplate TargetType=\"RepeatButton\"><Border Background=\"Transparent\" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>"
 		+ "<Track.IncreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageDownCommand\" Focusable=\"False\" IsTabStop=\"False\" OverridesDefaultStyle=\"True\"><RepeatButton.Template><ControlTemplate TargetType=\"RepeatButton\"><Border Background=\"Transparent\" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>"
 		+ "<Track.Thumb><Thumb MinHeight=\"28\" Focusable=\"False\" OverridesDefaultStyle=\"True\"><Thumb.Template><ControlTemplate TargetType=\"Thumb\">"
-		+ "<Border x:Name=\"Bd\" Width=\"6\" Margin=\"0,2,3,2\" HorizontalAlignment=\"Right\" SnapsToDevicePixels=\"True\" Background=\"{DynamicResource Hub.ScrollThumb}\" />"
+		+ "<Border x:Name=\"Bd\" Width=\"6\" Margin=\"0,2,3,2\" HorizontalAlignment=\"Right\" SnapsToDevicePixels=\"True\" Background=\"{DynamicResource Hub.ScrollThumb}\"" + (Look.Premium ? " CornerRadius=\"3\"" : "") + " />"
 		+ "<ControlTemplate.Triggers>"
 		+ "<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Width\" Value=\"9\" /><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Hub.ScrollThumbHover}\" /></Trigger>"
 		+ "<Trigger Property=\"IsDragging\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Width\" Value=\"9\" /><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Hub.ScrollThumbHover}\" /></Trigger>"
@@ -696,6 +698,11 @@ public sealed partial class PcSettingsWindow
 		+ "<ScrollContentPresenter x:Name=\"PART_ScrollContentPresenter\" CanContentScroll=\"{TemplateBinding CanContentScroll}\" Margin=\"{TemplateBinding Padding}\" />"
 		+ ScrollBarXaml + "</Grid></ControlTemplate>");
 
+	// Premium: the sidebar's scroll bar shows while the mouse is over the sidebar, so it does not cut through the selection.
+	private static string RailScrollTriggers => Look.Premium
+		? "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"False\"><Setter TargetName=\"PART_VerticalScrollBar\" Property=\"Opacity\" Value=\"0\" /></Trigger></ControlTemplate.Triggers>"
+		: "";
+
 	private static ControlTemplate? _hubListTemplate;
 
 	// The sidebar list: its items in that scroll viewer (the rail's thumb is white at about 35%).
@@ -704,7 +711,7 @@ public sealed partial class PcSettingsWindow
 		+ "<ScrollViewer x:Name=\"ScrollHost\" Focusable=\"False\" CanContentScroll=\"False\" HorizontalScrollBarVisibility=\"Disabled\" VerticalScrollBarVisibility=\"Auto\" Background=\"Transparent\">"
 		+ "<ScrollViewer.Template><ControlTemplate TargetType=\"ScrollViewer\"><Grid Background=\"{TemplateBinding Background}\">"
 		+ "<ScrollContentPresenter x:Name=\"PART_ScrollContentPresenter\" CanContentScroll=\"{TemplateBinding CanContentScroll}\" />"
-		+ ScrollBarXaml + "</Grid></ControlTemplate></ScrollViewer.Template>"
+		+ ScrollBarXaml + "</Grid>" + RailScrollTriggers + "</ControlTemplate></ScrollViewer.Template>"
 		+ "<ItemsPresenter SnapsToDevicePixels=\"True\" /></ScrollViewer></Border></ControlTemplate>");
 
 	// The thumbs' brushes of the page and of the rail.
@@ -989,7 +996,7 @@ public sealed partial class PcSettingsWindow
 		}
 		TranslateTransform tr = thumb.RenderTransform as TranslateTransform ?? new TranslateTransform();
 		thumb.RenderTransform = tr;
-		double from = on ? -30.0 : 30.0;
+		double from = on ? -Look.SmallKnobTravel : Look.SmallKnobTravel;
 		tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(from, 0.0, Motion.Dur(Motion.Cat.Micro))
 		{
 			EasingFunction = Motion.Ease(Motion.Cat.Micro)
@@ -1147,11 +1154,11 @@ public sealed partial class PcSettingsWindow
 				IsChecked = i == selected,
 				Content = options[i],
 				MinWidth = 64.0,
-				Height = 28.0,
+				Height = Look.Premium ? 24.0 : 28.0,
 				Template = SegmentTemplate(),
 				FontFamily = SegoeUi,
 				FontSize = 12.0,
-				Margin = new Thickness(i == 0 ? 0.0 : -1.0, 0.0, 0.0, 0.0)
+				Margin = new Thickness(i == 0 || Look.Premium ? 0.0 : -1.0, 0.0, 0.0, 0.0)
 			};
 			rb.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
 			AutomationProperties.SetName(rb, t + ": " + options[i]);
@@ -1186,7 +1193,20 @@ public sealed partial class PcSettingsWindow
 				}
 			};
 		}
-		Grid row = RowShell(t, null, help, strip, out _);
+		FrameworkElement control = strip;
+		if (Look.Premium)
+		{
+			control = new Border
+			{
+				Background = _pal.Field,
+				BorderBrush = _pal.CardBorder,
+				BorderThickness = new Thickness(1.0),
+				CornerRadius = Look.RowRadius,
+				Padding = new Thickness(2.0),
+				Child = strip
+			};
+		}
+		Grid row = RowShell(t, null, help, control, out _);
 		// four segments of at least 64 DIP do not fit the 240 DIP control column; the label is short anyway
 		row.ColumnDefinitions[1].MaxWidth = 360.0;
 		Register(id, row);
@@ -1203,9 +1223,16 @@ public sealed partial class PcSettingsWindow
 		}
 		ControlTemplate t = new ControlTemplate(typeof(RadioButton));
 		FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border), "Bd");
-		bd.SetValue(Border.BackgroundProperty, _pal.Field);
-		bd.SetResourceReference(Border.BorderBrushProperty, "Metro81.Border");
-		bd.SetValue(Border.BorderThicknessProperty, new Thickness(1.0));
+		bd.SetValue(Border.BackgroundProperty, Look.Premium ? Brushes.Transparent : _pal.Field);
+		if (Look.Premium)
+		{
+			bd.SetValue(Border.CornerRadiusProperty, Look.SmallRadius);
+		}
+		else
+		{
+			bd.SetResourceReference(Border.BorderBrushProperty, "Metro81.Border");
+			bd.SetValue(Border.BorderThicknessProperty, new Thickness(1.0));
+		}
 		bd.SetValue(Border.PaddingProperty, new Thickness(10.0, 0.0, 10.0, 0.0));
 		bd.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter), "Cp");
@@ -1552,6 +1579,7 @@ public sealed partial class PcSettingsWindow
 			Width = size,
 			Height = size,
 			Background = _pal.MiniTile(tile),
+			CornerRadius = new CornerRadius(Look.Premium ? Math.Round(size * 0.28) : 0.0),
 			SnapsToDevicePixels = true,
 			Child = new TextBlock
 			{

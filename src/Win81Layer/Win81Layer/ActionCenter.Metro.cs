@@ -152,13 +152,28 @@ public sealed partial class ActionCenter
 	// row is hit-testable and a drag works without mouse capture.
 	private sealed class MetroSlider : Slider
 	{
-		private const double TrackHeight = 8.0;
+		private static double TrackHeight => Look.BarHeight;
 
-		private const double ThumbWidth = 10.0;
+		private static double ThumbWidth => Look.BarThumbWidth;
 
-		private const double ThumbHeight = 24.0;
+		private static double ThumbHeight => Look.BarKnobHeight;
 
 		private bool _dragging;
+
+		// Where the knob was taken, from its middle: it stays under the pointer instead of jumping to it.
+		private double _grip;
+
+		// Space on both sides that belongs to the slider for the mouse but has no bar on it.
+		public double Lead { get; set; }
+
+		public double Trail { get; set; }
+
+		private double BarWidth => Math.Max(1.0, ActualWidth - Lead - Trail);
+
+		private double Ratio => Maximum <= Minimum ? 0.0 : Math.Clamp((Value - Minimum) / (Maximum - Minimum), 0.0, 1.0);
+
+		// The user moved it since the panel opened: a reading that was under way must not pull it back.
+		public bool Touched { get; set; }
 
 		public System.Windows.Media.Brush TrackBrush { get; set; } = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 255, 255, 255));
 
@@ -195,10 +210,19 @@ public sealed partial class ActionCenter
 			// template WPF only hit-tests the painted track and thumb).
 			drawingContext.DrawRectangle(System.Windows.Media.Brushes.Transparent, null, new Rect(0.0, 0.0, ActualWidth, ActualHeight));
 			double center = Math.Round(ActualHeight * 0.5);
-			double usable = Math.Max(1.0, ActualWidth - ThumbWidth);
-			double ratio = Maximum <= Minimum ? 0.0 : Math.Clamp((Value - Minimum) / (Maximum - Minimum), 0.0, 1.0);
-			double thumbX = Math.Round(ratio * usable);
-			Rect track = new Rect(0.0, center - TrackHeight * 0.5, ActualWidth, TrackHeight);
+			double usable = Math.Max(1.0, BarWidth - ThumbWidth);
+			double thumbX = Math.Round(Ratio * usable);
+			Rect track = new Rect(Lead, center - TrackHeight * 0.5, BarWidth, TrackHeight);
+			if (Look.Premium)
+			{
+				// a thick bar, filled up to and under the knob, which grows a little when the pointer is on the row
+				double r = TrackHeight * 0.5;
+				double knob = Look.BarKnobRadius + (_dragging || IsMouseOver ? 1.0 : 0.0);
+				drawingContext.DrawRoundedRectangle(TrackBrush, null, track, r, r);
+				drawingContext.DrawRoundedRectangle(FillBrush, null, new Rect(Lead, track.Y, thumbX + ThumbWidth, TrackHeight), r, r);
+				drawingContext.DrawEllipse(ThumbBrush, null, new Point(Lead + thumbX + ThumbWidth * 0.5, center), knob, knob);
+				return;
+			}
 			drawingContext.DrawRectangle(TrackBrush, null, track);
 			if (TrackBorderBrush != null)
 			{
@@ -213,11 +237,34 @@ public sealed partial class ActionCenter
 			base.OnMouseLeftButtonDown(e);
 			Focus();
 			// Begin dragging unconditionally. CaptureMouse() can be REFUSED while the panel is still mid-activation (returns
-			// false); capture is only needed to track a drag OUTSIDE the control, so it is best-effort.
+			// false); capture is only needed to track a drag OUTSIDE the control, so it is best-effort (a drag asks again).
 			_dragging = true;
 			CaptureMouse();
-			SetFromPoint(e.GetPosition(this).X);
+			Take(e.GetPosition(this).X);
+			InvalidateVisual();
 			e.Handled = true;
+		}
+
+		// A press: on the knob it takes the knob where it is, anywhere else it brings the knob there.
+		internal void Take(double x)
+		{
+			double knob = KnobX;
+			_grip = Look.Premium && Math.Abs(x - knob) <= ThumbWidth * 0.5 ? x - knob : 0.0;
+			SetFromPoint(x);
+		}
+
+		internal double KnobX => Lead + ThumbWidth * 0.5 + Ratio * Math.Max(1.0, BarWidth - ThumbWidth);
+
+		protected override void OnMouseEnter(System.Windows.Input.MouseEventArgs e)
+		{
+			base.OnMouseEnter(e);
+			InvalidateVisual();
+		}
+
+		protected override void OnMouseLeave(System.Windows.Input.MouseEventArgs e)
+		{
+			base.OnMouseLeave(e);
+			InvalidateVisual();
 		}
 
 		protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
@@ -229,6 +276,10 @@ public sealed partial class ActionCenter
 			}
 			if (e.LeftButton == MouseButtonState.Pressed)
 			{
+				if (!IsMouseCaptured)
+				{
+					CaptureMouse();
+				}
 				SetFromPoint(e.GetPosition(this).X);
 				e.Handled = true;
 			}
@@ -260,6 +311,7 @@ public sealed partial class ActionCenter
 
 		protected override void OnMouseWheel(MouseWheelEventArgs e)
 		{
+			Touched = true;
 			Value = Math.Clamp(Value + Math.Sign(e.Delta) * LargeChange, Minimum, Maximum);
 			e.Handled = true;
 		}
@@ -268,11 +320,13 @@ public sealed partial class ActionCenter
 		{
 			if (e.Key == Key.Left || e.Key == Key.Down)
 			{
+				Touched = true;
 				Value = Math.Max(Minimum, Value - SmallChange);
 				e.Handled = true;
 			}
 			else if (e.Key == Key.Right || e.Key == Key.Up)
 			{
+				Touched = true;
 				Value = Math.Min(Maximum, Value + SmallChange);
 				e.Handled = true;
 			}
@@ -282,10 +336,11 @@ public sealed partial class ActionCenter
 			}
 		}
 
-		private void SetFromPoint(double x)
+		internal void SetFromPoint(double x)
 		{
-			double usable = Math.Max(1.0, ActualWidth - ThumbWidth);
-			double ratio = Math.Clamp((x - ThumbWidth * 0.5) / usable, 0.0, 1.0);
+			Touched = true;
+			double usable = Math.Max(1.0, BarWidth - ThumbWidth);
+			double ratio = Math.Clamp((x - _grip - Lead - ThumbWidth * 0.5) / usable, 0.0, 1.0);
 			Value = Minimum + ratio * (Maximum - Minimum);
 		}
 	}
@@ -479,13 +534,23 @@ public sealed partial class ActionCenter
 		linkContent.Children.Add(_settingsLabel);
 		_settingsLink = FooterButton(linkContent, "All settings");
 		_settingsLink.Padding = new Thickness(SidePaddingDip + gearInset, 0.0, 8.0, 0.0);
+		if (Look.Premium)
+		{
+			// the hover wash stays off the panel's round corner; the gear and the label keep their columns
+			_settingsLink.Margin = new Thickness(6.0, 0.0, 0.0, 0.0);
+			_settingsLink.Padding = new Thickness(SidePaddingDip + gearInset - 6.0, 0.0, 12.0, 0.0);
+		}
 		_settingsLink.HorizontalAlignment = HorizontalAlignment.Left;
 		_settingsLink.ToolTip = "PC settings (Shift+click: Windows Settings)";
 		_settingsLink.Click += async delegate { await RunFooterActionAsync("settings"); };
 		Grid.SetColumn(_settingsLink, 0);
 		footerGrid.Children.Add(_settingsLink);
 		_powerButton = FooterButton(CreateMetroIcon("power", FooterGlyphSize), "Power");
-		_powerButton.Width = FooterDip;
+		_powerButton.Width = Look.Premium ? FooterButtonDip + 6.0 : FooterDip;
+		if (Look.Premium)
+		{
+			_powerButton.Margin = new Thickness(0.0, 0.0, 6.0, 0.0);
+		}
 		_powerButton.ToolTip = "Power";
 		_powerButton.HorizontalContentAlignment = HorizontalAlignment.Center;
 		_powerButton.Click += async delegate { await RunFooterActionAsync("power"); };
@@ -498,14 +563,16 @@ public sealed partial class ActionCenter
 		_footerActions.Add(("settings", MetroRouteContracts["settings"], () => OpenAllSettings((Keyboard.Modifiers & ModifierKeys.Shift) != 0)));
 		_footerActions.Add(("power", MetroRouteContracts["power"], () => RunSync(ShowPowerMenu)));
 
-		_frame = new Border
+		_frame = new RimBorder
 		{
 			BorderThickness = new Thickness(FrameDip),
+			CornerRadius = Look.PanelRadius,
 			ClipToBounds = true,
 			SnapsToDevicePixels = true,
 			UseLayoutRounding = true,
 			Child = _metroRoot
 		};
+		_footer.CornerRadius = Look.PanelBottomRadius;
 		base.Content = _frame;
 		BuildMetroTiles();
 		ApplyMetroTheme();
@@ -527,13 +594,16 @@ public sealed partial class ActionCenter
 
 	private static readonly ControlTemplate FooterButtonTemplate = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
 		"<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
-		"<Border x:Name=\"Bd\" Background=\"Transparent\" Padding=\"{TemplateBinding Padding}\" SnapsToDevicePixels=\"True\">" +
+		"<Border x:Name=\"Bd\" Background=\"Transparent\" Padding=\"{TemplateBinding Padding}\" CornerRadius=\"" + (Look.Premium ? "8" : "0") + "\" SnapsToDevicePixels=\"True\">" +
 		"<ContentPresenter HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\" VerticalAlignment=\"Center\"/></Border>" +
 		"<ControlTemplate.Triggers>" +
 		"<Trigger Property=\"IsKeyboardFocused\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource AC.FooterHover}\"/></Trigger>" +
 		"<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource AC.FooterHover}\"/></Trigger>" +
 		"<Trigger Property=\"IsPressed\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource AC.FooterPressed}\"/></Trigger>" +
 		"</ControlTemplate.Triggers></ControlTemplate>");
+
+	// The footer's buttons: the whole row, or a rounded key inside it in the premium look.
+	private static double FooterButtonDip => Look.Premium ? 34.0 : FooterDip;
 
 	// A footer button: the hover and pressed washes cover the whole 40 DIP row.
 	private static Button FooterButton(object content, string automationName)
@@ -542,13 +612,13 @@ public sealed partial class ActionCenter
 		{
 			Content = content,
 			Template = FooterButtonTemplate,
-			Height = FooterDip,
+			Height = FooterButtonDip,
 			Background = System.Windows.Media.Brushes.Transparent,
 			BorderThickness = new Thickness(0.0),
 			Cursor = System.Windows.Input.Cursors.Hand,
 			FocusVisualStyle = null,
 			HorizontalContentAlignment = HorizontalAlignment.Left,
-			VerticalAlignment = VerticalAlignment.Top
+			VerticalAlignment = Look.Premium ? VerticalAlignment.Center : VerticalAlignment.Top
 		};
 		AutomationProperties.SetName(b, automationName);
 		return b;
@@ -730,7 +800,20 @@ public sealed partial class ActionCenter
 		Grid.SetColumn(iconHost, 0);
 		row.Children.Add(iconHost);
 		AutomationProperties.SetName(slider, name);
-		Grid.SetColumn(slider, 2);
+		if (Look.Premium && slider is MetroSlider bar)
+		{
+			// the gaps on both sides of the bar take hold of it too, so its ends are not a matter of a pixel
+			Grid.SetColumn(slider, 1);
+			Grid.SetColumnSpan(slider, 3);
+			bar.Lead = SliderIconGapDip;
+			bar.Trail = 10.0;
+			bar.Margin = new Thickness(0.0, 0.0, 34.0, 0.0);
+			value.IsHitTestVisible = false;
+		}
+		else
+		{
+			Grid.SetColumn(slider, 2);
+		}
 		row.Children.Add(slider);
 		Grid.SetColumn(value, 3);
 		row.Children.Add(value);
@@ -762,7 +845,9 @@ public sealed partial class ActionCenter
 		_tiles.ColumnDefinitions.Clear();
 		_tiles.RowDefinitions.Clear();
 		// four equal columns with 4 DIP gutter columns between them: 4 x 85 + 3 x 4 = 352 DIP at the 376 DIP width
-		for (int i = 0; i < 7; i++)
+		// (premium: six thin columns, so a row of three, of two or of one tile fills the panel's width)
+		int columns = Look.Premium ? 6 : TileColumns;
+		for (int i = 0; i < columns * 2 - 1; i++)
 		{
 			_tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 0 ? new GridLength(1.0, GridUnitType.Star) : new GridLength(TileGapDip) });
 		}
@@ -849,7 +934,7 @@ public sealed partial class ActionCenter
 		{
 			Background = fill,
 			Height = TileHeightDip,
-			CornerRadius = new CornerRadius(0.0),
+			CornerRadius = Look.CardRadius,
 			Cursor = System.Windows.Input.Cursors.Hand,
 			Focusable = true,
 			RenderTransformOrigin = new Point(0.5, 0.5),
@@ -932,21 +1017,56 @@ public sealed partial class ActionCenter
 		}
 	}
 
+	private static bool ShouldShow(MetroTile tile)
+	{
+		try
+		{
+			return tile.IsVisible?.Invoke() ?? true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	// Premium: rows of three, with no empty place at the end. One tile left over makes the last two rows pairs (four tiles
+	// are two pairs), two left over share the last row. Returns the row and the grid column and span (gutters included).
+	internal static (int Row, int Column, int Span) TilePlace(int index, int total)
+	{
+		int threes = total % 3 == 1 && total > 1 ? total / 3 - 1 : total / 3;
+		if (index < threes * 3)
+		{
+			return (index / 3, index % 3 * 4, 3);
+		}
+		int rest = index - threes * 3;
+		return total == 1 ? (0, 0, 11) : (threes + rest / 2, rest % 2 * 6, 5);
+	}
+
 	// Places the visible tiles row by row in the four columns (the last row stays left-aligned).
 	private void ArrangeMetroTiles()
 	{
 		int visible = 0;
+		int total = Look.Premium ? _metroTiles.Count(ShouldShow) : 0;
 		foreach (MetroTile tile in _metroTiles)
 		{
 			bool show = true;
 			try { show = tile.IsVisible?.Invoke() ?? true; } catch { show = false; }
 			tile.Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 			if (!show) continue;
-			Grid.SetColumn(tile.Root, (visible % 4) * 2);
-			Grid.SetRow(tile.Root, (visible / 4) * 2);
+			if (Look.Premium)
+			{
+				(int row, int column, int span) = TilePlace(visible, total);
+				Grid.SetRow(tile.Root, row * 2);
+				Grid.SetColumn(tile.Root, column);
+				Grid.SetColumnSpan(tile.Root, span);
+				visible++;
+				continue;
+			}
+			Grid.SetColumn(tile.Root, (visible % TileColumns) * 2);
+			Grid.SetRow(tile.Root, (visible / TileColumns) * 2);
 			visible++;
 		}
-		_visibleTileRows = Math.Max(1, (int)Math.Ceiling(visible / 4.0));
+		_visibleTileRows = Math.Max(1, (int)Math.Ceiling(visible / (double)TileColumns));
 		int rowDefs = _visibleTileRows * 2 - 1;
 		while (_tiles.RowDefinitions.Count < rowDefs)
 		{
@@ -1058,6 +1178,11 @@ public sealed partial class ActionCenter
 		bool on = false;
 		try { on = tile.IsOn?.Invoke() ?? false; } catch { }
 		tile.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+		if (Look.Premium)
+		{
+			ApplyPremiumTile(tile, on, animate, hover);
+			return;
+		}
 		// Dark rest mutes the tile colours. A switch that is off is a dark field with an outline and a softer label,
 		// so On and Off read apart by more than the check mark; the other mixes stay the same.
 		System.Windows.Media.Color fill = !_restPalette ? tile.BaseColor : on ? DarkRestPalette.AccentColor : DarkRestPalette.Mute(tile.BaseColor);
@@ -1121,12 +1246,55 @@ public sealed partial class ActionCenter
 		}, HandoffBehavior.SnapshotAndReplace);
 	}
 
+	// The premium look: every tile is the same quiet card and only a switch that is on carries the accent, so what is on
+	// reads at a glance.
+	private void ApplyPremiumTile(MetroTile tile, bool on, bool animate, bool hover)
+	{
+		if (_themeBackground == null)
+		{
+			// the tiles are built before the first theme, which paints them
+			return;
+		}
+		System.Windows.Media.Color body = _themeBackground.GradientStops[0].Color;
+		System.Windows.Media.Color light = System.Windows.Media.Color.FromRgb(0xFF, 0xF1, 0xE2);
+		System.Windows.Media.Color accent = _restPalette
+			? DarkRestPalette.AccentColor
+			: HubPalette.UntilContrast(_accentTone, System.Windows.Media.Colors.White, 4.5, darker: true);
+		System.Windows.Media.Color target = on ? accent : Mix(body, light, 0.08);
+		if (hover)
+		{
+			target = Mix(target, light, 0.07);
+		}
+		bool off = tile.IsOn != null && !on;
+		System.Windows.Media.Brush ink = _restPalette ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White;
+		System.Windows.Media.Brush quiet = _restPalette ? DarkRestPalette.Ink2 : NormalValueInk;
+		if (tile.Label != null)
+		{
+			tile.Label.Foreground = ink;
+		}
+		tile.Status.Foreground = on ? ink : quiet;
+		tile.Icon.Opacity = off ? RestOffGlyphOpacity : 1.0;
+		tile.Fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
+		if (!animate || tile.Fill.Color == target)
+		{
+			tile.Fill.Color = target;
+			return;
+		}
+		tile.Fill.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(target, MetroDuration(TileHoverMilliseconds))
+		{
+			EasingFunction = Motion.Ease(Motion.Cat.Hover)
+		}, HandoffBehavior.SnapshotAndReplace);
+	}
+
+	// The accent the panel was last painted with (outside Dark rest).
+	private System.Windows.Media.Color _accentTone = System.Windows.Media.Color.FromRgb(0x70, 0x59, 0x48);
+
 	// The glyph of a switch that is off in Dark rest (with the soft glyph opacity, about the secondary ink).
 	private const double RestOffGlyphOpacity = 0.8;
 
 	// The tile content inset (7,7,5,6 DIP: a 20 DIP icon over two 16 DIP lines in 66 DIP), and the same box inside Dark
 	// rest's 1 DIP tile outline.
-	private static readonly Thickness TileContentMargin = new Thickness(7.0, 7.0, 5.0, 6.0);
+	private static readonly Thickness TileContentMargin = Look.Premium ? new Thickness(11.0, 10.0, 9.0, 8.0) : new Thickness(7.0, 7.0, 5.0, 6.0);
 
 	private static readonly Thickness TileContentMarginInBorder = new Thickness(6.0, 6.0, 4.0, 5.0);
 
@@ -1326,6 +1494,13 @@ public sealed partial class ActionCenter
 		StopMetroRefresh();
 		_runtimeCts = new CancellationTokenSource();
 		int generation = ++_runtimeGeneration;
+		foreach (Slider? slider in new[] { _volume, _brightness })
+		{
+			if (slider is MetroSlider fresh)
+			{
+				fresh.Touched = false;
+			}
+		}
 		CancellationToken token = _runtimeCts.Token;
 		_ = RefreshMetroRuntimeAsync(generation, token);
 	}
@@ -1387,15 +1562,24 @@ public sealed partial class ActionCenter
 
 	private void ApplyMetroRuntimeSnapshot(MetroRuntimeSnapshot snapshot)
 	{
+		// A monitor can take a second to answer: a slider the user has moved by then keeps the user's value.
+		bool volumeHeld = _volume is MetroSlider { Touched: true };
+		bool brightnessHeld = _brightness is MetroSlider { Touched: true };
 		_syncingSliders = true;
-		if (_volume != null) _volume.Value = Math.Round(snapshot.Volume * 100f);
-		_volumeValueText.Text = snapshot.Muted ? "Muted" : Math.Round(snapshot.Volume * 100f).ToString();
-		if (snapshot.Brightness >= 0 && _brightness != null) _brightness.Value = snapshot.Brightness;
-		_brightnessValueText.Text = snapshot.Brightness >= 0 ? snapshot.Brightness.ToString() : "—";
+		if (!volumeHeld)
+		{
+			if (_volume != null) _volume.Value = Math.Round(snapshot.Volume * 100f);
+			_volumeValueText.Text = snapshot.Muted ? "Muted" : Math.Round(snapshot.Volume * 100f).ToString();
+		}
+		if (!brightnessHeld)
+		{
+			if (snapshot.Brightness >= 0 && _brightness != null) _brightness.Value = snapshot.Brightness;
+			_brightnessValueText.Text = snapshot.Brightness >= 0 ? snapshot.Brightness.ToString() : "\u2014";
+		}
 		_syncingSliders = false;
 		// reflect the real volume level/mute (and brightness level) on the slider icons every time the panel syncs
-		UpdateVolumeSliderIcon((int)Math.Round(snapshot.Volume * 100f), snapshot.Muted);
-		if (snapshot.Brightness >= 0) UpdateBrightnessSliderIcon(snapshot.Brightness);
+		if (!volumeHeld) UpdateVolumeSliderIcon((int)Math.Round(snapshot.Volume * 100f), snapshot.Muted);
+		if (snapshot.Brightness >= 0 && !brightnessHeld) UpdateBrightnessSliderIcon(snapshot.Brightness);
 		_isLaptop = snapshot.BatteryPresent;
 		_brightnessAvailable = snapshot.Brightness >= 0;
 		_batterySaver = snapshot.BatterySaver;
@@ -1517,6 +1701,7 @@ public sealed partial class ActionCenter
 		_restPalette = false;
 		DarkRestPalette.RemoveRestResources(_metroRoot.Resources);
 		_themeBase = themeBase;
+		_accentTone = accent;
 		ActionCenterTones tones = NormalTones(themeBase, accent, seasonal);
 		_themeBackground = new LinearGradientBrush(tones.BodyTop, tones.BodyBottom, new Point(0.0, 0.0), new Point(1.0, 1.0));
 		_themeBackground.Freeze();
@@ -1538,11 +1723,11 @@ public sealed partial class ActionCenter
 		SolidColorBrush hover, SolidColorBrush pressed, System.Windows.Media.Brush track, System.Windows.Media.Brush? trackBorder,
 		System.Windows.Media.Brush sliderFill, System.Windows.Media.Brush thumb)
 	{
-		base.Background = _themeBackground;
+		base.Background = Look.Premium ? System.Windows.Media.Brushes.Transparent : _themeBackground;
 		_frame.Background = _themeBackground;
-		_frame.BorderBrush = frame;
+		_frame.BorderBrush = Look.Premium ? Look.Rim : frame;
 		_frameBrush = frame;
-		_footer.Background = footer;
+		_footer.Background = Look.Premium ? null : footer;
 		_footer.BorderBrush = divider;
 		_footerBrush = footer;
 		_metroRoot.Resources["AC.FooterHover"] = hover;

@@ -520,7 +520,16 @@ public sealed partial class PcSettingsWindow
 			}
 			SliderMoved(b, v);
 		};
-		s.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent, (DragStartedEventHandler)delegate { b.Dragging = true; });
+		s.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent, (DragStartedEventHandler)delegate
+		{
+			b.Dragging = true;
+			if (ReferenceEquals(_persistPending, b))
+			{
+				// the press that began this drag moved the knob first; the release persists it
+				_persistTimer?.Stop();
+				_persistPending = null;
+			}
+		});
 		s.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, (DragCompletedEventHandler)delegate
 		{
 			b.Dragging = false;

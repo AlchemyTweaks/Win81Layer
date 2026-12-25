@@ -15,21 +15,24 @@ public sealed partial class ActionCenter
 	internal const double MinPanelWidthDip = 320.0;
 
 	// The gap between the panel and the taskbar (the flyouts' popup gap) and the inset from the screen edge at the tray end.
-	internal const double BarGapDip = 6.0;
+	internal static double BarGapDip => Look.FlyoutGap(6.0);
 
-	internal const double EdgeInsetDip = 6.0;
+	internal static double EdgeInsetDip => Look.Premium ? TaskbarWindow.BarSideInset : 6.0;
 
 	// The content metrics (DIP): a 1 DIP frame, 11 DIP side padding, 12 DIP above the tiles, 85x66 tiles with 4 DIP gutters,
 	// 10 DIP to the 40 DIP slider rows, 6 DIP to the footer's 1 DIP divider and its 40 DIP row.
 	internal const double FrameDip = 1.0;
 
-	internal const double SidePaddingDip = 11.0;
+	internal static double SidePaddingDip => Look.Premium ? 13.0 : 11.0;
 
-	internal const double TopPaddingDip = 12.0;
+	internal static double TopPaddingDip => Look.Premium ? 13.0 : 12.0;
 
-	internal const double TileHeightDip = 66.0;
+	internal static double TileHeightDip => Look.Premium ? 74.0 : 66.0;
 
-	internal const double TileGapDip = 4.0;
+	internal static double TileGapDip => Look.Premium ? 8.0 : 4.0;
+
+	// Four tiles in a row in the classic look; three wider ones in the premium look.
+	internal static int TileColumns => Look.Premium ? 3 : 4;
 
 	internal const double TilesToSlidersDip = 10.0;
 
@@ -37,10 +40,10 @@ public sealed partial class ActionCenter
 
 	internal const double SlidersToFooterDip = 6.0;
 
-	internal const double FooterDip = 40.0;
+	internal static double FooterDip => Look.Premium ? 46.0 : 40.0;
 
 	// Everything but the tile block and the slider rows: 1 + 12 + 10 + 6 + 1 + 40 + 1 = 71.
-	internal const double FixedChromeDip = FrameDip + TopPaddingDip + TilesToSlidersDip + SlidersToFooterDip + 1.0 + FooterDip + FrameDip;
+	internal static double FixedChromeDip => FrameDip + TopPaddingDip + TilesToSlidersDip + SlidersToFooterDip + 1.0 + FooterDip + FrameDip;
 
 	private System.Windows.Vector _toward = new System.Windows.Vector(0.0, 1.0);
 
@@ -97,7 +100,7 @@ public sealed partial class ActionCenter
 	}
 
 	// One tile row and the gutter under it: the tile viewport's scroll step.
-	internal const double TileStrideDip = TileHeightDip + TileGapDip;
+	internal static double TileStrideDip => TileHeightDip + TileGapDip;
 
 	// The tile viewport when the panel cannot be tall enough for every row: the most whole rows that fit the available
 	// height (k x 66 + (k - 1) x 4), at least one and at most all of them, so no row is ever shown cut through its label.

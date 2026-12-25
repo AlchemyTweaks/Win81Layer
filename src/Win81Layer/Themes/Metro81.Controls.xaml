@@ -65,8 +65,8 @@
       <Setter.Value>
         <ControlTemplate TargetType="Control">
           <Grid Margin="2" IsHitTestVisible="False">
-            <Rectangle Stroke="White" StrokeThickness="2" SnapsToDevicePixels="True" />
-            <Rectangle Stroke="Black" StrokeThickness="1" StrokeDashArray="1,1" SnapsToDevicePixels="True" RenderOptions.EdgeMode="Aliased" />
+            <Rectangle Stroke="White" StrokeThickness="2" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
+            <Rectangle Stroke="Black" StrokeThickness="1" StrokeDashArray="{x:Static local:Look.FocusDash}" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
           </Grid>
         </ControlTemplate>
       </Setter.Value>
@@ -92,11 +92,11 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+          <local:RimBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="{x:Static local:Look.ControlRadius}"
                   BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
-          </Border>
+          </local:RimBorder>
           <ControlTemplate.Triggers>
             <Trigger Property="IsDefaulted" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.FocusBorder}" /></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.ControlFillHover}" /><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.ControlFillBorder}" /></Trigger>
@@ -118,11 +118,11 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+          <local:RimBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="{x:Static local:Look.ControlRadius}"
                   BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
-          </Border>
+          </local:RimBorder>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource MenuAccentPressed}" /></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource MenuAccentPressed}" /><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.Ink}" /></Trigger>
@@ -137,12 +137,12 @@
     </Setter>
   </Style>
   <ControlTemplate x:Key="Metro81.CommandTemplate" TargetType="Button">
-    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+    <local:RimBorder Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:Look.ControlRadius}">
       <Grid>
-        <Border x:Name="Overlay" Background="Transparent" />
+        <Border x:Name="Overlay" Background="Transparent" CornerRadius="{x:Static local:Look.ControlRadius}" />
         <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
       </Grid>
-    </Border>
+    </local:RimBorder>
     <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Overlay" Property="Background" Value="{DynamicResource Metro81.CommandHover}" /></Trigger>
       <Trigger Property="Tag" Value="sel"><Setter TargetName="Overlay" Property="Background" Value="{DynamicResource Metro81.CommandSelected}" /></Trigger>
@@ -170,12 +170,12 @@
           <Border Background="Transparent" Padding="{TemplateBinding Padding}">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="28" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <Border x:Name="Box" Width="23" Height="23" Background="{DynamicResource Metro81.Surface}" BorderBrush="{DynamicResource Metro81.GlyphBorder}" BorderThickness="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <local:RimBorder x:Name="Box" Width="23" Height="23" CornerRadius="{x:Static local:Look.CheckRadius}" Background="{DynamicResource Metro81.Surface}" BorderBrush="{DynamicResource Metro81.GlyphBorder}" BorderThickness="2" HorizontalAlignment="Left" VerticalAlignment="Center">
                 <Grid>
                   <Path x:Name="Tick" Visibility="Collapsed" Data="M 2,9 L 7,14 L 17,2" Stroke="{DynamicResource Metro81.Ink}" StrokeThickness="3.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <Rectangle x:Name="Mixed" Visibility="Collapsed" Fill="{DynamicResource Metro81.Ink}" Width="11" Height="4" />
                 </Grid>
-              </Border>
+              </local:RimBorder>
               <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True" />
             </Grid>
           </Border>
@@ -227,10 +227,10 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <ContentPresenter x:Name="SwitchLabel" MinWidth="34" Margin="0,0,12,0" VerticalAlignment="Center" RecognizesAccessKey="True" />
               <Grid x:Name="Switch" Width="50" Height="22">
-                <Border x:Name="Rail" BorderBrush="{DynamicResource Metro81.Border}" BorderThickness="2" Padding="2" Background="{DynamicResource Metro81.Surface}">
-                  <Border x:Name="Fill" Background="{DynamicResource Metro81.ToggleTrack}" />
-                </Border>
-                <Border x:Name="Thumb" Width="13" Background="{DynamicResource Metro81.ToggleThumb}" HorizontalAlignment="Left" />
+                <local:RimBorder x:Name="Rail" BorderBrush="{DynamicResource Metro81.Border}" BorderThickness="2" Padding="{x:Static local:Look.SwitchPadding}" CornerRadius="{x:Static local:Look.SwitchRadius}" Background="{DynamicResource Metro81.Surface}">
+                  <Border x:Name="Fill" CornerRadius="{x:Static local:Look.SwitchFillRadius}" Background="{DynamicResource Metro81.ToggleTrack}" />
+                </local:RimBorder>
+                <Border x:Name="Thumb" Width="{x:Static local:Look.SwitchKnobWidth}" Height="{x:Static local:Look.SwitchKnobHeight}" Margin="{x:Static local:Look.SwitchKnobMargin}" CornerRadius="{x:Static local:Look.SwitchKnobRadius}" Background="{DynamicResource Metro81.ToggleThumb}" HorizontalAlignment="Left" />
               </Grid>
             </StackPanel>
           </Border>
@@ -258,8 +258,8 @@
         <ControlTemplate TargetType="ToggleButton">
           <Border Background="Transparent" Padding="{TemplateBinding Padding}">
             <Grid x:Name="Switch" Width="40" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center">
-              <Border x:Name="Track" BorderBrush="{DynamicResource Metro81.Border}" BorderThickness="1" Background="{DynamicResource Metro81.Surface}" />
-              <Border x:Name="Thumb" Width="10" Background="{DynamicResource Metro81.ToggleThumb}" HorizontalAlignment="Left" />
+              <local:RimBorder x:Name="Track" BorderBrush="{DynamicResource Metro81.Border}" BorderThickness="1" CornerRadius="{x:Static local:Look.SmallSwitchRadius}" Background="{DynamicResource Metro81.Surface}" />
+              <Border x:Name="Thumb" Width="{x:Static local:Look.SmallKnobWidth}" Height="{x:Static local:Look.SmallKnobHeight}" Margin="{x:Static local:Look.SmallKnobMargin}" CornerRadius="{x:Static local:Look.SwitchKnobRadius}" Background="{DynamicResource Metro81.ToggleThumb}" HorizontalAlignment="Left" />
             </Grid>
           </Border>
           <ControlTemplate.Triggers>
@@ -284,13 +284,13 @@
   </Style>
   <Style x:Key="Metro81.TextBox" TargetType="TextBox" BasedOn="{StaticResource Metro81.Control}">
     <Setter Property="MinHeight" Value="36" /><Setter Property="Padding" Value="8,4" />
-    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="{x:Static local:Look.FieldEdge}" />
     <Setter Property="SelectionBrush" Value="{DynamicResource Metro81.TextSelection}" /><Setter Property="SelectionOpacity" Value="{DynamicResource Metro81.TextSelectionOpacity}" /><Setter Property="CaretBrush" Value="{DynamicResource Metro81.Ink}" />
     <Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="KeyboardNavigation.TabNavigation" Value="Local" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+          <local:RimBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:Look.ControlRadius}">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
               <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" />
@@ -299,7 +299,7 @@
                 <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.5" />
               </Button>
             </Grid>
-          </Border>
+          </local:RimBorder>
           <ControlTemplate.Triggers>
             <Trigger Property="Text" Value=""><Setter TargetName="Clear" Property="Visibility" Value="Collapsed" /></Trigger>
             <Trigger Property="IsReadOnly" Value="True"><Setter TargetName="Clear" Property="Visibility" Value="Collapsed" /></Trigger>
@@ -318,12 +318,12 @@
   </Style>
   <Style x:Key="Metro81.PasswordBox" TargetType="PasswordBox" BasedOn="{StaticResource Metro81.Control}">
     <Setter Property="MinHeight" Value="36" /><Setter Property="Padding" Value="8,4" />
-    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="{x:Static local:Look.FieldEdge}" />
     <Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="SelectionBrush" Value="{DynamicResource Metro81.TextSelection}" /><Setter Property="CaretBrush" Value="{DynamicResource Metro81.Ink}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="PasswordBox">
-          <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+          <local:RimBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:Look.ControlRadius}">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="32" /></Grid.ColumnDefinitions>
               <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" />
@@ -335,7 +335,7 @@
                 </Grid>
               </local:MetroPasswordRevealButton81>
             </Grid>
-          </Border>
+          </local:RimBorder>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.Ink}" /></Trigger>
             <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.FocusBorder}" /></Trigger>
@@ -352,8 +352,8 @@
       <Setter.Value>
         <ControlTemplate TargetType="ComboBoxItem">
           <Grid>
-            <Border x:Name="Chrome" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter /></Border>
-            <Border x:Name="HighlightRing" BorderBrush="Transparent" BorderThickness="1" IsHitTestVisible="False" />
+            <Border x:Name="Chrome" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="{x:Static local:Look.PopupRowRadius}"><ContentPresenter /></Border>
+            <Border x:Name="HighlightRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{x:Static local:Look.PopupRowRadius}" IsHitTestVisible="False" />
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.HoverSurface}" /><Setter TargetName="HighlightRing" Property="BorderBrush" Value="{DynamicResource Metro81.ItemHighlightBorder}" /></Trigger>
@@ -366,14 +366,14 @@
   </Style>
   <Style x:Key="Metro81.ComboBox" TargetType="ComboBox" BasedOn="{StaticResource Metro81.Control}">
     <Setter Property="MinHeight" Value="36" /><Setter Property="Padding" Value="8,4" />
-    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="{x:Static local:Look.FieldEdge}" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" /><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
     <Setter Property="ItemContainerStyle" Value="{StaticResource Metro81.ComboBoxItem}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ComboBox">
           <Grid>
-            <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+            <local:RimBorder x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{x:Static local:Look.ControlRadius}">
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="32" /></Grid.ColumnDefinitions>
                 <ContentPresenter x:Name="Selection" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False"
@@ -387,11 +387,11 @@
                   <TextBox.Template><ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" /></ControlTemplate></TextBox.Template>
                 </TextBox>
               </Grid>
-            </Border>
+            </local:RimBorder>
             <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="None">
-              <Border Background="{DynamicResource Metro81.Surface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="2" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+              <local:RimBorder Background="{DynamicResource Metro81.Surface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="{x:Static local:Look.FieldEdge}" CornerRadius="{x:Static local:Look.PopupRadius}" Padding="{x:Static local:Look.PopupPadding}" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
                 <ScrollViewer CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" /></ScrollViewer>
-              </Border>
+              </local:RimBorder>
             </Popup>
           </Grid>
           <ControlTemplate.Triggers>
@@ -406,9 +406,9 @@
   </Style>
   <Style x:Key="Metro81.ToolTip" TargetType="ToolTip" BasedOn="{StaticResource Metro81.Control}">
     <Style.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style></Style.Resources>
-    <Setter Property="Background" Value="{DynamicResource Metro81.TooltipSurface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.TooltipBorder}" /><Setter Property="BorderThickness" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Metro81.TooltipSurface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.TooltipBorder}" /><Setter Property="BorderThickness" Value="{x:Static local:Look.TipEdge}" />
     <Setter Property="Padding" Value="10,6" /><Setter Property="MaxWidth" Value="400" />
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"><ContentPresenter /></Border></ControlTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip"><local:RimBorder CornerRadius="{x:Static local:Look.ControlRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"><ContentPresenter /></local:RimBorder></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.MenuSeparator" TargetType="Separator">
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="1" Background="{DynamicResource Metro81.Separator}" Margin="8,3" SnapsToDevicePixels="True" /></ControlTemplate></Setter.Value></Setter>
@@ -420,7 +420,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="MenuItem">
-          <Border x:Name="Chrome" Background="{DynamicResource Metro81.MenuSurface}" Padding="{TemplateBinding Padding}" UseLayoutRounding="True">
+          <Border x:Name="Chrome" Background="{DynamicResource Metro81.MenuSurface}" Padding="{TemplateBinding Padding}" CornerRadius="{x:Static local:Look.PopupRowRadius}" UseLayoutRounding="True">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" SharedSizeGroup="M81Gesture" /><ColumnDefinition Width="16" /></Grid.ColumnDefinitions>
               <ContentPresenter x:Name="Icon" ContentSource="Icon" VerticalAlignment="Center" />
@@ -429,7 +429,7 @@
               <TextBlock x:Name="Gesture" Grid.Column="2" Margin="16,0,0,0" FontSize="12" Foreground="{DynamicResource Metro81.MenuGesture}" Text="{TemplateBinding InputGestureText}" VerticalAlignment="Center" />
               <Path x:Name="Arrow" Grid.Column="3" Visibility="Collapsed" Data="{x:Static local:MenuGlyphs.Chevron}" Width="6" Height="10" Stretch="None" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Right" />
               <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}" Placement="Right" Focusable="False" AllowsTransparency="True" PopupAnimation="None">
-                <Border Background="{DynamicResource Metro81.MenuSurface}" BorderBrush="{DynamicResource Metro81.MenuBorder}" BorderThickness="{DynamicResource Metro81.MenuBorderThickness}" Padding="0,3" Grid.IsSharedSizeScope="True" UseLayoutRounding="True"><ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" /></ScrollViewer></Border>
+                <local:RimBorder Background="{DynamicResource Metro81.MenuSurface}" BorderBrush="{DynamicResource Metro81.MenuBorder}" BorderThickness="{DynamicResource Metro81.MenuBorderThickness}" CornerRadius="{x:Static local:Look.PopupRadius}" Padding="{x:Static local:Look.MenuListPadding}" Grid.IsSharedSizeScope="True" UseLayoutRounding="True"><ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" /></ScrollViewer></local:RimBorder>
               </Popup>
             </Grid>
           </Border>
@@ -454,7 +454,7 @@
     </Style.Resources>
     <Setter Property="HasDropShadow" Value="False" /><Setter Property="MinWidth" Value="160" /><Setter Property="FontSize" Value="14" /><Setter Property="UseLayoutRounding" Value="True" />
     <Setter Property="ItemContainerStyleSelector" Value="{StaticResource Metro81.MenuItemSelector}" />
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><Border Background="{DynamicResource Metro81.MenuSurface}" BorderBrush="{DynamicResource Metro81.MenuBorder}" BorderThickness="{DynamicResource Metro81.MenuBorderThickness}" Padding="0,3" Grid.IsSharedSizeScope="True" UseLayoutRounding="True"><ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" /></ScrollViewer></Border></ControlTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><local:RimBorder Background="{DynamicResource Metro81.MenuSurface}" BorderBrush="{DynamicResource Metro81.MenuBorder}" BorderThickness="{DynamicResource Metro81.MenuBorderThickness}" CornerRadius="{x:Static local:Look.PopupRadius}" Padding="{x:Static local:Look.MenuListPadding}" Grid.IsSharedSizeScope="True" UseLayoutRounding="True"><ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" /></ScrollViewer></local:RimBorder></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.ScrollPage" TargetType="RepeatButton">
     <Setter Property="OverridesDefaultStyle" Value="True" />
@@ -492,7 +492,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Thumb">
-          <Border x:Name="Chrome" Background="{DynamicResource Metro81.ScrollThumbBrush}" />
+          <Border x:Name="Chrome" Margin="{x:Static local:Look.ScrollThumbMargin}" CornerRadius="{x:Static local:Look.SliderTrackRadius}" Background="{DynamicResource Metro81.ScrollThumbBrush}" />
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.ScrollThumbHoverBrush}" /></Trigger>
             <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.ScrollThumbPressedBrush}" /></Trigger>
@@ -503,8 +503,9 @@
     </Setter>
   </Style>
   <ControlTemplate x:Key="Metro81.HorizontalScrollTemplate" TargetType="ScrollBar">
-    <Grid Background="{DynamicResource Metro81.ScrollTrackBrush}">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /></Grid.ColumnDefinitions>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="{x:Static local:Look.ScrollArrow}" /><ColumnDefinition Width="*" /><ColumnDefinition Width="{x:Static local:Look.ScrollArrow}" /></Grid.ColumnDefinitions>
+      <Border Grid.ColumnSpan="3" Background="{DynamicResource Metro81.ScrollTrackBrush}" Opacity="{x:Static local:Look.ScrollTrackOpacity}" />
       <RepeatButton Command="ScrollBar.LineLeftCommand" Style="{StaticResource Metro81.ScrollArrow}"><Path Data="M 6,0 L 1,5 L 6,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}" StrokeThickness="2" /></RepeatButton>
       <Track x:Name="PART_Track" Grid.Column="1" Orientation="Horizontal">
         <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Style="{StaticResource Metro81.ScrollPage}" /></Track.DecreaseRepeatButton>
@@ -515,8 +516,9 @@
     </Grid>
   </ControlTemplate>
   <ControlTemplate x:Key="Metro81.VerticalScrollTemplate" TargetType="ScrollBar">
-    <Grid Background="{DynamicResource Metro81.ScrollTrackBrush}">
-      <Grid.RowDefinitions><RowDefinition Height="18" /><RowDefinition Height="*" /><RowDefinition Height="18" /></Grid.RowDefinitions>
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="{x:Static local:Look.ScrollArrow}" /><RowDefinition Height="*" /><RowDefinition Height="{x:Static local:Look.ScrollArrow}" /></Grid.RowDefinitions>
+      <Border Grid.RowSpan="3" Background="{DynamicResource Metro81.ScrollTrackBrush}" Opacity="{x:Static local:Look.ScrollTrackOpacity}" />
       <RepeatButton Command="ScrollBar.LineUpCommand" Style="{StaticResource Metro81.ScrollArrow}"><Path Data="M 0,6 L 5,1 L 10,6" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}" StrokeThickness="2" /></RepeatButton>
       <Track x:Name="PART_Track" Grid.Row="1" Orientation="Vertical" IsDirectionReversed="True">
         <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource Metro81.ScrollPage}" /></Track.DecreaseRepeatButton>
@@ -530,9 +532,9 @@
     <Setter Property="OverridesDefaultStyle" Value="True" />
     <Setter Property="MinWidth" Value="0" /><Setter Property="MinHeight" Value="0" />
     <Setter Property="SnapsToDevicePixels" Value="True" /><Setter Property="Focusable" Value="False" /><Setter Property="IsTabStop" Value="False" />
-    <Setter Property="Width" Value="18" /><Setter Property="Template" Value="{StaticResource Metro81.VerticalScrollTemplate}" />
+    <Setter Property="Width" Value="{x:Static local:Look.ScrollWidth}" /><Setter Property="Template" Value="{StaticResource Metro81.VerticalScrollTemplate}" />
     <Style.Triggers>
-      <Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto" /><Setter Property="Height" Value="18" /><Setter Property="Template" Value="{StaticResource Metro81.HorizontalScrollTemplate}" /></Trigger>
+      <Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto" /><Setter Property="Height" Value="{x:Static local:Look.ScrollWidth}" /><Setter Property="Template" Value="{StaticResource Metro81.HorizontalScrollTemplate}" /></Trigger>
     </Style.Triggers>
   </Style>
   <!-- Dark variant of the pattern scrollbar: same templates, dark brushes resolved via Style.Resources. -->
@@ -552,7 +554,7 @@
     <Setter Property="Padding" Value="10,6" /><Setter Property="MinHeight" Value="36" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ListBoxItem">
-        <Border x:Name="Chrome" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" /></Border>
+        <Border x:Name="Chrome" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="{x:Static local:Look.PopupRowRadius}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" /></Border>
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.HoverSurface}" /></Trigger>
           <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource MenuAccent}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.OnAccentInk}" /></Trigger>
@@ -566,7 +568,7 @@
     <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="2" />
     <Setter Property="ItemContainerStyle" Value="{StaticResource Metro81.ListBoxItem}" />
     <Setter Property="ScrollViewer.CanContentScroll" Value="True" /><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" /><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}"><ItemsPresenter /></ScrollViewer></Border></ControlTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox"><local:RimBorder CornerRadius="{x:Static local:Look.PopupRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}"><ItemsPresenter /></ScrollViewer></local:RimBorder></ControlTemplate></Setter.Value></Setter>
   </Style>
   <!-- Retain the native header parts for resize, auto-size and floating column drag visuals. -->
   <Style x:Key="Metro81.GridViewColumnHeader" TargetType="GridViewColumnHeader" BasedOn="{StaticResource Metro81.Control}">
@@ -636,7 +638,7 @@
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ListViewItem">
         <!-- Fixed 2px row inset matches the header presenter even when selection changes. -->
-        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="2">
+        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="2" CornerRadius="{x:Static local:Look.PopupRowRadius}">
           <Grid>
             <GridViewRowPresenter x:Name="Cells" Content="{TemplateBinding Content}" Columns="{Binding View.Columns, RelativeSource={RelativeSource AncestorType=ListView}}" VerticalAlignment="Center" />
             <ContentPresenter x:Name="PlainContent" Visibility="Collapsed" Margin="4,2" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
@@ -660,9 +662,9 @@
     <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" /><Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ListView">
-        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+        <local:RimBorder CornerRadius="{x:Static local:Look.PopupRadius}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
           <ScrollViewer x:Name="PART_ScrollViewer" Style="{StaticResource Metro81.GridViewScrollViewer}" Padding="{TemplateBinding Padding}" Focusable="False"><ItemsPresenter /></ScrollViewer>
-        </Border>
+        </local:RimBorder>
         <ControlTemplate.Triggers><Trigger Property="View" Value="{x:Null}"><Setter TargetName="PART_ScrollViewer" Property="Style" Value="{x:Null}" /></Trigger></ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter.Value></Setter>
@@ -696,8 +698,8 @@
       <ControlTemplate TargetType="ProgressBar">
         <Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True">
           <!-- The track's outline (Dark rest only; transparent otherwise), under the filled part. -->
-          <Border x:Name="TrackEdge" BorderBrush="{DynamicResource Metro81.SliderTrackBorder}" BorderThickness="1" />
-          <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left" />
+          <local:RimBorder x:Name="TrackEdge" CornerRadius="{x:Static local:Look.SliderTrackRadius}" BorderBrush="{DynamicResource Metro81.SliderTrackBorder}" BorderThickness="1" />
+          <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="{x:Static local:Look.SliderTrackRadius}" HorizontalAlignment="Left" />
           <UniformGrid x:Name="Dots" Rows="1" Width="90" HorizontalAlignment="Center" Visibility="Collapsed">
             <Ellipse Width="5" Height="5" Fill="{TemplateBinding Foreground}" /><Ellipse Width="5" Height="5" Fill="{TemplateBinding Foreground}" /><Ellipse Width="5" Height="5" Fill="{TemplateBinding Foreground}" /><Ellipse Width="5" Height="5" Fill="{TemplateBinding Foreground}" /><Ellipse Width="5" Height="5" Fill="{TemplateBinding Foreground}" />
             <UniformGrid.RenderTransform><TranslateTransform x:Name="Motion" /></UniformGrid.RenderTransform>
@@ -718,10 +720,10 @@
     </Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.SliderThumb" TargetType="Thumb">
-    <Setter Property="Width" Value="12" /><Setter Property="Height" Value="24" />
+    <Setter Property="Width" Value="{x:Static local:Look.SliderBlockWidth}" /><Setter Property="Height" Value="{x:Static local:Look.SliderThumbHeight}" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Thumb">
-        <Border x:Name="Chrome" Background="{DynamicResource Metro81.SliderThumbFill}" />
+        <Border x:Name="Chrome" CornerRadius="{x:Static local:Look.SliderKnobRadius}" Background="{DynamicResource Metro81.SliderThumbFill}" />
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.SliderThumbHover}" /></Trigger>
           <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.SliderThumbDrag}" /></Trigger>
@@ -732,9 +734,10 @@
   </Style>
   <Style x:Key="Metro81.SliderPage" TargetType="RepeatButton" BasedOn="{StaticResource Metro81.ScrollPage}">
     <!-- The track part; the remainder's outline (BorderBrush, set by the sliders) is drawn over it and is transparent outside Dark rest. -->
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"><Grid Height="8" VerticalAlignment="Center"><Border Background="{TemplateBinding Background}" /><Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" /></Grid></Border></ControlTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"><Grid Height="{x:Static local:Look.SliderTrackHeight}" VerticalAlignment="Center"><Border CornerRadius="{x:Static local:Look.SliderTrackRadius}" Background="{TemplateBinding Background}" /><local:RimBorder CornerRadius="{x:Static local:Look.SliderTrackRadius}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" /></Grid></Border></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.Slider" TargetType="Slider" BasedOn="{StaticResource Metro81.Control}">
+    <Setter Property="IsMoveToPointEnabled" Value="{x:Static local:Look.BarPress}" /><Setter Property="local:SliderGrab.Anywhere" Value="True" />
     <Setter Property="MinHeight" Value="40" /><Setter Property="Background" Value="{DynamicResource Metro81.SliderTrack}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.SliderFill}" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Slider">
@@ -747,10 +750,10 @@
           <!-- Pattern 19: a small value box appears above the thumb while dragging (the "75" in the reference). -->
           <Popup IsOpen="{Binding IsDragging, ElementName=PART_SliderThumb, Mode=OneWay}" PlacementTarget="{Binding ElementName=PART_SliderThumb}"
                  Placement="Top" VerticalOffset="-6" AllowsTransparency="True" Focusable="False" IsHitTestVisible="False">
-            <Border Background="{DynamicResource Metro81.ValuePopupSurface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="1" Padding="8,3">
+            <local:RimBorder CornerRadius="{x:Static local:Look.PopupRowRadius}" Background="{DynamicResource Metro81.ValuePopupSurface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="1" Padding="8,3">
               <TextBlock Foreground="{DynamicResource Metro81.ValuePopupInk}" FontSize="14" FontFamily="Segoe UI"
                          Text="{Binding Value, RelativeSource={RelativeSource AncestorType=Slider}, StringFormat={}{0:0}}" />
-            </Border>
+            </local:RimBorder>
           </Popup>
         </Grid>
         <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource Metro81.DisabledOpacity}" /></Trigger></ControlTemplate.Triggers>
@@ -758,10 +761,10 @@
     </Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.SliderThumbDark" TargetType="Thumb">
-    <Setter Property="Width" Value="10" /><Setter Property="Height" Value="24" />
+    <Setter Property="Width" Value="{x:Static local:Look.SliderThumbWidth}" /><Setter Property="Height" Value="{x:Static local:Look.SliderThumbHeight}" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Thumb">
-        <Border x:Name="Chrome" Background="{DynamicResource Metro81.SliderDarkThumb}" />
+        <Border x:Name="Chrome" CornerRadius="{x:Static local:Look.SliderKnobRadius}" Background="{DynamicResource Metro81.SliderDarkThumb}" />
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#E0E0E0" /></Trigger>
           <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#C8C8C8" /></Trigger>
@@ -773,6 +776,7 @@
   <!-- The pattern slider for DARK surfaces (charms settings, flyouts): accent fill, translucent-white remainder,
        white block thumb, same drag value box. -->
   <Style x:Key="Metro81.SliderDark" TargetType="Slider" BasedOn="{StaticResource Metro81.Control}">
+    <Setter Property="IsMoveToPointEnabled" Value="{x:Static local:Look.BarPress}" /><Setter Property="local:SliderGrab.Anywhere" Value="True" />
     <Setter Property="MinHeight" Value="32" /><Setter Property="Background" Value="{DynamicResource Metro81.SliderDarkTrack}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.SliderFill}" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Slider">
@@ -784,10 +788,10 @@
           </Track>
           <Popup IsOpen="{Binding IsDragging, ElementName=PART_SliderThumb, Mode=OneWay}" PlacementTarget="{Binding ElementName=PART_SliderThumb}"
                  Placement="Top" VerticalOffset="-6" AllowsTransparency="True" Focusable="False" IsHitTestVisible="False">
-            <Border Background="{DynamicResource Metro81.ValuePopupSurface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="1" Padding="8,3">
+            <local:RimBorder CornerRadius="{x:Static local:Look.PopupRowRadius}" Background="{DynamicResource Metro81.ValuePopupSurface}" BorderBrush="{DynamicResource Metro81.FieldBorder}" BorderThickness="1" Padding="8,3">
               <TextBlock Foreground="{DynamicResource Metro81.ValuePopupInk}" FontSize="14" FontFamily="Segoe UI"
                          Text="{Binding Value, RelativeSource={RelativeSource AncestorType=Slider}, StringFormat={}{0:0}}" />
-            </Border>
+            </local:RimBorder>
           </Popup>
         </Grid>
         <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource Metro81.DisabledOpacity}" /></Trigger></ControlTemplate.Triggers>
@@ -795,7 +799,7 @@
     </Setter.Value></Setter>
   </Style>
   <Style x:Key="Metro81.Flyout" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="16" /><Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource Metro81.Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Metro81.FieldBorder}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="16" /><Setter Property="CornerRadius" Value="{x:Static local:Look.PopupRadius}" />
   </Style>
   <Style x:Key="Metro81.AppBar" TargetType="Border">
     <Setter Property="Background" Value="#E5E5E5" /><Setter Property="Padding" Value="16,8" /><Setter Property="CornerRadius" Value="0" />

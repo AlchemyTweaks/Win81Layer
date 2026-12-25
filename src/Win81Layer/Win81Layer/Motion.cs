@@ -102,6 +102,9 @@ public static class Motion
 	// Scale (zoom) motion and staggered lists only play in Authentic and Fast; calm motion has neither.
 	public static bool AllowScale => Mode is MotionMode.Authentic or MotionMode.Fast;
 
+	// A tile giving way under a click is feedback, not decoration: the Premium look keeps it in calm motion too.
+	public static bool AllowPress => AllowScale || (Look.Premium && Mode == MotionMode.Reduced);
+
 	public static bool AllowStagger => Mode is MotionMode.Authentic or MotionMode.Fast;
 
 	// Dedicated Start entrance/exit curves. Only StartScreen consumes these, so no other Enter/Exit consumer is

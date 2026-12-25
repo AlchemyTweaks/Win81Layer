@@ -72,12 +72,21 @@ internal static class Mods
 		("accent", "#705948"), ("accentFill", "#7C6350"), ("accentLine", "#A48670"), ("accentText", "#C0AB9B")
 	};
 
+	// The same colours in the Premium look: warm instead of neutral, and each step up is a little lighter than the one below.
+	private static readonly (string Name, string Hex)[] PremiumDefaults = new (string, string)[16]
+	{
+		("canvas", "#0C0B0A"), ("panel", "#141210"), ("popup", "#191614"), ("card", "#1E1A18"), ("field", "#221E1B"),
+		("hover", "#2A2521"), ("pressed", "#362F2A"), ("menuHover", "#2F2925"), ("separator", "#2B2622"), ("outline", "#3B342E"),
+		("text", "#F0E9E0"), ("text2", "#BCB2A7"),
+		("accent", "#7D5E49"), ("accentFill", "#86634B"), ("accentLine", "#CF9C74"), ("accentText", "#E0B793")
+	};
+
 	private static Dictionary<string, Color>? _colors;
 
 	internal static Color ThemeColor(string name)
 	{
 		_colors ??= ReadColors(ActiveFolder);
-		return _colors.TryGetValue(name, out Color c) ? c : Parse(Defaults.First(d => d.Name == name).Hex);
+		return _colors.TryGetValue(name, out Color c) ? c : Parse((Look.Premium ? PremiumDefaults : Defaults).First(d => d.Name == name).Hex);
 	}
 
 	// A colour written as text in one of the Dark rest tables: when it is one of the named colours, the user's version of it.
@@ -90,7 +99,7 @@ internal static class Mods
 				return ThemeColor(name);
 			}
 		}
-		return Parse(hex);
+		return Look.Warm(Parse(hex));
 	}
 
 	private static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
@@ -315,7 +324,7 @@ internal static class Mods
 	{
 		Directory.CreateDirectory(folder);
 		WriteNew(Path.Combine(folder, "menus.json"), MenusExample);
-		WriteNew(Path.Combine(folder, "theme example.json"), ThemeExample);
+		WriteNew(Path.Combine(folder, "theme example.json"), ThemeExampleNow());
 	}
 
 	private static void WriteNew(string file, string text)
@@ -344,6 +353,20 @@ internal static class Mods
   ]
 }
 """;
+
+	// The example lists the colours of the look that is on.
+	private static string ThemeExampleNow()
+	{
+		string text = ThemeExample;
+		if (Look.Premium)
+		{
+			foreach ((string name, string hex) in PremiumDefaults)
+			{
+				text = System.Text.RegularExpressions.Regex.Replace(text, "(\"" + name + "\":\\s+)\"#[0-9A-F]{6}\"", "$1\"" + hex + "\"");
+			}
+		}
+		return text;
+	}
 
 	private const string ThemeExample = """
 {

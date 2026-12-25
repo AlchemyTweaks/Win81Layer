@@ -1,0 +1,227 @@
+#nullable enable
+
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace Win81Layer;
+
+// The taskbar's shape in the two looks. Premium: the window is see-through and the bar is drawn as two islands (Start and
+// the apps, the tray and the clock) with rounded tiles inside them and small pills under the running apps. Classic: the
+// flat full-width band. A bar on a side of the screen has no islands, only the rounded tiles. The islands are two plain
+// borders that follow the layout, so there is nothing to compute or animate while the bar is at rest.
+public partial class TaskbarWindow
+{
+	// Free space the apps keep from the screen edge and from the tray's island (DIP).
+	internal static double BarSideInset => Look.Premium ? 8.0 : 0.0;
+
+	private static double IslandGap => Look.Premium ? 22.0 : 8.0;
+
+	private bool HasIslands => Look.Premium && _position is not ("Left" or "Right");
+
+	private void ApplyBarShape()
+	{
+		ResourceDictionary r = base.Resources;
+		bool premium = Look.Premium;
+		bool islands = HasIslands;
+		double bar = TaskbarMetrics.BarHeight;
+		// the same step twice: from the window's edge to the island, and from the island to a tile
+		double step = bar >= 50.0 ? 4.0 : 3.0;
+		double islandRadius = bar >= 50.0 ? 15.0 : bar >= 44.0 ? 13.0 : 11.0;
+		double inset = step * 2.0;
+
+		r["TB.TileMargin"] = !premium ? default : islands ? new Thickness(2.0, inset, 2.0, inset) : new Thickness(step, 2.0, step, 2.0);
+		r["TB.TileRadius"] = premium ? new CornerRadius(islandRadius - step) : default;
+		r["TB.TileLift"] = default(Thickness);
+		r["TB.GlyphMargin"] = !premium ? default : islands ? new Thickness(1.0, inset, 1.0, inset) : new Thickness(step, 1.0, step, 1.0);
+		r["TB.GlyphRadius"] = premium ? new CornerRadius(islandRadius - step - 1.0) : default;
+		r["TB.ToolbarPadding"] = premium ? new Thickness(11.0, 0.0, 11.0, 0.0) : new Thickness(8.0, 0.0, 8.0, 0.0);
+		r["TB.ToolbarPressed"] = premium ? Look.Lift3 : Fz(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+		r["TB.ClockHover"] = premium ? Look.Lift1 : Brushes.Transparent;
+		r["TB.IndMargin"] = new Thickness(0.0, 0.0, 0.0, !premium ? 2.0 : islands ? inset + 1.0 : 3.0);
+		r["TB.IndRadius"] = premium ? new CornerRadius(1.5) : default;
+		r["TB.IndIdle"] = premium ? 6.0 : 22.0;
+		r["TB.IndActive"] = premium ? 16.0 : 22.0;
+		r["TB.IndMulti"] = premium ? 5.0 : 10.0;
+		r["TB.IndMultiActive"] = premium ? 12.0 : 10.0;
+		r["TB.UlAlign"] = premium ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+		r["TB.UlIdle"] = premium ? 6.0 : double.NaN;
+		r["TB.UlActive"] = premium ? 16.0 : double.NaN;
+		r["TB.UlMargin"] = premium ? r["TB.IndMargin"] : new Thickness(6.0, 0.0, 6.0, 2.0);
+		r["TB.StartFrameThickness"] = premium ? default : new Thickness(1.0, 0.0, 1.0, 0.0);
+		r["TB.StartInset"] = premium ? default : new Thickness(1.0, 0.0, 1.0, 0.0);
+		r["TB.ShowDesktop"] = premium ? Brushes.Transparent : Fz(Color.FromArgb(0x11, 0xFF, 0xFF, 0xFF));
+		r["TB.PopupEdge"] = premium ? Look.Rim : Fz(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+
+		Visibility shown = islands ? Visibility.Visible : Visibility.Collapsed;
+		AppIsland.Visibility = shown;
+		TrayIsland.Visibility = shown;
+		BarEdgeLine.Visibility = premium ? Visibility.Collapsed : Visibility.Visible;
+		if (premium)
+		{
+			AppIsland.CornerRadius = TrayIsland.CornerRadius = new CornerRadius(islandRadius);
+			// the network panel draws its body on its content; the panel itself needs one too, or its edge line stands alone
+			NetworkFlyoutRoot.SetResourceReference(Border.BackgroundProperty, "TB.NetworkBackground");
+			AppIsland.Margin = new Thickness(2.0 - step, step, 2.0 - step, step);
+			// the strip to the right of the island stays the show-desktop corner; its width is the flyouts' distance from the edge
+			TrayIsland.Margin = new Thickness(-6.0, step, 6.0, step);
+			ShowDesktop.Width = 6.0;
+			ActionCenterBtn.Margin = islands ? new Thickness(0.0, 0.0, step, 0.0) : default;
+		}
+	}
+
+	// The islands' fill, and the window behind them: see-through, but not to the mouse.
+	private void ApplyBarSurface()
+	{
+		if (!Look.Premium)
+		{
+			return;
+		}
+		Color body = DarkRest.Visuals ? DarkRestPalette.PopupColor : (base.Background as SolidColorBrush)?.Color ?? Color.FromRgb(0x19, 0x16, 0x14);
+		byte alpha = DarkRest.Visuals ? (byte)0xF4 : (byte)System.Math.Max(body.A, (byte)0xD8);
+		Brush fill = Look.Body(body, alpha);
+		base.Resources["TB.Island"] = fill;
+		base.Background = HasIslands ? Look.HitOnly : fill;
+		base.Resources["TB.BtnHover"] = Look.Lift1;
+		base.Resources["TB.BtnActive"] = Look.Lift2;
+		base.Resources["TB.BtnPressed"] = Look.Lift3;
+		base.Resources["TB.BtnRunning"] = Brushes.Transparent;
+		base.Resources["TB.GlyphHover"] = Look.Lift1;
+		base.Resources["TB.GlyphPressed"] = Look.Lift3;
+	}
+}
+
+// QA (--looktest): this bar with sample apps, laid out at a width and drawn on a transparent bitmap.
+public partial class TaskbarWindow
+{
+	internal System.Windows.Media.Imaging.BitmapSource QaLookStrip(double width, string[] exes, out Rect start, out Rect tray)
+	{
+		_isPrimary = true;
+		_pinItems.Clear();
+		int i = 0;
+		foreach (string exe in exes)
+		{
+			// one running, one in front, one with two windows, the rest only pinned
+			PinnedTile tile = new PinnedTile { Name = System.IO.Path.GetFileNameWithoutExtension(exe), LaunchPath = exe, ExePath = exe, Icon = AppInventory.LoadIcon(exe, 48) };
+			tile.IsRunning = i is 0 or 2 or 3 or 5;
+			tile.IsForeground = i == 2;
+			tile.MultiInstance = i == 3;
+			_pinItems.Add(tile);
+			i++;
+		}
+		_toolbars.Clear();
+		_toolbars.Add(new ToolbarVm { Name = "Desktop", Path = "C:\\" });
+		ApplyTaskbarSize();
+		ApplyTaskbarColor();
+		ApplyStartGlyph();
+		_tray.VolumePct = 60;
+		_tray.Muted = false;
+		_tray.SetNetwork(up: true, wifi: false);
+		TrayPanel.Visibility = Visibility.Visible;
+		ClockTime.Text = "18:30";
+		ClockDate.Text = "Fri, 25 Dec";
+		FrameworkElement root = (FrameworkElement)base.Content;
+		for (int pass = 0; pass < 4; pass++)
+		{
+			root.Measure(new Size(width, HeightPx));
+			root.Arrange(new Rect(0.0, 0.0, width, HeightPx));
+			root.UpdateLayout();
+			ReflowAppStrip();
+		}
+		root.UpdateLayout();
+		start = StartButton.TransformToAncestor(root).TransformBounds(new Rect(StartButton.RenderSize));
+		tray = TrayRoot.TransformToAncestor(root).TransformBounds(new Rect(TrayRoot.RenderSize));
+		System.Windows.Media.Imaging.RenderTargetBitmap rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
+		rtb.Render(root);
+		return rtb;
+	}
+
+	// The mouse over every button of the bar at once: each highlight has round corners and stays inside its island.
+	internal (bool Ok, string Note) QaHighlights(string png)
+	{
+		FrameworkElement root = (FrameworkElement)base.Content;
+		(Rect app, Rect tray, _) = QaIslands();
+		System.Collections.Generic.List<FrameworkElement> targets = new System.Collections.Generic.List<FrameworkElement>();
+		void Walk(DependencyObject at, System.Action<FrameworkElement> found)
+		{
+			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++)
+			{
+				DependencyObject child = VisualTreeHelper.GetChild(at, i);
+				// (not IsVisible: the bar hides itself while the user has a fullscreen app in front)
+				if (child is FrameworkElement { Visibility: Visibility.Visible } e)
+				{
+					found(e);
+					Walk(e, found);
+				}
+			}
+		}
+		Walk(root, e =>
+		{
+			if (e is Button || ReferenceEquals(e, ClockPanel))
+			{
+				targets.Add(e);
+			}
+		});
+		System.Collections.Generic.List<string> bad = new System.Collections.Generic.List<string>();
+		int seen = 0;
+		foreach (FrameworkElement t in targets)
+		{
+			string name = t.Name.Length > 0 ? t.Name : (t.DataContext as ToolbarVm)?.Name ?? (t.DataContext as PinItem)?.GetType().Name ?? t.GetType().Name;
+			PretendMouseOver(t);
+			root.UpdateLayout();
+			int lit = 0;
+			Walk(t, e =>
+			{
+				if (e is not Border b || (b.Background as SolidColorBrush)?.Color.A is null or 0 || b.ActualHeight < 12.0)
+				{
+					return;
+				}
+				lit++;
+				Rect r = b.TransformToAncestor(root).TransformBounds(new Rect(b.RenderSize));
+				bool inside = Rect.Inflate(app, -2.0, -2.0).Contains(r) || Rect.Inflate(tray, -2.0, -2.0).Contains(r);
+				if (!inside || b.CornerRadius.TopLeft < 4.0)
+				{
+					bad.Add($"{name} {r} radius={b.CornerRadius.TopLeft}");
+				}
+			});
+			seen += lit;
+			if (lit == 0)
+			{
+				bad.Add(name + " does not light up");
+			}
+		}
+		System.Windows.Media.Imaging.RenderTargetBitmap rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)root.ActualWidth, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
+		rtb.Render(root);
+		System.Windows.Media.Imaging.PngBitmapEncoder enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+		enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+		using (System.IO.FileStream fs = System.IO.File.Create(png))
+		{
+			enc.Save(fs);
+		}
+		return (bad.Count == 0 && targets.Count >= 12, bad.Count == 0 ? $"{targets.Count} buttons, {seen} highlights" : string.Join(" ; ", bad));
+	}
+
+	// Sets IsMouseOver itself (it is read-only), so the templates' own hover triggers run without a real mouse.
+	private static void PretendMouseOver(DependencyObject target)
+	{
+		const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+		object? key = typeof(UIElement).GetField("IsMouseOverPropertyKey", any)?.GetValue(null);
+		if (key is DependencyPropertyKey k)
+		{
+			target.SetValue(k, true);
+		}
+	}
+
+	// QA: where the window really is (it must stay off the screens in a test).
+	internal bool QaOffScreen()
+	{
+		nint h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+		return GetWindowRect(h, out RECT r) && r.right <= -1000 && r.bottom <= -1000;
+	}
+
+	internal (Rect App, Rect Tray, bool Shown) QaIslands()
+	{
+		FrameworkElement root = (FrameworkElement)base.Content;
+		return (AppIsland.TransformToAncestor(root).TransformBounds(new Rect(AppIsland.RenderSize)), TrayIsland.TransformToAncestor(root).TransformBounds(new Rect(TrayIsland.RenderSize)), AppIsland.IsVisible);
+	}
+}

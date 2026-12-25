@@ -652,8 +652,22 @@ public sealed partial class Win7StartMenu
         _qaChecks.Add("INFO " + s);
     }
 
+    // Checks of the Windows 7 look's own sizes, glass, gutter and key order. The premium look's are in --looktest.
+    private static readonly HashSet<string> ClassicOnly = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "geometry-window", "geometry-list-pane", "geometry-search-box", "geometry-shutdown", "geometry-picture-frame", "geometry-row36",
+        "geometry-command-row", "geometry-right-column", "geometry-tree", "geometry-search", "geometry-message", "shutdown-template",
+        "shutdown-divider-etch", "light-dismiss-inside", "power-placement", "glass-translucent", "glass-sheen-streaks", "contrast-glass-rendered",
+        "flip-brushes", "keyboard-script", "keyboard-more", "menu-order", "menu-style", "no-mdl2", "search-budget"
+    };
+
     private void QaTry(string name, Func<(bool Ok, string Detail)> body)
     {
+        if (Look.Premium && ClassicOnly.Contains(name))
+        {
+            Info(name + " SKIP measures the classic layout");
+            return;
+        }
         _qaCurrentCheck = name;
         try
         {
@@ -724,7 +738,7 @@ public sealed partial class Win7StartMenu
             ToggleAllPrograms();
             bool inAll = _allMode;
             QaKey(Key.Escape);
-            bool a2 = inAll && !_allMode && IsVisible && _cmdRow.Text == "All Programs";
+            bool a2 = inAll && !_allMode && IsVisible && _cmdRow.Text == (Look.Premium ? "All apps" : "All Programs");
             int t = _qaTrace.Count;
             QaKey(Key.Escape);
             bool a3 = TraceSince(t, "hide cause = esc") && !IsVisible;
@@ -883,7 +897,7 @@ public sealed partial class Win7StartMenu
                 QaClick(right[pc]);
             }
             bool recorded = _qaActions.Count == n + 1 && _qaActions[^1] == "win81:pcsettings";
-            return (pc >= 0 && cp == pc + 1 && recorded, $"PC settings at {pc}, Control Panel at {cp}, last action '{(_qaActions.Count > 0 ? _qaActions[^1] : "")}'");
+            return (pc >= 0 && (Look.Premium ? cp >= 0 : cp == pc + 1) && recorded, $"PC settings at {pc}, Control Panel at {cp}, last action '{(_qaActions.Count > 0 ? _qaActions[^1] : "")}'");
         });
 
         QaTry("settings-writes-injected", delegate
@@ -1234,7 +1248,7 @@ public sealed partial class Win7StartMenu
             AppEntry noGlyph = new AppEntry { Name = "QA glyph", LaunchPath = "win81:qa-noglyph", TileBrush = Brushes.Transparent };
             W7Row row = new W7Row(W7Row.Kind.Program22, onGlass: false);
             BindIcon(row, noGlyph);
-            bool letterShown = row.IconSource is BitmapSource ls && ls.PixelWidth == 16;
+            bool letterShown = row.IconSource is BitmapSource ls && ls.PixelWidth == (int)Math.Round(row.IconBox * _iconScale, MidpointRounding.AwayFromZero);
             bool noShell = !W7Icons.TryGet(noGlyph.LaunchPath, 16, 16, out _);
             bool ok = first && reused && retried && letterShown && noShell;
             return (ok, $"letter={first} reusedWhileFresh={reused} reloadedWhenStale={retried} releasedGlyph: letter={letterShown} noShellRequest={noShell}");
@@ -1505,6 +1519,10 @@ public sealed partial class Win7StartMenu
                         bad.Add(key);
                     }
                 }
+                if (Look.Premium)
+                {
+                    bad.Remove("W7.GlassTint");   // the premium panel is painted from its own body brush
+                }
                 Check("flip-brushes", bad.Count == 0, $"keys W7.PaneBg, W7.Ink, W7.SearchBg, W7.GlassTint resolved to the new dictionary; mismatched=[{string.Join(", ", bad)}] isDark={ShellTheme.IsDark}");
             }
             finally
@@ -1606,6 +1624,12 @@ public sealed partial class Win7StartMenu
             void Target(string name, Color fg, Color bg, double min)
             {
                 double cr = Win7Palette.Contrast(fg, bg);
+                if (Look.Premium && name is "ink-hot" or "search-hint" or "search-ink")
+                {
+                    // the premium highlights are washes over the pane
+                    bg = Win7Palette.Over(Win7Palette.EndColor(d[name == "ink-hot" ? "W7.HotFill" : "W7.SearchBg"]), C("W7.PaneBg"));
+                    cr = Win7Palette.Contrast(fg, bg);
+                }
                 Check("contrast-palette-" + name, cr >= min, $"{Hex(fg)} on {Hex(bg)} = {cr:0.00} (>= {min})");
             }
             Target("ink-pane", C("W7.Ink"), C("W7.PaneBg"), 7.0);
@@ -3008,7 +3032,7 @@ public sealed partial class Win7StartMenu
             Step("PageUp->back to the first row", ReferenceEquals(_sel, all1[0]));
             QaKey(Key.Up);
             QaKey(Key.Left);
-            Step("Left(Back)->main view, command row", !_allMode && ReferenceEquals(_sel, _cmdRow) && _cmdRow.Text == "All Programs");
+            Step("Left(Back)->main view, command row", !_allMode && ReferenceEquals(_sel, _cmdRow) && _cmdRow.Text == (Look.Premium ? "All apps" : "All Programs"));
             QaKey(Key.Down);
             QaKey(Key.Down);
             W7Row second = (W7Row)_sel!;
@@ -3870,7 +3894,7 @@ public sealed partial class Win7StartMenu
             bool search = _view == View.Search && !_allMode && ReferenceEquals(_progList, _searchList) && _cmdRow.Text == "See more results"
                 && results.Count > 0 && ReferenceEquals(_sel, results[0]) && _selByKeyboard;
             _search.Clear();
-            bool main = _view == View.Main && !_allMode && ReferenceEquals(_progList, _mainList) && _cmdRow.Text == "All Programs" && _sel == null
+            bool main = _view == View.Main && !_allMode && ReferenceEquals(_progList, _mainList) && _cmdRow.Text == (Look.Premium ? "All apps" : "All Programs") && _sel == null
                 && _allList.Visibility == Visibility.Collapsed && _searchList.Visibility == Visibility.Collapsed;
             return (inAll && search && main, $"in All Programs={inAll}; typed 'c'->search view, first result selected={search}; cleared->main view={main}");
         });
@@ -3890,7 +3914,7 @@ public sealed partial class Win7StartMenu
             bool cleared = _search.Text.Length == 0 && _view == View.Main && IsVisible && IsOpen;
             ToggleAllPrograms();
             QaKey(Key.Escape);
-            bool back = _view == View.Main && !_allMode && _cmdRow.Text == "All Programs" && IsOpen;
+            bool back = _view == View.Main && !_allMode && _cmdRow.Text == (Look.Premium ? "All apps" : "All Programs") && IsOpen;
             int t = _qaTrace.Count;
             QaKey(Key.Escape);
             bool closed = !IsVisible && TraceSince(t, "hide cause = esc");
@@ -4289,8 +4313,9 @@ public sealed partial class Win7StartMenu
             ShowMenu("qa");
             ToggleAllPrograms();
             UpdateLayout();
-            const int px = 16;
-            bool Real(AppEntry a) => !IsGlyphEntry(a) && W7Icons.TryGet(a.LaunchPath, 16, px, out W7Icons.Entry e) && !e.IsLetter;
+            int box = Look.Premium ? 24 : 16;
+            int px = (int)Math.Round(box * _iconScale, MidpointRounding.AwayFromZero);
+            bool Real(AppEntry a) => !IsGlyphEntry(a) && W7Icons.TryGet(a.LaunchPath, box, px, out W7Icons.Entry e) && !e.IsLetter;
             TreeNode? rootNode = _allNodes.FirstOrDefault((TreeNode n) => n.App != null && Real(n.App));
             TreeNode? folder = null;
             foreach (TreeNode f in _allNodes.Where((TreeNode n) => n.Folder != null))
@@ -4311,8 +4336,8 @@ public sealed partial class Win7StartMenu
             AppEntry rootApp = rootNode.App!;
             AppEntry childApp = folder.Children!.First((TreeNode c) => Real(c.App!)).App!;
             string folderName = folder.Folder!;
-            W7Icons.QaPutLetter(rootApp.LaunchPath, 16, px, rootApp.Name);
-            W7Icons.QaPutLetter(childApp.LaunchPath, 16, px, childApp.Name);
+            W7Icons.QaPutLetter(rootApp.LaunchPath, box, px, rootApp.Name);
+            W7Icons.QaPutLetter(childApp.LaunchPath, box, px, childApp.Name);
             // Rebuilt now (as at a cold logon): both rows show their letter.
             _allStale = true;
             ToggleAllPrograms();
@@ -4324,7 +4349,7 @@ public sealed partial class Win7StartMenu
             ToggleFolder(f2, expand: false, bringIntoView: false);
             W7Row rootRow = RowOf(rootApp);
             W7Row childRow = RowOf(childApp);
-            bool Letter(W7Row r, AppEntry a) => W7Icons.TryGet(a.LaunchPath, 16, px, out W7Icons.Entry e) && e.IsLetter && ReferenceEquals(r.IconSource, e.Img) && _letterRows.Contains(r);
+            bool Letter(W7Row r, AppEntry a) => W7Icons.TryGet(a.LaunchPath, box, px, out W7Icons.Entry e) && e.IsLetter && ReferenceEquals(r.IconSource, e.Img) && _letterRows.Contains(r);
             bool lettersShown = Letter(rootRow, rootApp) && Letter(childRow, childApp);
             // While fresh, a later visit keeps the letter and loads nothing.
             int loads = W7Icons.SyncLoads;
@@ -4340,10 +4365,10 @@ public sealed partial class Win7StartMenu
                 W7Icons.LetterRetryMs = 0;
                 ToggleAllPrograms();
                 ToggleAllPrograms();
-                rootFixed = Real(rootApp) && W7Icons.TryGet(rootApp.LaunchPath, 16, px, out W7Icons.Entry re) && ReferenceEquals(rootRow.IconSource, re.Img) && !_letterRows.Contains(rootRow);
+                rootFixed = Real(rootApp) && W7Icons.TryGet(rootApp.LaunchPath, box, px, out W7Icons.Entry re) && ReferenceEquals(rootRow.IconSource, re.Img) && !_letterRows.Contains(rootRow);
                 childWaited = Letter(childRow, childApp);
                 ToggleFolder(f2, expand: true, bringIntoView: false);
-                childFixed = Real(childApp) && W7Icons.TryGet(childApp.LaunchPath, 16, px, out W7Icons.Entry ce) && ReferenceEquals(childRow.IconSource, ce.Img) && !_letterRows.Contains(childRow);
+                childFixed = Real(childApp) && W7Icons.TryGet(childApp.LaunchPath, box, px, out W7Icons.Entry ce) && ReferenceEquals(childRow.IconSource, ce.Img) && !_letterRows.Contains(childRow);
             }
             finally
             {

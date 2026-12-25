@@ -258,7 +258,50 @@ internal static class Win7Palette
         {
             ApplyRest(d);
         }
+        d["W7.FooterBg"] = F(Colors.Transparent);
+        if (Look.Premium)
+        {
+            ApplyPremium(d, dark, rest);
+        }
         return d;
+    }
+
+    // The Premium look on top of either theme: one panel, quiet washes for the highlight instead of outlined fills, hairlines
+    // instead of etched grooves.
+    private static void ApplyPremium(ResourceDictionary d, bool dark, bool rest)
+    {
+        static SolidColorBrush S(string hex) => F(H(hex));
+        Color panel = rest ? DarkRestPalette.PopupColor : H(dark ? "#1E1B19" : "#FBF9F7");
+        d["W7.PaneBg"] = Look.Body(panel, 0xFB);
+        d["W7.PaneBorder"] = dark ? Look.Rim : S("#22000000");
+        d["W7.FooterBg"] = S(dark ? "#22000000" : "#08000000");
+        d["W7.GroupRule"] = S(dark ? "#14FFF4E8" : "#14000000");
+        d["W7.GroupHeaderInk"] = d["W7.Ink"];
+        SolidColorBrush none = F(Colors.Transparent);
+        foreach (string key in new[] { "W7.HotStroke", "W7.HotInner", "W7.PressStroke", "W7.PowerFill", "W7.PowerStroke", "W7.PowerInner", "W7.PowerHotStroke", "W7.MenuGutter", "W7.MenuGutterLine", "W7.MenuGutterLine2", "W7.MenuHotStroke", "W7.MenuHotInner", "W7.MenuSep2", "W7.MenuShadow1", "W7.MenuShadow2", "W7.TipShadow" })
+        {
+            d[key] = none;
+        }
+        Brush hot = dark ? Look.Lift1 : S("#0D000000");
+        Brush press = dark ? Look.Lift3 : S("#1C000000");
+        d["W7.HotFill"] = hot;
+        d["W7.PressFill"] = press;
+        d["W7.PowerHotFill"] = hot;
+        d["W7.PowerPressFill"] = press;
+        d["W7.SearchBg"] = dark ? Look.Lift1 : S("#0A000000");
+        d["W7.SearchHint"] = S(dark ? "#A39A90" : "#6F6760");
+        d["W7.SearchBorder"] = S(dark ? "#1CFFF4E8" : "#1A000000");
+        d["W7.SearchBorderFocus"] = rest ? F(DarkRestPalette.AccentLineColor) : S(dark ? "#CF9C74" : "#9A6A47");
+        d["W7.MenuBg"] = F(panel);
+        d["W7.MenuBorder"] = dark ? Look.Rim : S("#22000000");
+        d["W7.MenuSep"] = S(dark ? "#1CFFF4E8" : "#1A000000");
+        d["W7.MenuHotFill"] = dark ? Look.Lift2 : S("#10000000");
+        if (rest)
+        {
+            d["W7.ScrollThumb"] = S("#6D665E");
+        }
+        d["W7.TipBg"] = F(panel);
+        d["W7.TipBorder"] = dark ? Look.Rim : S("#22000000");
     }
 
     // Dark rest: a near-black list pane, menus and tooltips, soft ink, neutral hover and pressed fills outlined in the

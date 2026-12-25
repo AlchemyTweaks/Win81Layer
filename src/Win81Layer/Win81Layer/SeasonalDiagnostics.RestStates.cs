@@ -481,7 +481,8 @@ internal static partial class SeasonalDiagnostics
                 (double ir, double ig, double ib) = RegionAverage(vol, (int)(c.Left + 21), (int)(c.Top + 18), 3, 3);
                 Color icon = Color.FromRgb((byte)ir, (byte)ig, (byte)ib);
                 Color plate = Px(vol, (int)(c.Left + 4), (int)(c.Top + 4));
-                if (body.R > 0x14 || body.G > 0x14 || body.B > 0x14) bad.Add("row body " + Hex(body));
+                int most = Look.Premium ? 0x1E : 0x14;
+                if (body.R > most || body.G > most || body.B > most) bad.Add("row body " + Hex(body));
                 if (dTick < 3.0) bad.Add($"default tick {dTick:F2}");
                 if (oTick > 1.3) bad.Add($"tick on the other row {oTick:F2}");
                 if (dName < 4.5) bad.Add($"default name {dName:F2}");
@@ -571,7 +572,7 @@ internal static partial class SeasonalDiagnostics
             Color barFill = Px(bar, 1900, 1075);
             double label = ContrastIn(bar, new Int32Rect(0, 1040, 900, 30), new Int32Rect(1200, 1040, 200, 30));
             Color brightest = Brightest(bar, new Int32Rect(0, 990, 1920, 90));
-            bool ok = Near(check, DarkRestPalette.AccentFillColor, 3) && Near(barFill, DarkRestPalette.PopupColor, 2) && label >= 4.5 && brightest.R < 0xF0;
+            bool ok = Near(check, DarkRestPalette.AccentFillColor, 3) && Near(barFill, DarkRestPalette.PopupColor, 2) && label >= 4.5 && brightest.R < (Look.Premium ? 0xF1 : 0xF0);
             Check("rest-start-appbar", ok, $"check corner {Hex(check)} bar {Hex(barFill)} labels {label:F2} brightest {Hex(brightest)}");
         }
         // the zoomed-out group name over the picture: 4.5:1 like over the drawn scene
@@ -616,7 +617,11 @@ internal static partial class SeasonalDiagnostics
             Color active = (f.Taskbar.QaResource("TB.BtnActive") as SolidColorBrush)?.Color ?? Colors.Magenta;
             Color startOpen = TaskbarWindow.StartSurfaceTone("windows81", "open");
             bool flat = !ShellSkin.GlassOn;
-            bool ok = edge == Color.FromRgb(0x14, 0x14, 0x14) && (!flat || Contrast(active, Colors.Black) >= 1.8) && Contrast(startOpen, Colors.Black) >= 1.4 && startOpen.A == 255;
+            Color under = DarkRestPalette.PopupColor;
+            // premium: washes over the island the buttons sit on
+            bool ok = Look.Premium
+                ? Contrast(Win7Palette.Over(active, under), under) >= 1.2 && Contrast(Win7Palette.Over(startOpen, under), under) >= 1.2
+                : edge == Color.FromRgb(0x14, 0x14, 0x14) && (!flat || Contrast(active, Colors.Black) >= 1.8) && Contrast(startOpen, Colors.Black) >= 1.4 && startOpen.A == 255;
             Check("rest-taskbar-states", ok, $"edge {Hex(edge)} active {Hex(active)} (flat={flat}) start open {Hex(startOpen)}");
         }
         // menu icons are plain line icons that take the row's own ink: no fill and no colour of their own
@@ -670,7 +675,8 @@ internal static partial class SeasonalDiagnostics
                 int i = (y * w + x) * 4;
                 bool hit = Math.Abs(p[i + 2] - c.R) <= 3 && Math.Abs(p[i + 1] - c.G) <= 3 && Math.Abs(p[i] - c.B) <= 3;
                 run = hit ? run + 1 : 0;
-                if (run >= 20)
+                // (a round track's straight edge is shorter)
+                if (run >= (Look.Premium ? 8 : 20))
                 {
                     return (x - run + 1, y);
                 }

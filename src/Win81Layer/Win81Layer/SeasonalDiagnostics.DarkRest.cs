@@ -376,7 +376,12 @@ internal static partial class SeasonalDiagnostics
 				}
 				// Below 0.38 the tones are neutral (the black family); from 0.38 they take the accent's hue at a low
 				// saturation.
-				(string Hex, double L)[] table = new (string, double)[8]
+				(string Hex, double L)[] table = Look.Premium
+					? new (string, double)[8]
+					{
+						("#050505", 0.16), ("#1E1A18", 0.28), ("#1E1A18", 0.30), ("#141210", 0.32), ("#141210", 0.34), ("#705948", 0.46), ("#7C6350", 0.50), ("#7C6350", 0.52)
+					}
+					: new (string, double)[8]
 				{
 					("#050505", 0.16), ("#121212", 0.28), ("#121212", 0.30), ("#0A0A0A", 0.32), ("#0A0A0A", 0.34), ("#705948", 0.46), ("#7C6350", 0.50), ("#7C6350", 0.52)
 				};
@@ -391,12 +396,14 @@ internal static partial class SeasonalDiagnostics
 					{
 						bad.Add($"{l:F2}: {Hex(c)} want {want}");
 					}
-					if (l < 0.38 ? s != 0.0 : (s > 0.225 || HueDistance(h, accentHue) > 3.0))
+					if (l < 0.38 ? s > (Look.Premium ? RestS : 0.0) : (s > 0.225 || HueDistance(h, accentHue) > 3.0))
 					{
 						bad.Add($"{l:F2}: s={s:F3} hue={h:F1} accent hue={accentHue:F1}");
 					}
 				}
-				foreach ((string from, string want) in new (string, string)[3] { ("#FF00A0E7", "#46382D"), ("#FFCF2056", "#493A2F"), ("#FF2DB72C", "#45372C") })
+				foreach ((string from, string want) in Look.Premium
+					? new (string, string)[3] { ("#FF00A0E7", "#49372B"), ("#FFCF2056", "#4B392C"), ("#FF2DB72C", "#48362A") }
+					: new (string, string)[3] { ("#FF00A0E7", "#46382D"), ("#FFCF2056", "#493A2F"), ("#FF2DB72C", "#45372C") })
 				{
 					Color m = DarkRestPalette.Mute(SeasonalArt.Hex(from));
 					got.Add($"mute {from}={Hex(m)}");
@@ -873,7 +880,8 @@ internal static partial class SeasonalDiagnostics
 		Color fillC = Color.FromRgb((byte)fr, (byte)fg, (byte)fb);
 		Color borderC = Color.FromRgb((byte)br, (byte)bgc, (byte)bb);
 		Color outsideC = Color.FromRgb((byte)or, (byte)og, (byte)ob);
-		bool fillOk = Math.Abs(fr - 0x14) <= 2 && Math.Abs(fg - 0x14) <= 2 && Math.Abs(fb - 0x14) <= 2;
+		Color fieldWant = RestColor("#FF141414", "#FF221E1B");
+		bool fillOk = Math.Abs(fr - fieldWant.R) <= 2 && Math.Abs(fg - fieldWant.G) <= 2 && Math.Abs(fb - fieldWant.B) <= 2;
 		Check("rest-start-apps-search-dark", field.Width > 8 && fillOk && Contrast(borderC, fillC) >= 3.0 && Contrast(borderC, outsideC) >= 3.0,
 			$"field={field} fill={Hex(fillC)} border={Hex(borderC)} {Contrast(borderC, fillC):F2}:1 vs fill, {Contrast(borderC, outsideC):F2}:1 vs {Hex(outsideC)}");
 		start.QaRenderPersonalize(Path.Combine(outDir, "personalize-rest.png"));
@@ -966,7 +974,7 @@ internal static partial class SeasonalDiagnostics
 					Color chrome = TaskbarTheme.ChromeColor();
 					Color source = TaskbarTheme.SourceAccent();
 					bool cached = TaskbarTheme.TryCachedSourceAccent(out Color cachedSource);
-					if (bg != SeasonalArt.Hex("#FF000000") || chrome != SeasonalArt.Hex("#FF0F0F0F") || source != SeasonalArt.Hex("#FF705948") || !cached || cachedSource != source)
+					if (bg != RestColor("#FF000000", "#FF0C0B0A") || chrome != RestColor("#FF0F0F0F", "#FF191614") || source != SeasonalArt.Hex("#FF705948") || !cached || cachedSource != source)
 					{
 						bad.Add($"{mode}/{transparent}/{owns}: bg={bg} chrome={chrome} source={source} cached={cached}");
 					}
@@ -1035,8 +1043,9 @@ internal static partial class SeasonalDiagnostics
 		// the rest tone rule, read back from the brushes the flyout theme wrote
 		List<string> bad = new List<string>();
 		List<string> got = new List<string>();
-		void Want(string key, int stop, string want)
+		void Want(string key, int stop, string classic, string premium)
 		{
+			string want = Look.Premium ? premium : classic;
 			Brush? b = taskbar.QaResource(key);
 			Color? c = b is LinearGradientBrush lg && stop < lg.GradientStops.Count ? lg.GradientStops[stop].Color : (b as SolidColorBrush)?.Color;
 			string label = key + (stop > 0 || b is LinearGradientBrush ? "[" + stop + "]" : "");
@@ -1047,25 +1056,25 @@ internal static partial class SeasonalDiagnostics
 				bad.Add(label + " want " + want);
 			}
 		}
-		Want("TB.ClockBody", 0, "#FF0F0F0F");
-		Want("TB.ClockBody", 1, "#FF0A0A0A");
-		Want("TB.ClockFooter", 0, "#FF0A0A0A");
-		Want("TB.ClockBorder", 0, "#FF4D4D4D");
-		Want("TB.ClockLink", 0, "#FFC0AB9B");
-		Want("TB.ClockSelection", 0, "#FF7C6350");
-		Want("TB.Ink", 0, "#FFE3DCD3");
-		Want("TB.FlyoutBg", 0, "#F20F0F0F");
+		Want("TB.ClockBody", 0, "#FF0F0F0F", "#FF191614");
+		Want("TB.ClockBody", 1, "#FF0A0A0A", "#FF141210");
+		Want("TB.ClockFooter", 0, "#FF0A0A0A", "#FF141210");
+		Want("TB.ClockBorder", 0, "#FF4D4D4D", "#FF3B342E");
+		Want("TB.ClockLink", 0, "#FFC0AB9B", "#FFE0B793");
+		Want("TB.ClockSelection", 0, "#FF7C6350", "#FF86634B");
+		Want("TB.Ink", 0, "#FFE3DCD3", "#FFF0E9E0");
+		Want("TB.FlyoutBg", 0, "#F20F0F0F", "#F2191614");
 		string volume = Path.Combine(outDir, "flyout-volume-rest.png");
 		RestVolumeRender(volume, taskbar);
 		Rect volumeProbe = taskbar.QaFlyoutBodyProbe("volume");
 		string network = Path.Combine(outDir, "flyout-network-rest.png");
 		taskbar.QaRenderNetworkFlyout(network, QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
-		Want("TB.NetworkState", 0, "#FF141414");
-		Want("TB.SoundBorder", 0, "#FF4D4D4D");
-		Want("TB.NetworkLink", 0, "#FFC0AB9B");
+		Want("TB.NetworkState", 0, "#FF141414", "#FF221E1B");
+		Want("TB.SoundBorder", 0, "#FF4D4D4D", "#FF3B342E");
+		Want("TB.NetworkLink", 0, "#FFC0AB9B", "#FFE0B793");
 		// the volume slider fill and the foreground button's line: the accent line, not a near-white accent
-		Want("TB.Accent", 0, "#FFA48670");
-		Want("Metro81.ScrollThumbBrushDark", 0, "#FF5E5E5E");
+		Want("TB.Accent", 0, "#FFA48670", "#FFCF9C74");
+		Want("Metro81.ScrollThumbBrushDark", 0, "#FF5E5E5E", "#FF6D665E");
 		Metrics["RestFlyoutTones"] = got;
 		Check("rest-flyout-tones", bad.Count == 0, bad.Count == 0 ? string.Join(" ", got) : string.Join(" ; ", bad) + " | " + string.Join(" ", got));
 		List<string> bodies = new List<string>();
@@ -1082,7 +1091,7 @@ internal static partial class SeasonalDiagnostics
 			}
 			RegionStats body = Region(path, (int)Math.Round(probe.X), (int)Math.Round(probe.Y), Math.Max(1, (int)Math.Round(probe.Width)), Math.Max(1, (int)Math.Round(probe.Height)));
 			bodies.Add(Path.GetFileName(path) + ": " + body);
-			dark &= body.L <= 0.07 && body.S <= 0.05;
+			dark &= body.L <= RestL(0.07) && body.S <= RestS;
 		}
 		Check("rest-flyouts-dark", dark, string.Join(" ; ", bodies));
 	}
@@ -1095,7 +1104,7 @@ internal static partial class SeasonalDiagnostics
 		// flyouts' bound (rest-flyouts-dark)
 		Rect acBand = _restActionCenter.BackgroundProbe;
 		RegionStats panel = Region(ac, (int)Math.Round(acBand.X), (int)Math.Round(acBand.Y), (int)Math.Round(acBand.Width), (int)Math.Round(acBand.Height));
-		Check("rest-actioncenter", !acBand.IsEmpty && panel.L <= 0.07 && panel.Chroma <= 3, panel.ToString());
+		Check("rest-actioncenter", !acBand.IsEmpty && panel.L <= RestL(0.07) && panel.Chroma <= (Look.Premium ? 6 : 3), panel.ToString());
 		string search = Path.Combine(outDir, "searchpane-rest.png");
 		f.Search.QaRender(search, RestQuery, 920.0);
 		RegionStats searchPane = Region(search, 10, 820, 300, 80);
@@ -1106,12 +1115,12 @@ internal static partial class SeasonalDiagnostics
 		Color sField = Color.FromRgb((byte)sfr, (byte)sfg, (byte)sfb);
 		Color sBorder = Color.FromRgb((byte)sbr, (byte)sbg, (byte)sbb);
 		Color sPane = Color.FromRgb((byte)spr, (byte)spg, (byte)spb);
-		Check("rest-searchpane", searchPane.L <= 0.05 && searchPane.S <= 0.05 && Contrast(sBorder, sField) >= 3.0 && Contrast(sBorder, sPane) >= 3.0,
+		Check("rest-searchpane", searchPane.L <= RestL(0.05) && searchPane.S <= RestS && Contrast(sBorder, sField) >= 3.0 && Contrast(sBorder, sPane) >= 3.0,
 			$"pane={searchPane} field={Hex(sField)} border={Hex(sBorder)} {Contrast(sBorder, sField):F2}:1 vs field, {Contrast(sBorder, sPane):F2}:1 vs pane {Hex(sPane)}");
 		string settings = Path.Combine(outDir, "settingspane-rest.png");
 		f.Settings.QaRender(settings, 1040.0);
 		RegionStats settingsPane = Region(settings, 10, 880, 320, 140);
-		Check("rest-settingspane", settingsPane.L <= 0.05 && settingsPane.S <= 0.05, settingsPane.ToString());
+		Check("rest-settingspane", settingsPane.L <= RestL(0.05) && settingsPane.S <= RestS, settingsPane.ToString());
 		string charms = Path.Combine(outDir, "charms-rest.png");
 		f.Charms.QaRender(charms);
 		// the big date and time shown with the charms
@@ -1125,12 +1134,13 @@ internal static partial class SeasonalDiagnostics
 			clock.Close();
 		}
 		RegionStats charmsBar = Region(charms, 0, 0, Math.Max(1, LoadPng(charms).PixelWidth), 40);
-		Check("rest-charms", charmsBar.L <= 0.05 && charmsBar.S <= 0.05, charmsBar.ToString());
+		Check("rest-charms", charmsBar.L <= RestL(0.05) && charmsBar.S <= RestS, charmsBar.ToString());
 		string osd = Path.Combine(outDir, "osd-rest.png");
 		f.Osd.QaRenderCard(osd);
 		BitmapSource osdBmp = LoadPng(osd);
-		RegionStats osdCard = Region(osd, 0, 0, osdBmp.PixelWidth, 8);
-		Check("rest-osd", osdCard.L <= 0.07 && osdCard.S <= 0.05, osdCard.ToString());
+		// (premium: inside the lit edge and the round corners)
+		RegionStats osdCard = Look.Premium ? Region(osd, 20, 2, osdBmp.PixelWidth - 40, 6) : Region(osd, 0, 0, osdBmp.PixelWidth, 8);
+		Check("rest-osd", osdCard.L <= RestL(0.07) && osdCard.S <= RestS, osdCard.ToString());
 		string switcher = Path.Combine(outDir, "switcher-rest.png");
 		AppSwitcher sw = new AppSwitcher();
 		sw.QaRender(switcher);
@@ -1138,7 +1148,7 @@ internal static partial class SeasonalDiagnostics
 		BitmapSource swBmp = LoadPng(switcher);
 		// the panel margin left of the window list, from below the search box to above the Start bar
 		RegionStats swPanel = Region(switcher, 0, 50, 8, swBmp.PixelHeight - 120);
-		Check("rest-switcher", swPanel.L <= 0.07 && swPanel.S <= 0.05, swPanel.ToString());
+		Check("rest-switcher", swPanel.L <= RestL(0.07) && swPanel.S <= RestS, swPanel.ToString());
 		RestSwitcherSelectedRender(Path.Combine(outDir, "switcher-rest-selected.png"), sw);
 		// Windows 7 Start menu: Dark rest's black set on the dark one, with the muted accent as its glass colour, over the
 		// black desktop (not the harness's blue-green test backdrop)
@@ -1149,12 +1159,12 @@ internal static partial class SeasonalDiagnostics
 		double maxS = stops.Max(c => Hsl(c.R, c.G, c.B).S);
 		// the glass column right of the place links (no text there)
 		RegionStats glassColumn = Region(win7Path, 388, 40, 16, 400);
-		Check("rest-win7start", pane == Win7Palette.PaneRest && maxS <= 0.20 && glassColumn.S <= 0.20 && glassColumn.L <= 0.12,
+		Check("rest-win7start", (Look.Premium || pane == Win7Palette.PaneRest) && maxS <= 0.20 && glassColumn.S <= 0.20 && glassColumn.L <= RestL(0.12),
 			$"pane={(pane.HasValue ? Hex(pane.Value) : "none")} glassMaxS={maxS:F3} glassColumn={glassColumn}");
 		// context menus and Metro controls: the Dark rest set
 		Color menuBg = TaskbarContextMenu.QaMenuBackground();
 		Color surface = (Application.Current.Resources["Metro81.MenuSurface"] as SolidColorBrush)?.Color ?? Colors.Transparent;
-		Check("contextmenu-rest", menuBg == SeasonalArt.Hex("#FF0F0F0F") && surface == SeasonalArt.Hex("#FF0F0F0F"), $"menu={Hex(menuBg)} token={Hex(surface)}");
+		Check("contextmenu-rest", menuBg == RestColor("#FF0F0F0F", "#FF191614") && surface == RestColor("#FF0F0F0F", "#FF191614"), $"menu={Hex(menuBg)} token={Hex(surface)}");
 	}
 
 	private static void RestPcSettings(string outDir, PcSettingsWindow pc)
@@ -1171,16 +1181,16 @@ internal static partial class SeasonalDiagnostics
 		BitmapSource bmp = LoadPng(launcher);
 		// the page right of the content column, full height
 		RegionStats page = Region(launcher, 820, 0, 80, bmp.PixelHeight);
-		Check("rest-pcsettings-launcher", tiles == 4 && selected == SeasonalTheme.RestTooltip && page.L <= 0.04,
+		Check("rest-pcsettings-launcher", tiles == 4 && selected == SeasonalTheme.RestTooltip && page.L <= RestL(0.04),
 			$"tiles={tiles} selected={selected} page={page}");
 		string devices = Path.Combine(outDir, "pcsettings-rest-devices.png");
 		pc.QaRender(devices, "PC & devices", 1366.0, 768.0);
 		RegionStats right = Region(devices, 1000, 400, 360, 360);
-		Check("rest-pcsettings-devices", right.L <= 0.04, right.ToString());
+		Check("rest-pcsettings-devices", right.L <= RestL(0.04), right.ToString());
 		// The controls of the black page: the selected picker tile is framed clearly (3:1 or more on the page), On and Off
 		// toggles read apart (3:1 between the fills) with the thumb clear on both, and the scrollbar thumb is a neutral
 		// grey clear on its track.
-		Color pageBg = SeasonalArt.Hex("#FF000000");
+		Color pageBg = DarkRestPalette.CanvasColor;
 		(_, _, Color frame) = pc.QaSeasonTilesWithFrame();
 		Color on = ((pc.TryFindResource("Metro81.ToggleSwitch") as Style)?.Resources["MenuAccent"] as SolidColorBrush)?.Color ?? Colors.Transparent;
 		Color off = (pc.TryFindResource("Metro81.ToggleTrack") as SolidColorBrush)?.Color ?? Colors.Transparent;
@@ -1191,8 +1201,8 @@ internal static partial class SeasonalDiagnostics
 		double frameC = Contrast(frame, pageBg);
 		double toggleC = Contrast(on, off);
 		double knobC = Math.Min(Contrast(knob, on), Contrast(knob, off));
-		bool quietThumb = thumb.A == 255 && Hsl(thumb.R, thumb.G, thumb.B).S <= 0.05 && Contrast(thumb, track) >= 3.0;
-		Check("rest-pcsettings-controls", frameC >= 3.0 && toggleC >= 3.0 && knobC >= 3.0 && quietThumb && field == SeasonalArt.Hex("#FF141414") && on == SeasonalArt.Hex("#FF7C6350"),
+		bool quietThumb = thumb.A == 255 && Hsl(thumb.R, thumb.G, thumb.B).S <= RestS && Contrast(thumb, track) >= 3.0;
+		Check("rest-pcsettings-controls", frameC >= 3.0 && toggleC >= 3.0 && knobC >= 3.0 && quietThumb && field == RestColor("#FF141414", "#FF221E1B") && on == RestColor("#FF7C6350", "#FF86634B"),
 			$"selectedFrame={Hex(frame)} {frameC:F2}:1 toggleOn={Hex(on)} off={Hex(off)} {toggleC:F2}:1 knob={knobC:F2}:1 thumb={Hex(thumb)} on {Hex(track)} {Contrast(thumb, track):F2}:1 field={Hex(field)}");
 	}
 
@@ -1214,7 +1224,7 @@ internal static partial class SeasonalDiagnostics
 			w.RefreshAccent();
 			Color normalInk = (w.Resources["CaptionInk"] as SolidColorBrush)?.Color ?? Colors.Transparent;
 			bool glass = ShellSkin.OwnedAeroOn;
-			bool ok = glass || (restInk == DarkRestPalette.InkColor && activeText == DarkRestPalette.InkColor && active == DarkRestPalette.AccentColor
+			bool ok = glass || (restInk == DarkRestPalette.InkColor && activeText == DarkRestPalette.InkColor && active == RestColor("#FF705948", "#FF705948") && Contrast(activeText, active) >= 4.5
 				&& inactive == DarkRestPalette.FieldColor && inactiveText == DarkRestPalette.Ink2Color && normalInk == Color.FromRgb(68, 68, 68));
 			Check("caption-rest", ok, $"rest ink={Hex(restInk)} active={Hex(active)}/{Hex(activeText)} inactive={Hex(inactive)}/{Hex(inactiveText)} normal={Hex(normalInk)} ownedAero={glass}");
 		}
@@ -1231,6 +1241,13 @@ internal static partial class SeasonalDiagnostics
 		double lb = ColorMath.RelLuminance(b);
 		return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
 	}
+
+	// Dark rest per look: neutral blacks in the classic one, warm and a step lighter in the premium one.
+	private static double RestL(double classic) => Look.Premium ? classic + 0.035 : classic;
+
+	private static double RestS => Look.Premium ? 0.13 : 0.05;
+
+	private static Color RestColor(string classic, string premium) => SeasonalArt.Hex(Look.Premium ? premium : classic);
 
 	// Mean HSL lightness and mean chroma (max - min channel, 0-255) of the pixels, and the HSL saturation of their average.
 	private readonly record struct RegionStats(double L, double Chroma, double S)

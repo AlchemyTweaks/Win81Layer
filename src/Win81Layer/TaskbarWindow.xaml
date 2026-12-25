@@ -58,7 +58,8 @@
           <Control.Template>
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid>
-                <Border Name="Bd" Background="#00FFFFFF" Padding="0" MinWidth="{DynamicResource TB.TraySlotWidth}" MinHeight="{DynamicResource TB.TraySlotWidth}">
+                <Border Name="Bd" Background="#00FFFFFF" Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}" />
+                <Border Name="Slot" Background="#00FFFFFF" Padding="0" MinWidth="{DynamicResource TB.TraySlotWidth}" MinHeight="{DynamicResource TB.TraySlotWidth}">
                   <Grid>
                     <Image Name="IconImg" Width="{DynamicResource TB.TrayAppIconSize}" Height="{DynamicResource TB.TrayAppIconSize}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" local:RestFlag.On="{DynamicResource TB.RestIcons}">
                       <Image.Source>
@@ -76,12 +77,12 @@
               </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
-                  <Setter TargetName="Bd" Property="Border.Background" Value="#22FFFFFF" />
+                  <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.GlyphHover}" />
                 </Trigger>
                 <DataTrigger Value="True" Binding="{Binding HasHost}">
                   <Setter TargetName="IconImg" Property="UIElement.Visibility" Value="Collapsed" />
                   <Setter TargetName="HostHolder" Property="UIElement.Visibility" Value="Visible" />
-                  <Setter TargetName="Bd" Property="Border.Padding" Value="0" />
+                  <Setter TargetName="Slot" Property="Border.Padding" Value="0" />
                 </DataTrigger>
                 <DataTrigger Value="1" Binding="{Binding DropHint}">
                   <Setter TargetName="HintL" Property="UIElement.Visibility" Value="Visible" />
@@ -98,8 +99,9 @@
         <Button Cursor="Hand" Width="48" FocusVisualStyle="{x:Null}" ToolTip="{Binding Name}" AutomationProperties.Name="{Binding Name}" Click="OnPinnedClick" MouseRightButtonUp="OnPinnedRightClick" PreviewMouseLeftButtonDown="OnPinnedDragStart" PreviewMouseMove="OnPinnedDragMove" PreviewMouseLeftButtonUp="OnPinnedDragEnd" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
           <Control.Template>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="#00FFFFFF" Height="{DynamicResource TB.BarHeight}">
-                <Grid>
+              <Grid Height="{DynamicResource TB.BarHeight}" Background="#00FFFFFF">
+                <Border Name="Bd" Background="#00FFFFFF" Margin="{DynamicResource TB.TileMargin}" CornerRadius="{DynamicResource TB.TileRadius}" />
+                <Grid Margin="{DynamicResource TB.TileLift}">
                   <Image Width="{DynamicResource TB.IconSize}" Height="{DynamicResource TB.IconSize}" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" local:RestFlag.On="{DynamicResource TB.RestIcons}">
                     <Image.Source>
                       <MultiBinding Converter="{StaticResource RestIconEdge}">
@@ -108,12 +110,12 @@
                       </MultiBinding>
                     </Image.Source>
                   </Image>
-                  <StackPanel Name="Ind" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" Visibility="Collapsed">
-                    <Border Name="Seg1" Height="3" Width="22" Background="{DynamicResource TB.AccentDim}" />
-                    <Border Name="Seg2" Height="3" Width="0" Background="{DynamicResource TB.AccentDim}" />
-                  </StackPanel>
                 </Grid>
-              </Border>
+                <StackPanel Name="Ind" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="{DynamicResource TB.IndMargin}" Visibility="Collapsed" IsHitTestVisible="False">
+                  <Border Name="Seg1" Height="3" Width="{DynamicResource TB.IndIdle}" CornerRadius="{DynamicResource TB.IndRadius}" Background="{DynamicResource TB.AccentDim}" />
+                  <Border Name="Seg2" Height="3" Width="0" CornerRadius="{DynamicResource TB.IndRadius}" Background="{DynamicResource TB.AccentDim}" />
+                </StackPanel>
+              </Grid>
               <ControlTemplate.Triggers>
                 <DataTrigger Value="True" Binding="{Binding IsRunning}">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnRunning}" />
@@ -123,15 +125,23 @@
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnHover}" />
                 </Trigger>
                 <DataTrigger Value="True" Binding="{Binding MultiInstance}">
-                  <Setter TargetName="Seg1" Property="FrameworkElement.Width" Value="10" />
-                  <Setter TargetName="Seg2" Property="FrameworkElement.Width" Value="10" />
+                  <Setter TargetName="Seg1" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndMulti}" />
+                  <Setter TargetName="Seg2" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndMulti}" />
                   <Setter TargetName="Seg2" Property="FrameworkElement.Margin" Value="3,0,0,0" />
                 </DataTrigger>
                 <DataTrigger Value="True" Binding="{Binding IsForeground}">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnActive}" />
                   <Setter TargetName="Seg1" Value="{DynamicResource TB.Accent}" Property="Border.Background" />
                   <Setter TargetName="Seg2" Value="{DynamicResource TB.Accent}" Property="Border.Background" />
+                  <Setter TargetName="Seg1" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndActive}" />
                 </DataTrigger>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsForeground}" Value="True" />
+                    <Condition Binding="{Binding MultiInstance}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter TargetName="Seg1" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndMultiActive}" />
+                </MultiDataTrigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnPressed}" />
                 </Trigger>
@@ -144,7 +154,8 @@
         <Button Cursor="Hand" MaxWidth="200" FocusVisualStyle="{x:Null}" ToolTip="{Binding Title}" AutomationProperties.Name="{Binding Title}" Click="OnTaskClick" MouseRightButtonUp="OnTaskRightClick" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
           <Control.Template>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="{DynamicResource TB.BtnRunning}" Height="{DynamicResource TB.BarHeight}">
+              <Grid Height="{DynamicResource TB.BarHeight}" Background="#00FFFFFF">
+                <Border Name="Bd" Background="{DynamicResource TB.BtnRunning}" Margin="{DynamicResource TB.TileMargin}" CornerRadius="{DynamicResource TB.TileRadius}" />
                 <Grid>
                   <StackPanel Orientation="Horizontal" Margin="10,0" VerticalAlignment="Center">
                     <Image Width="{DynamicResource TB.IconSize}" Height="{DynamicResource TB.IconSize}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" local:RestFlag.On="{DynamicResource TB.RestIcons}">
@@ -157,9 +168,9 @@
                     </Image>
                     <TextBlock Foreground="{DynamicResource TB.GlyphInk}" FontFamily="Segoe UI" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Title}" Visibility="{Binding ShowLabel, Converter={StaticResource B2V}}" />
                   </StackPanel>
-                  <Border Name="Ul" Height="3" Background="{DynamicResource TB.AccentDim}" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="6,0,6,2" />
+                  <Border Name="Ul" Height="3" Background="{DynamicResource TB.AccentDim}" VerticalAlignment="Bottom" CornerRadius="{DynamicResource TB.IndRadius}" HorizontalAlignment="{DynamicResource TB.UlAlign}" Width="{DynamicResource TB.UlIdle}" Margin="{DynamicResource TB.UlMargin}" />
                 </Grid>
-              </Border>
+              </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnHover}" />
@@ -167,6 +178,7 @@
                 <DataTrigger Value="True" Binding="{Binding IsForeground}">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnActive}" />
                   <Setter TargetName="Ul" Value="{DynamicResource TB.Accent}" Property="Border.Background" />
+                  <Setter TargetName="Ul" Property="FrameworkElement.Width" Value="{DynamicResource TB.UlActive}" />
                 </DataTrigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnPressed}" />
@@ -225,8 +237,8 @@
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Name="TileSurface" RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="True">
                 <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
-                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="#22FFFFFF" BorderThickness="1" />
-                <Border Name="HoverLayer" Background="#20FFFFFF" Opacity="0" IsHitTestVisible="False" />
+                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="{x:Static local:Look.CardRadius}" />
+                <Border Name="HoverLayer" Background="#20FFFFFF" CornerRadius="{x:Static local:Look.CardRadius}" Opacity="0" IsHitTestVisible="False" />
                 <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
               </Grid>
               <ControlTemplate.Triggers>
@@ -278,7 +290,7 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="{TemplateBinding Control.Background}" Padding="8,5">
+              <Border Name="Bd" Background="{TemplateBinding Control.Background}" Padding="8,5" CornerRadius="{x:Static local:Look.SmallRadius}">
                 <ContentPresenter HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="Center" />
               </Border>
               <ControlTemplate.Triggers>
@@ -296,9 +308,9 @@
       </Style>
       <Style x:Key="MetroTrayCommandButton" TargetType="{x:Type Button}">
         <Setter Property="Foreground" Value="{DynamicResource TB.Ink}" />
-        <Setter Property="Background" Value="#14000000" />
+        <Setter Property="Background" Value="#00000000" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Height" Value="56" />
+        <Setter Property="Height" Value="{x:Static local:Look.CommandHeight}" />
         <Setter Property="Padding" Value="10,0" />
         <Setter Property="FrameworkElement.Cursor" Value="Hand" />
         <Setter Property="FrameworkElement.FocusVisualStyle" Value="{x:Null}" />
@@ -308,8 +320,8 @@
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Name="CommandSurface" Background="{TemplateBinding Control.Background}" SnapsToDevicePixels="True">
-                <Border Name="HoverLayer" Background="#00FFFFFF" />
-                <Border BorderBrush="#2EFFFFFF" BorderThickness="0,0,0,1" />
+                <Border Name="HoverLayer" Background="#00FFFFFF" CornerRadius="{x:Static local:Look.RowRadius}" />
+                <Border BorderBrush="#2EFFFFFF" BorderThickness="{x:Static local:Look.CommandDivider}" />
                 <ContentPresenter Margin="{TemplateBinding Control.Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
               </Grid>
               <ControlTemplate.Triggers>
@@ -342,7 +354,7 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="#00FFFFFF" Padding="6,3" CornerRadius="2">
+              <Border Name="Bd" Background="#00FFFFFF" Padding="6,3" CornerRadius="{x:Static local:Look.SmallRadius}">
                 <ContentPresenter />
               </Border>
               <ControlTemplate.Triggers>
@@ -370,9 +382,10 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="{TemplateBinding Control.Background}" Padding="{TemplateBinding Control.Padding}" SnapsToDevicePixels="True">
-                <ContentPresenter HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding Control.VerticalContentAlignment}" />
-              </Border>
+              <Grid Background="#00FFFFFF" SnapsToDevicePixels="True">
+                <Border Name="Bd" Background="{TemplateBinding Control.Background}" Margin="{x:Static local:Look.RowInset}" CornerRadius="{x:Static local:Look.RowRadius}" />
+                <ContentPresenter Margin="{TemplateBinding Control.Padding}" HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding Control.VerticalContentAlignment}" />
+              </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsKeyboardFocused" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.FlyoutHover}" />
@@ -460,8 +473,8 @@
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid SnapsToDevicePixels="True">
-                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="{TemplateBinding Control.BorderBrush}" BorderThickness="{TemplateBinding Control.BorderThickness}" SnapsToDevicePixels="True" />
-                <Border Name="Wash" Background="#00FFFFFF" SnapsToDevicePixels="True" />
+                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="{TemplateBinding Control.BorderBrush}" BorderThickness="{TemplateBinding Control.BorderThickness}" CornerRadius="{x:Static local:Look.RowRadius}" SnapsToDevicePixels="True" />
+                <Border Name="Wash" Background="#00FFFFFF" CornerRadius="{x:Static local:Look.RowRadius}" SnapsToDevicePixels="True" />
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1" />
               </Grid>
               <ControlTemplate.Triggers>
@@ -486,6 +499,7 @@
            stretched over is hit-testable (a transparent template root); arrows step 1, PageUp / PageDown 10. -->
       <Style x:Key="MetroSlider" TargetType="{x:Type Slider}">
         <Setter Property="Slider.IsMoveToPointEnabled" Value="True" />
+        <Setter Property="local:SliderGrab.Anywhere" Value="True" />
         <Setter Property="MinHeight" Value="24" />
         <Setter Property="Focusable" Value="True" />
         <Setter Property="SmallChange" Value="1" />
@@ -497,14 +511,14 @@
               <Grid Name="SliderRoot" Background="#00FFFFFF" VerticalAlignment="Stretch" SnapsToDevicePixels="True">
                 <!-- Unfilled track: was #59FFFFFF (35% white) which read as a faint line on the dark flyout; raised to
                      ~60% white and 3px so the bar is clearly visible in every state (shared by the main + per-app sliders). -->
-                <Border Height="8" Background="{DynamicResource TB.SliderTrack}" VerticalAlignment="Center" />
-                <Border Height="8" BorderBrush="{DynamicResource TB.SliderTrackBorder}" BorderThickness="1" VerticalAlignment="Center" />
+                <Border Height="{x:Static local:Look.BarHeight}" CornerRadius="{x:Static local:Look.BarRadius}" Background="{DynamicResource TB.SliderTrack}" VerticalAlignment="Center" />
+                <Border Height="{x:Static local:Look.BarHeight}" CornerRadius="{x:Static local:Look.BarRadius}" BorderBrush="{DynamicResource TB.SliderTrackBorder}" BorderThickness="1" VerticalAlignment="Center" />
                 <Track Name="PART_Track">
                   <Track.DecreaseRepeatButton>
                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" OverridesDefaultStyle="True">
                       <Control.Template>
                         <ControlTemplate TargetType="{x:Type RepeatButton}">
-                          <Border Height="8" Background="{DynamicResource TB.Accent}" VerticalAlignment="Center" />
+                          <Border Height="{x:Static local:Look.BarHeight}" CornerRadius="{x:Static local:Look.BarRadius}" Margin="{x:Static local:Look.BarFillMargin}" Background="{DynamicResource TB.Accent}" VerticalAlignment="Center" />
                         </ControlTemplate>
                       </Control.Template>
                     </RepeatButton>
@@ -522,7 +536,9 @@
                     <Thumb Focusable="False" OverridesDefaultStyle="True">
                       <Control.Template>
                         <ControlTemplate TargetType="{x:Type Thumb}">
-                          <Rectangle Width="10" Height="24" Fill="{DynamicResource TB.Ink}" />
+                          <Grid Width="{x:Static local:Look.BarThumbWidth}" Background="#00FFFFFF">
+                            <Rectangle Width="{x:Static local:Look.BarKnobWidth}" Height="{x:Static local:Look.BarKnobHeight}" RadiusX="{x:Static local:Look.BarKnobRadius}" RadiusY="{x:Static local:Look.BarKnobRadius}" VerticalAlignment="Center" Fill="{DynamicResource TB.Ink}" />
+                          </Grid>
                         </ControlTemplate>
                       </Control.Template>
                     </Thumb>
@@ -549,9 +565,10 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="#00FFFFFF" Padding="{TemplateBinding Padding}">
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
+              <Grid Background="#00FFFFFF">
+                <Border Name="Bd" Background="#00FFFFFF" Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}" />
+                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.GlyphHover}" />
@@ -584,12 +601,16 @@
       <ColumnDefinition Width="0" />
       <ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
+    <!-- the Premium look's floating bar: one island behind Start and the apps, one behind the tray (ApplyBarShape) -->
+    <local:RimBorder x:Name="AppIsland" Grid.Column="2" Grid.ColumnSpan="3" Visibility="Collapsed" BorderThickness="1" BorderBrush="{x:Static local:Look.Rim}" Background="{DynamicResource TB.Island}" IsHitTestVisible="False" SnapsToDevicePixels="True" UseLayoutRounding="True" />
+    <local:RimBorder x:Name="TrayIsland" Grid.Column="6" Visibility="Collapsed" BorderThickness="1" BorderBrush="{x:Static local:Look.Rim}" Background="{DynamicResource TB.Island}" IsHitTestVisible="False" SnapsToDevicePixels="True" UseLayoutRounding="True" />
     <StackPanel Name="LeftCluster" Grid.Column="2" Orientation="Horizontal">
       <Button Name="StartButton" Width="48" Height="{DynamicResource TB.BarHeight}" Cursor="Hand" ToolTip="Start" FocusVisualStyle="{x:Null}" Click="OnStartClick" MouseEnter="OnStartBtnEnter" MouseLeave="OnStartBtnLeave" PreviewMouseLeftButtonDown="OnStartBtnDown" PreviewMouseLeftButtonUp="OnStartBtnUp">
         <Control.Template>
           <ControlTemplate TargetType="{x:Type Button}">
-            <Border Name="Bd" Background="{DynamicResource TB.StartSurface}" BorderBrush="{DynamicResource TB.StartFrame}" BorderThickness="1,0" SnapsToDevicePixels="True">
-              <Grid>
+            <Grid Background="#00FFFFFF" SnapsToDevicePixels="True">
+              <Border Name="Bd" Background="{DynamicResource TB.StartSurface}" BorderBrush="{DynamicResource TB.StartFrame}" BorderThickness="{DynamicResource TB.StartFrameThickness}" Margin="{DynamicResource TB.TileMargin}" CornerRadius="{DynamicResource TB.TileRadius}" SnapsToDevicePixels="True" />
+              <Grid Margin="{DynamicResource TB.StartInset}">
                 <Ellipse Name="StartOrb" Width="40" Height="40" Visibility="Collapsed" SnapsToDevicePixels="True" StrokeThickness="1">
                   <Ellipse.Fill>
                     <RadialGradientBrush GradientOrigin="0.5,0.26" Center="0.5,0.42" RadiusX="0.78" RadiusY="0.9">
@@ -609,7 +630,7 @@
                   </UIElement.OpacityMask>
                 </Rectangle>
               </Grid>
-            </Border>
+            </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="UIElement.IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.StartSurfaceHover}" />
@@ -646,7 +667,7 @@
       </ItemsControl>
       <Button Name="TaskOverflowButton" Grid.Column="1" Width="40" Style="{StaticResource TrayGlyph}" Content="&#xE70D;" ToolTip="More open apps" Visibility="Collapsed" Click="OnTaskOverflow" />
       <Popup Name="TaskOverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=TaskOverflowButton}" Opened="OnBarPopupOpened">
-        <Border Background="{DynamicResource TB.FlyoutBg}" BorderBrush="#40FFFFFF" BorderThickness="1" CornerRadius="0" Padding="6" MinWidth="188" MaxWidth="268" UseLayoutRounding="True">
+        <local:RimBorder Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="6" MinWidth="188" MaxWidth="268" UseLayoutRounding="True">
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="464">
             <StackPanel>
               <StackPanel Name="PinOverflowSection" Visibility="Collapsed">
@@ -663,7 +684,7 @@
               </StackPanel>
             </StackPanel>
           </ScrollViewer>
-        </Border>
+        </local:RimBorder>
       </Popup>
     </Grid>
     <StackPanel Name="TrayRoot" Grid.Column="6" Orientation="Horizontal" UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -682,15 +703,19 @@
                     Cursor="Hand" ToolTip="{Binding Path}" VerticalAlignment="Stretch">
               <Button.Template>
                 <ControlTemplate TargetType="Button">
-                  <Border Name="bd" Background="Transparent" Padding="8,0" VerticalAlignment="Stretch">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Grid Background="Transparent" VerticalAlignment="Stretch">
+                    <Border Name="bd" Background="Transparent" Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}" />
+                    <StackPanel Orientation="Horizontal" Margin="{DynamicResource TB.ToolbarPadding}" VerticalAlignment="Center">
                       <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                       <TextBlock Text="&#187;" Foreground="{DynamicResource TB.InkSoft}" FontFamily="Segoe UI" FontSize="12" FontWeight="Bold" Margin="5,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
-                  </Border>
+                  </Grid>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="bd" Property="Background" Value="#22FFFFFF" />
+                      <Setter TargetName="bd" Property="Background" Value="{DynamicResource TB.GlyphHover}" />
+                    </Trigger>
+                    <Trigger Property="IsPressed" Value="True">
+                      <Setter TargetName="bd" Property="Background" Value="{DynamicResource TB.ToolbarPressed}" />
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -707,7 +732,7 @@
         </StackPanel>
         <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Show hidden icons (drop an icon here to hide it)" Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
         <Popup Name="OverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=OverflowChevron}" Opened="OnBarPopupOpened">
-          <Border Background="{DynamicResource TB.FlyoutBg}" BorderBrush="#40FFFFFF" BorderThickness="1" CornerRadius="0" Padding="4,4" UseLayoutRounding="True">
+          <local:RimBorder Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="4,4" UseLayoutRounding="True">
             <ItemsControl Name="OverflowHost" ItemTemplate="{StaticResource TrayIconTemplate}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -715,7 +740,7 @@
                 </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
             </ItemsControl>
-          </Border>
+          </local:RimBorder>
         </Popup>
         <ItemsControl Name="TrayAppHost" VerticalAlignment="Stretch" ItemTemplate="{StaticResource TrayIconTemplate}" AllowDrop="True" Background="#00FFFFFF" DragOver="OnTrayDragOver" Drop="OnTrayStripDrop">
           <ItemsControl.ItemsPanel>
@@ -728,11 +753,11 @@
           <Image Width="{DynamicResource TB.Win81TrayIconSize}" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" Source="{Binding NetImage}" Opacity="{DynamicResource TB.SystemGlyphOpacity}" />
         </Button>
         <Popup Name="NetPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=NetButton}" Opened="OnNetworkPopupOpened" Closed="OnNetworkPopupClosed">
-          <Border Name="NetworkFlyoutRoot" Width="376" Height="444" Background="#00000000" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder x:Name="NetworkFlyoutRoot" Width="376" Height="444" Background="#00000000" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform>
               <TranslateTransform x:Name="NetworkFlyoutSlide" />
             </Border.RenderTransform>
-            <Grid Background="{DynamicResource TB.NetworkBackground}">
+            <Grid Background="{DynamicResource TB.NetworkBackground}" local:Look.ClipRadius="15">
               <Grid.RowDefinitions>
                 <RowDefinition x:Name="NetworkHeaderRow" Height="100" />
                 <RowDefinition Height="*" />
@@ -769,7 +794,7 @@
                                 <Thumb Focusable="False" Cursor="Hand">
                                   <Thumb.Template>
                                     <ControlTemplate TargetType="{x:Type Thumb}">
-                                      <Grid Background="Transparent"><Border Name="ThumbVisual" Width="5" Background="{DynamicResource Metro81.ScrollThumbBrushDark}" HorizontalAlignment="Center" /></Grid>
+                                      <Grid Background="Transparent"><Border Name="ThumbVisual" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="5" Background="{DynamicResource Metro81.ScrollThumbBrushDark}" HorizontalAlignment="Center" /></Grid>
                                       <ControlTemplate.Triggers>
                                         <Trigger Property="UIElement.IsMouseOver" Value="True"><Setter TargetName="ThumbVisual" Property="Border.Background" Value="{DynamicResource Metro81.ScrollThumbHoverBrushDark}" /></Trigger>
                                         <Trigger Property="Thumb.IsDragging" Value="True"><Setter TargetName="ThumbVisual" Property="Border.Background" Value="{DynamicResource Metro81.ScrollThumbPressedBrushDark}" /></Trigger>
@@ -787,9 +812,9 @@
                   </Style>
                 </ScrollViewer.Resources>
                 <StackPanel Name="NetworkBodyPanel">
-                  <Border Name="NetStateBanner" Background="{DynamicResource TB.NetworkState}" BorderBrush="#36FFFFFF" BorderThickness="1" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
+                  <local:RimBorder x:Name="NetStateBanner" CornerRadius="{x:Static local:Look.RowRadius}" Background="{DynamicResource TB.NetworkState}" BorderBrush="#36FFFFFF" BorderThickness="1" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
                     <TextBlock Name="NetStateMessage" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI Semilight" FontSize="12" TextWrapping="Wrap" />
-                  </Border>
+                  </local:RimBorder>
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="104" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
@@ -843,12 +868,12 @@
                 </Grid>
               </Border>
             </Grid>
-          </Border>
+          </local:RimBorder>
         </Popup>
         <Popup Name="NetworkCommandPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=NetButton}" Opened="OnNetworkCommandPopupOpened" Closed="OnTrayCommandPopupClosed">
-          <Border Name="NetworkCommandRoot" Width="290" Background="{DynamicResource TB.NetworkBackground}" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder x:Name="NetworkCommandRoot" Width="290" Background="{DynamicResource TB.NetworkBackground}" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform><TranslateTransform x:Name="NetworkCommandSlide" /></Border.RenderTransform>
-            <StackPanel Name="NetworkCommandList">
+            <StackPanel Name="NetworkCommandList" Margin="{x:Static local:Look.CommandListMargin}">
               <!-- the default command: a neutral row with a SemiBold label (an accent fill read as a stuck hover) -->
               <Button Name="NetworkCommandSharingCenter" Style="{StaticResource MetroTrayCommandButton}" Click="OnOpenNetworkSharingCenter" ToolTip="Open Network and Sharing Center">
                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -875,7 +900,7 @@
                 </Grid>
               </Button>
             </StackPanel>
-          </Border>
+          </local:RimBorder>
         </Popup>
         <Button Name="VolumeButton" Style="{StaticResource TrayIcon}" ToolTip="{Binding VolumeTip}" Click="OnVolumeClick" MouseWheel="OnVolumeWheel" MouseRightButtonUp="OnVolumeRightClick">
           <Grid>
@@ -888,8 +913,8 @@
           <!-- The volume flyout: a compact quick-settings panel in the Action Center family, 376 DIP wide and as tall as its
                content (the master row, the output devices, the input device and the app volumes behind two disclosure rows,
                the footer). The frame and body appear at once; only VolumeContent moves and fades. -->
-          <Border Name="VolumeFlyoutRoot" Width="376" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained" PreviewKeyDown="OnVolumeFlyoutKeyDown">
-            <Grid ClipToBounds="True">
+          <local:RimBorder x:Name="VolumeFlyoutRoot" Width="376" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained" PreviewKeyDown="OnVolumeFlyoutKeyDown">
+            <Grid ClipToBounds="True" local:Look.ClipRadius="15">
               <Grid Name="VolumeContent">
                 <Grid.RenderTransform>
                   <TranslateTransform x:Name="VolumeFlyoutSlide" />
@@ -933,7 +958,7 @@
                                     <Thumb.Template>
                                       <ControlTemplate TargetType="{x:Type Thumb}">
                                         <Grid Background="#00FFFFFF">
-                                          <Border Name="ThumbVisual" Width="4" Margin="0,1" Background="{DynamicResource Metro81.ScrollThumbBrushDark}" HorizontalAlignment="Center" />
+                                          <Border Name="ThumbVisual" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="4" Margin="0,1" Background="{DynamicResource Metro81.ScrollThumbBrushDark}" HorizontalAlignment="Center" />
                                         </Grid>
                                         <ControlTemplate.Triggers>
                                           <Trigger Property="UIElement.IsMouseOver" Value="True">
@@ -1137,12 +1162,12 @@
                 </Border>
               </Grid>
             </Grid>
-          </Border>
+          </local:RimBorder>
         </Popup>
         <Popup Name="SoundCommandPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=VolumeButton}" Opened="OnSoundCommandPopupOpened" Closed="OnTrayCommandPopupClosed">
-          <Border Name="SoundCommandRoot" Width="272" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="0" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder x:Name="SoundCommandRoot" Width="272" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform><TranslateTransform x:Name="SoundCommandSlide" /></Border.RenderTransform>
-            <StackPanel Name="SoundCommandList">
+            <StackPanel Name="SoundCommandList" Margin="{x:Static local:Look.CommandListMargin}">
               <!-- the default command: a neutral row with a SemiBold label; the icons are the flyout tiles' icons -->
               <Button Name="SoundCommandMixer" Style="{StaticResource MetroTrayCommandButton}" Click="OnOpenClassicVolumeMixer" ToolTip="Open volume mixer">
                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -1175,19 +1200,33 @@
                 </Grid>
               </Button>
             </StackPanel>
-          </Border>
+          </local:RimBorder>
         </Popup>
       </StackPanel>
-      <StackPanel Name="ClockPanel" VerticalAlignment="Center" Margin="12,0" MinWidth="70" Cursor="Hand" ToolTip="Date and time" MouseLeftButtonUp="OnClockClick" MouseRightButtonUp="OnClockRightClick">
-        <TextBlock Name="ClockTime" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="13" HorizontalAlignment="Right" />
-        <TextBlock Name="ClockDate" Foreground="#CCFFFFFF" FontFamily="Segoe UI" FontSize="11" HorizontalAlignment="Right" />
-      </StackPanel>
+      <Grid Name="ClockPanel" Background="#00FFFFFF" Cursor="Hand" ToolTip="Date and time" MouseLeftButtonUp="OnClockClick" MouseRightButtonUp="OnClockRightClick">
+        <Border Name="ClockHover" Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}">
+          <Border.Style>
+            <Style TargetType="{x:Type Border}">
+              <Setter Property="Background" Value="#00FFFFFF" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=ClockPanel}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource TB.ClockHover}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+        </Border>
+        <StackPanel Name="ClockText" VerticalAlignment="Center" Margin="12,0" MinWidth="70">
+          <TextBlock Name="ClockTime" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="13" HorizontalAlignment="Right" />
+          <TextBlock Name="ClockDate" Foreground="#CCFFFFFF" FontFamily="Segoe UI" FontSize="11" HorizontalAlignment="Right" />
+        </StackPanel>
+      </Grid>
       <Popup Name="ClockPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=ClockPanel}" Opened="OnClockPopupOpened" Closed="OnClockPopupClosed">
         <!-- The clock and calendar: a compact quick-settings panel in the Action Center family, 376 x 357 DIP (the time and
              the date, the month and its navigation, six week rows, the settings footer). The frame and body appear at once;
              only ClockContent moves and fades. -->
-        <Border Name="ClockFlyoutRoot" Width="376" Height="357" Background="{DynamicResource TB.ClockBackground}" BorderBrush="{DynamicResource TB.ClockBorder}" BorderThickness="1" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnClockFlyoutKeyDown">
-          <Grid ClipToBounds="True">
+        <local:RimBorder x:Name="ClockFlyoutRoot" Width="376" Height="357" Background="{DynamicResource TB.ClockBackground}" BorderBrush="{DynamicResource TB.ClockBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnClockFlyoutKeyDown">
+          <Grid ClipToBounds="True" local:Look.ClipRadius="15">
             <Grid Name="ClockContent">
               <Grid.RenderTransform>
                 <TranslateTransform x:Name="ClockFlyoutSlide" />
@@ -1243,7 +1282,7 @@
               </Border>
             </Grid>
           </Grid>
-        </Border>
+        </local:RimBorder>
       </Popup>
       <Button Name="ActionCenterBtn" Style="{StaticResource TrayIcon}" ToolTip="Action center" Click="OnActionCenter">
         <Grid>
@@ -1251,8 +1290,8 @@
           <TextBlock Name="NotifGlyphNative" Visibility="Collapsed" Text="&#xE7E7;" FontFamily="Segoe MDL2 Assets" FontSize="{DynamicResource TB.GlyphSize}" Foreground="{DynamicResource TB.GlyphInk}" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Grid>
       </Button>
-      <Border Name="ShowDesktop" Width="8" Background="#11FFFFFF" Cursor="Hand" ToolTip="Show desktop" MouseLeftButtonUp="OnShowDesktop" MouseEnter="OnShowDesktopEnter" MouseLeave="OnShowDesktopLeave" />
+      <Border Name="ShowDesktop" Width="8" Background="{DynamicResource TB.ShowDesktop}" Cursor="Hand" ToolTip="Show desktop" MouseLeftButtonUp="OnShowDesktop" MouseEnter="OnShowDesktopEnter" MouseLeave="OnShowDesktopLeave" />
     </StackPanel>
-    <Border Grid.Column="0" Grid.ColumnSpan="7" VerticalAlignment="Top" Height="1" Background="{DynamicResource TB.BarEdge}" IsHitTestVisible="False" />
+    <Border Name="BarEdgeLine" Grid.Column="0" Grid.ColumnSpan="7" VerticalAlignment="Top" Height="1" Background="{DynamicResource TB.BarEdge}" IsHitTestVisible="False" />
   </Grid>
 </Window>

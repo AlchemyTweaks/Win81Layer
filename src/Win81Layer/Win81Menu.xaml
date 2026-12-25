@@ -30,7 +30,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Separator}">
-          <Border Height="1" Background="{DynamicResource M.Sep}" Margin="8,3" SnapsToDevicePixels="True" />
+          <Border Height="1" Background="{DynamicResource M.Sep}" Margin="{x:Static local:Look.MenuSeparatorMargin}" SnapsToDevicePixels="True" />
         </ControlTemplate>
       </Setter.Value>
     </Setter>
@@ -39,7 +39,7 @@
        have a submenu, so a plain row instantiates fewer elements. Both share one layout. -->
   <ControlTemplate x:Key="Win81MenuItemLeafTemplate" TargetType="{x:Type MenuItem}">
     <!-- A command row: the submenu row's layout (below) without its popup and chevron. -->
-    <Border Name="Bd" MinHeight="32" Background="#00FFFFFF" BorderBrush="Transparent" BorderThickness="1" SnapsToDevicePixels="True" UseLayoutRounding="True">
+    <Border Name="Bd" MinHeight="32" Background="#00FFFFFF" CornerRadius="{x:Static local:Look.MenuRowRadius}" BorderBrush="Transparent" BorderThickness="1" SnapsToDevicePixels="True" UseLayoutRounding="True">
       <Grid MinHeight="28" MinWidth="160">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="24" />
@@ -51,8 +51,8 @@
         <Ellipse Name="Radio" Grid.Column="0" Width="6" Height="6" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
         <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" Margin="4,0,0,0" />
         <Grid Name="Toggle" Grid.Column="2" Width="28" Height="14" Margin="16,0,10,0" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center">
-          <Border Name="Track" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
-          <Border Name="Knob" Width="8" Margin="2" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
+          <local:RimBorder x:Name="Track" CornerRadius="{x:Static local:Look.SmallRadius}" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
+          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
         </Grid>
         <TextBlock Name="Gesture" Grid.Column="2" Text="{Binding InputGestureText, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12" Foreground="{DynamicResource M.Gesture}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,10,0" />
       </Grid>
@@ -110,7 +110,7 @@
     <!-- 32 DIP rows, exactly 40 px at 125% and 48 px at 150%: the row height sits on the item border itself (its
          1 px transparent edge rounds to 1 or 2 device pixels), the grid only keeps a floor. The right column is
          shared across the menu (M81Right), so shortcuts, toggles and chevrons line up in one column. -->
-    <Border Name="Bd" MinHeight="32" Background="#00FFFFFF" BorderBrush="Transparent" BorderThickness="1" SnapsToDevicePixels="True" UseLayoutRounding="True">
+    <Border Name="Bd" MinHeight="32" Background="#00FFFFFF" CornerRadius="{x:Static local:Look.MenuRowRadius}" BorderBrush="Transparent" BorderThickness="1" SnapsToDevicePixels="True" UseLayoutRounding="True">
       <Grid MinHeight="28" MinWidth="160">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="24" />
@@ -123,14 +123,14 @@
         <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" Margin="4,0,0,0" />
         <Path Name="Arrow" Grid.Column="2" Data="{x:Static local:MenuGlyphs.Chevron}" Width="6" Height="10" Stretch="None" Stroke="{DynamicResource M.Arrow}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" />
         <Grid Name="Toggle" Grid.Column="2" Width="28" Height="14" Margin="16,0,10,0" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center">
-          <Border Name="Track" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
-          <Border Name="Knob" Width="8" Margin="2" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
+          <local:RimBorder x:Name="Track" CornerRadius="{x:Static local:Look.SmallRadius}" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
+          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
         </Grid>
         <TextBlock Name="Gesture" Grid.Column="2" Text="{Binding InputGestureText, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12" Foreground="{DynamicResource M.Gesture}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,10,0" />
         <Popup Name="PART_Popup" AllowsTransparency="True" Placement="Right" HorizontalOffset="{DynamicResource M.SubOffsetX}" VerticalOffset="{DynamicResource M.SubOffsetY}" Focusable="False" PopupAnimation="None" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
-          <Border Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" Padding="0,3" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
+          <local:RimBorder Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
-          </Border>
+          </local:RimBorder>
         </Popup>
       </Grid>
     </Border>
@@ -232,9 +232,9 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ContextMenu}">
-          <Border Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" Padding="0,3" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
+          <local:RimBorder Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
-          </Border>
+          </local:RimBorder>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

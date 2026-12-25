@@ -29,7 +29,9 @@ internal sealed class W7Row : Grid
         Header24,
         Command30,
         Place31,
-        Message22
+        Message22,
+        Tile,
+        Dock
     }
 
     internal static readonly FontFamily UiFont = new FontFamily("Segoe UI");
@@ -110,6 +112,8 @@ internal sealed class W7Row : Grid
             hotInset = 0.0;
             break;
         case Kind.Place31:
+        case Kind.Tile:   // Premium only: both get their sizes below
+        case Kind.Dock:
             height = 31.0;
             iconCol = 34.0;
             hotInset = 0.0;
@@ -120,6 +124,21 @@ internal sealed class W7Row : Grid
             interactive = false;
             break;
         }
+        if (Look.Premium)
+        {
+            hotInset = 0.0;
+            (height, _box, iconX, iconY, iconCol) = kind switch
+            {
+                Kind.Tile => (StartBoard.TileHeight, 40, 0.0, 10.0, 0.0),
+                Kind.Program36 => (48.0, 32, 10.0, 8.0, 54.0),
+                Kind.Program22 or Kind.Folder22 => (36.0, 24, 10.0 + 22.0 * depth, 6.0, 46.0 + 22.0 * depth),
+                Kind.Header24 => (34.0, 0, 0.0, 0.0, 10.0),
+                Kind.Command30 => (30.0, 0, 0.0, 0.0, 32.0),
+                Kind.Dock => (40.0, 0, 0.0, 0.0, 40.0),
+                Kind.Place31 => (40.0, 0, 0.0, 0.0, 10.0),
+                _ => (36.0, 0, 0.0, 0.0, 10.0)
+            };
+        }
         Height = height;
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(iconCol) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
@@ -128,15 +147,26 @@ internal sealed class W7Row : Grid
         if (interactive)
         {
             _hot = Layer(onGlass ? "W7.GlassHotFill" : "W7.HotFill", onGlass ? "W7.GlassHotStroke" : "W7.HotStroke", hotInset);
+            if (Look.Premium)
+            {
+                CornerRadius round = kind is Kind.Tile or Kind.Dock ? Look.CardRadius : Look.RowRadius;
+                _hot.CornerRadius = round;
+                _hot.Margin = kind == Kind.Tile ? new Thickness(1.0) : default;
+            }
             Border inner = new Border
             {
-                CornerRadius = new CornerRadius(2.0),
+                CornerRadius = Look.Premium ? _hot.CornerRadius : new CornerRadius(2.0),
                 BorderThickness = new Thickness(1.0),
                 SnapsToDevicePixels = true
             };
             inner.SetResourceReference(Border.BorderBrushProperty, onGlass ? "W7.GlassHotInner" : "W7.HotInner");
             _hot.Child = inner;
             _press = Layer(onGlass ? "W7.GlassPressFill" : "W7.PressFill", onGlass ? "W7.GlassPressStroke" : "W7.PressStroke", hotInset);
+            if (Look.Premium)
+            {
+                _press.CornerRadius = _hot.CornerRadius;
+                _press.Margin = _hot.Margin;
+            }
             Children.Add(_hot);
             Children.Add(_press);
         }
@@ -156,7 +186,7 @@ internal sealed class W7Row : Grid
             // is inset by 1 px (30 x 30, the icon still centred at 24) and keeps a gap to it; the 22 px rows have room.
             _plate = new Border
             {
-                CornerRadius = new CornerRadius(2.0),
+                CornerRadius = Look.Premium ? Look.RowRadius : new CornerRadius(2.0),
                 Margin = new Thickness(kind == Kind.Program36 ? 1.0 : 0.0),
                 Visibility = Visibility.Collapsed,
                 SnapsToDevicePixels = true
@@ -173,6 +203,11 @@ internal sealed class W7Row : Grid
             _iconBox.Children.Add(_plate);
             _iconBox.Children.Add(_image);
             Grid.SetColumn(_iconBox, 0);
+            if (kind == Kind.Tile)
+            {
+                _iconBox.HorizontalAlignment = HorizontalAlignment.Center;
+                Grid.SetColumnSpan(_iconBox, 3);
+            }
             Children.Add(_iconBox);
         }
 
@@ -188,6 +223,10 @@ internal sealed class W7Row : Grid
         }
         _text = NewText(kind);
         _text.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        if (Look.Premium)
+        {
+            DressText(kind);
+        }
         if (kind == Kind.Header24)
         {
             // Group header: the label, then a 1 px rule from 6 px after the label to 8 px before the edge, at y 12.
@@ -207,6 +246,7 @@ internal sealed class W7Row : Grid
                 SnapsToDevicePixels = true
             };
             _rule.SetResourceReference(Border.BackgroundProperty, "W7.GroupRule");
+            _rule.Visibility = Look.Premium ? Visibility.Collapsed : Visibility.Visible;
             Grid.SetColumn(_rule, 1);
             header.Children.Add(_rule);
             Grid.SetColumn(header, 1);
@@ -222,6 +262,34 @@ internal sealed class W7Row : Grid
             UpdateTrim();
         };
         ToolTipService.SetInitialShowDelay(this, 700);
+    }
+
+    // The Premium sizes: a label under a tile's icon on up to two lines, larger row text, and no text on the bottom icons.
+    private void DressText(Kind kind)
+    {
+        switch (kind)
+        {
+        case Kind.Tile:
+            _text.Margin = new Thickness(5.0, 56.0, 5.0, 0.0);
+            _text.VerticalAlignment = VerticalAlignment.Top;
+            _text.TextAlignment = TextAlignment.Center;
+            _text.TextWrapping = TextWrapping.Wrap;
+            _text.MaxHeight = 32.0;
+            break;
+        case Kind.Dock:
+            _text.Visibility = Visibility.Collapsed;
+            Width = 40.0;
+            break;
+        case Kind.Command30:
+            _text.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
+            break;
+        case Kind.Header24:
+            _text.VerticalAlignment = VerticalAlignment.Center;
+            break;
+        default:
+            _text.FontSize = 13.0;
+            break;
+        }
     }
 
     private static readonly FontFamily PlaceIconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -394,7 +462,7 @@ internal sealed class W7Row : Grid
     // A small vector glyph in the icon column (the command row's triangle, the See more results magnifier).
     internal void SetGlyph(FrameworkElement glyph, double x)
     {
-        glyph.HorizontalAlignment = HorizontalAlignment.Left;
+        glyph.HorizontalAlignment = RowKind == Kind.Dock ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         glyph.VerticalAlignment = VerticalAlignment.Center;
         glyph.Margin = new Thickness(x, 0.0, 0.0, 0.0);
         glyph.IsHitTestVisible = false;
@@ -514,6 +582,37 @@ internal sealed class W7Row : Grid
         }
         _press.BeginAnimation(OpacityProperty, null);
         _press.Opacity = on ? 1.0 : 0.0;
+        if (RowKind == Kind.Tile && _iconBox != null && Motion.AllowPress)
+        {
+            Squash(on);
+        }
+    }
+
+    // A tile's icon gives a little under the button and comes back when it is let go.
+    private void Squash(bool down)
+    {
+        if (_iconBox!.RenderTransform is not ScaleTransform { IsFrozen: false } st)
+        {
+            if (!down)
+            {
+                return;
+            }
+            _iconBox.RenderTransformOrigin = new Point(0.5, 0.5);
+            _iconBox.RenderTransform = st = new ScaleTransform(1.0, 1.0);
+        }
+        double from = st.ScaleX;
+        double to = down ? 0.9 : 1.0;
+        st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        st.ScaleX = st.ScaleY = to;
+        DoubleAnimation a = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(down ? 70.0 : 180.0))
+        {
+            EasingFunction = Motion.Ease(Motion.Cat.Micro),
+            FillBehavior = FillBehavior.Stop
+        };
+        a.Freeze();
+        st.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+        st.BeginAnimation(ScaleTransform.ScaleYProperty, a);
     }
 
     // Cut-off labels get the full name as a tooltip. Measured with the same typeface and formatting mode as the text.
@@ -534,7 +633,15 @@ internal sealed class W7Row : Grid
             FormattedText ft = new FormattedText(_label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
                 new Typeface(_text.FontFamily, _text.FontStyle, _text.FontWeight, _text.FontStretch), _text.FontSize, Brushes.Black,
                 null, TextOptions.GetTextFormattingMode(_text), ppd);
-            trimmed = ft.WidthIncludingTrailingWhitespace > avail + 0.5;
+            if (_text.TextWrapping == TextWrapping.Wrap)
+            {
+                ft.MaxTextWidth = avail;
+                trimmed = ft.Height > _text.MaxHeight + 1.0;
+            }
+            else
+            {
+                trimmed = ft.WidthIncludingTrailingWhitespace > avail + 0.5;
+            }
         }
         if (FixedTip != null)
         {
@@ -685,7 +792,7 @@ public sealed partial class Win7StartMenu
 
     private static Zone ZoneOf(W7Row row)
     {
-        return row.RowKind == W7Row.Kind.Place31 ? Zone.Right : Zone.Left;
+        return row.RowKind is W7Row.Kind.Place31 or W7Row.Kind.Dock ? Zone.Right : Zone.Left;
     }
 
     // Selectable rows of the current left view, top to bottom (without the command row).
@@ -851,6 +958,10 @@ public sealed partial class Win7StartMenu
     // the next link, then Shut down. Up mirrors it (nothing selected -> the command row).
     private bool KeyVertical(int dir)
     {
+        if (Look.Premium && PremiumVertical(dir))
+        {
+            return true;
+        }
         switch (_zone)
         {
         case Zone.None:
@@ -906,6 +1017,10 @@ public sealed partial class Win7StartMenu
     // the power flyout with its first item highlighted. With nothing selected the caret moves.
     private bool KeyRight()
     {
+        if (Look.Premium && PremiumHorizontal(1))
+        {
+            return true;
+        }
         switch (_zone)
         {
         case Zone.None:
@@ -952,6 +1067,10 @@ public sealed partial class Win7StartMenu
     // and no selection leave the key to the caret.
     private bool KeyLeft()
     {
+        if (Look.Premium && PremiumHorizontal(-1))
+        {
+            return true;
+        }
         switch (_zone)
         {
         case Zone.Left:
@@ -1019,7 +1138,9 @@ public sealed partial class Win7StartMenu
     // Tab cycles L (first row) -> R (Name) -> Shut down -> arrow -> nothing (caret in the box) -> L; Shift+Tab reverses.
     private void KeyTab(bool back)
     {
-        Zone[] order = { Zone.None, Zone.Left, Zone.Right, Zone.PowerMain, Zone.PowerArrow };
+        Zone[] order = Look.Premium
+            ? new[] { Zone.None, Zone.Left, Zone.Right, Zone.PowerArrow }
+            : new[] { Zone.None, Zone.Left, Zone.Right, Zone.PowerMain, Zone.PowerArrow };
         int i = Math.Max(0, Array.IndexOf(order, _zone));
         Zone next = order[(i + (back ? order.Length - 1 : 1)) % order.Length];
         switch (next)

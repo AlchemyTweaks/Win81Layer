@@ -48,7 +48,7 @@ public sealed partial class Win7StartMenu : Window
 
     private readonly Action<AppEntry, bool> _launch;
 
-    private StackPanel _progList = null!;
+    private Panel _progList = null!;
 
     private ScrollViewer _progScroll = null!;
 
@@ -508,6 +508,12 @@ public sealed partial class Win7StartMenu : Window
             ? (string.IsNullOrEmpty(fs.TaskbarPosition) ? "Bottom" : fs.TaskbarPosition)
             : Win7Placement.InferEdge(scr.Bounds, work);
         var (x, y, _, _) = Win7Placement.Compute(new Win7Placement.Input(scr.Bounds, work, edge, btn, scale, _layout.W, _layout.H, Overhang, ShadowBand));
+        if (Look.Premium)
+        {
+            _placedEdge = edge;
+            bool centered = string.Equals(fs.TaskbarAlignment, "Center", StringComparison.OrdinalIgnoreCase);
+            (x, y) = PremiumPlace(work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
+        }
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
         if (!string.Equals(System.Windows.Forms.Screen.FromHandle(hwnd).DeviceName, scr.DeviceName, StringComparison.OrdinalIgnoreCase))
         {
@@ -578,6 +584,7 @@ public sealed partial class Win7StartMenu : Window
         };
         fade.Freeze();
         _root.BeginAnimation(OpacityProperty, fade);
+        BeginRise(from);
     }
 
     // Close: a 100 ms linear fade to 0 (Motion token FadeOut), then hide. The orb releases at the start of the fade (IsOpen is already false), the
@@ -830,6 +837,10 @@ public sealed partial class Win7StartMenu : Window
     private bool InsideMenu(NativeRect r, int x, int y)
     {
         double s = _placedScale > 0.0 ? _placedScale : 1.0;
+        if (Look.Premium)
+        {
+            return InsidePremium(r, x, y, s);
+        }
         int ov = (int)Math.Round(Overhang * s, MidpointRounding.AwayFromZero);
         int sh = (int)Math.Round(ShadowBand * s, MidpointRounding.AwayFromZero);
         if (x >= r.Left && x < r.Right - sh && y >= r.Top + ov && y < r.Bottom)

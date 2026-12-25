@@ -143,6 +143,11 @@ public sealed partial class Win7StartMenu
         {
             cm.Items.Add(PowerItem("Hibernate", PowerActions.Hibernate));
         }
+        if (Look.Premium)
+        {
+            // the round power button has no separate Shut down part
+            cm.Items.Add(PowerItem("Shut down", PowerActions.ShutDown));
+        }
         CollapseSeparators(cm);
         return cm;
     }
@@ -176,6 +181,10 @@ public sealed partial class Win7StartMenu
     // constants follow the target's own scale.
     private CustomPopupPlacement[] PlacePowerMenu(Size popupSize, Size targetSize, Point offset)
     {
+        if (Look.Premium)
+        {
+            return PlacePremiumPowerMenu(popupSize, targetSize);
+        }
         double s = _powerArrow.ActualWidth > 0.0 ? targetSize.Width / _powerArrow.ActualWidth : 1.0;
         if (double.IsNaN(s) || s <= 0.0)
         {
@@ -641,7 +650,7 @@ public sealed partial class Win7StartMenu
         "<Grid Margin=\"0,0,4,4\">" +
         "<Border Margin=\"4,4,-4,-4\" Background=\"{DynamicResource W7.MenuShadow2}\"/>" +
         "<Border Margin=\"2,2,-2,-2\" Background=\"{DynamicResource W7.MenuShadow1}\"/>" +
-        "<Border Background=\"{DynamicResource W7.MenuBg}\" BorderBrush=\"{DynamicResource W7.MenuBorder}\" BorderThickness=\"1\" Padding=\"2\">" +
+        "<Border Background=\"{DynamicResource W7.MenuBg}\" BorderBrush=\"{DynamicResource W7.MenuBorder}\" BorderThickness=\"1\" " + (Look.Premium ? "CornerRadius=\"12\" Padding=\"5\"" : "Padding=\"2\"") + ">" +
         "<Grid>" +
         "<Rectangle Width=\"26\" HorizontalAlignment=\"Left\" Fill=\"{DynamicResource W7.MenuGutter}\"/>" +
         "<Rectangle Width=\"1\" HorizontalAlignment=\"Left\" Margin=\"26,0,0,0\" Fill=\"{DynamicResource W7.MenuGutterLine}\"/>" +
@@ -661,16 +670,16 @@ public sealed partial class Win7StartMenu
         "<Setter Property=\"OverridesDefaultStyle\" Value=\"True\"/>" +
         "<Setter Property=\"SnapsToDevicePixels\" Value=\"True\"/>" +
         "<Setter Property=\"Foreground\" Value=\"{DynamicResource W7.MenuInk}\"/>" +
-        "<Setter Property=\"FontSize\" Value=\"12\"/>" +
-        "<Setter Property=\"MinHeight\" Value=\"22\"/>" +
+        "<Setter Property=\"FontSize\" Value=\"" + (Look.Premium ? "13" : "12") + "\"/>" +
+        "<Setter Property=\"MinHeight\" Value=\"" + (Look.Premium ? "32" : "22") + "\"/>" +
         "<Setter Property=\"Template\"><Setter.Value>" +
         "<ControlTemplate TargetType=\"MenuItem\">" +
-        "<Grid Background=\"Transparent\" MinHeight=\"22\">" +
-        "<Border x:Name=\"Hot\" Margin=\"1\" CornerRadius=\"2\" BorderThickness=\"1\" Opacity=\"0\" Background=\"{DynamicResource W7.MenuHotFill}\" BorderBrush=\"{DynamicResource W7.MenuHotStroke}\">" +
+        "<Grid Background=\"Transparent\" MinHeight=\"" + (Look.Premium ? "32" : "22") + "\">" +
+        "<Border x:Name=\"Hot\" " + (Look.Premium ? "CornerRadius=\"7\"" : "Margin=\"1\" CornerRadius=\"2\"") + " BorderThickness=\"1\" Opacity=\"0\" Background=\"{DynamicResource W7.MenuHotFill}\" BorderBrush=\"{DynamicResource W7.MenuHotStroke}\">" +
         "<Border CornerRadius=\"1\" BorderThickness=\"1\" BorderBrush=\"{DynamicResource W7.MenuHotInner}\"/>" +
         "</Border>" +
         "<ContentPresenter ContentSource=\"Icon\" Width=\"16\" Height=\"16\" Margin=\"5,0,0,0\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Center\"/>" +
-        "<ContentPresenter ContentSource=\"Header\" RecognizesAccessKey=\"True\" Margin=\"33,0,20,0\" VerticalAlignment=\"Center\"/>" +
+        "<ContentPresenter ContentSource=\"Header\" RecognizesAccessKey=\"True\" Margin=\"" + (Look.Premium ? "13,0,40,0" : "33,0,20,0") + "\" VerticalAlignment=\"Center\"/>" +
         "</Grid>" +
         "<ControlTemplate.Triggers>" +
         "<Trigger Property=\"IsHighlighted\" Value=\"True\"><Setter TargetName=\"Hot\" Property=\"Opacity\" Value=\"1\"/></Trigger>" +
@@ -685,7 +694,7 @@ public sealed partial class Win7StartMenu
         "<Style " + XamlNs + " TargetType=\"Separator\">" +
         "<Setter Property=\"OverridesDefaultStyle\" Value=\"True\"/>" +
         "<Setter Property=\"Focusable\" Value=\"False\"/>" +
-        "<Setter Property=\"Margin\" Value=\"30,3,2,3\"/>" +
+        "<Setter Property=\"Margin\" Value=\"" + (Look.Premium ? "9,3,9,3" : "30,3,2,3") + "\"/>" +
         "<Setter Property=\"Template\"><Setter.Value>" +
         "<ControlTemplate TargetType=\"Separator\">" +
         "<StackPanel SnapsToDevicePixels=\"True\">" +

@@ -146,7 +146,7 @@ internal static class DarkRestPalette
 
 	public static readonly Color Ink2Color = Mods.ThemeColor("text2");
 
-	public static readonly Color HintColor = C("#FF888888");
+	public static readonly Color HintColor = C(Look.Premium ? "#FF8E8E8E" : "#FF888888");
 
 	// Text on an accent fill (selected rows, the keyboard menu row, primary buttons): the lightest ink that is still not
 	// pure white, 4.5:1 on AccentFill.
@@ -340,7 +340,7 @@ internal static class DarkRestPalette
 	private static readonly (string Key, string Hex)[] ScrollTokens = new (string, string)[8]
 	{
 		("Metro81.ScrollTrackBrush", "#FF0A0A0A"),
-		("Metro81.ScrollThumbBrush", "#FF5E5E5E"),
+		("Metro81.ScrollThumbBrush", Look.Premium ? "#FF666666" : "#FF5E5E5E"),
 		("Metro81.ScrollThumbHoverBrush", "#FF767676"),
 		("Metro81.ScrollThumbPressedBrush", "#FF8A8A8A"),
 		("Metro81.ScrollButtonBrush", "#FF0A0A0A"),
@@ -842,7 +842,7 @@ internal static class DarkRestPalette
 
 	private static Color C(string hex)
 	{
-		return (Color)ColorConverter.ConvertFromString(hex);
+		return Look.Warm((Color)ColorConverter.ConvertFromString(hex));
 	}
 
 	private static Brush Hex(string hex)

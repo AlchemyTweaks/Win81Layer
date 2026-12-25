@@ -155,6 +155,10 @@ public sealed class AppSettings
 	// default false is written in every existing settings file, so it cannot tell a choice from the default.
 	public bool ProcessSoftwareRenderDefaultV1 { get; set; }
 
+	// The design of the whole shell (Look): "Premium" is rounded panels, a floating taskbar and one warm accent; "Classic" is the
+	// flat, square Windows 8.1 look. Read once at start, so a change needs a restart.
+	public string ShellLook { get; set; } = "Premium";
+
 	public string StartPattern { get; set; } = "waves";
 
 	// Seasonal theme marker ("" = normal, "halloween", "christmas"). Written in the same save as the Start values it

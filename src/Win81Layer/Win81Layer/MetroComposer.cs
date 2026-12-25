@@ -315,6 +315,7 @@ internal static class MetroComposer
 			Name = "bd"
 		};
 		bd.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue)));
+		bd.SetValue(Border.CornerRadiusProperty, Look.ControlRadius);
 		if (DarkRest.Visuals)
 		{
 			// Dark rest: the faint fill hardly differs from the dark card, so the button keeps the control outline

@@ -1516,6 +1516,14 @@ public partial class App : System.Windows.Application
 			Shutdown(2);
 			return;
 		}
+		if (e.Args.Contains("--looktest"))
+		{
+			// Offscreen pictures of the current look. Read-only, exactly like --seasonaltest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginLook(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--seasonaltest"))
 		{
 			// Offscreen QA of the seasonal presets. Read-only: settings/state writes throw and the desktop wallpaper

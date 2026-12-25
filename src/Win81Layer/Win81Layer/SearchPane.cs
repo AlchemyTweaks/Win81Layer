@@ -2213,6 +2213,7 @@ public sealed class SearchPane : Window
 		};
 		// bind to the Button's Background so keyboard selection (Background=SelBrush) shows; hover trigger still wins on mouse-over
 		border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BackgroundProperty));
+		border.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.MarginProperty, new Thickness(6.0, 8.0, 6.0, 8.0));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Left);

@@ -608,7 +608,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// command popups and the network flyout stay anchored to their buttons.
 		ClockPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) => PlaceTrayFlyout(ClockPanel, popupSize, targetSize);
 		VolumePopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) => PlaceTrayFlyout(VolumeButton, popupSize, targetSize);
-		NetPopup.CustomPopupPlacementCallback = PlaceNetworkPopup;
+		NetPopup.CustomPopupPlacementCallback = Look.Premium
+			? (popupSize, targetSize, offset) => PlaceTrayFlyout(NetButton, popupSize, targetSize)
+			: PlaceNetworkPopup;
 		SoundCommandPopup.CustomPopupPlacementCallback = PlaceVolumePopup;
 		NetworkCommandPopup.CustomPopupPlacementCallback = PlaceNetworkPopup;
 		VolumeFlyoutRoot.AddHandler(Mouse.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnVolumeBodyPreviewMouseWheel), handledEventsToo: true);
@@ -916,9 +918,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.IconSize"] = TaskbarMetrics.IconSize;
 		base.Resources["TB.GlyphSize"] = TaskbarMetrics.GlyphSize;
 		base.Resources["TB.StartGlyphSize"] = TaskbarMetrics.StartGlyphSize;
+		ApplyBarShape();
 		if (PresentationSource.FromVisual(this) != null)
 		{
 			PlaceOnScreen();
+			if (_isPrimary && !SettingsStore.ReadOnlyDiagnostics)
+			{
+				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(TaskbarWorkArea.NudgeWindows), (DispatcherPriority)4, Array.Empty<object>());
+			}
 		}
 		// One tray geometry for the new size: system icons re-requested at the matching native frame (1:1), app icons
 		// re-fitted, Action Center flag refreshed, slots resized. See ApplyTrayIconMetrics.
@@ -1113,6 +1120,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		catch
 		{
 		}
+		ApplyBarSurface();
 		ApplyTaskbarInk();
 		ApplyClockCalendarTheme();
 		ApplySoundFlyoutTheme();
@@ -1287,6 +1295,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	internal static System.Windows.Media.Color StartSurfaceTone(string mode, string state)
 	{
+		if (Look.Premium)
+		{
+			return state switch
+			{
+				"pressed" => ((SolidColorBrush)Look.Lift3).Color,
+				"open" => ((SolidColorBrush)Look.Lift2).Color,
+				"hover" => ((SolidColorBrush)Look.Lift1).Color,
+				_ => Colors.Transparent
+			};
+		}
 		if (!UsesMetroStartFrame(mode))
 		{
 			return Colors.Transparent;
@@ -3175,7 +3193,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		default:
 			_tbTargetX = b.Left; _tbTargetY = b.Bottom - thickPx; _tbTargetW = b.Right - b.Left; _tbTargetH = thickPx; break;
 		}
-		_tbTargetValid = true;
+		// A test bar stays where the test put it, off the screens: it must never cover the real taskbar or resize the work area.
+		bool testBar = SettingsStore.ReadOnlyDiagnostics && _positionDiagnosticsOverride == null;
+		_tbTargetValid = !testBar;
 		TracePositionDiagnostics($"{_screen.DeviceName} physical target {_tbTargetX},{_tbTargetY} {_tbTargetW}x{_tbTargetH}");
 		_placingPhysicalRect = true;
 		try
@@ -3199,7 +3219,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			TracePositionDiagnostics($"{_screen.DeviceName} orientation applied");
 			ApplyFlyoutPlacement();
 			TracePositionDiagnostics($"{_screen.DeviceName} flyouts placed");
-			TaskbarWorkArea.Reserve(_screen, _position, thickPx);
+			if (!testBar)
+			{
+				TaskbarWorkArea.Reserve(_screen, _position, thickPx);
+			}
 			TracePositionDiagnostics($"{_screen.DeviceName} work area reserved");
 			CommitPhysicalRect(hidden: false);
 			TracePositionDiagnostics($"{_screen.DeviceName} physical rect committed");
@@ -3524,6 +3547,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		_orientedVertical = vertical;
+		ApplyBarShape();
+		ApplyBarSurface();
 		GridLength Auto = GridLength.Auto;
 		GridLength Star = new GridLength(1.0, GridUnitType.Star);
 		System.Windows.Controls.Orientation Vert = System.Windows.Controls.Orientation.Vertical;
@@ -3552,9 +3577,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ConfigureTaskArea(vertical: true);
 			TrayRoot.Orientation = Vert;
 			TrayPanel.Orientation = Vert;
-			ClockPanel.MinWidth = 0.0;
-			ClockPanel.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
-			ClockPanel.Margin = new Thickness(0.0, 8.0, 0.0, 6.0);
+			ClockText.MinWidth = 0.0;
+			ClockText.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+			ClockText.Margin = new Thickness(0.0, 8.0, 0.0, 6.0);
 			ClockTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
 			ClockDate.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
 		}
@@ -3589,9 +3614,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ConfigureTaskArea(vertical: false);
 			TrayRoot.Orientation = Horz;
 			TrayPanel.Orientation = Horz;
-			ClockPanel.MinWidth = 70.0;
-			ClockPanel.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-			ClockPanel.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
+			ClockText.MinWidth = 70.0;
+			ClockText.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+			ClockText.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
 			ClockTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
 			ClockDate.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
 			ApplyAlignment();
@@ -3648,8 +3673,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					// plus a right star (cols[5]) that keeps the tray flush-right. The offset is clamped so the cluster
 					// never crosses into the tray (Win11 shifts it left when large) — so it can't overflow off the right.
 					cols[1].Width = zero;
-					cols[4].Width = (center ? GridLength.Auto : star);
-					cols[5].Width = (center ? star : zero);
+					// the island ends where the apps end, so the apps' column never takes the free space there
+					bool hug = center || HasIslands;
+					cols[4].Width = (hug ? GridLength.Auto : star);
+					cols[5].Width = (hug ? star : zero);
 					UpdateCenterBalance();
 				}
 			}
@@ -3748,7 +3775,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// tray like the Toolbars — starved the bar and pushed pins into the overflow flyout. Instead we keep the full
 			// budget and center the cluster with a dynamic left offset (UpdateCenterBalance), shifting it left when it
 			// grows — the Windows 10/11 behaviour — so icons only overflow when they genuinely can't fit.
-			double budget = Math.Max(0.0, root - leading - tray - 8.0);
+			double budget = Math.Max(0.0, root - leading - tray - IslandGap - (vertical ? 0.0 : BarSideInset));
 
 			TaskbarLayoutPlan plan = TaskbarLayoutPlanner.Compute(_pinItems.Count, _tasks.Count, budget);
 			int visiblePins = plan.VisiblePins;
@@ -3770,20 +3797,20 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 						? leading + pinsW + tasksW
 						: leading + (double)visiblePins * TaskbarLayoutPlanner.PinSlot + (double)visibleTasks * TaskbarLayoutPlanner.TaskSlot;
 					double centerLeft = (root - contentW) / 2.0;
-					double maxLeft = root - tray - contentW - 8.0;
+					double maxLeft = root - tray - contentW - IslandGap;
 					if (centerLeft > maxLeft)
 					{
 						centerLeft = maxLeft;
 					}
-					if (centerLeft < 0.0)
+					if (centerLeft < BarSideInset)
 					{
-						centerLeft = 0.0;
+						centerLeft = BarSideInset;
 					}
 					RootLayout.ColumnDefinitions[0].Width = new GridLength(centerLeft);
 				}
 				else
 				{
-					RootLayout.ColumnDefinitions[0].Width = new GridLength(0.0);
+					RootLayout.ColumnDefinitions[0].Width = new GridLength(BarSideInset);
 				}
 			}
 
@@ -9855,7 +9882,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				ScrollBarWidthDiu = scrollBarWidth,
 				CustomPlacementEnabled = VolumePopup.Placement == PlacementMode.Custom && VolumePopup.CustomPopupPlacementCallback != null
 					&& VolumePopup.CustomPopupPlacementCallback.Method.Name != nameof(PlaceVolumePopup),
-				SquareCorners = VolumeFlyoutRoot.CornerRadius == new CornerRadius(0.0),
+				SquareCorners = VolumeFlyoutRoot.CornerRadius == Look.PanelRadius,
 				TypographyTwelve = QaTextIsTwelve(volumeContent),
 				ThemeBackgroundSynchronized = themeSynced,
 				ThemeAccent = "#" + StartAccent.Color().ToString(CultureInfo.InvariantCulture).TrimStart('#'),
@@ -9884,7 +9911,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 								&& canvas.Children.OfType<System.Windows.Shapes.Shape>().Any()
 								&& !canvas.Children.OfType<TextBlock>().Any())),
 				RightClickMetroSurface = SoundCommandRoot.Width == 272.0
-					&& SoundCommandRoot.CornerRadius == new CornerRadius(0.0)
+					&& SoundCommandRoot.CornerRadius == Look.PanelRadius
 					&& SoundCommandRoot.Background != null,
 				RightClickButtonAnchored = SoundCommandPopup.Placement == PlacementMode.Custom
 					&& SoundCommandPopup.CustomPopupPlacementCallback?.Method.Name == nameof(PlaceVolumePopup),
@@ -9992,7 +10019,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			PixelScrollingEnabled = !NetworkBodyScroll.CanContentScroll && SmoothScroll.VerticalSupported,
 			ScrollBarHitWidthDiu = scrollBarHitWidth,
 			CustomPlacementEnabled = NetPopup.Placement == PlacementMode.Custom && NetPopup.CustomPopupPlacementCallback != null,
-			SquareCorners = NetworkFlyoutRoot.CornerRadius == new CornerRadius(0.0),
+			SquareCorners = NetworkFlyoutRoot.CornerRadius == Look.PanelRadius,
 			ThemeBackgroundSynchronized = themedBackground?.GradientStops.Count == 2
 				&& themedBackground.GradientStops[1].Color == expectedThemeBottom,
 			ThemeSwitchPassed = themeSwitchPassed,
@@ -10008,7 +10035,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 							&& canvas.Children.OfType<Shape>().Any()
 							&& !canvas.Children.OfType<TextBlock>().Any())),
 			RightClickMetroSurface = NetworkCommandRoot.Width == 290.0
-				&& NetworkCommandRoot.CornerRadius == new CornerRadius(0.0)
+				&& NetworkCommandRoot.CornerRadius == Look.PanelRadius
 				&& NetworkCommandRoot.Background != null,
 			RightClickCustomPlacement = NetworkCommandPopup.Placement == PlacementMode.Custom
 				&& NetworkCommandPopup.CustomPopupPlacementCallback != null,
@@ -11011,7 +11038,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			el.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
 		}
 		// launch pulse: 1 -> 0.90 over PressDown, then back over 250 ms DECELERATE (no overshoot); none in calm motion or Off
-		if (!Motion.AllowScale)
+		if (!Motion.AllowPress)
 		{
 			st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
 			st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -12200,7 +12227,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				el.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
 			}
 			// press pulse: 1 -> 0.92 over PressDown, back over PressUp (no overshoot); none in calm motion or Off
-			if (!Motion.AllowScale)
+			if (!Motion.AllowPress)
 			{
 				st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
 				st.BeginAnimation(ScaleTransform.ScaleYProperty, null);

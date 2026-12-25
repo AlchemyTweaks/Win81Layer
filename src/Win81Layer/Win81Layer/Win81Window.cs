@@ -398,6 +398,10 @@ public partial class Win81Window : Window, IComponentConnector
 			string corners = _explorerChrome81
 				? "square"
 				: CompositionProfiles.Resolve(DesktopComposition.EffectiveMode).Corners;
+			if (Look.Premium && !_explorerChrome81 && !ShellSkin.OwnedAeroOn)
+			{
+				corners = "round";
+			}
 			int pref = string.Equals(corners, "square", StringComparison.OrdinalIgnoreCase)
 				? 1
 				: string.Equals(corners, "round", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
@@ -496,7 +500,8 @@ public partial class Win81Window : Window, IComponentConnector
 			WindowChrome chrome = WindowChrome.GetWindowChrome(this);
 			if (chrome != null)
 			{
-				bool sh = SettingsStore.Load().DeskCompShadows;
+				// the premium look needs that row of glass for its round corners
+				bool sh = Look.Premium || SettingsStore.Load().DeskCompShadows;
 				chrome.GlassFrameThickness = _nativeAeroFrame
 					? new Thickness(8.0, 30.0, 8.0, 8.0)
 					: new Thickness(sh ? 1.0 : 0.0);

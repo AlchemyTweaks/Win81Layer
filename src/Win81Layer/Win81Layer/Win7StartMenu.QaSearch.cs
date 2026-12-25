@@ -809,7 +809,7 @@ public sealed partial class Win7StartMenu
                 {
                     count++;
                     SystemHit h = (SystemHit)r.Payload!;
-                    if (r.IconSource is not BitmapSource src || src.PixelWidth != 16 || src.PixelHeight != 16)
+                    if (r.IconSource is not BitmapSource src || src.PixelWidth != (Look.Premium ? r.IconBox : 16) || src.PixelHeight != (Look.Premium ? r.IconBox : 16))
                     {
                         bad.Add(h.Name + "(no 16 px icon)");
                         continue;

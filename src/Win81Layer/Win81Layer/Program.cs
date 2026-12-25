@@ -32,8 +32,25 @@ internal static class Program
 			app.Run();
 			return;
 		}
+		if (Array.Exists(args, a => Array.IndexOf(ReadOnlyTests, a) >= 0))
+		{
+			// The application's resources read the settings (the look) while they load, which is before App.OnStartup sets
+			// this. Without it a test process could write the settings' backup copy and would ignore the look it was asked for.
+			SettingsStore.ReadOnlyDiagnostics = true;
+		}
 		App.Main();
 	}
+
+	// The offscreen tests: App.OnShellStartup starts each of them read-only.
+	private static readonly string[] ReadOnlyTests =
+	{
+		"--explorer81test", "--contextmenutest", "--starttransitiontest", "--taskbar-runtime-test", "--taskbar-lifecycle-test",
+		"--uxpaneltest", "--compositionqueuetest", "--launchperformancetest", "--switcher-edge-test", "--clock-calendar-test",
+		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
+		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest", "--seasonaliconstest",
+		"--traystatetest", "--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
+		"--bootcovertest", "--exitforensicstest"
+	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.
 	internal static bool IsLeanMode(string[] args)

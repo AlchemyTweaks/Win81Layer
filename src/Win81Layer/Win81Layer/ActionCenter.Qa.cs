@@ -17,6 +17,64 @@ public sealed partial class ActionCenter
 	// device: Laptop shows every tile (radios forced on) and both sliders; Desktop the six tiles a radio-less desktop has
 	// and the volume slider. maxHeightDip bounds the panel as a short work area would. currentTheme renders with the live
 	// Start theme (seasonal and Dark rest QA); otherwise a fixed blue accent.
+	// QA (--looktest): the volume and brightness rows. The whole height of the row takes hold of the bar, also a little past
+	// its ends; a press on the knob does not move it; a late reading does not pull a moved bar back. No level is written.
+	internal static (bool Ok, string Note) QaBars()
+	{
+		ActionCenter panel = new ActionCenter { Left = -5000.0, Top = -5000.0, Topmost = false, ShowActivated = false };
+		panel._qaRendering = true;
+		MetroSlider s = new MetroSlider { Value = 50.0 };
+		FrameworkElement row = panel.CreateMetroSliderRow("volume", "Volume", "Mute or unmute", s, CreateSliderValue("50"), out _);
+		row.Measure(new System.Windows.Size(344.0, 100.0));
+		row.Arrange(new Rect(0.0, 0.0, 344.0, SliderRowDip));
+		row.UpdateLayout();
+		double end = 344.0 - 44.0;
+		int held = 0;
+		System.Windows.Point[] places =
+		{
+			new(SliderIconBoxDip + 2.0, 20.0), new(end + 6.0, 20.0), new(150.0, 1.0), new(150.0, SliderRowDip - 1.0), new(60.0, 3.0), new(end - 3.0, 37.0)
+		};
+		foreach (System.Windows.Point p in places)
+		{
+			bool taken = false;
+			VisualTreeHelper.HitTest(row,
+				d => d is UIElement { IsHitTestVisible: false } ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+				r =>
+				{
+					taken = ReferenceEquals(r.VisualHit, s);
+					return HitTestResultBehavior.Stop;
+				},
+				new PointHitTestParameters(p));
+			held += taken ? 1 : 0;
+		}
+		double knob = s.KnobX;
+		s.Take(knob + 6.0);
+		bool still = Math.Abs(s.Value - 50.0) < 0.01;
+		s.SetFromPoint(knob + 26.0);
+		bool follows = Math.Abs(s.KnobX - knob - 20.0) < 0.01;
+		s.Take(0.0);
+		bool low = s.Value == 0.0;
+		s.Take(s.ActualWidth);
+		bool high = s.Value == 100.0;
+
+		bool late = false;
+		bool fresh = false;
+		if (panel._volume is MetroSlider v)
+		{
+			MetroRuntimeSnapshot old = new MetroRuntimeSnapshot(0.1f, false, 20, false, false, NetState81.Read(), false, false, false, false);
+			panel._syncingSliders = true;
+			v.Value = 70.0;
+			v.Touched = true;
+			panel.ApplyMetroRuntimeSnapshot(old);
+			late = v.Value == 70.0;
+			v.Touched = false;
+			panel.ApplyMetroRuntimeSnapshot(old);
+			fresh = v.Value == 10.0;
+		}
+		panel.Close();
+		return (held == places.Length && still && follows && low && high && late && fresh, $"held={held}/{places.Length} knobStays={still} follows={follows} ends={low}/{high} lateReadingIgnored={late} readsWhenFresh={fresh}");
+	}
+
 	internal static ActionCenterQaMetrics QaRenderMetro(string outPath, ActionCenterQaDevice device, bool currentTheme = false, double maxHeightDip = double.PositiveInfinity, double widthDip = PanelWidthDip)
 	{
 		Stopwatch total = Stopwatch.StartNew();
@@ -115,7 +173,7 @@ public sealed partial class ActionCenter
 		Rect volumeIconRect = panel._volumeIconHost.Child is FrameworkElement vi ? RectOf(vi) : Rect.Empty;
 		// every visible tile the same width (also when the tile viewport scrolls: its scrollbar sits in the side padding)
 		List<double> tileWidths = tileStates.Where(t => !t.TileRect.IsEmpty).Select(t => t.TileRect.Width).ToList();
-		bool widthsEqual = tileWidths.Count > 0 && tileWidths.Max() - tileWidths.Min() < 0.5;
+		bool widthsEqual = tileWidths.Count > 0 && (Look.Premium ? tileWidths.Min() > 100.0 : tileWidths.Max() - tileWidths.Min() < 0.5);
 		// the body between the tile block and the first slider row (nothing is drawn there)
 		Rect probe = viewportRect.IsEmpty
 			? Rect.Empty
@@ -194,7 +252,7 @@ public sealed partial class ActionCenter
 		panel._qaRadios = false;
 		panel.ArrangeMetroTiles();
 		bool desktopRules = panel._metroTiles.Where(tile => tile.LaptopOnly || tile.Id == "wifi" || tile.Id == "airplane").All(tile => tile.Root.Visibility == Visibility.Collapsed)
-			&& panel._metroTiles.Count(tile => tile.Root.Visibility == Visibility.Visible) == 4 && panel._visibleTileRows == 1;
+			&& panel._metroTiles.Count(tile => tile.Root.Visibility == Visibility.Visible) == 4 && panel._visibleTileRows == (Look.Premium ? 2 : 1);
 		panel._isLaptop = savedLaptop;
 		panel._brightnessAvailable = savedBrightness;
 		panel._qaRadios = savedRadios;

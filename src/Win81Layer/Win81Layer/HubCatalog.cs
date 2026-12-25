@@ -550,6 +550,7 @@ internal static class HubCatalog
 
 			// ---- Appearance
 			R("appearance.look", "Look", "Look", "Όψη", "season halloween christmas dark rest normal theme|εποχή χριστούγεννα σκοτεινή ξεκούραση θέμα", Cu),
+			R("appearance.shelllook", "Look", "Launcher style", "Στυλ εκκινητή", "premium rounded modern classic windows 8.1 square flat style design restart|στρογγυλεμένο μοντέρνο κλασικό επίπεδο σχεδίαση επανεκκίνηση", Sg),
 			R("appearance.seasonal", "Look", "Seasonal options", "Επιλογές εποχών", "halloween christmas wallpaper pictures effects icons|αποκριές χριστούγεννα ταπετσαρία εικόνες εφέ εικονίδια", Dr),
 			R("appearance.rest", "Look", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", "dark rest wallpaper calm dim night light|σκοτεινή ξεκούραση ταπετσαρία ήρεμο θαμπό", Dr),
 			R("appearance.seasonalwallpaper", "Seasonal", "Seasonal desktop wallpaper", "Εποχική ταπετσαρία", "season wallpaper|εποχή ταπετσαρία", Tg),

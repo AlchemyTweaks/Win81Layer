@@ -65,6 +65,10 @@ To close the shell overlay and return to the normal desktop, press
 
 ## Customize
 
+The launcher has two looks: Premium (floating, rounded, warm dark) and Classic
+(the flat Windows 8.1 style). Switch between them in PC settings, "Appearance",
+"Launcher style". The change applies after the launcher restarts.
+
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
 

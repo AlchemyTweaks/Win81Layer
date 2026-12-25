@@ -410,7 +410,7 @@ public sealed partial class Win7StartMenu
     {
         int[] alloc = new int[counts.Length];
         int k = counts.Length;
-        while (k > 0 && (int)Math.Floor((viewport - 24.0 * k) / 22.0) < k)
+        while (k > 0 && (int)Math.Floor((viewport - HeaderHeight * k) / RowHeight) < k)
         {
             k--;
         }
@@ -418,7 +418,7 @@ public sealed partial class Win7StartMenu
         {
             return alloc;
         }
-        int room = (int)Math.Floor((viewport - 24.0 * k) / 22.0);
+        int room = (int)Math.Floor((viewport - HeaderHeight * k) / RowHeight);
         int used = 0;
         for (int i = 0; i < k; i++)
         {

@@ -595,22 +595,33 @@ internal static partial class SeasonalDiagnostics
 			return Win7Palette.EndColor(w7[key]);
 		}
 		Color pane = W7("W7.PaneBg");
+		pane = Color.FromRgb(pane.R, pane.G, pane.B);
+		// the premium look's highlights are washes: what shows is the wash over the pane
+		Color W7On(string key) => Win7Palette.Over(W7(key), pane);
 		Pair("w7 ink/pane", W7("W7.Ink"), pane, 4.5);
 		Pair("w7 ink2/pane", W7("W7.Ink2"), pane, 7.0);
 		Pair("w7 group header/pane", W7("W7.GroupHeaderInk"), pane, 4.5);
-		Pair("w7 ink/hot", W7("W7.Ink"), W7("W7.HotFill"), 4.5);
-		Pair("w7 hot outline/pane", W7("W7.HotStroke"), pane, 3.0);
-		Pair("w7 search ink/box", W7("W7.SearchInk"), W7("W7.SearchBg"), 4.5);
-		Pair("w7 search hint/box", W7("W7.SearchHint"), W7("W7.SearchBg"), 4.5);
-		Pair("w7 search border/box", W7("W7.SearchBorder"), W7("W7.SearchBg"), 3.0);
-		Pair("w7 search border/pane", W7("W7.SearchBorder"), pane, 3.0);
-		Pair("w7 search focus/box", W7("W7.SearchBorderFocus"), W7("W7.SearchBg"), 3.0);
+		Pair("w7 ink/hot", W7("W7.Ink"), W7On("W7.HotFill"), 4.5);
+		if (!Look.Premium)
+		{
+			Pair("w7 hot outline/pane", W7("W7.HotStroke"), pane, 3.0);
+			Pair("w7 search border/box", W7("W7.SearchBorder"), W7("W7.SearchBg"), 3.0);
+			Pair("w7 search border/pane", W7("W7.SearchBorder"), pane, 3.0);
+			Pair("w7 power outline/backdrop", W7("W7.PowerStroke"), canvas, 3.0);
+		}
+		else
+		{
+			Pair("w7 hot row/pane", W7On("W7.HotFill"), pane, 1.1);
+			Pair("w7 pressed row/pane", W7On("W7.PressFill"), pane, 1.4);
+		}
+		Pair("w7 search ink/box", W7("W7.SearchInk"), W7On("W7.SearchBg"), 4.5);
+		Pair("w7 search hint/box", W7("W7.SearchHint"), W7On("W7.SearchBg"), 4.5);
+		Pair("w7 search focus/box", W7("W7.SearchBorderFocus"), W7On("W7.SearchBg"), 3.0);
 		Pair("w7 menu ink/menu", W7("W7.MenuInk"), W7("W7.MenuBg"), 4.5);
 		Pair("w7 menu disabled/menu", W7("W7.MenuInkDisabled"), W7("W7.MenuBg"), 4.5);
-		Pair("w7 menu ink/menu hot", W7("W7.MenuInk"), W7("W7.MenuHotFill"), 4.5);
+		Pair("w7 menu ink/menu hot", W7("W7.MenuInk"), W7On("W7.MenuHotFill"), 4.5);
 		Pair("w7 tip ink/tip", W7("W7.TipInk"), W7("W7.TipBg"), 4.5);
 		Pair("w7 scroll thumb/pane", W7("W7.ScrollThumb"), pane, 3.0);
-		Pair("w7 power outline/backdrop", W7("W7.PowerStroke"), canvas, 3.0);
 		Pair("w7 power ink/pane", W7("W7.PowerInk"), pane, 4.5);
 		// no Windows 7 blue left: every solid rest brush of the menu (outside the glass tint) stays nearly neutral
 		foreach (object key in w7.Keys)
@@ -618,7 +629,7 @@ internal static partial class SeasonalDiagnostics
 			if (key is string k && !k.StartsWith("W7.Glass", StringComparison.Ordinal) && w7[k] is SolidColorBrush wb && wb.Color.A >= 0x80)
 			{
 				double ws = Hsl(wb.Color.R, wb.Color.G, wb.Color.B).S;
-				if (ws > 0.25 && ColorMath.RelLuminance(wb.Color) > 0.01)
+				if (ws > (Look.Premium ? 0.50 : 0.25) && ColorMath.RelLuminance(wb.Color) > 0.01)
 				{
 					bad.Add($"w7 {k} {Hex(wb.Color)} saturation {ws:F2} > 0.25");
 				}
@@ -721,7 +732,8 @@ internal static partial class SeasonalDiagnostics
 				if (!skip)
 				{
 					counted++;
-					if (p[i] >= 0xF0 && p[i + 1] >= 0xF0 && p[i + 2] >= 0xF0)
+					// (a nearly clear pixel of a round corner has no colour to speak of)
+					if (p[i] >= 0xF0 && p[i + 1] >= 0xF0 && p[i + 2] >= 0xF0 && p[i + 3] >= 0x80)
 					{
 						white++;
 					}
@@ -982,9 +994,13 @@ internal static partial class SeasonalDiagnostics
 				}
 				else
 				{
-					Need("tile " + t.Id + " off", !t.Check && t.Fill == DarkRestPalette.FieldColor && t.Border == DarkRestPalette.BoundaryColor && Math.Abs(t.BorderThickness - 1.0) < 0.01
+					// (the premium look's Off tile is a quiet card: no accent, no check and no hard outline)
+					bool offCard = Look.Premium
+						? ColorMath.RelLuminance(t.Fill) < ColorMath.RelLuminance(DarkRestPalette.AccentFillColor) / 2.0
+						: t.Fill == DarkRestPalette.FieldColor && t.Border == DarkRestPalette.BoundaryColor && Math.Abs(t.BorderThickness - 1.0) < 0.01 && Contrast(t.Border, DarkRestPalette.PanelColor) >= 3.0;
+					Need("tile " + t.Id + " off", !t.Check && offCard
 						&& Contrast(t.Label, t.Fill) >= 4.5 && Contrast(t.Status, t.Fill) >= 4.5 && ColorMath.RelLuminance(t.Status) <= ColorMath.RelLuminance(t.Label) + 1e-9
-						&& t.IconOpacity < 0.99 && Contrast(t.Border, DarkRestPalette.PanelColor) >= 3.0,
+						&& t.IconOpacity < 0.99,
 						$"check={t.Check} fill={Hex(t.Fill)} border={Hex(t.Border)} label={Hex(t.Label)} status={Hex(t.Status)} glyph={t.IconOpacity:F2}");
 				}
 			}
@@ -1142,7 +1158,8 @@ internal static partial class SeasonalDiagnostics
 		Spot("caption title inactive", "caption-rest.png", new Int32Rect(40, 46, 100, 16), new Int32Rect(200, 42, 200, 24), 4.5);
 		Spot("tooltip text", "tooltip-rest.png", new Int32Rect(28, 26, 200, 18), new Int32Rect(30, 20, 4, 4), 4.5);
 		// the OSD card is 376 DIP wide now (12x20 segments): its value sits at the right, before the 14 px padding
-		Spot("osd value", "osd-rest.png", new Int32Rect(326, 10, 40, 28), new Int32Rect(4, 4, 10, 38), 4.5);
+		// (premium: a 344 DIP card, the value 18 px in from its rounded end)
+		Spot("osd value", "osd-rest.png", Look.Premium ? new Int32Rect(302, 12, 24, 24) : new Int32Rect(326, 10, 40, 28), Look.Premium ? new Int32Rect(278, 8, 14, 32) : new Int32Rect(4, 4, 10, 38), 4.5);
 		// the review follow-ups: the selected calendar day, the zoomed-out group name,
 		// the hollow OSD segments, the outline of a plain button and of a slider's remainder, and the open category of
 		// PC Settings (its fill against the navigation pane and its ink on it)
@@ -1151,18 +1168,31 @@ internal static partial class SeasonalDiagnostics
 		Rect dayText = _restClockSelectedDayText.IsEmpty ? day : _restClockSelectedDayText;
 		Spot("clock selected day", "flyout-clock-rest.png", R32(dayText.X, dayText.Y, Math.Max(1.0, dayText.Width), Math.Max(1.0, dayText.Height)), R32(day.X + 3.0, day.Y + 3.0, Math.Max(1.0, day.Width - 6.0), Math.Max(1.0, day.Height - 6.0)), 4.5);
 		Spot("zoom group name", "start-rest-zoom.png", new Int32Rect(370, 384, 80, 20), new Int32Rect(470, 384, 80, 20), 4.5);
-		Spot("osd empty outline", "osd-rest.png", new Int32Rect(240, 12, 30, 20), new Int32Rect(247, 15, 8, 10), 3.0);
-		Spot("button outline", "controls-rest.png", new Int32Rect(240, 559, 70, 6), new Int32Rect(240, 540, 70, 8), 3.0);
+		if (Look.Premium)
+		{
+			// the level's remainder right of 67%, and the button one row higher
+			Spot("osd empty outline", "osd-rest.png", new Int32Rect(225, 12, 30, 20), new Int32Rect(225, 4, 30, 6), 3.0);
+			Spot("button outline", "controls-rest.png", new Int32Rect(250, 554, 50, 5), new Int32Rect(250, 542, 50, 6), 3.0);
+		}
+		else
+		{
+			Spot("osd empty outline", "osd-rest.png", new Int32Rect(240, 12, 30, 20), new Int32Rect(247, 15, 8, 10), 3.0);
+			Spot("button outline", "controls-rest.png", new Int32Rect(240, 559, 70, 6), new Int32Rect(240, 540, 70, 8), 3.0);
+		}
 		Spot("slider remainder outline", "controls-rest.png", new Int32Rect(300, 304, 140, 12), new Int32Rect(300, 320, 140, 6), 3.0);
 		// the hub's sidebar: "Home" selected (28 DIP rows from y 126), its ink against the selected wash right of the text
-		Spot("pc nav selected ink", "pcsettings-rest-devices.png", new Int32Rect(36, 132, 40, 16), new Int32Rect(120, 129, 90, 22), 4.5);
+		// (premium: 30 DIP rows, Home from y 138, Sound from y 246)
+		int homeRow = Look.Premium ? 144 : 129;
+		int soundRow = Look.Premium ? 252 : 231;
+		int rowPart = Look.Premium ? 18 : 22;
+		Spot("pc nav selected ink", "pcsettings-rest-devices.png", Look.Premium ? new Int32Rect(48, 148, 36, 16) : new Int32Rect(36, 132, 40, 16), new Int32Rect(120, homeRow, 90, rowPart), 4.5);
 		{
 			string devices = Path.Combine(outDir, "pcsettings-rest-devices.png");
 			if (File.Exists(devices))
 			{
 				// the selected Home row against the unselected Sound row, right of their labels
-				(double sr, double sg, double sb) = RegionAverage(devices, 120, 129, 90, 22);
-				(double pr, double pg, double pb) = RegionAverage(devices, 120, 231, 90, 22);
+				(double sr, double sg, double sb) = RegionAverage(devices, 120, homeRow, 90, rowPart);
+				(double pr, double pg, double pb) = RegionAverage(devices, 120, soundRow, 90, rowPart);
 				double navC = Contrast(Color.FromRgb((byte)sr, (byte)sg, (byte)sb), Color.FromRgb((byte)pr, (byte)pg, (byte)pb));
 				got.Add($"pc nav selected fill={navC:F2}");
 				if (navC < 3.0)

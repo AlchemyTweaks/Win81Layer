@@ -239,6 +239,15 @@ public static class TaskbarWorkArea
 				}
 				// Queue the non-client recalculation on the owner's thread. Calling SetWindowPlacement
 				// synchronously across every process made the shell depend on every app being responsive.
+				// Windows does not move a maximized window when the work area changes (Explorer does that for its own
+				// taskbar), so a window that was maximized over the old area is fitted to the new one here.
+				if (GetWindowRect(window, out RECT now) && TryGetMonitor(window, out RECT area, out RECT bounds)
+					&& Fit(now, area, bounds) is { } fit)
+				{
+					SetWindowPos(window, nint.Zero, fit.Left, fit.Top, fit.Right - fit.Left, fit.Bottom - fit.Top,
+						SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
+					return true;
+				}
 				SetWindowPos(window, nint.Zero, 0, 0, 0, 0,
 					SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
 				return true;
@@ -249,6 +258,48 @@ public static class TaskbarWorkArea
 			Logger.Log("Work-area nudge failed: " + ex.Message);
 		}
 	}
+
+	// The rectangle a maximized window should take, or null when it already fits, covers the whole monitor (fullscreen) or
+	// does not look like a maximized window: three of its sides must reach past the area by the same frame width.
+	private static RECT? Fit(RECT now, RECT area, RECT bounds)
+	{
+		if (now.Left <= bounds.Left && now.Top <= bounds.Top && now.Right >= bounds.Right && now.Bottom >= bounds.Bottom)
+		{
+			return null;
+		}
+		int[] past = { area.Left - now.Left, area.Top - now.Top, now.Right - area.Right, now.Bottom - area.Bottom };
+		foreach (int frame in past)
+		{
+			if (frame is >= 0 and <= 24 && past.Count(side => side == frame) == 3)
+			{
+				return new RECT { Left = area.Left - frame, Top = area.Top - frame, Right = area.Right + frame, Bottom = area.Bottom + frame };
+			}
+		}
+		return null;
+	}
+
+	private static bool TryGetMonitor(nint window, out RECT area, out RECT bounds)
+	{
+		MONITORINFO info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+		bool ok = GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), ref info);
+		area = info.rcWork;
+		bounds = info.rcMonitor;
+		return ok;
+	}
+
+	// QA: the height a window gets when the bar on a 1920x1080 screen changes (0 = left alone).
+	internal static int QaFitHeight(int left, int top, int right, int bottom, int bar)
+	{
+		RECT? fit = Fit(new RECT { Left = left, Top = top, Right = right, Bottom = bottom },
+			new RECT { Right = 1920, Bottom = 1080 - bar }, new RECT { Right = 1920, Bottom = 1080 });
+		return fit is { } f ? f.Bottom - f.Top : 0;
+	}
+
+	[DllImport("user32.dll")]
+	private static extern bool GetWindowRect(nint window, out RECT rect);
+
+	[DllImport("user32.dll")]
+	private static extern nint MonitorFromWindow(nint window, uint flags);
 
 	[DllImport("user32.dll")]
 	private static extern bool EnumWindows(EnumProc callback, nint parameter);

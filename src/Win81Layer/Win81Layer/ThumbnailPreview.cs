@@ -48,9 +48,16 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 	public ThumbnailPreview()
 	{
 		InitializeComponent();
+		if (Look.Premium && base.Content is Border shell)
+		{
+			// the window manager draws the round corners and the edge
+			shell.BorderThickness = new Thickness(0.0);
+			shell.Padding = new Thickness(6.0);
+		}
 		base.Loaded += delegate
 		{
 			_hwnd = new WindowInteropHelper(this).Handle;
+			Look.RoundWindow(_hwnd);
 			try
 			{
 				base.Resources["WindowAccent"] = new SolidColorBrush(StartAccent.Color());
@@ -111,6 +118,10 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 			((Freezable)faintBorder).Freeze();
 			SolidColorBrush hoverBorder = new SolidColorBrush(ColorMath.Lighten(StartAccent.Color(), 0.15));
 			((Freezable)hoverBorder).Freeze();
+			if (Look.Premium)
+			{
+				faintBorder = hoverBorder = System.Windows.Media.Brushes.Transparent;
+			}
 			boxStyle.Setters.Add(new Setter(Border.BorderBrushProperty, faintBorder));
 			Trigger hov = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
 			hov.Setters.Add(new Setter(Border.BorderBrushProperty, hoverBorder));
@@ -237,7 +248,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				};
 				cell.Children.Add(mediaBar);
 			}
-			Cells.Children.Add(cell);
+			Cells.Children.Add(Look.Premium ? Card(cell) : cell);
 			_boxes.Add((box, it.Hwnd));
 		}
 		Show();
@@ -270,7 +281,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 			break;
 		default:
 			left = anchorCxDiu - w / 2.0;
-			top = anchorPx.Top / dpiY - h - 6.0;
+			top = anchorPx.Top / dpiY - h - Look.FlyoutGap(6.0);
 			break;
 		}
 		left = Math.Max(waL + 2.0, Math.Min(left, waR - w - 2.0));
@@ -298,6 +309,26 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				Template = MediaButtonTemplate()
 			};
 		}
+	}
+
+	private static System.Windows.Style? _cardStyle;
+
+	// One window of the premium preview: its title and picture on a card that lights up under the pointer. Only the colour
+	// changes, so the live picture (placed by the window manager in fixed pixels) never moves.
+	private static Border Card(StackPanel cell)
+	{
+		if (_cardStyle == null)
+		{
+			System.Windows.Style s = new System.Windows.Style(typeof(Border));
+			s.Setters.Add(new Setter(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent));
+			Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+			hover.Setters.Add(new Setter(Border.BackgroundProperty, Look.Lift2));
+			s.Triggers.Add(hover);
+			s.Seal();
+			_cardStyle = s;
+		}
+		cell.Margin = new Thickness(0.0);
+		return new Border { CornerRadius = Look.SmallRadius, Padding = new Thickness(5.0, 2.0, 5.0, 6.0), Style = _cardStyle, Child = cell };
 	}
 
 	private void Register(double dpiX, double dpiY)

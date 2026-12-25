@@ -1,0 +1,289 @@
+#nullable enable
+
+using System;
+using System.Windows;
+using System.Windows.Media;
+
+namespace Win81Layer;
+
+// The launcher's one design language. Every surface takes its corners, its gaps and its light edge from here, so the
+// taskbar, the menus, Start and the flyouts read as one piece. AppSettings.ShellLook picks it: "Premium" (the default) or
+// "Classic", the flat square look of Windows 8.1. Read once at start, like theme.json, so a change needs a restart.
+// Nothing here costs anything while the launcher is idle: no blur, no effects, only frozen brushes and rounded borders.
+public static class Look
+{
+	internal const string ClassicId = "Classic";
+
+	internal const string PremiumId = "Premium";
+
+	// Diagnostics choose the look with this variable; the live launcher never reads it.
+	internal const string TestVariable = "WIN81LAYER_LOOK";
+
+	private static bool? _premium;
+
+	internal static bool Premium => _premium ??= Decide();
+
+	private static bool Decide()
+	{
+		try
+		{
+			string? id = SettingsStore.ReadOnlyDiagnostics ? Environment.GetEnvironmentVariable(TestVariable) : null;
+			if (string.IsNullOrEmpty(id))
+			{
+				id = SettingsStore.FastSnapshot.ShellLook;
+			}
+			return !string.Equals(id, ClassicId, StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return true;
+		}
+	}
+
+	// ----- shapes. Nested corners share a centre: the inner radius is the outer one less the gap between them.
+
+	public static CornerRadius PanelRadius => Round(16.0);
+
+	public static CornerRadius PanelTopRadius => Premium ? new CornerRadius(15.0, 15.0, 0.0, 0.0) : default;
+
+	public static CornerRadius PanelBottomRadius => Premium ? new CornerRadius(0.0, 0.0, 15.0, 15.0) : default;
+
+	public static CornerRadius CardRadius => Round(10.0);
+
+	public static CornerRadius RowRadius => Round(8.0);
+
+	public static CornerRadius SmallRadius => Round(6.0);
+
+	// (half the height of the chips: a border with a larger radius draws an ellipse, not a pill)
+	public static CornerRadius PillRadius => Round(13.0);
+
+	public static CornerRadius MenuRadius => Round(12.0);
+
+	public static CornerRadius MenuRowRadius => Round(7.0);
+
+	public static Thickness MenuPadding => Premium ? new Thickness(5.0) : new Thickness(0.0, 3.0, 0.0, 3.0);
+
+	public static Thickness MenuSeparatorMargin => Premium ? new Thickness(9.0, 4.0, 9.0, 4.0) : new Thickness(8.0, 3.0, 8.0, 3.0);
+
+	// The tray's right-click panels: rows inside the panel's padding instead of full-width bands with lines between them.
+	public static Thickness CommandListMargin => Premium ? new Thickness(6.0) : default;
+
+	public static Thickness CommandDivider => Premium ? default : new Thickness(0.0, 0.0, 0.0, 1.0);
+
+	public static double CommandHeight => Premium ? 44.0 : 56.0;
+
+	public static CornerRadius SmallThumbRadius => Premium ? new CornerRadius(4.0) : default;
+
+	public static Thickness KnobMargin => Premium ? new Thickness(2.0, 2.0, 2.0, 2.0) : new Thickness(2.0);
+
+	// The wash behind a full-width row of a flyout, held off the panel's edges.
+	public static Thickness RowInset => Premium ? new Thickness(5.0, 1.0, 5.0, 1.0) : default;
+
+	// The slider: a thin pill with a round thumb instead of a flat band with a bar.
+	public static double SliderTrackHeight => Premium ? 6.0 : 8.0;
+
+	public static CornerRadius SliderTrackRadius => Round(3.0);
+
+	public static double SliderThumbWidth => Premium ? 18.0 : 10.0;
+
+	public static double SliderThumbHeight => Premium ? 18.0 : 24.0;
+
+	public static double SliderThumbRadius => Premium ? 9.0 : 0.0;
+
+	public static CornerRadius SliderKnobRadius => Round(9.0);
+
+	// The volume and brightness bars of the Action Center and of the sound flyout: a thick bar with the knob inside it, so
+	// there is something to take hold of. The knob sits BarKnobGap in from the bar's end.
+	public static double BarHeight => Premium ? 18.0 : 8.0;
+
+	public static CornerRadius BarRadius => Round(9.0);
+
+	public static double BarThumbWidth => Premium ? 18.0 : 10.0;
+
+	public static double BarKnobWidth => Premium ? 14.0 : 10.0;
+
+	public static double BarKnobHeight => Premium ? 14.0 : 24.0;
+
+	public static double BarKnobRadius => Premium ? 7.0 : 0.0;
+
+	// A press on the bar brings the knob there instead of taking a step towards it.
+	public static bool BarPress => Premium;
+
+	// The filled part runs on under the knob.
+	public static Thickness BarFillMargin => Premium ? new Thickness(0.0, 0.0, -18.0, 0.0) : default;
+
+	// ----- controls (Themes/Metro81.Controls.xaml): buttons, fields, switches, scroll bars, tooltips
+
+	public static CornerRadius ControlRadius => Round(7.0);
+
+	public static CornerRadius CheckRadius => Round(5.0);
+
+	public static CornerRadius PopupRadius => Round(10.0);
+
+	public static CornerRadius PopupRowRadius => Round(6.0);
+
+	public static Thickness PopupPadding => Premium ? new Thickness(4.0) : default;
+
+	public static Thickness MenuListPadding => Premium ? new Thickness(4.0) : new Thickness(0.0, 3.0, 0.0, 3.0);
+
+	public static Thickness FieldEdge => new Thickness(Premium ? 1.0 : 2.0);
+
+	public static Thickness TipEdge => new Thickness(Premium ? 1.0 : 2.0);
+
+	public static double FocusRadius => Premium ? 8.0 : 0.0;
+
+	// The inner line of the keyboard focus ring: dotted in the classic look, a plain dark line in the premium one.
+	public static DoubleCollection? FocusDash { get; } = Dash();
+
+	// The switch: a pill with a round knob instead of a square track with a bar.
+	public static CornerRadius SwitchRadius => Round(11.0);
+
+	public static CornerRadius SwitchFillRadius => Round(9.0);
+
+	public static Thickness SwitchPadding => Premium ? default : new Thickness(2.0);
+
+	public static double SwitchKnobWidth => Premium ? 12.0 : 13.0;
+
+	public static double SwitchKnobHeight => Premium ? 12.0 : double.NaN;
+
+	public static Thickness SwitchKnobMargin => Premium ? new Thickness(5.0, 0.0, 5.0, 0.0) : default;
+
+	public static CornerRadius SwitchKnobRadius => Round(6.0);
+
+	// The settings rows' small switch (40 x 20), and how far its knob travels.
+	public static CornerRadius SmallSwitchRadius => Round(10.0);
+
+	public static double SmallKnobWidth => Premium ? 12.0 : 10.0;
+
+	public static double SmallKnobHeight => Premium ? 12.0 : double.NaN;
+
+	public static Thickness SmallKnobMargin => Premium ? new Thickness(4.0, 0.0, 4.0, 0.0) : default;
+
+	internal static double SmallKnobTravel => 40.0 - SmallKnobWidth - SmallKnobMargin.Left - SmallKnobMargin.Right;
+
+	// Scroll bars: a slim rounded thumb on nothing, without the arrow buttons.
+	public static double ScrollWidth => Premium ? 12.0 : 18.0;
+
+	public static GridLength ScrollArrow => new GridLength(Premium ? 0.0 : 18.0);
+
+	public static double ScrollTrackOpacity => Premium ? 0.0 : 1.0;
+
+	public static Thickness ScrollThumbMargin => Premium ? new Thickness(3.0) : default;
+
+	public static double SliderBlockWidth => Premium ? 18.0 : 12.0;
+
+	private static DoubleCollection? Dash()
+	{
+		if (Premium)
+		{
+			return null;
+		}
+		DoubleCollection d = new DoubleCollection { 1.0, 1.0 };
+		d.Freeze();
+		return d;
+	}
+
+	// Rounds the corners of a window that is not layered (the window manager does it, so it costs nothing here).
+	internal static void RoundWindow(nint hwnd, bool round = true)
+	{
+		if (!Premium || hwnd == 0)
+		{
+			return;
+		}
+		try
+		{
+			int corner = round ? 2 : 1;   // DWMWCP_ROUND, DWMWCP_DONOTROUND
+			DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+		}
+		catch
+		{
+			// Windows 10 has no rounded windows.
+		}
+	}
+
+	[System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+	private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
+	// Space between the taskbar and a flyout (physical pixels at 100%).
+	internal static double FlyoutGap(double classic) => Premium ? 10.0 : classic;
+
+	private static CornerRadius Round(double r) => Premium ? new CornerRadius(r) : default;
+
+	// ----- light
+
+	// A panel's edge: a thin rim that catches light at the top and fades towards the bottom.
+	public static readonly Brush Rim = Vertical(Color.FromArgb(0x34, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x14, 0xFF, 0xF4, 0xE8));
+
+	internal static readonly Brush RimSoft = Vertical(Color.FromArgb(0x26, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x0E, 0xFF, 0xF4, 0xE8));
+
+	// Fills over any dark surface, by how strongly they lift it.
+	internal static readonly Brush Lift1 = Solid(Color.FromArgb(0x12, 0xFF, 0xF1, 0xE2));
+
+	internal static readonly Brush Lift2 = Solid(Color.FromArgb(0x1E, 0xFF, 0xF1, 0xE2));
+
+	internal static readonly Brush Lift3 = Solid(Color.FromArgb(0x30, 0xFF, 0xF1, 0xE2));
+
+	// Nearly nothing, but not nothing: a layered window passes clicks through pixels with no colour at all.
+	internal static readonly Brush HitOnly = Solid(Color.FromArgb(0x01, 0x00, 0x00, 0x00));
+
+	// A dark panel's body: a very slight fall from top to bottom, so a large surface does not look like a flat fill.
+	internal static Brush Body(Color c, byte alpha)
+	{
+		return Vertical(Color.FromArgb(alpha, Up(c.R), Up(c.G), Up(c.B)), Color.FromArgb(alpha, c.R, c.G, c.B));
+
+		static byte Up(byte v) => (byte)Math.Min(255, v + 5);
+	}
+
+	// A neutral grey with the launcher's warmth in it; a colour that already has a hue is left as it is.
+	internal static Color Warm(Color c)
+	{
+		if (!Premium || c.R != c.G || c.G != c.B || c.R == 0 || c.R == 255)
+		{
+			return c;
+		}
+		return Color.FromArgb(c.A, Mul(c.R, 1.07), Mul(c.G, 1.0), Mul(c.B, 0.92));
+
+		static byte Mul(byte v, double k) => (byte)Math.Clamp(Math.Round(v * k), 0.0, 255.0);
+	}
+
+	private static Brush Solid(Color c)
+	{
+		SolidColorBrush b = new SolidColorBrush(c);
+		b.Freeze();
+		return b;
+	}
+
+	private static Brush Vertical(Color top, Color bottom)
+	{
+		LinearGradientBrush b = new LinearGradientBrush(top, bottom, 90.0);
+		b.Freeze();
+		return b;
+	}
+
+	// ----- clipping: a Border does not clip what is inside it to its own corners, so a panel with bands or full-width rows
+	// sets this on its content.
+
+	public static readonly DependencyProperty ClipRadiusProperty = DependencyProperty.RegisterAttached("ClipRadius", typeof(double), typeof(Look), new PropertyMetadata(0.0, OnClipRadius));
+
+	public static double GetClipRadius(DependencyObject d) => (double)d.GetValue(ClipRadiusProperty);
+
+	public static void SetClipRadius(DependencyObject d, double value) => d.SetValue(ClipRadiusProperty, value);
+
+	private static void OnClipRadius(DependencyObject d, DependencyPropertyChangedEventArgs e)
+	{
+		if (Premium && d is FrameworkElement el)
+		{
+			el.SizeChanged -= ReClip;
+			el.SizeChanged += ReClip;
+		}
+	}
+
+	private static void ReClip(object sender, SizeChangedEventArgs e)
+	{
+		FrameworkElement el = (FrameworkElement)sender;
+		double r = GetClipRadius(el);
+		RectangleGeometry g = new RectangleGeometry(new Rect(e.NewSize), r, r);
+		g.Freeze();
+		el.Clip = g;
+	}
+}

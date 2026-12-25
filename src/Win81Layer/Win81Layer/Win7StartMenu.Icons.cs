@@ -745,10 +745,9 @@ internal static class W7Icons
         double dw = sw * k;
         double dh = sh * k;
         DrawingVisual dv = new DrawingVisual();
-        RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.HighQuality);
         using (DrawingContext dc = dv.RenderOpen())
         {
-            dc.DrawImage(src, new Rect((px - dw) / 2.0, (px - dh) / 2.0, dw, dh));
+            AppInventory.DrawSmooth(dc, src, new Rect((px - dw) / 2.0, (px - dh) / 2.0, dw, dh));
         }
         RenderTargetBitmap rtb = new RenderTargetBitmap(px, px, 96.0, 96.0, PixelFormats.Pbgra32);
         rtb.Render(dv);

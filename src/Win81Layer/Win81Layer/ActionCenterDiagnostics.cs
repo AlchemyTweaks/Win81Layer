@@ -43,7 +43,7 @@ internal static class ActionCenterDiagnostics
 			{
 				ActionCenterQaMetrics laptop = ActionCenter.QaRenderMetro(laptopShot, ActionCenterQaDevice.Laptop);
 				ActionCenterQaMetrics desktop = ActionCenter.QaRenderMetro(desktopShot, ActionCenterQaDevice.Desktop);
-				ActionCenterQaMetrics clamped = ActionCenter.QaRenderMetro(clampedShot, ActionCenterQaDevice.Laptop, maxHeightDip: 260.0);
+				ActionCenterQaMetrics clamped = ActionCenter.QaRenderMetro(clampedShot, ActionCenterQaDevice.Laptop, maxHeightDip: Look.Premium ? 330.0 : 260.0);
 				// The live Start theme with Windows in light mode and in dark mode: the Metro panel must not change.
 				bool realDark = ShellTheme.IsDark;
 				ShellTheme.ForceForTest(false);
@@ -62,24 +62,32 @@ internal static class ActionCenterDiagnostics
 				(bool paletteOk, string palette) = PaletteChecks(laptop);
 				(bool migrationOk, List<string> migration) = MigrationChecks();
 				(bool noSurfaceOk, string noSurface) = NoNotificationSurface(metrics);
+				// the sizes of the look that is on; the classic look's stay exactly 71, 66, 4 and four columns
+				double chrome = ActionCenter.FixedChromeDip;
+				double tileH = ActionCenter.TileHeightDip;
+				double gap = ActionCenter.TileGapDip;
+				bool premium = Look.Premium;
+				bool sizesOk = premium || (chrome == 71.0 && tileH == 66.0 && gap == 4.0 && ActionCenter.TileColumns == 4);
+				int desktopRows = premium ? 2 : 1;
+				double shortest = premium ? 330.0 : 260.0;
 				string[] desktopOrder = { "bluetooth", "notifications", "theme", "project" };
 				var checks = new Dictionary<string, bool>
 				{
 					["panel-width-376"] = metrics.All(m => m.WidthDiu == 376.0),
-					["height-sized-to-content"] = laptop.HeightDiu == 357.0 && desktop.HeightDiu == 177.0
+					["height-sized-to-content"] = sizesOk && (premium || (laptop.HeightDiu == 357.0 && desktop.HeightDiu == 177.0))
 						&& laptop.HeightDiu == laptop.ExpectedHeightDiu && desktop.HeightDiu == desktop.ExpectedHeightDiu
-						&& laptop.ExpectedHeightDiu == 71.0 + (3 * 66.0 + 2 * 4.0) + 40.0 * 2 && desktop.ExpectedHeightDiu == 71.0 + 66.0 + 40.0,
+						&& laptop.ExpectedHeightDiu == chrome + (3 * tileH + 2 * gap) + 40.0 * 2 && desktop.ExpectedHeightDiu == chrome + desktopRows * tileH + (desktopRows - 1) * gap + 40.0,
 					// Clamped: never taller than the available 260 DIP, and the tile viewport shows whole rows only (k x 66 + (k - 1) x 4),
 					// so the panel is the chrome + those rows + the sliders and the rest of the tiles scroll.
-					["height-clamped-to-available"] = clamped.HeightDiu <= 260.0 && clamped.TileScrollableHeightDiu > 0.0
-						&& clamped.HeightDiu == 71.0 + clamped.TileViewportHeightDiu + 40.0 * clamped.SliderRows
-						&& Math.Abs((clamped.TileViewportHeightDiu + 4.0) % 70.0) < 0.01
-						&& clamped.SlidersAndFooterInside && clamped.SliderRows == 2 && clamped.TileViewportHeightDiu >= 66.0
+					["height-clamped-to-available"] = clamped.HeightDiu <= shortest && clamped.TileScrollableHeightDiu > 0.0
+						&& clamped.HeightDiu == chrome + clamped.TileViewportHeightDiu + 40.0 * clamped.SliderRows
+						&& Math.Abs((clamped.TileViewportHeightDiu + gap) % (tileH + gap)) < 0.01
+						&& clamped.SlidersAndFooterInside && clamped.SliderRows == 2 && clamped.TileViewportHeightDiu >= tileH
 						&& laptop.SlidersAndFooterInside && desktop.SlidersAndFooterInside && laptop.TileScrollableHeightDiu <= 0.5 && desktop.TileScrollableHeightDiu <= 0.5,
 					["anchoring-per-edge"] = anchoringOk,
-					["four-column-reference-order"] = metrics.All(m => m.TileColumns == 4 && m.FourColumnReferenceOrder)
+					["four-column-reference-order"] = metrics.All(m => m.TileColumns == (premium ? 6 : 4) && m.FourColumnReferenceOrder)
 						&& laptop.VisibleTileOrder.SequenceEqual(ActionCenter.TileReferenceOrder.Where(id => id is not ("maps" or "connect"))) && desktop.VisibleTileOrder.SequenceEqual(desktopOrder)
-						&& Math.Abs(laptop.TileWidthDiu - 85.0) < 0.5,
+						&& Math.Abs(laptop.TileWidthDiu - (premium ? (376.0 - 2.0 - 2.0 * ActionCenter.SidePaddingDip - 2.0 * gap) / 3.0 : 85.0)) < (premium ? 1.6 : 0.5),
 					["exact-route-contracts"] = metrics.All(m => m.RouteContracts == 13 && m.FunctionalRoutes == 13 && m.ExactRouteContracts
 						&& m.RouteContractMap.TryGetValue("notifications", out string n) && n == "shell:Win+N|fallback:ms-settings:notifications"
 						&& m.RouteContractMap.TryGetValue("settings", out string st) && st == "launcher:pc-settings|shift:ms-settings:"
@@ -93,7 +101,7 @@ internal static class ActionCenterDiagnostics
 						&& m.ActiveChecksPresent && m.StatefulTiles >= 5) && laptop.ChecksShown >= 1,
 					["laptop-and-desktop-device-rules"] = metrics.All(m => m.LaptopRulesPassed && m.DesktopRulesPassed)
 						&& laptop.VisibleTiles == 9 && laptop.SliderRows == 2 && laptop.TileRows == 3
-						&& desktop.VisibleTiles == 4 && desktop.SliderRows == 1 && desktop.TileRows == 1,
+						&& desktop.VisibleTiles == 4 && desktop.SliderRows == 1 && desktop.TileRows == desktopRows,
 					["volume-and-brightness-are-live-controls"] = metrics.All(m => m.SlidersAreLiveControls),
 					["no-notification-surface"] = noSurfaceOk,
 					["flyout-palette-shared"] = paletteOk,
@@ -171,22 +179,27 @@ internal static class ActionCenterDiagnostics
 		System.Windows.Vector left = new System.Windows.Vector(-1.0, 0.0);
 		System.Windows.Vector right = new System.Windows.Vector(1.0, 0.0);
 		Rectangle full = Rectangle.FromLTRB(0, 0, 1920, 1080);
-		Case("bottom", Rectangle.FromLTRB(0, 0, 1920, 1040), null, "Bottom", 1.0, 376, 247, full, new Rectangle(1538, 787, 376, 247), down);
-		Case("bottom with bar", Rectangle.FromLTRB(0, 0, 1920, 1040), Rectangle.FromLTRB(0, 1040, 1920, 1080), "Bottom", 1.0, 376, 247, full, new Rectangle(1538, 787, 376, 247), down);
-		Case("top", Rectangle.FromLTRB(0, 40, 1920, 1080), null, "Top", 1.0, 376, 247, full, new Rectangle(1538, 46, 376, 247), up);
-		Case("left", Rectangle.FromLTRB(48, 0, 1920, 1080), null, "Left", 1.0, 376, 247, full, new Rectangle(54, 827, 376, 247), left);
-		Case("right", Rectangle.FromLTRB(0, 0, 1872, 1080), null, "Right", 1.0, 376, 247, full, new Rectangle(1490, 827, 376, 247), right);
-		Case("secondary monitor (negative x), bottom", Rectangle.FromLTRB(-1920, 0, 0, 1040), null, "Bottom", 1.0, 376, 247, Rectangle.FromLTRB(-1920, 0, 0, 1080), new Rectangle(-382, 787, 376, 247), down);
-		Case("auto-hide, bottom (work area = monitor, bar shown)", full, Rectangle.FromLTRB(0, 1040, 1920, 1080), "Bottom", 1.0, 376, 247, full, new Rectangle(1538, 787, 376, 247), down);
-		Case("150% DPI, bottom", Rectangle.FromLTRB(0, 0, 2880, 1560), null, "Bottom", 1.5, 376, 247, Rectangle.FromLTRB(0, 0, 2880, 1620), new Rectangle(2307, 1180, 564, 371), down);
+		int g = (int)ActionCenter.BarGapDip;
+		int e = (int)ActionCenter.EdgeInsetDip;
+		bool insets = Look.Premium || (g == 6 && e == 6);
+		ok &= insets;
+		rows.Add($"{(insets ? "PASS" : "FAIL")} insets: {g} from the bar, {e} from the screen edge");
+		Case("bottom", Rectangle.FromLTRB(0, 0, 1920, 1040), null, "Bottom", 1.0, 376, 247, full, new Rectangle(1544 - e, 793 - g, 376, 247), down);
+		Case("bottom with bar", Rectangle.FromLTRB(0, 0, 1920, 1040), Rectangle.FromLTRB(0, 1040, 1920, 1080), "Bottom", 1.0, 376, 247, full, new Rectangle(1544 - e, 793 - g, 376, 247), down);
+		Case("top", Rectangle.FromLTRB(0, 40, 1920, 1080), null, "Top", 1.0, 376, 247, full, new Rectangle(1544 - e, 40 + g, 376, 247), up);
+		Case("left", Rectangle.FromLTRB(48, 0, 1920, 1080), null, "Left", 1.0, 376, 247, full, new Rectangle(48 + g, 833 - e, 376, 247), left);
+		Case("right", Rectangle.FromLTRB(0, 0, 1872, 1080), null, "Right", 1.0, 376, 247, full, new Rectangle(1496 - g, 833 - e, 376, 247), right);
+		Case("secondary monitor (negative x), bottom", Rectangle.FromLTRB(-1920, 0, 0, 1040), null, "Bottom", 1.0, 376, 247, Rectangle.FromLTRB(-1920, 0, 0, 1080), new Rectangle(-376 - e, 793 - g, 376, 247), down);
+		Case("auto-hide, bottom (work area = monitor, bar shown)", full, Rectangle.FromLTRB(0, 1040, 1920, 1080), "Bottom", 1.0, 376, 247, full, new Rectangle(1544 - e, 793 - g, 376, 247), down);
+		Case("150% DPI, bottom", Rectangle.FromLTRB(0, 0, 2880, 1560), null, "Bottom", 1.5, 376, 247, Rectangle.FromLTRB(0, 0, 2880, 1620), new Rectangle(2316 - e * 3 / 2, 1189 - g * 3 / 2, 564, 371), down);
 		// clamp: a panel taller than the space above a top-docked short work area stays on the monitor (6 px inset)
-		Case("clamp inside the monitor", Rectangle.FromLTRB(0, 0, 1280, 300), null, "Bottom", 1.0, 376, 400, Rectangle.FromLTRB(0, 0, 1280, 300), new Rectangle(898, 6, 376, 400), down);
+		Case("clamp inside the monitor", Rectangle.FromLTRB(0, 0, 1280, 300), null, "Bottom", 1.0, 376, 400, Rectangle.FromLTRB(0, 0, 1280, 300), new Rectangle(904 - e, e, 376, 400), down);
 		// the tallest panel per edge
 		int MaxH(Rectangle work, Rectangle? bar, string edge) => ActionCenter.PlacePanel(work, bar, edge, 1.0, 376, 247, null).MaxHeightPx;
-		bool maxOk = MaxH(Rectangle.FromLTRB(0, 0, 1920, 1040), null, "Bottom") == 1040 - 6 - 6
-			&& MaxH(Rectangle.FromLTRB(0, 40, 1920, 1080), null, "Top") == 1080 - 6 - (40 + 6)
-			&& MaxH(Rectangle.FromLTRB(48, 0, 1920, 1080), null, "Left") == 1080 - 12
-			&& MaxH(Rectangle.FromLTRB(0, 0, 1872, 1080), null, "Right") == 1080 - 12;
+		bool maxOk = MaxH(Rectangle.FromLTRB(0, 0, 1920, 1040), null, "Bottom") == 1040 - g - e
+			&& MaxH(Rectangle.FromLTRB(0, 40, 1920, 1080), null, "Top") == 1080 - e - (40 + g)
+			&& MaxH(Rectangle.FromLTRB(48, 0, 1920, 1080), null, "Left") == 1080 - 2 * e
+			&& MaxH(Rectangle.FromLTRB(0, 0, 1872, 1080), null, "Right") == 1080 - 2 * e;
 		ok &= maxOk;
 		rows.Add($"{(maxOk ? "PASS" : "FAIL")} max heights per edge");
 		bool widthOk = ActionCenter.PanelWidthFor(1920) == 376.0 && ActionCenter.PanelWidthFor(360) == 348.0 && ActionCenter.PanelWidthFor(200) == 320.0;

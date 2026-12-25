@@ -764,6 +764,7 @@ public sealed partial class PcSettingsWindow
 			ControlTemplate tpl = new ControlTemplate(typeof(Button));
 			FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border), "Bd");
 			bd.SetValue(Border.BackgroundProperty, _pal.RowHover);
+			bd.SetValue(Border.CornerRadiusProperty, Look.PillRadius);
 			bd.SetValue(Border.BorderBrushProperty, _pal.CardBorder);
 			bd.SetValue(Border.BorderThicknessProperty, new Thickness(1.0));
 			bd.SetValue(Border.PaddingProperty, new Thickness(12.0, 0.0, 12.0, 0.0));

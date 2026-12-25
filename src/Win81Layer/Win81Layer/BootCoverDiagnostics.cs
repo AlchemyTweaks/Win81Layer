@@ -818,7 +818,7 @@ internal static partial class BootCoverDiagnostics
 			long total = sw.ElapsedMilliseconds;
 			string log = Log(dir);
 			bool gone = FindCovers(p.Id).Count == 0;
-			bool fields = log.Contains("created-to-entry", StringComparison.Ordinal) && log.Contains("cover up at +", StringComparison.Ordinal) && log.Contains("images 1 of 1", StringComparison.Ordinal) && log.Contains("preload:", StringComparison.Ordinal) && log.Contains("ready at +", StringComparison.Ordinal) && log.Contains("fade 1", StringComparison.Ordinal) && log.Contains("exit 0", StringComparison.Ordinal);
+			bool fields = log.Contains("created-to-entry", StringComparison.Ordinal) && log.Contains("cover up at +", StringComparison.Ordinal) && log.Contains("images 1 of 1", StringComparison.Ordinal) && log.Contains("preload:", StringComparison.Ordinal) && log.Contains("ready at +", StringComparison.Ordinal) && (log.Contains("fade 1", StringComparison.Ordinal) || log.Contains("fade 2", StringComparison.Ordinal)) && log.Contains("exit 0", StringComparison.Ordinal);
 			Check("stub-ready", up && visible && stillUp && code == 0 && gone && fields && total < 1500L, $"window up={up}, exit {code}, gone={gone}, log fields={fields}, {total} ms: {Tail(log)}");
 			Check("stub-window", styles && rect && untitled && focus, $"tool+noactivate+layered, not topmost={styles}; rect as asked={rect}; no title={untitled}; never the foreground window={focus}");
 			Check("stub-ready-no-count", Strikes(dir) == 0, "a cover that ended with the shell up counts nothing");

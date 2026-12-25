@@ -156,7 +156,8 @@ public sealed partial class ActionCenter : Window
 		base.Topmost = true;
 		// The Metro surface is always opaque (ApplyMetroPalette), so a plain HWND: a layered one cost a GPU->CPU readback of
 		// the whole panel on every animation/scroll frame.
-		base.AllowsTransparency = false;
+		// The premium look has the round corners of the other flyouts, which are layered windows too.
+		base.AllowsTransparency = Look.Premium;
 		base.WindowStartupLocation = WindowStartupLocation.Manual;
 		base.Background = SettingsPane.PaneBg();
 		base.Title = "Action Center";
@@ -312,7 +313,7 @@ public sealed partial class ActionCenter : Window
 		try
 		{
 			nint hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-			if (hwnd == IntPtr.Zero || _themeBackground == null || _themeBackground.GradientStops.Count == 0)
+			if (hwnd == IntPtr.Zero || Look.Premium || _themeBackground == null || _themeBackground.GradientStops.Count == 0)
 			{
 				return;
 			}

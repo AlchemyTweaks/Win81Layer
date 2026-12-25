@@ -166,7 +166,8 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			CaptionHeight = CaptionH,
 			ResizeBorderThickness = new Thickness(4.0),
-			GlassFrameThickness = new Thickness(0.0),
+			// one row of glass lets the window manager round the corners and draw the shadow
+			GlassFrameThickness = new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0),
 			CornerRadius = new CornerRadius(0.0),
 			UseAeroCaptionButtons = false
 		});
@@ -207,6 +208,7 @@ public sealed partial class PcSettingsWindow : Window
 		base.PreviewTextInput += OnPreviewText;
 		AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyBubble), handledEventsToo: false);
 		base.StateChanged += delegate { UpdateMaxGlyph(); };
+		base.SourceInitialized += delegate { Look.RoundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle, !_fullScreen); };
 		ApplySkin();
 		HubCaps? cached = CachedCaps();
 		if (cached != null)
@@ -418,6 +420,7 @@ public sealed partial class PcSettingsWindow : Window
 		ControlTemplate tpl = new ControlTemplate(typeof(CheckBox));
 		FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border), "Bd");
 		bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+		bd.SetValue(Border.CornerRadiusProperty, Look.PillRadius);
 		bd.SetValue(Border.BorderBrushProperty, _pal.CardBorder);
 		bd.SetValue(Border.BorderThicknessProperty, new Thickness(1.0));
 		bd.SetValue(Border.PaddingProperty, new Thickness(9.0, 0.0, 10.0, 0.0));
@@ -626,8 +629,9 @@ public sealed partial class PcSettingsWindow : Window
 		sg.Children.Add(_search);
 		_searchBox = new Border
 		{
-			Height = 28.0,
+			Height = Look.Premium ? 32.0 : 28.0,
 			Margin = new Thickness(8.0, 0.0, 8.0, 8.0),
+			CornerRadius = Look.RowRadius,
 			Child = sg,
 			SnapsToDevicePixels = true
 		};
@@ -724,6 +728,11 @@ public sealed partial class PcSettingsWindow : Window
 		_searchCue.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 	}
 
+	// The wash of a sidebar entry, held off the rail's edges in the premium look; the entries' own content keeps clear of it.
+	private static Thickness NavInset => Look.Premium ? new Thickness(8.0, 1.0, 8.0, 1.0) : default;
+
+	private static double NavIndent => Look.Premium ? 10.0 : 0.0;
+
 	private ControlTemplate? _navItemTemplate;
 
 	private ControlTemplate NavItemTemplate()
@@ -737,14 +746,24 @@ public sealed partial class PcSettingsWindow : Window
 		root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
 		FrameworkElementFactory hover = new FrameworkElementFactory(typeof(Border), "Hover");
 		hover.SetValue(Border.BackgroundProperty, _pal.Hover);
+		hover.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
+		hover.SetValue(FrameworkElement.MarginProperty, NavInset);
 		hover.SetValue(UIElement.OpacityProperty, 0.0);
 		root.AppendChild(hover);
 		FrameworkElementFactory sel = new FrameworkElementFactory(typeof(Border), "Sel");
 		sel.SetValue(Border.BackgroundProperty, _pal.Selected);
+		sel.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
+		sel.SetValue(FrameworkElement.MarginProperty, NavInset);
 		sel.SetValue(UIElement.VisibilityProperty, Visibility.Hidden);
 		root.AppendChild(sel);
 		FrameworkElementFactory bar = new FrameworkElementFactory(typeof(Border), "Bar");
-		bar.SetValue(FrameworkElement.WidthProperty, 2.0);
+		bar.SetValue(FrameworkElement.WidthProperty, Look.Premium ? 3.0 : 2.0);
+		if (Look.Premium)
+		{
+			bar.SetValue(FrameworkElement.HeightProperty, 16.0);
+			bar.SetValue(FrameworkElement.MarginProperty, new Thickness(NavInset.Left, 0.0, 0.0, 0.0));
+			bar.SetValue(Border.CornerRadiusProperty, new CornerRadius(1.5));
+		}
 		bar.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
 		bar.SetValue(Border.BackgroundProperty, _pal.SelectedBar ?? Brushes.Transparent);
 		bar.SetValue(UIElement.VisibilityProperty, Visibility.Hidden);
@@ -831,15 +850,17 @@ public sealed partial class PcSettingsWindow : Window
 
 	private ListBoxItem AccountItem()
 	{
-		Grid g = new Grid { Height = 40.0 };
-		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36.0) });
+		Grid g = new Grid { Height = Look.Premium ? 48.0 : 40.0 };
+		double pic = Look.Premium ? 28.0 : 24.0;
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12.0 + pic + NavIndent) });
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 		_accountPic = new Border
 		{
-			Width = 24.0,
-			Height = 24.0,
+			Width = pic,
+			Height = pic,
 			HorizontalAlignment = HorizontalAlignment.Left,
-			Margin = new Thickness(8.0, 0.0, 0.0, 0.0),
+			Margin = new Thickness(6.0 + NavIndent, 0.0, 0.0, 0.0),
+			CornerRadius = Look.Premium ? new CornerRadius(pic / 2.0) : default,
 			Background = _pal.MiniTile("#0072C6"),
 			Child = new TextBlock
 			{
@@ -914,7 +935,12 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		if (img != null)
 		{
-			_accountPic.Child = new Image { Source = img, Stretch = Stretch.UniformToFill };
+			Image face = new Image { Source = img, Stretch = Stretch.UniformToFill };
+			if (Look.Premium)
+			{
+				face.Clip = new EllipseGeometry(new Rect(0.0, 0.0, _accountPic.Width, _accountPic.Height));
+			}
+			_accountPic.Child = face;
 		}
 	}
 
@@ -949,10 +975,10 @@ public sealed partial class PcSettingsWindow : Window
 
 	private ListBoxItem PageItem(HubPage p, out TextBlock label)
 	{
-		Grid g = new Grid { Height = 28.0 };
+		Grid g = new Grid { Height = Look.Premium ? 30.0 : 28.0 };
 		Border tile = MiniTile(p.Tile, p.Glyph, 20.0, 13.0);
 		tile.HorizontalAlignment = HorizontalAlignment.Left;
-		tile.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
+		tile.Margin = new Thickness(8.0 + NavIndent, 0.0, 0.0, 0.0);
 		g.Children.Add(tile);
 		label = new TextBlock
 		{
@@ -961,7 +987,7 @@ public sealed partial class PcSettingsWindow : Window
 			FontSize = 13.5,
 			Foreground = _pal.RailInk,
 			VerticalAlignment = VerticalAlignment.Center,
-			Margin = new Thickness(36.0, 0.0, 8.0, 0.0),
+			Margin = new Thickness(Look.Premium ? 38.0 + NavIndent : 36.0, 0.0, 8.0 + NavInset.Right, 0.0),
 			TextTrimming = TextTrimming.CharacterEllipsis
 		};
 		g.Children.Add(label);

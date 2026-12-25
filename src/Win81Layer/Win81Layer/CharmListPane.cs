@@ -357,12 +357,18 @@ public sealed class CharmListPane : Window
 			Name = "bd"
 		};
 		bd.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		bd.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
+		bd.SetValue(FrameworkElement.MarginProperty, Look.RowInset);
+		// the wash is its own layer, held off the pane's edges, so the text stays where it is
+		FrameworkElementFactory slot = new FrameworkElementFactory(typeof(Grid));
+		slot.SetValue(System.Windows.Controls.Panel.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		slot.AppendChild(bd);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(System.Windows.Controls.Control.PaddingProperty));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Left);
 		cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-		bd.AppendChild(cp);
-		t.VisualTree = bd;
+		slot.AppendChild(cp);
+		t.VisualTree = slot;
 		Trigger hover = new Trigger
 		{
 			Property = UIElement.IsMouseOverProperty,

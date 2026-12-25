@@ -11,6 +11,11 @@ public static class TaskbarMetrics
 			{
 			}
 			int num = ((size == "Small") ? 30 : ((!(size == "Large")) ? 40 : 48));
+			// the Premium bar floats: the island is as tall as the flat bar was, less a hair, with air around it
+			if (Look.Premium)
+			{
+				num = ((size == "Small") ? 40 : ((!(size == "Large")) ? 48 : 56));
+			}
 			if (1 == 0)
 			{
 			}
@@ -26,7 +31,7 @@ public static class TaskbarMetrics
 			if (1 == 0)
 			{
 			}
-			int num = ((size == "Small") ? 18 : ((!(size == "Large")) ? 24 : 32));
+			int num = ((size == "Small") ? 18 : ((!(size == "Large")) ? 24 : (Look.Premium ? 28 : 32)));
 			if (1 == 0)
 			{
 			}
@@ -45,7 +50,7 @@ public static class TaskbarMetrics
 			// Bumped MDL2 glyph sizes (battery / overflow chevron / search / task-view / task-overflow, plus the volume and
 			// Action Center glyph fallbacks) for legibility: Small 13->15, Medium 15->18, Large 18->22. The authentic tray
 			// IMAGES no longer follow this (see TrayIconPx); only the volume-flyout speaker (TrayVm.VolBox) still keys off it.
-			int num = ((size == "Small") ? 15 : ((!(size == "Large")) ? 18 : 22));
+			int num = ((size == "Small") ? 15 : ((!(size == "Large")) ? (Look.Premium ? 16 : 18) : (Look.Premium ? 18 : 22)));
 			if (1 == 0)
 			{
 			}
@@ -58,8 +63,8 @@ public static class TaskbarMetrics
 	public static double TrayIconSize => Size switch
 	{
 		"Small" => 16.0,
-		"Large" => 24.0,
-		_ => 20.0
+		"Large" => Look.Premium ? 20.0 : 24.0,
+		_ => Look.Premium ? 16.0 : 20.0
 	};
 
 	// PHYSICAL tray frame for a monitor at dpiScale: the candidate nearest TrayIconSize * dpiScale among the native frames
@@ -110,8 +115,8 @@ public static class TaskbarMetrics
 			return Size switch
 			{
 				"Small" => 18.0,
-				"Large" => 28.0,
-				_ => 24.0
+				"Large" => Look.Premium ? 24.0 : 28.0,
+				_ => Look.Premium ? 20.0 : 24.0
 			};
 		}
 	}

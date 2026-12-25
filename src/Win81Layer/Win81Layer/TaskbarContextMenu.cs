@@ -973,9 +973,15 @@ public static class TaskbarContextMenu
 		// re-resolve every DynamicResource and lay the prebuilt menus out again.
 		bool thick = BorderThicknessNow() >= 2.0;
 		ctx.Resources["M.BorderThickness"] = thick ? BoxedBorder2 : BoxedBorder1;
-		ctx.Resources["M.SubOffsetX"] = thick ? BoxedSubX2 : BoxedSubX1;
-		ctx.Resources["M.SubOffsetY"] = thick ? BoxedSubY2 : BoxedSubY1;
+		ctx.Resources["M.SubOffsetX"] = Look.Premium ? BoxedSubXPremium : thick ? BoxedSubX2 : BoxedSubX1;
+		ctx.Resources["M.SubOffsetY"] = Look.Premium ? BoxedSubYPremium : thick ? BoxedSubY2 : BoxedSubY1;
 	}
+
+	// The rounded panels stand a little apart: the submenu clears its parent's edge (5 DIP of padding) by 3 DIP, and its
+	// first row is level with the row it belongs to.
+	private static readonly object BoxedSubXPremium = 7.0;
+
+	private static readonly object BoxedSubYPremium = -7.0;
 
 	private static readonly object BoxedBorder1 = new Thickness(1.0);
 
@@ -992,7 +998,7 @@ public static class TaskbarContextMenu
 	// The menu border width for the current look: 2 only for the light Content Menu.
 	internal static double BorderThicknessNow()
 	{
-		return (!DarkRest.Visuals && !ShellSkin.GlassOn && IsLightTheme()) ? 2.0 : 1.0;
+		return (!Look.Premium && !DarkRest.Visuals && !ShellSkin.GlassOn && IsLightTheme()) ? 2.0 : 1.0;
 	}
 
 	internal static void PrepareForInstantOpen(ContextMenu menu)
@@ -1073,7 +1079,7 @@ public static class TaskbarContextMenu
 				AddHex("M.HoverBorder", "#00000000");
 				AddHex("M.Border", "#4D4D4D");
 				// separators that still show the grouping (1.7:1) and a submenu arrow in the soft ink
-				AddHex("M.Sep", "#3A3A3A");
+				AddHex("M.Sep", Look.Premium ? "#3E3E3E" : "#3A3A3A");
 				AddHex("M.Arrow", "#E3DCD3");
 				AddHex("M.KbBg", "#7C6350");
 				AddHex("M.KbFg", "#EEEEEE");

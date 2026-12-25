@@ -847,12 +847,18 @@ public sealed class SettingsPane : Window
 			Name = "bd"
 		};
 		bd.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		bd.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
+		bd.SetValue(FrameworkElement.MarginProperty, Look.RowInset);
+		// the wash is its own layer, held off the pane's edges, so the text stays where it is
+		FrameworkElementFactory slot = new FrameworkElementFactory(typeof(Grid));
+		slot.SetValue(System.Windows.Controls.Panel.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		slot.AppendChild(bd);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(System.Windows.Controls.Control.PaddingProperty));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Left);
 		cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-		bd.AppendChild(cp);
-		t.VisualTree = bd;
+		slot.AppendChild(cp);
+		t.VisualTree = slot;
 		Trigger hover = new Trigger
 		{
 			Property = UIElement.IsMouseOverProperty,
@@ -2151,6 +2157,7 @@ public sealed class SettingsPane : Window
 		ControlTemplate t = new ControlTemplate(typeof(System.Windows.Controls.Button));
 		FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
 		border.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		border.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
 		border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(System.Windows.Controls.Control.PaddingProperty));
 		border.Name = "bd";
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -2180,6 +2187,7 @@ public sealed class SettingsPane : Window
 		ControlTemplate t = new ControlTemplate(typeof(System.Windows.Controls.Button));
 		FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
 		border.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
+		border.SetValue(Border.CornerRadiusProperty, Look.RowRadius);
 		border.Name = "bd";
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);

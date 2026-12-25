@@ -141,8 +141,30 @@ public sealed partial class PcSettingsWindow
 		_seasonWallpaperRow = null;
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
+		pg.Add(ShellLookRow(s));
 		pg.Add(DrillRow("appearance.seasonal", null, delegate { Navigate("appearance/seasonal", null, push: true); }, "Wallpaper, pictures, effects, pointers and icons"));
 		pg.Add(DrillRow("appearance.rest", null, delegate { Navigate("appearance/rest", null, push: true); }, "Wallpaper, picture, calmer motion and dimmer tiles of Dark rest"));
+	}
+
+	// The launcher's style: read once at start, so another choice shows "Restart now" until the running launcher matches.
+	private FrameworkElement ShellLookRow(AppSettings s)
+	{
+		StackPanel host = new StackPanel();
+		StackPanel ask = new StackPanel();
+		void Follow(bool classic) => ask.Visibility = classic == Look.Premium ? Visibility.Visible : Visibility.Collapsed;
+		bool isClassic = string.Equals(s.ShellLook, Look.ClassicId, StringComparison.OrdinalIgnoreCase);
+		host.Children.Add(SegmentedRow("appearance.shelllook", new string[2] { "Premium", "Windows 8.1" }, isClassic ? 1 : 0, delegate(int i)
+		{
+			HubSettings.Update(delegate(AppSettings x) { x.ShellLook = i == 1 ? Look.ClassicId : Look.PremiumId; });
+			Follow(i == 1);
+		}, "Premium: rounded, floating and warm. Windows 8.1: the flat square look the launcher started with."));
+		Button now = HubButton("Restart now", delegate { SettingsLink.Command(LogonTask.CanonicalExe); });
+		AutomationProperties.SetName(now, "Restart the launcher now");
+		ask.Children.Add(Separator());
+		ask.Children.Add(RowShell("Restart the launcher", "The new style starts with it", null, now, out _));
+		host.Children.Add(ask);
+		Follow(isClassic);
+		return host;
 	}
 
 	// Appearance › Seasonal options.
@@ -512,9 +534,14 @@ public sealed partial class PcSettingsWindow
 			}
 		};
 		g.Children.Add(cap);
+		if (Look.Premium)
+		{
+			Look.SetClipRadius(g, 7.0);
+		}
 		Border frame = new Border
 		{
 			Child = g,
+			CornerRadius = Look.Premium ? new CornerRadius(9.0) : default,
 			// constant thickness, so selecting a tile never shifts its content
 			BorderThickness = new Thickness(2.0),
 			// on the Dark rest page the accent tone would be too dark to see: the selected tile gets the page ink
@@ -723,9 +750,10 @@ public sealed partial class PcSettingsWindow
 				VerticalAlignment = VerticalAlignment.Center,
 				Visibility = Visibility.Collapsed
 			};
-			Border sw = new Border { Width = 20.0, Height = 20.0, Background = fill, Child = check };
+			Border sw = new Border { Width = 20.0, Height = 20.0, Background = fill, Child = check, CornerRadius = Look.Premium ? new CornerRadius(10.0) : default };
 			Border ring = new Border
 			{
+				CornerRadius = Look.Premium ? new CornerRadius(12.0) : default,
 				BorderThickness = new Thickness(2.0),
 				BorderBrush = Brushes.Transparent,
 				Child = sw

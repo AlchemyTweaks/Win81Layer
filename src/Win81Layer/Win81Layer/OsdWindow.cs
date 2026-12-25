@@ -24,6 +24,13 @@ public sealed class OsdWindow : Window
 
 	private readonly Border[] _segs;
 
+	// The premium look's level: one slim pill instead of the sixteen blocks.
+	private const double LevelWidth = 220.0;
+
+	private readonly Border? _level;
+
+	private readonly Border? _levelTrack;
+
 	private readonly DispatcherTimer _hide;
 
 	private bool _fadingOut;
@@ -110,12 +117,33 @@ public sealed class OsdWindow : Window
 			Orientation = System.Windows.Controls.Orientation.Horizontal
 		};
 		row.Children.Add(iconSlot);
-		row.Children.Add(bar);
+		if (Look.Premium)
+		{
+			_level = new Border { HorizontalAlignment = System.Windows.HorizontalAlignment.Left, CornerRadius = Look.SliderTrackRadius };
+			_levelTrack = new Border
+			{
+				Width = LevelWidth,
+				Height = 6.0,
+				CornerRadius = Look.SliderTrackRadius,
+				Background = Look.Lift1
+			};
+			Grid level = new Grid { Width = LevelWidth, Height = 6.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10.0, 0.0, 8.0, 0.0) };
+			level.Children.Add(_levelTrack);
+			level.Children.Add(_level);
+			row.Children.Add(level);
+		}
+		else
+		{
+			row.Children.Add(bar);
+		}
 		row.Children.Add(_value);
-		base.Content = new Border
+		base.Content = new RimBorder
 		{
 			Background = CardBackground(),
-			Padding = new Thickness(14.0, 10.0, 14.0, 10.0),
+			CornerRadius = Look.PanelRadius,
+			BorderBrush = Look.Premium ? Look.Rim : null,
+			BorderThickness = new Thickness(Look.Premium ? 1.0 : 0.0),
+			Padding = new Thickness(14.0, 10.0, Look.Premium ? 18.0 : 14.0, 10.0),
 			Child = row
 		};
 		_hide = new DispatcherTimer
@@ -203,6 +231,14 @@ public sealed class OsdWindow : Window
 		_icon.Foreground = ink;
 		// the white volume picture at the soft ink's brightness
 		_iconImg.Opacity = rest ? 0.86 : 1.0;
+		if (_level != null && _levelTrack != null)
+		{
+			// the remainder keeps a clear outline, like the sliders'
+			_levelTrack.BorderBrush = rest ? DarkRestPalette.Boundary : Look.Lift3;
+			_levelTrack.BorderThickness = new Thickness(1.0);
+			_level.Width = Math.Round(LevelWidth * pct / 100.0);
+			_level.Background = fill;
+		}
 		for (int i = 0; i < 16; i++)
 		{
 			bool on = i < filled;

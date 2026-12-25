@@ -142,7 +142,7 @@ public static class AppInventory
 	[DllImport("gdi32.dll")]
 	private static extern int GetObject(nint hgdiobj, int cbBuffer, ref BITMAP lpvObject);
 
-	// GetImage hands back a 32bpp premultiplied-BGRA DIB, but CreateBitmapSourceFromHBitmap DROPS the
+	// GetImage hands back a 32bpp BGRA DIB, but CreateBitmapSourceFromHBitmap DROPS the
 	// alpha channel (returns opaque Bgr32), which makes TrimToOpaque think every icon fills its canvas so
 	// it never crops the transparent padding → tiny glyphs. Read the DIB bits directly to keep alpha. The
 	// DIB is BOTTOM-UP, so flip the rows to top-down (otherwise the icons render upside-down). Falls back
@@ -163,7 +163,10 @@ public static class AppInventory
 				{
 					Array.Copy(src, (bm.bmHeight - 1 - y) * stride, top, y * stride, stride);
 				}
-				BitmapSource bs = BitmapSource.Create(bm.bmWidth, bm.bmHeight, 96.0, 96.0, PixelFormats.Pbgra32, null, top, stride);
+				// The documentation says premultiplied, but icons come back with straight alpha. Read as premultiplied, every
+				// soft edge pixel is brighter than its alpha allows, and the edge turns hard and gets coloured specks.
+				PixelFormat format = HasStraightAlpha(top) ? PixelFormats.Bgra32 : PixelFormats.Pbgra32;
+				BitmapSource bs = BitmapSource.Create(bm.bmWidth, bm.bmHeight, 96.0, 96.0, format, null, top, stride);
 				((Freezable)bs).Freeze();
 				return bs;
 			}
@@ -172,6 +175,20 @@ public static class AppInventory
 		{
 		}
 		return Imaging.CreateBitmapSourceFromHBitmap(hbm, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+	}
+
+	// Premultiplied colour is never above its alpha (one step of rounding aside), so a single brighter pixel settles it.
+	internal static bool HasStraightAlpha(byte[] bgra)
+	{
+		for (int o = 0; o + 3 < bgra.Length; o += 4)
+		{
+			int a = bgra[o + 3];
+			if (a > 0 && a < 255 && Math.Max(bgra[o], Math.Max(bgra[o + 1], bgra[o + 2])) > a + 1)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static int LastGoodCount { get; private set; }
@@ -1452,6 +1469,16 @@ public static class AppInventory
 		}
 	}
 
+	// Draws a picture scaled with HighQuality. The option has to sit on a drawing inside the visual: on the visual that is
+	// itself rendered to a bitmap it has no effect, and a large icon scaled down that way comes out with jagged edges.
+	internal static void DrawSmooth(DrawingContext dc, ImageSource src, Rect at)
+	{
+		DrawingGroup group = new DrawingGroup();
+		RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.HighQuality);
+		group.Children.Add(new ImageDrawing(src, at));
+		dc.DrawDrawing(group);
+	}
+
 	// Unchanged when already px x px; otherwise drawn HighQuality, uniform and centred into a px x px bitmap. Frozen.
 	private static BitmapSource FitExact(BitmapSource src, int px)
 	{
@@ -1469,10 +1496,9 @@ public static class AppInventory
 		double dw = sw * k;
 		double dh = sh * k;
 		DrawingVisual dv = new DrawingVisual();
-		RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.HighQuality);
 		using (DrawingContext dc = dv.RenderOpen())
 		{
-			dc.DrawImage(src, new Rect((px - dw) / 2.0, (px - dh) / 2.0, dw, dh));
+			DrawSmooth(dc, src, new Rect((px - dw) / 2.0, (px - dh) / 2.0, dw, dh));
 		}
 		RenderTargetBitmap rtb = new RenderTargetBitmap(px, px, 96.0, 96.0, PixelFormats.Pbgra32);
 		rtb.Render(dv);

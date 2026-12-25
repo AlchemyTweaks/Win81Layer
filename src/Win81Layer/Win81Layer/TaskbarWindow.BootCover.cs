@@ -46,7 +46,7 @@ public partial class TaskbarWindow
 			return Rectangle.Empty;
 		}
 		DpiScale dpi = VisualTreeHelper.GetDpi(this);
-		Rect clock = ClockPanel.TransformToAncestor(this).TransformBounds(new Rect(ClockPanel.RenderSize));
+		Rect clock = ClockText.TransformToAncestor(this).TransformBounds(new Rect(ClockText.RenderSize));
 		Rectangle r = Rectangle.FromLTRB((int)Math.Floor(clock.Left * dpi.DpiScaleX), (int)Math.Floor(clock.Top * dpi.DpiScaleY), (int)Math.Ceiling(clock.Right * dpi.DpiScaleX), (int)Math.Ceiling(clock.Bottom * dpi.DpiScaleY));
 		// The text's antialiasing can reach a pixel past the panel; the panel's margin is 12 DIP of plain background.
 		if (IsVertical)
