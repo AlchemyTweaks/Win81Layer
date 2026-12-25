@@ -10,28 +10,32 @@ namespace Win81Layer;
 
 internal static class FileShell
 {
+	private const uint SHCNE_RENAMEITEM = 1u;
+
 	private const uint SHCNE_CREATE = 2u;
+
+	private const uint SHCNE_RENAMEFOLDER = 0x20000u;
 
 	private const uint SHCNF_PATHW = 5u;
 
 	private const uint SHCNF_FLUSH = 4096u;
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-	private static extern void SHChangeNotify(uint eventId, uint flags, string item1, nint item2);
+	private static extern void SHChangeNotify(uint eventId, uint flags, string item1, string? item2);
 
-	// Tell the shell a .lnk was created so it shows up at once (on the Explorer-painted desktop a new file otherwise waits
-	// for a manual refresh). Flushed, on the thread pool, so a busy Explorer can never stall the caller.
-	private static void NotifyShortcutCreated(string path)
+	// Tell the shell a file was created or renamed so the desktop shows it at once (it otherwise waits for its own poll,
+	// 0.3-1.3 s). Flushed, on the thread pool, so a busy Explorer can never stall the caller.
+	private static void Notify(uint what, string path, string? newPath = null)
 	{
 		System.Threading.ThreadPool.UnsafeQueueUserWorkItem(delegate
 		{
 			try
 			{
-				SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSH, path, IntPtr.Zero);
+				SHChangeNotify(what, SHCNF_PATHW | SHCNF_FLUSH, path, newPath);
 			}
 			catch (Exception ex)
 			{
-				Logger.Log("Shortcut notify failed: " + ex.Message);
+				Logger.Log("Shell notify failed: " + ex.Message);
 			}
 		}, null);
 	}
@@ -105,9 +109,15 @@ internal static class FileShell
 
 	private const uint FO_DELETE = 3u;
 
+	private const ushort FOF_RENAMEONCOLLISION = 8;
+
 	private const ushort FOF_ALLOWUNDO = 64;
 
+	private const ushort FOF_NOCONFIRMMKDIR = 512;
+
 	private const ushort FOF_WANTNUKEWARNING = 16384;
+
+	private const uint SEE_MASK_CLASSNAME = 1u;
 
 	private const uint SEE_MASK_INVOKEIDLIST = 12u;
 
@@ -130,7 +140,8 @@ internal static class FileShell
 		{
 			try
 			{
-				Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+				// As a double-click does: the program starts in its own folder, and when Windows cannot open the file it says why.
+				Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = FolderOf(path), ErrorDialog = true })?.Dispose();
 			}
 			catch (Exception ex)
 			{
@@ -139,10 +150,45 @@ internal static class FileShell
 		});
 	}
 
+	private static string FolderOf(string path)
+	{
+		return Path.IsPathRooted(path) && Path.GetDirectoryName(path) is { Length: > 0 } folder && Directory.Exists(folder) ? folder : string.Empty;
+	}
+
+	// Copying, deleting and zipping can take minutes. Each gets a thread of its own, so the two launch workers stay free and
+	// opening an app never waits behind a big copy.
+	private static void Work(string what, Action action)
+	{
+		ShellLaunch.AllowForeground();
+		System.Threading.Thread thread = new System.Threading.Thread((System.Threading.ThreadStart)delegate
+		{
+			try
+			{
+				action();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log(what + ": " + ex.Message);
+			}
+		})
+		{
+			IsBackground = true,
+			Name = "File operation"
+		};
+		thread.SetApartmentState(System.Threading.ApartmentState.STA);
+		thread.Start();
+	}
+
+	// For a shortcut: where the program or file it opens is, as in Windows.
 	internal static void OpenLocation(string path)
 	{
 		try
 		{
+			string target = ShellLinkFile.Target(path);
+			if (target.Length > 0 && (File.Exists(target) || Directory.Exists(target)))
+			{
+				path = target;
+			}
 			if (FileBrowser.TryShowLocation(path))
 			{
 				return;
@@ -287,17 +333,25 @@ internal static class FileShell
 		});
 	}
 
+	// Windows Terminal with the user's own default shell when it is installed, as "Open in Terminal" does; the command
+	// prompt only when asked for by name.
 	internal static void TerminalHere(string folder, bool powershell)
 	{
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				Process.Start(new ProcessStartInfo(powershell ? "powershell.exe" : "cmd.exe")
+				bool terminal = powershell && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft\\WindowsApps\\wt.exe"));
+				ProcessStartInfo info = new ProcessStartInfo(terminal ? "wt.exe" : (powershell ? "powershell.exe" : "cmd.exe"))
 				{
 					UseShellExecute = true,
 					WorkingDirectory = folder
-				});
+				};
+				if (terminal)
+				{
+					info.Arguments = "-d \"" + (folder.EndsWith('\\') ? folder + "." : folder) + "\"";   // a last backslash would escape the quote
+				}
+				Process.Start(info)?.Dispose();
 			}
 			catch (Exception ex)
 			{
@@ -308,93 +362,155 @@ internal static class FileShell
 
 	internal static void CopyPath(string path, bool quoted)
 	{
-		try
-		{
-			Clipboard.SetText(quoted ? ("\"" + path + "\"") : path);
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("copypath " + path + ": " + ex.Message);
-		}
+		CopyPaths(new string[] { path }, quoted);
+	}
+
+	internal static void CopyPaths(System.Collections.Generic.IReadOnlyList<string> paths, bool quoted)
+	{
+		string text = string.Join(Environment.NewLine, System.Linq.Enumerable.Select(paths, p => quoted ? ("\"" + p + "\"") : p));
+		Work("copy path", delegate { Clipboard.SetDataObject(text, copy: true); });
 	}
 
 	internal static void Copy(string path)
 	{
-		SetClipboardFiles(path, move: false);
+		Copy(new string[] { path });
+	}
+
+	internal static void Copy(System.Collections.Generic.IReadOnlyList<string> paths)
+	{
+		SetClipboardFiles(paths, move: false);
 	}
 
 	internal static void Cut(string path)
 	{
-		SetClipboardFiles(path, move: true);
+		Cut(new string[] { path });
 	}
 
-	private static void SetClipboardFiles(string path, bool move)
+	internal static void Cut(System.Collections.Generic.IReadOnlyList<string> paths)
 	{
-		try
+		SetClipboardFiles(paths, move: true);
+	}
+
+	// Off the UI thread: another program can hold the clipboard, and waiting for it would freeze the bar.
+	private static void SetClipboardFiles(System.Collections.Generic.IReadOnlyList<string> paths, bool move)
+	{
+		Work("clipboard", delegate
 		{
-			StringCollection files = new StringCollection { path };
+			StringCollection files = new StringCollection();
+			foreach (string path in paths)
+			{
+				files.Add(path);
+			}
 			DataObject data = new DataObject();
 			data.SetFileDropList(files);
-			MemoryStream effect = new MemoryStream(BitConverter.GetBytes((!move) ? 1 : 2));
-			data.SetData("Preferred DropEffect", effect);
+			data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(move ? 2 : 5)));   // move, or copy + link as Explorer says it
 			Clipboard.SetDataObject(data, copy: true);
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("clipboard " + path + ": " + ex.Message);
-		}
+		});
 	}
 
 	internal static void Recycle(string path)
 	{
-		ShellLaunch.Run(delegate
+		Recycle(new string[] { path });
+	}
+
+	// forever: past the Recycle Bin (Shift + Delete); Windows asks first.
+	internal static void Recycle(System.Collections.Generic.IReadOnlyList<string> paths, bool forever = false)
+	{
+		Work("recycle", delegate
 		{
-			try
+			Stopwatch watch = Stopwatch.StartNew();
+			SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
 			{
-				SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
-				{
-					wFunc = 3u,
-					pFrom = path + "\0\0",
-					fFlags = 16448
-				};
-				int rc = SHFileOperation(ref op);
-				if (rc != 0)
-				{
-					Logger.Log($"recycle {path}: SHFileOperation rc={rc}");
-				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("recycle " + path + ": " + ex.Message);
-			}
+				wFunc = FO_DELETE,
+				pFrom = string.Join('\0', paths) + "\0\0",
+				fFlags = forever ? (ushort)0 : (ushort)(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
+			};
+			int rc = SHFileOperation(ref op);
+			Logger.Log($"recycle: {paths.Count} item(s) in {watch.ElapsedMilliseconds} ms, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
 		});
+	}
+
+	// The ending Explorer does not show in the name (always for shortcuts; for the rest when "File name extensions" is off).
+	// It is kept out of the rename box, so it can neither be lost nor doubled.
+	internal static string HiddenExtension(string path)
+	{
+		if (Directory.Exists(path))
+		{
+			return string.Empty;
+		}
+		string ext = Path.GetExtension(path);
+		if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) || ext.Equals(".url", StringComparison.OrdinalIgnoreCase))
+		{
+			return ext;
+		}
+		try
+		{
+			using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+			return key?.GetValue("HideFileExt") is int hide && hide == 0 ? string.Empty : ext;
+		}
+		catch
+		{
+			return string.Empty;
+		}
+	}
+
+	// Asks for the new name; a name that cannot be used is asked for again, with the reason.
+	internal static void AskRename(string path)
+	{
+		string hidden = HiddenExtension(path);
+		string shown = Path.GetFileName(path);
+		shown = shown.Substring(0, shown.Length - hidden.Length);
+		string offer = shown;
+		string? problem = null;
+		while (true)
+		{
+			int stem = Directory.Exists(path) ? offer.Length : Path.GetFileNameWithoutExtension(offer).Length;
+			string? text = TextPrompt.Show(problem ?? "New name", offer, "Rename", hidden.Length > 0 ? offer.Length : stem);
+			if (string.IsNullOrWhiteSpace(text) || text == shown)
+			{
+				return;
+			}
+			problem = TryRename(path, text.Trim() + hidden);
+			if (problem == null)
+			{
+				return;
+			}
+			offer = text;
+		}
 	}
 
 	internal static bool Rename(string path, string newName)
 	{
+		return TryRename(path, newName) == null;
+	}
+
+	// null = renamed; otherwise what to tell the user.
+	internal static string? TryRename(string path, string newName)
+	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(newName))
+			newName = newName.Trim().TrimEnd('.');
+			if (newName.Length == 0 || newName != Path.GetFileName(newName) || Path.IsPathRooted(newName) || newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 			{
-				return false;
+				return "A name cannot be empty or contain \\ / : * ? \" < > |";
 			}
-			if (newName != Path.GetFileName(newName) || Path.IsPathRooted(newName) || newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-			{
-				Logger.Log("rename rejected (not a bare name): " + newName);
-				return false;
-			}
-			string dir = Path.GetDirectoryName(path);
+			string? dir = Path.GetDirectoryName(path);
 			if (dir == null)
 			{
-				return false;
+				return "This item cannot be renamed.";
+			}
+			bool folder = Directory.Exists(path);
+			if (!folder && !File.Exists(path))
+			{
+				return "This item is no longer there.";
 			}
 			string dest = Path.Combine(dir, newName);
-			if (File.Exists(dest) || Directory.Exists(dest))
+			bool sameFile = string.Equals(dest, path, StringComparison.OrdinalIgnoreCase);   // only capitals change
+			if (!sameFile && (File.Exists(dest) || Directory.Exists(dest)))
 			{
-				Logger.Log("rename target exists: " + dest);
-				return false;
+				return "\"" + newName + "\" already exists here. Choose another name.";
 			}
-			if (Directory.Exists(path))
+			if (folder)
 			{
 				Directory.Move(path, dest);
 			}
@@ -402,144 +518,139 @@ internal static class FileShell
 			{
 				File.Move(path, dest);
 			}
-			return true;
+			Notify(folder ? SHCNE_RENAMEFOLDER : SHCNE_RENAMEITEM, path, dest);
+			return null;
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("rename " + path + ": " + ex.Message);
-			return false;
+			return ex is UnauthorizedAccessException ? "Windows does not allow renaming this item." : "It could not be renamed: a program may be using it.";
 		}
+	}
+
+	// The files on the clipboard and whether they were cut. Whoever put them there may still be writing (Windows completes the
+	// clipboard in two steps) or another program may hold it for a moment: read again until two looks agree, half a second at most.
+	private static bool ReadClipboardFiles(out string[] files, out bool move, out uint stamp)
+	{
+		files = Array.Empty<string>();
+		move = false;
+		stamp = 0u;
+		for (int attempt = 0; attempt < 20; attempt++)
+		{
+			stamp = GetClipboardSequenceNumber();
+			try
+			{
+				IDataObject? data = Clipboard.GetDataObject();
+				files = data?.GetData(DataFormats.FileDrop) as string[] ?? Array.Empty<string>();
+				move = false;
+				if (data?.GetData("Preferred DropEffect") is MemoryStream effect && effect.Length >= 4)
+				{
+					byte[] value = new byte[4];
+					effect.Position = 0L;
+					effect.ReadExactly(value, 0, 4);
+					move = (BitConverter.ToInt32(value, 0) & 2) != 0;
+				}
+				if (stamp == GetClipboardSequenceNumber())
+				{
+					return files.Length > 0;
+				}
+			}
+			catch (Exception ex) when (ex is COMException || ex is IOException)
+			{
+			}
+			System.Threading.Thread.Sleep(25);
+		}
+		Logger.Log("paste: the clipboard stayed busy");
+		return files.Length > 0;
 	}
 
 	internal static void PasteInto(string destDir)
 	{
-		ShellLaunch.Run(delegate
+		Work("paste into " + destDir, delegate
 		{
-			try
+			if (!ReadClipboardFiles(out string[] from, out bool move, out uint clipboard))
 			{
-				StringCollection files = Clipboard.GetFileDropList();
-				if (files.Count == 0)
-				{
-					return;
-				}
-				bool move = false;
-				if (Clipboard.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
-				{
-					byte[] buf = new byte[4];
-					ms.Position = 0L;
-					ms.Read(buf, 0, 4);
-					move = (BitConverter.ToInt32(buf, 0) & 2) != 0;
-				}
-				StringBuilder sb = new StringBuilder();
-				StringEnumerator enumerator = files.GetEnumerator();
-				try
-				{
-					while (enumerator.MoveNext())
-					{
-						string f = enumerator.Current;
-						sb.Append(f);
-						sb.Append('\0');
-					}
-				}
-				finally
-				{
-					if (enumerator is IDisposable disposable)
-					{
-						disposable.Dispose();
-					}
-				}
-				sb.Append('\0');
-				SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
-				{
-					wFunc = (move ? 1u : 2u),
-					pFrom = sb.ToString(),
-					pTo = destDir + "\0\0",
-					fFlags = 64
-				};
-				int rc = SHFileOperation(ref op);
-				if (!move || rc != 0 || op.fAnyOperationsAborted)
-				{
-					return;
-				}
-				try
-				{
-					Clipboard.Clear();
-				}
-				catch
-				{
-				}
+				return;
 			}
-			catch (Exception ex)
+			bool samePlace = Array.TrueForAll(from, f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), destDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+			if (move && samePlace)
 			{
-				Logger.Log("paste into " + destDir + ": " + ex.Message);
+				return;
+			}
+			SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
+			{
+				wFunc = move ? FO_MOVE : FO_COPY,
+				pFrom = string.Join('\0', from) + "\0\0",
+				pTo = destDir + "\0\0",
+				// Pasting next to the original makes "name - Copy"; without this flag Windows refuses.
+				fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (samePlace ? FOF_RENAMEONCOLLISION : 0))
+			};
+			int rc = SHFileOperation(ref op);
+			Logger.Log($"paste: {from.Length} item(s), rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
+			// The cut files are gone from their old place. Something copied in the meantime is not ours to clear.
+			if (move && rc == 0 && !op.fAnyOperationsAborted && clipboard == GetClipboardSequenceNumber())
+			{
+				Clipboard.Clear();
 			}
 		});
 	}
 
-	internal static void CreateShortcut(string targetPath)
+	// The shell's own verbs (print, mount). className names the file type to ask when another program owns the extension.
+	internal static void Verb(string path, string verb, string? className)
 	{
 		ShellLaunch.Run(delegate
 		{
-			try
+			SHELLEXECUTEINFO info = new SHELLEXECUTEINFO
 			{
-				string dir = Path.GetDirectoryName(targetPath);
-				if (dir == null)
-				{
-					Logger.Log("create shortcut skipped (no parent, e.g. drive root): " + targetPath);
-					return;
-				}
-				string stem = (Directory.Exists(targetPath) ? Path.GetFileName(targetPath) : Path.GetFileNameWithoutExtension(targetPath));
-				string lnk = Path.Combine(dir, stem + " - Shortcut.lnk");
-				int n = 2;
-				while (File.Exists(lnk))
-				{
-					lnk = Path.Combine(dir, $"{stem} - Shortcut ({n}).lnk");
-					n++;
-				}
-				Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-				if ((object)shellType == null)
-				{
-					return;
-				}
-				dynamic shell = Activator.CreateInstance(shellType);
-				if ((object)shell == null)
-				{
-					return;
-				}
-				dynamic sc = null;
-				try
-				{
-					sc = shell.CreateShortcut(lnk);
-					sc.TargetPath = targetPath;
-					sc.WorkingDirectory = (Directory.Exists(targetPath) ? targetPath : dir);
-					sc.Save();
-					NotifyShortcutCreated(lnk);
-				}
-				finally
-				{
-					try
-					{
-						if (sc != null)
-						{
-							Marshal.FinalReleaseComObject(sc);
-						}
-					}
-					catch
-					{
-					}
-					try
-					{
-						Marshal.FinalReleaseComObject(shell);
-					}
-					catch
-					{
-					}
-				}
-			}
-			catch (Exception ex)
+				cbSize = Marshal.SizeOf<SHELLEXECUTEINFO>(),
+				fMask = SEE_MASK_NOASYNC | (className != null ? SEE_MASK_CLASSNAME : 0u),
+				lpVerb = verb,
+				lpFile = path,
+				lpClass = className,
+				lpDirectory = Path.GetDirectoryName(path),
+				nShow = SW_SHOWNORMAL
+			};
+			if (!ShellExecuteEx(ref info))
 			{
-				Logger.Log("create shortcut " + targetPath + ": " + ex.Message);
+				Logger.Log($"{verb} {path}: win32 {Marshal.GetLastWin32Error()}");
 			}
+		});
+	}
+
+	internal static string UniquePath(string dir, string stem, string ext)
+	{
+		string path = Path.Combine(dir, stem + ext);
+		for (int n = 2; File.Exists(path) || Directory.Exists(path); n++)
+		{
+			path = Path.Combine(dir, $"{stem} ({n}){ext}");
+		}
+		return path;
+	}
+
+
+	private static string StemOf(string path)
+	{
+		return Directory.Exists(path) ? Path.GetFileName(path.TrimEnd('\\')) : Path.GetFileNameWithoutExtension(path);
+	}
+
+	internal static void CreateShortcut(string targetPath)
+	{
+		string? dir = Path.GetDirectoryName(targetPath);
+		if (dir == null)
+		{
+			Logger.Log("create shortcut skipped (no parent, e.g. drive root): " + targetPath);
+			return;
+		}
+		WriteShortcut(dir, StemOf(targetPath) + " - Shortcut", targetPath);
+	}
+
+	private static void WriteShortcut(string dir, string stem, string target)
+	{
+		Work("create shortcut", delegate
+		{
+			string lnk = UniquePath(dir, stem, ".lnk");
+			ShellLinkFile.Create(lnk, target);
+			Notify(SHCNE_CREATE, lnk);
 		});
 	}
 
@@ -589,84 +700,37 @@ internal static class FileShell
 	// "Send to -> Desktop (create shortcut)" — native equivalent of the .DeskLink handler.
 	internal static void SendToDesktopShortcut(string targetPath)
 	{
-		ShellLaunch.Run(delegate
-		{
-			try
-			{
-				string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-				string stem = Directory.Exists(targetPath) ? Path.GetFileName(targetPath) : Path.GetFileNameWithoutExtension(targetPath);
-				string lnk = Path.Combine(desktop, stem + ".lnk");
-				int n = 2;
-				while (File.Exists(lnk))
-				{
-					lnk = Path.Combine(desktop, $"{stem} ({n}).lnk");
-					n++;
-				}
-				Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-				if ((object)shellType == null)
-				{
-					return;
-				}
-				dynamic shell = Activator.CreateInstance(shellType);
-				if ((object)shell == null)
-				{
-					return;
-				}
-				dynamic sc = null;
-				try
-				{
-					sc = shell.CreateShortcut(lnk);
-					sc.TargetPath = targetPath;
-					sc.WorkingDirectory = Directory.Exists(targetPath) ? targetPath : (Path.GetDirectoryName(targetPath) ?? desktop);
-					sc.Save();
-					NotifyShortcutCreated(lnk);
-				}
-				finally
-				{
-					try { if (sc != null) { Marshal.FinalReleaseComObject(sc); } } catch { }
-					try { Marshal.FinalReleaseComObject(shell); } catch { }
-				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("SendTo desktop shortcut: " + ex.Message);
-			}
-		});
+		WriteShortcut(DesktopShell.DesktopDir, StemOf(targetPath), targetPath);
 	}
 
-	// "Send to -> Compressed (zipped) folder" — native equivalent of the .ZFSendToTarget handler.
+	// A ZIP next to the file, made by the launcher itself: what "Compress" does when 7-Zip is not installed.
 	internal static void SendToZip(string path)
 	{
-		ShellLaunch.Run(delegate
+		Work("zip", delegate
 		{
+			string? dir = Path.GetDirectoryName(path);
+			if (dir == null)
+			{
+				return;
+			}
+			string zip = UniquePath(dir, StemOf(path), ".zip");
 			try
 			{
-				string dir = Path.GetDirectoryName(path);
-				if (dir == null)
-				{
-					return;
-				}
-				string stem = Directory.Exists(path) ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
-				string zip = Path.Combine(dir, stem + ".zip");
-				int n = 2;
-				while (File.Exists(zip))
-				{
-					zip = Path.Combine(dir, $"{stem} ({n}).zip");
-					n++;
-				}
 				if (Directory.Exists(path))
 				{
-					System.IO.Compression.ZipFile.CreateFromDirectory(path, zip);
+					System.IO.Compression.ZipFile.CreateFromDirectory(path, zip, System.IO.Compression.CompressionLevel.Optimal, includeBaseDirectory: true);
 				}
 				else
 				{
 					using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create);
 					System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive, path, Path.GetFileName(path));
 				}
+				Notify(SHCNE_CREATE, zip);
 			}
-			catch (Exception ex)
+			catch
 			{
-				Logger.Log("SendTo zip: " + ex.Message);
+				try { File.Delete(zip); } catch { }   // never leave half a ZIP behind
+				throw;
 			}
 		});
 	}
@@ -722,6 +786,9 @@ internal static class FileShell
 			}
 		});
 	}
+
+	[DllImport("user32.dll")]
+	private static extern uint GetClipboardSequenceNumber();
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
 	private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);

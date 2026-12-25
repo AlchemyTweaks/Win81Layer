@@ -188,13 +188,13 @@ public sealed partial class ActionCenter
 		panel._brightnessAvailable = true;
 		panel._qaRadios = true;
 		panel.ArrangeMetroTiles();
-		bool laptopRules = panel._metroTiles.All(tile => tile.Root.Visibility == Visibility.Visible) && panel._visibleTileRows == 3;
+		bool laptopRules = panel._metroTiles.All(tile => (tile.Root.Visibility == Visibility.Visible) == (tile.Id is not ("maps" or "connect"))) && panel._visibleTileRows == 3;
 		panel._isLaptop = false;
 		panel._brightnessAvailable = false;
 		panel._qaRadios = false;
 		panel.ArrangeMetroTiles();
 		bool desktopRules = panel._metroTiles.Where(tile => tile.LaptopOnly || tile.Id == "wifi" || tile.Id == "airplane").All(tile => tile.Root.Visibility == Visibility.Collapsed)
-			&& panel._metroTiles.Count(tile => tile.Root.Visibility == Visibility.Visible) == 6 && panel._visibleTileRows == 2;
+			&& panel._metroTiles.Count(tile => tile.Root.Visibility == Visibility.Visible) == 4 && panel._visibleTileRows == 1;
 		panel._isLaptop = savedLaptop;
 		panel._brightnessAvailable = savedBrightness;
 		panel._qaRadios = savedRadios;

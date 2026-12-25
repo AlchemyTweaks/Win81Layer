@@ -530,7 +530,9 @@ public static class TaskbarPins
 			if (!AppLauncher.TryLaunch(launchPath, args, aumid, asAdmin: false, workingDir, out string error))
 			{
 				Logger.Log("Pin launch '" + launchPath + "' failed: " + error);
+				return;
 			}
+			UsageStore.RecordPinLaunch(launchPath, aumid);
 		});
 	}
 }

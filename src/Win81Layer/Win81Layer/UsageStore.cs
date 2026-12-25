@@ -14,6 +14,9 @@ public static class UsageStore
 		public long FirstSeenTicks { get; set; }
 
 		public long LastUsedTicks { get; set; }
+
+		// starts per three hours of the day (0-3, 3-6 ... 21-24), local time
+		public int[] Slots { get; set; }
 	}
 
 	public sealed class Data
@@ -141,9 +144,50 @@ public static class UsageStore
 				_map[path] = r;
 			}
 			r.Count++;
+			if (r.Slots is not { Length: 8 })
+			{
+				r.Slots = new int[8];
+			}
+			r.Slots[SlotOf(nowTicks)]++;
 			r.LastUsedTicks = nowTicks;
 			Save();
 		}
+	}
+
+	// A pinned button knows the program by its app id or its exe; the program list knows it by its app-folder name.
+	public static void RecordPinLaunch(string launchPath, string aumid)
+	{
+		RecordLaunch(string.IsNullOrEmpty(aumid) ? launchPath : "shell:AppsFolder\\" + aumid, DateTime.UtcNow.Ticks);
+	}
+
+	internal static int SlotOf(long utcTicks)
+	{
+		return new DateTime(utcTicks, DateTimeKind.Utc).ToLocalTime().Hour / 3;
+	}
+
+	// 1 to 2: how much of a program's use falls in this part of the day. Programs with few starts stay near 1.
+	public static double TimeOfDayBoost(string path, long nowTicks)
+	{
+		lock (_gate)
+		{
+			return _map.TryGetValue(path, out Record r) ? Boost(r.Slots, SlotOf(nowTicks)) : 1.0;
+		}
+	}
+
+	internal static double Boost(int[] slots, int now)
+	{
+		if (slots is not { Length: 8 })
+		{
+			return 1.0;
+		}
+		int all = 0;
+		foreach (int n in slots)
+		{
+			all += n;
+		}
+		// the neighbouring blocks count half, so 11:59 and 12:01 suggest nearly the same programs
+		double near = slots[now] + 0.5 * (slots[(now + 7) % 8] + slots[(now + 1) % 8]);
+		return 1.0 + Math.Min(1.0, near / (all + 3.0));
 	}
 
 	public static int Count(string path)

@@ -30,7 +30,7 @@ internal static partial class ContextMenuDiagnostics
 				TaskbarContextMenu.InvalidateTheme();
 				double coldThemeMs = MeasureTheme();
 				Stopwatch warm = Stopwatch.StartNew();
-				TaskbarContextMenu.Warm();
+				TaskbarContextMenu.Warm(now: true);
 				ShellNewItems.Enumerate();
 				warm.Stop();
 
@@ -38,12 +38,14 @@ internal static partial class ContextMenuDiagnostics
 				TaskbarContextMenu.PrepareForInstantOpen(taskbarMenu);
 				ContextMenu desktopMenu = DesktopContextMenu.Build();
 				TaskbarContextMenu.PrepareForInstantOpen(desktopMenu);
+				// what the user's first right-click on a shortcut costs after that
+				double firstShortcutMs = MeasureMenu(() => FileContextMenu.Build("C:\\Folder\\App.lnk", isDir: false, null, delegate { }));
 				WarmFactory(() => FileContextMenu.Build(Environment.ProcessPath ?? "Win81Layer.exe", isDir: false));
 				WarmFactory(BuildRepresentativeDynamicMenu);
 
 				double[] theme = Samples(40, MeasureTheme);
 				double[] taskbar = Samples(40, () => MeasurePreparedMenu(taskbarMenu, () => TaskbarContextMenu.ApplyTheme(taskbarMenu)));
-				double[] desktop = Samples(40, () => MeasureMenu(DesktopContextMenu.Build));
+				double[] desktop = Samples(40, () => MeasureMenu(() => DesktopContextMenu.Build()));
 				double[] file = Samples(30, () => MeasureMenu(() => FileContextMenu.Build(Environment.ProcessPath ?? "Win81Layer.exe", isDir: false)));
 				double[] dynamicMenu = Samples(30, () => MeasureMenu(BuildRepresentativeDynamicMenu));
 				bool capturedTargetStable = await VerifyCapturedTargetAsync();
@@ -57,7 +59,12 @@ internal static partial class ContextMenuDiagnostics
 				// the visual part (after the timings): the real menus in three looks and the entrance filmstrip
 				Filmstrip film = RenderEntranceFilmstrip(directory);
 				List<string> looks = RenderLooks(directory);
+				List<string> mods = ModsDiagnostics.Run(directory);
+				mods.AddRange(await RunActions());
+				mods.Add((firstShortcutMs < 30.0 ? "PASS" : "FAIL") + $" first-menu-on-a-shortcut: {firstShortcutMs:F1} ms (menus prepared at idle in {warm.ElapsedMilliseconds} ms)");
+				File.WriteAllLines(Path.Combine(directory, "context-menu-mods.txt"), mods);
 				bool passed = film.Ok
+					&& mods.TrueForAll(line => line.StartsWith("PASS", StringComparison.Ordinal))
 					&& themeP95 < 2.0
 					&& taskbarP95 < 8.0
 					&& desktopP95 < 8.0

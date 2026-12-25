@@ -1373,9 +1373,9 @@ public sealed partial class Win7StartMenu
                 }
                 expectTop += fe.ActualHeight;
             }
-            // twelve 31 px rows and two 13 px separators: 52 + 12 x 31 + 26 (the PC settings row added 31)
-            ok &= Near(expectTop, 450.0);
-            return (ok, $"last row ends at G y {expectTop:0.##} (expected 450); " + string.Join(" ", rows));
+            // eight 31 px rows and two 13 px separators: 52 + 8 x 31 + 26
+            ok &= Near(expectTop, 326.0);
+            return (ok, $"last row ends at G y {expectTop:0.##} (expected 326); " + string.Join(" ", rows));
         });
 
         QaTry("ellipsis", delegate
@@ -1426,6 +1426,11 @@ public sealed partial class Win7StartMenu
                     if (d is TextBlock tb)
                     {
                         texts++;
+                        // the right column's line icons are the one place that draws from the icon font
+                        if (tb.Parent is W7Row { RowKind: W7Row.Kind.Place31 })
+                        {
+                            return;
+                        }
                         if (tb.FontFamily != null && tb.FontFamily.Source.Contains("MDL2", StringComparison.OrdinalIgnoreCase))
                         {
                             bad.Add(Describe(tb) + "'" + tb.Text + "'");
@@ -1582,7 +1587,7 @@ public sealed partial class Win7StartMenu
                 ok &= cr >= target;
                 rows.Add($"{row.Text}({x},{y}){Hex(c)}={cr:0.00}");
             }
-            return (ok && rows.Count >= 11, $"target>={target} rows={rows.Count}: " + string.Join("; ", rows));
+            return (ok && rows.Count >= 8, $"target>={target} rows={rows.Count}: " + string.Join("; ", rows));
         });
 
         // Palette targets computed from the active (fixed-source) dictionary.

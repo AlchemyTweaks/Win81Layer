@@ -359,7 +359,7 @@ internal static partial class PcHubDiagnostics
 	private static void BootCoverRow()
 	{
 		HubRow? row = HubCatalog.Row("launcher.bootcover");
-		bool names = row != null && row.Page == "launcher" && row.Card == "Startup" && row.Title == "Show the desktop instantly at sign-in" && row.TitleEl == "Άμεση εμφάνιση της επιφάνειας εργασίας κατά τη σύνδεση" && HubCatalog.NoLiveTopHit.Contains("launcher.bootcover");
+		bool names = row != null && row.Page == "launcher" && row.Card == "Startup" && row.Title == "Hide the Windows desktop while loading" && row.TitleEl == "Απόκρυψη των Windows όσο φορτώνει" && HubCatalog.NoLiveTopHit.Contains("launcher.bootcover");
 		AppSettings over = SettingsStore.DiagnosticsOverride!;
 		bool before = over.BootCover;
 		bool thereBefore = _s2.BootStubThere;

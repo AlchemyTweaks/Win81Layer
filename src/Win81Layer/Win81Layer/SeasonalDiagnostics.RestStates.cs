@@ -619,13 +619,11 @@ internal static partial class SeasonalDiagnostics
             bool ok = edge == Color.FromRgb(0x14, 0x14, 0x14) && (!flat || Contrast(active, Colors.Black) >= 1.8) && Contrast(startOpen, Colors.Black) >= 1.4 && startOpen.A == 255;
             Check("rest-taskbar-states", ok, $"edge {Hex(edge)} active {Hex(active)} (flat={flat}) start open {Hex(startOpen)}");
         }
-        // the menu glyph squares are toned down with a soft-ink glyph
+        // menu icons are plain line icons that take the row's own ink: no fill and no colour of their own
         {
-            FrameworkElement g = TaskbarContextMenu.MenuGlyph(57846);
-            Color fill = ((g as Border)?.Background as SolidColorBrush)?.Color ?? Colors.Magenta;
-            Brush? glyph = ((g as Border)?.Child as TextBlock)?.Foreground;
-            bool ok = Hsl(fill.R, fill.G, fill.B).S <= 0.40 && ReferenceEquals(glyph, DarkRestPalette.Ink) && Contrast(DarkRestPalette.InkColor, fill) >= 4.5;
-            Check("rest-menu-glyph-tiles", ok, $"fill {Hex(fill)} s={Hsl(fill.R, fill.G, fill.B).S:F2} glyph ink={ReferenceEquals(glyph, DarkRestPalette.Ink)}");
+            TextBlock? g = TaskbarContextMenu.MenuGlyph(57846) as TextBlock;
+            bool ok = g != null && g.Background == null && g.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue;
+            Check("rest-menu-icons-follow-the-ink", ok, g == null ? "not a line icon" : g.FontFamily.Source);
         }
         RestPreviewAsyncCheck();
         RestStartPictureStateChecks(outDir, start, real);

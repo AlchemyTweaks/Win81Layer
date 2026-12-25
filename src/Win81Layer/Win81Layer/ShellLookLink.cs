@@ -13,7 +13,7 @@ namespace Win81Layer;
 
 // Tells the Metro Tab browser extension which shell look is on. The extension is loaded unpacked from a folder on disk,
 // so a file placed there is served to its own pages; the launcher writes exactly one: shell-look.json (UTF-8, no BOM),
-// for example {"schema":1,"look":"rest","ultraDark":true,"accent":"#44636A","changedUtc":"2026-10-17T09:30:00Z"}.
+// for example {"schema":1,"look":"rest","ultraDark":true,"accent":"#705948","changedUtc":"2026-10-17T09:30:00Z"}.
 // look is the seasonal marker ("normal", "halloween", "christmas" or "rest"), ultraDark is true exactly while Dark rest
 // is on, accent is the Start accent in effect (informational). The file is replaced atomically (a temporary file in the
 // same folder, then a move) and only when look, ultraDark or accent changed, on a seasonal apply, a restore, startup and

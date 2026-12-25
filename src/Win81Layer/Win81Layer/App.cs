@@ -776,6 +776,16 @@ public partial class App : System.Windows.Application
 					System.Threading.Thread.Sleep(5000);   // terminal stand-down: native shell up; don't resurrect a known-failing boot
 					continue;
 				}
+				if (_prelaunchPid > 0)
+				{
+					int ahead = _prelaunchPid;
+					_prelaunchPid = 0;
+					_supManagedPid = ahead;
+					SupervisorWatchShell(_prelaunchHandle, ahead);
+					Logger.Log($"Supervisor: shell pid={ahead} was started ahead of the supervisor; waiting for a healthy heartbeat...");
+					SupervisorSettle(_prelaunchUtc, ahead);
+					continue;
+				}
 				if (SupervisorShellHealthy())
 				{
 					SupervisorEnsureShellWatch();   // no-op while the launched shell is watched; covers a --healed restart
@@ -856,21 +866,7 @@ public partial class App : System.Windows.Application
 					System.Threading.Thread.Sleep(5000);
 					continue;
 				}
-				if (SupervisorWaitHealthy(launchUtc, launchedPid, System.TimeSpan.FromSeconds(45.0)))
-				{
-					_supManagedLaunchUtc = launchUtc;   // track for young-death detection (a heartbeat can be stamped mid-boot)
-					Logger.Log("Supervisor: shell is healthy.");
-					BootTimeline.Mark("shell healthy");
-					BootTimeline.Close("shell healthy");
-				}
-				else
-				{
-					NoteUnhealthyBoot();
-					Logger.Log($"Supervisor: shell pid={launchedPid} did not become healthy in 45s (unhealthy boot #{UnhealthyBootCount()} in window) - force-killing by pid and retrying.");
-					SupervisorKillPid(launchedPid);
-					SupervisorKillShells();
-					System.Threading.Thread.Sleep(3000);
-				}
+				SupervisorSettle(launchUtc, launchedPid);
 			}
 			catch (Exception ex)
 			{
@@ -3353,7 +3349,7 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				OpenPcSettings("Launcher");
+				OpenPcSettings("taskbar");
 			}, Array.Empty<object>());
 		};
 		FileContextMenu.PinToStart = delegate(string path, string? appId)
@@ -3537,7 +3533,7 @@ public partial class App : System.Windows.Application
 			{
 			}
 		}, (DispatcherPriority)2, Array.Empty<object>());
-		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(TaskbarContextMenu.Warm), (DispatcherPriority)2, Array.Empty<object>());
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate { TaskbarContextMenu.Warm(); }, (DispatcherPriority)2, Array.Empty<object>());
 		if (!_managed)
 		{
 			Task.Run(delegate
@@ -3785,17 +3781,17 @@ public partial class App : System.Windows.Application
 				_taskbar?.ShowDesktopMenu(x, y);
 			}, Array.Empty<object>());
 		};
-			_winHook.DesktopIconRightClick += delegate(int x, int y, string path, bool isDir)
+			_winHook.DesktopIconRightClick += delegate(int x, int y, DesktopPick pick)
 			{
 				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 				{
-					_taskbar?.ShowFileMenu(x, y, path, isDir);
+					_taskbar?.ShowFileMenu(x, y, pick);
 				}, Array.Empty<object>());
 			};
 		// Deliberate right-edge -> left DRAG opens Charms (replacing the removed hot corners): it arms only on a
 		// mouse-down inside the thin OUTER-right edge zone, tracks the pointer progressively, and completes/cancels on
 		// release. Disabled under a true-fullscreen app. Win+C (above) still toggles it instantly.
-		if (!_safeMode)
+		if (!_safeMode && settings.EdgeCharms)
 		{
 		try
 		{
@@ -4018,6 +4014,8 @@ public partial class App : System.Windows.Application
 			// rows and separators for the DPI of the monitor the menu last showed on (the strip moves between monitors)
 			TrayMenuMetrics.Apply(menu);
 		};
+		// Four rows; what is used once in a while sits under More.
+		ToolStripMenuItem moreMenu = new ToolStripMenuItem("More");
 		ToolStripMenuItem openStartItem = new ToolStripMenuItem("Open Start")
 		{
 			ShortcutKeyDisplayString = "Win"
@@ -4038,17 +4036,16 @@ public partial class App : System.Windows.Application
 				_charmsBar?.ToggleCharms();
 			}, Array.Empty<object>());
 		};
-		menu.Items.Add(charmsItem);
+		moreMenu.DropDownItems.Add(charmsItem);
 		// No shortcut shown: this is the launcher's own 8.1 lock overlay, while Win+L is Windows' secure lock.
 		ToolStripMenuItem lockItem = new ToolStripMenuItem("Lock screen");
 		lockItem.Click += delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(LockScreen.Show), Array.Empty<object>());
 		};
-		menu.Items.Add(lockItem);
+		moreMenu.DropDownItems.Add(lockItem);
 		_idleAutoLock = new IdleAutoLock();
 		_idleAutoLock.SetMinutes(settings.AutoLockMinutes);
-		menu.Items.Add(new ToolStripSeparator());
 		// Look: Normal, Halloween, Christmas and Dark rest, one hover away (radio items)
 		ToolStripMenuItem seasonalMenu = new ToolStripMenuItem("Look");
 		foreach ((string seasonId, string seasonLabel) in SeasonalTheme.Choices)
@@ -4095,8 +4092,8 @@ public partial class App : System.Windows.Application
 				}
 			}
 		};
-		menu.Items.Add(seasonalMenu);
-		cornersItem = new ToolStripMenuItem("Hot corners")
+		moreMenu.DropDownItems.Add(seasonalMenu);
+		cornersItem = new ToolStripMenuItem("Screen corners")
 		{
 			Checked = settings.HotCornersEnabled,
 			CheckOnClick = true
@@ -4115,9 +4112,8 @@ public partial class App : System.Windows.Application
 			// 10Hz poll never restarts with nothing to do; adds the null-guard the direct assignment lacked).
 			ApplyHotCorners(cornersItem.Checked);
 		};
-		menu.Items.Add(cornersItem);
-		menu.Items.Add(new ToolStripSeparator());
-		ToolStripMenuItem launcherSettingsItem = new ToolStripMenuItem("Launcher settings...")
+		moreMenu.DropDownItems.Add(cornersItem);
+		ToolStripMenuItem launcherSettingsItem = new ToolStripMenuItem("Launcher settings")
 		{
 			ToolTipText = "Startup, shell takeover, taskbar, Start screen, appearance, motion and recovery (PC settings > Launcher)."
 		};
@@ -4142,7 +4138,6 @@ public partial class App : System.Windows.Application
 				});
 			}
 		}
-		ToolStripMenuItem moreMenu = new ToolStripMenuItem("More");
 		ToolStripMenuItem liveTiles = new ToolStripMenuItem("Add live tile");
 		liveTiles.DropDownItems.Add("Clock", null, delegate
 		{
@@ -4248,15 +4243,21 @@ public partial class App : System.Windows.Application
 			}
 		};
 		moreMenu.DropDownItems.Add(syncPinsItem);
+		ToolStripMenuItem modsItem = new ToolStripMenuItem("Customize (mods folder)")
+		{
+			ToolTipText = "Your own menu rows and dark colours, in plain text files with examples."
+		};
+		modsItem.Click += delegate { Mods.OpenFolder(); };
+		moreMenu.DropDownItems.Add(modsItem);
 		menu.Items.Add(moreMenu);
 		_startScreen.SetWeatherCity(settings.WeatherCity);
 		_startScreen.SetWeatherUnits(settings.WeatherUnits);
 		menu.Items.Add(new ToolStripSeparator());
-		menu.Items.Add("Restart Explorer", null, delegate
+		moreMenu.DropDownItems.Add("Restart Explorer", null, delegate
 		{
 			ShellRestart.RestartExplorer();
 		});
-		menu.Items.Add("Exit", null, delegate
+		menu.Items.Add("Exit (back to the Windows taskbar)", null, delegate
 		{
 			_exitReason = "tray menu Exit";
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ExitApp), Array.Empty<object>());

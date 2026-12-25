@@ -168,6 +168,7 @@ public sealed partial class PcSettingsWindow
 		pg.Add(ButtonRow("launcher.export", "Export…", ExportProfileDialog, "Start layout, tiles, workspaces and settings in one file", title: "Portable profile"));
 		pg.Add(ButtonRow("launcher.import", "Import…", ImportProfileDialog, "Backs up your setup first; applies after a restart", title: "Import a portable profile"));
 		pg.Header("Advanced");
+		pg.Add(ButtonRow("launcher.mods", "Open folder", Mods.OpenFolder, "Your own menu rows and dark colours, in text files with examples"));
 		pg.Add(DrillRow("launcher.experiments", null, delegate { Navigate("launcher/experiments", null, push: true); }));
 		pg.Add(DrillRow("launcher.diagnostics", null, delegate { Navigate("launcher/diagnostics", null, push: true); }));
 		pg.Add(ButtonRow("launcher.restart", "Restart", delegate { SettingsLink.Command(LogonTask.CanonicalExe); }, "Starts the deployed build again"));
@@ -559,6 +560,10 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ShowActionCenter = on; });
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}));
+		pg.Add(ToggleRow("taskbar.acextra", s.ActionCenterExtraTiles, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.ActionCenterExtraTiles = on; });
+		}, "Two more tiles in the Action center.", secondary: "Applies after the launcher restarts"));
 		string[] acPosOpts = new string[2] { "Far right (after date)", "Left of the clock" };
 		string[] acPosVals = new string[2] { "Right", "Left" };
 		pg.Add(ChoiceRow("taskbar.acpos", acPosOpts, Math.Max(0, Array.IndexOf(acPosVals, s.ActionCenterPosition)), delegate(int i)
@@ -573,6 +578,10 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.HotCornersEnabled = on; });
 			HostApp?.ApplyHotCorners(on);
 		}, "Win8.1 screen-corner gestures (charms, Start, recent-app switch)."));
+		pg.Add(ToggleRow("taskbar.edgecharms", s.EdgeCharms, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.EdgeCharms = on; });
+		}, "Press at the right edge of the screen and drag left. Win+C opens the charms either way.", secondary: "Applies after the launcher restarts"));
 		pg.Add(ToggleRow("taskbar.switcheredge", s.SwitcherEdgeReveal, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SwitcherEdgeReveal = on; });

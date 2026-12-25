@@ -4,8 +4,22 @@ using System.Threading;
 
 namespace Win81Layer;
 
+// The desktop icon under a right-click and everything the menu acts on: all selected icons when it is one of them.
+internal sealed record DesktopPick(string Path, bool IsDir, System.Collections.Generic.IReadOnlyList<string> All);
+
 internal static class DesktopView
 {
+	internal const uint FlagAutoArrange = 1u;
+
+	internal const uint FlagSnapToGrid = 4u;
+
+	internal const uint FlagNoIcons = 0x1000u;
+
+	private static uint _flags;
+
+	// The desktop's folder flags as last read (refreshed together with GetState).
+	internal static uint Flags => Volatile.Read(ref _flags);
+
 	private static readonly object StateGate = new object();
 
 	private static (int iconSize, uint sortPid, bool ok) _cachedState;
@@ -102,7 +116,8 @@ internal static class DesktopView
 
 		void _Item();
 
-		void _ItemCount();
+		[PreserveSig]
+		int ItemCount(uint flags, out int count);
 
 		void _Items();
 
@@ -118,7 +133,8 @@ internal static class DesktopView
 
 		void _GetAutoArrange();
 
-		void _SelectItem();
+		[PreserveSig]
+		int SelectItem(int index, uint flags);
 
 		void _SelectAndPositionItems();
 
@@ -136,9 +152,11 @@ internal static class DesktopView
 
 		void _SetText();
 
-		void _SetCurrentFolderFlags();
+		[PreserveSig]
+		int SetCurrentFolderFlags(uint mask, uint flags);
 
-		void _GetCurrentFolderFlags();
+		[PreserveSig]
+		int GetCurrentFolderFlags(out uint flags);
 
 		void _GetSortColumnCount();
 
@@ -148,13 +166,15 @@ internal static class DesktopView
 		[PreserveSig]
 		int GetSortColumns([Out][MarshalAs(UnmanagedType.LPArray)] SORTCOLUMN[] rgSortColumns, int cColumns);
 
-		void _GetItem();
+		[PreserveSig]
+		int GetItem(int index, ref Guid id, [MarshalAs(UnmanagedType.Interface)] out object? item);
 
 		void _GetVisibleItem();
 
 		void _GetSelectedItem();
 
-		void _GetSelection();
+		[PreserveSig]
+		int GetSelection([MarshalAs(UnmanagedType.Bool)] bool noneMeansFolder, out IShellItemArray? items);
 
 		void _GetSelectionState();
 
@@ -165,6 +185,140 @@ internal static class DesktopView
 
 		[PreserveSig]
 		int GetViewModeAndIconSize(out uint puViewMode, out int piImageSize);
+	}
+
+	[ComImport]
+	[Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+	[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+	private interface IShellItem
+	{
+		void _BindToHandler();
+
+		void _GetParent();
+
+		[PreserveSig]
+		int GetDisplayName(uint form, out nint name);
+	}
+
+	[ComImport]
+	[Guid("B63EA76D-1F85-456F-A19C-48159EFA858B")]
+	[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+	private interface IShellItemArray
+	{
+		void _BindToHandler();
+
+		void _GetPropertyStore();
+
+		void _GetPropertyDescriptionList();
+
+		void _GetAttributes();
+
+		[PreserveSig]
+		int GetCount(out uint count);
+
+		[PreserveSig]
+		int GetItemAt(uint index, out IShellItem? item);
+	}
+
+	private const uint NameNormal = 0u;
+
+	private const uint NameParsing = 0x80028000u;
+
+	private static string? NameOf(IShellItem item, uint form)
+	{
+		if (item.GetDisplayName(form, out nint text) != 0 || text == IntPtr.Zero)
+		{
+			return null;
+		}
+		try
+		{
+			return Marshal.PtrToStringUni(text);
+		}
+		finally
+		{
+			Marshal.FreeCoTaskMem(text);
+		}
+	}
+
+	// A file or folder that really lies on the desktop, or a system item ("shell:::{...}"). Anything else (the user's folder
+	// shown by its path, a library) is null, because Delete and Rename act on the answer.
+	private static string? PathOf(IShellItem? item)
+	{
+		string? name = item == null ? null : NameOf(item, NameParsing);
+		if (string.IsNullOrEmpty(name))
+		{
+			return null;
+		}
+		if (name.StartsWith("::{", StringComparison.Ordinal))
+		{
+			return "shell:" + name;
+		}
+		string? parent = System.IO.Path.GetDirectoryName(name);
+		return DesktopShell.IsDesktopFolder(parent) ? name : null;
+	}
+
+	// The icon at a place in the desktop's own list, checked against the label the click saw. Exact also when two files show
+	// the same name. All is empty when the selection holds something the launcher's menu must not act on (then Windows shows
+	// its own menu). select: mark the icon as Windows does on a right-click. Call on an STA thread, never the UI thread.
+	internal static DesktopPick? Pick(int index, string label, bool select = true)
+	{
+		if (index < 0)
+		{
+			return null;
+		}
+		IFolderView2? view = GetDesktopView();
+		Guid id = typeof(IShellItem).GUID;
+		if (view == null || view.GetItem(index, ref id, out object? raw) != 0 || raw is not IShellItem item || NameOf(item, NameNormal) != label)
+		{
+			return null;
+		}
+		string? path = PathOf(item);
+		if (path == null)
+		{
+			return null;
+		}
+		System.Collections.Generic.List<string?> chosen = new System.Collections.Generic.List<string?>();
+		if (view.GetSelection(false, out IShellItemArray? items) == 0 && items != null && items.GetCount(out uint count) == 0)
+		{
+			for (uint i = 0u; i < count; i++)
+			{
+				chosen.Add(items.GetItemAt(i, out IShellItem? one) == 0 ? PathOf(one) : null);
+			}
+		}
+		if (chosen.Count < 2 || !chosen.Contains(path))
+		{
+			if (select && !(chosen.Count == 1 && chosen[0] == path))
+			{
+				view.SelectItem(index, 0x15u);   // select + deselect others + focus
+			}
+			return new DesktopPick(path, System.IO.Directory.Exists(path), new string[] { path });
+		}
+		bool files = chosen.TrueForAll(p => p != null && !DesktopShell.IsSystemItem(p));
+		chosen.Remove(path);
+		chosen.Insert(0, path);   // the clicked one names the archive
+		return new DesktopPick(path, System.IO.Directory.Exists(path), files ? chosen.ConvertAll(p => p!) : new System.Collections.Generic.List<string>());
+	}
+
+	internal static int Count()
+	{
+		return GetDesktopView() is { } view && view.ItemCount(2u, out int count) == 0 ? count : 0;
+	}
+
+	// QA: the label shown at a place in the desktop's list.
+	internal static string? LabelAt(int index)
+	{
+		Guid id = typeof(IShellItem).GUID;
+		return GetDesktopView() is { } view && view.GetItem(index, ref id, out object? raw) == 0 && raw is IShellItem item ? NameOf(item, NameNormal) : null;
+	}
+
+	internal static void SetFlag(uint flag, bool on)
+	{
+		uint now = Volatile.Read(ref _flags);
+		Volatile.Write(ref _flags, on ? now | flag : now & ~flag);
+		RunSta("Desktop flags", delegate
+		{
+			GetDesktopView()?.SetCurrentFolderFlags(flag, on ? flag : 0u);
+		});
 	}
 
 	internal const int IconLarge = 96;
@@ -290,6 +444,10 @@ internal static class DesktopView
 				return (iconSize: 0, sortPid: 0u, ok: false);
 			}
 			fv.GetViewModeAndIconSize(out var _, out var size);
+			if (fv.GetCurrentFolderFlags(out uint flags) == 0)
+			{
+				Volatile.Write(ref _flags, flags);
+			}
 			uint pid = 0u;
 			SORTCOLUMN[] cols = new SORTCOLUMN[1];
 			if (fv.GetSortColumns(cols, 1) == 0)

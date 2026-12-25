@@ -58,99 +58,27 @@ public static class TaskbarContextMenu
 			Style = (Style)res["Win81ContextMenu"]
 		};
 		ApplyTheme(ctx);
-		AppSettings s = SettingsStore.FastSnapshot;
-		string desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-		string linksPath = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Links");
-		HashSet<string> tbSet = new HashSet<string>(s.TaskbarToolbars ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
-		MenuItem toolbars = Sub("Toolbars",
-			Check("Address", s.TaskbarAddressBar, delegate(bool on) { SetAddressBar(on); }),
-			Check("Links", tbSet.Contains(linksPath), delegate(bool on) { SetToolbar(linksPath, on); }),
-			Check("Desktop", tbSet.Contains(desktopPath), delegate(bool on) { SetToolbar(desktopPath, on); }),
-			Leaf("New toolbar…", delegate { PickNewToolbar(); }));
-		// one plain row (it used to be a submenu with a single "Open search" item)
-		MenuItem search = Leaf("Search", 57626, delegate
-		{
-			TaskbarWindow.RaiseSearch();
-		});
-		MenuItem combine = Sub("Combine taskbar buttons", CombineRadio("Always combine", "Always", s.TaskbarCombine == "Always"), CombineRadio("Combine when full", "WhenFull", s.TaskbarCombine == "WhenFull"), CombineRadio("Never combine", "Never", s.TaskbarCombine == "Never"));
-		MenuItem cascade = Leaf("Cascade windows", delegate
-		{
-			ShellCmd("CascadeWindows");
-		});
-		MenuItem stacked = Leaf("Show windows stacked", delegate
-		{
-			ShellCmd("TileHorizontally");
-		});
-		MenuItem side = Leaf("Show windows side by side", delegate
-		{
-			ShellCmd("TileVertically");
-		});
-		MenuItem desktop = Leaf("Show the desktop", delegate
-		{
-			ShellCmd("ToggleDesktop");
-		});
-		MenuItem taskmgr = Leaf81("Task Manager", "taskmgr.png", 57832, delegate
+		// Short on purpose: what people open this menu for. Everything about the bar itself (size, place, colour, buttons,
+		// auto-hide) is one click away in Taskbar settings.
+		ctx.Items.Add(Leaf("Task Manager", 0xE9D9, delegate
 		{
 			Launch("taskmgr.exe");
-		});
-		MenuItem lockItem = Check("Lock the taskbar", s.TaskbarLocked, delegate(bool on)
-		{
-			AppSettings appSettings = SettingsStore.Load();
-			appSettings.TaskbarLocked = on;
-			SettingsStore.Save(appSettings);
-		});
-		lockItem.Icon = MenuGlyph(57846);
-		MenuItem autoHide = Check("Auto-hide the taskbar", s.TaskbarAutoHide, delegate(bool on)
-		{
-			AppSettings appSettings = SettingsStore.Load();
-			appSettings.TaskbarAutoHide = on;
-			SettingsStore.Save(appSettings);
-			TaskbarWindow.RaiseAutoHideChanged();
-		});
-		MenuItem position = Sub("Taskbar position", PositionRadio("Bottom", s.TaskbarPosition), PositionRadio("Top", s.TaskbarPosition), PositionRadio("Left", s.TaskbarPosition), PositionRadio("Right", s.TaskbarPosition));
-		MenuItem size = Sub("Taskbar size", SizeRadio("Small", s.TaskbarSize == "Small"), SizeRadio("Medium", s.TaskbarSize != "Small" && s.TaskbarSize != "Large"), SizeRadio("Large", s.TaskbarSize == "Large"));
-		MenuItem align = Sub("Alignment", 59620, AlignRadio("Left", s.TaskbarAlignment != "Center"), AlignRadio("Center", s.TaskbarAlignment == "Center"));
-		MenuItem showBtns = Sub("Show buttons", 59165, Check("Search", s.ShowSearch, delegate(bool on)
-		{
-			SetShowButton(delegate(AppSettings b)
-			{
-				b.ShowSearch = on;
-			});
-		}), Check("Task view", s.ShowTaskView, delegate(bool on)
-		{
-			SetShowButton(delegate(AppSettings b)
-			{
-				b.ShowTaskView = on;
-			});
-		}), Check("Action center", s.ShowActionCenter, delegate(bool on)
-		{
-			SetShowButton(delegate(AppSettings b)
-			{
-				b.ShowActionCenter = on;
-			});
 		}));
-		MenuItem displays = Sub("Multiple displays", Radio("Same buttons on all displays", s.TaskbarSameOnAllDisplays, delegate
+		ctx.Items.Add(Leaf("Show desktop", 0xE7F4, delegate
 		{
-			SetSameAll(on: true);
-		}), Radio("Per display", !s.TaskbarSameOnAllDisplays, delegate
-		{
-			SetSameAll(on: false);
+			ShellCmd("ToggleDesktop");
 		}));
-		MenuItem colour = Sub("Taskbar color", 59280, Tip(ColorRadio("Automatic", s.TaskbarColorMode != "Start", "Wallpaper"), "From the desktop wallpaper"), ColorRadio("Match Start screen", s.TaskbarColorMode == "Start", "Start"), Sep(), Check("Transparent", s.TaskbarTransparent || s.TaskbarColorMode == "Transparent", delegate(bool on)
+		ctx.Items.Add(Sub("Arrange windows", 0xE7C4,
+			Leaf("Side by side", 0xE90C, delegate { ShellCmd("TileVertically"); }),
+			Leaf("Stacked", 0xE90E, delegate { ShellCmd("TileHorizontally"); }),
+			Leaf("Cascade", 0xE8C4, delegate { ShellCmd("CascadeWindows"); })));
+		ctx.Items.Add(Sep());
+		ctx.Items.Add(SystemToolsSub());
+		ctx.Items.Add(Leaf("Settings", 0xE713, delegate
 		{
-			AppSettings appSettings = SettingsStore.Load();
-			appSettings.TaskbarTransparent = on;
-			if (appSettings.TaskbarColorMode == "Transparent")
-			{
-				appSettings.TaskbarColorMode = "Wallpaper";
-			}
-			SettingsStore.Save(appSettings);
-			TaskbarWindow.RaiseTaskbarColorChanged();
+			OpenUri("ms-settings:");
 		}));
-		// Task Manager already has its own row in this menu; the Windows taskbar settings page stays reachable at the end
-		MenuItem systools = SystemToolsSub(includeTaskManager: false, includeWindowsTaskbar: true);
-		// Properties opens the launcher's own taskbar settings (PC settings > Launcher), not the hidden native taskbar's
-		MenuItem properties = Leaf("Properties", 59718, delegate
+		ctx.Items.Add(Leaf("Taskbar settings", 0xE90F, delegate
 		{
 			if (OpenTaskbarProperties != null)
 			{
@@ -160,37 +88,9 @@ public static class TaskbarContextMenu
 			{
 				OpenUri("ms-settings:taskbar");
 			}
-		});
-		ctx.Items.Add(toolbars);
-		ctx.Items.Add(search);
-		ctx.Items.Add(combine);
-		ctx.Items.Add(Sep());
-		ctx.Items.Add(cascade);
-		ctx.Items.Add(stacked);
-		ctx.Items.Add(side);
-		ctx.Items.Add(desktop);
-		ctx.Items.Add(Sep());
-		ctx.Items.Add(taskmgr);
-		ctx.Items.Add(Sep());
-		ctx.Items.Add(lockItem);
-		ctx.Items.Add(autoHide);
-		ctx.Items.Add(position);
-		ctx.Items.Add(size);
-		ctx.Items.Add(align);
-		ctx.Items.Add(showBtns);
-		ctx.Items.Add(displays);
-		ctx.Items.Add(colour);
-		ctx.Items.Add(Sep());
-		ctx.Items.Add(systools);
-		ctx.Items.Add(Sep());
-		ctx.Items.Add(properties);
+		}));
+		Mods.ApplyTo(ctx, "taskbar");
 		MakeSticky(ctx);
-		MenuItem[] array = new MenuItem[6] { combine, position, size, align, displays, colour };
-		foreach (MenuItem group in array)
-		{
-			MakeRadioGroup(group);
-		}
-		// No "Close menu" row: Esc or a click outside closes the menu, and the toggles stay sticky.
 		return ctx;
 	}
 
@@ -611,14 +511,27 @@ public static class TaskbarContextMenu
 		}
 	}
 
-	internal static void Warm()
+	// Builds the desktop and file menus before the first right-click. One small step per idle moment, so a click in between
+	// is never kept waiting; now = all at once (the tests).
+	internal static void Warm(bool now = false)
 	{
-		WarmCaches();
-		DesktopContextMenu.Warm();
-		// File menus are only used by the custom 8.1 Explorer (FileBrowserBody); otherwise they build lazily.
-		if (SettingsStore.Current.Win81CustomExplorer)
+		List<Action> steps = new List<Action> { WarmCaches, DesktopContextMenu.Warm };
+		for (int kind = 0; kind < FileContextMenu.Kinds; kind++)
 		{
-			FileContextMenu.Warm();
+			int k = kind;
+			steps.Add(() => FileContextMenu.WarmKind(k));
+		}
+		Dispatcher? dispatcher = Application.Current?.Dispatcher;
+		foreach (Action step in steps)
+		{
+			if (now || dispatcher == null)
+			{
+				Safe(step);
+			}
+			else
+			{
+				dispatcher.BeginInvoke((Action)delegate { Safe(step); }, DispatcherPriority.ApplicationIdle);
+			}
 		}
 	}
 
@@ -638,76 +551,53 @@ public static class TaskbarContextMenu
 
 	// Colored Metro SQUARE tile with a white glyph — the dark-menu icon style (matches the reference mockup). The tile
 	// colour is a deterministic pick from a small Metro palette so the menu shows varied blue/purple/teal/... tiles.
+	private static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+	// Menu rows name their icon by code. The old Segoe UI Symbol codes are translated here to the Windows icon that shows the
+	// same action, so every menu (taskbar, desktop, files, app buttons, search) draws one family.
+	private static readonly Dictionary<int, int> IconFor = new Dictionary<int, int>
+	{
+		{ 57587, 0xE713 },   // Control Panel
+		{ 57609, 0xE710 },   // New
+		{ 57621, 0xE713 },   // Settings
+		{ 57626, 0xE721 },   // Search
+		{ 57656, 0xE890 },   // View
+		{ 57665, 0xE718 },   // Pin
+		{ 57667, 0xE7C3 },   // a file
+		{ 57673, 0xE72C },   // Refresh, Restart
+		{ 57724, 0xE78B },   // New window
+		{ 57736, 0xE838 },   // Open folder
+		{ 57744, 0xE8B7 },   // a folder
+		{ 57750, 0xE77A },   // Unpin
+		{ 57767, 0xEA18 },   // Run as administrator
+		{ 57832, 0xE9D9 },   // Performance
+		{ 57846, 0xE72E }    // Lock
+	};
+
+	// A plain line icon in the menu's own text colour (it follows light, dark and disabled rows by inheritance).
 	internal static FrameworkElement MenuGlyph(int codepoint)
 	{
-		// Dark rest: the coloured squares are toned down like the Action Center tiles and the glyph is in the soft ink
-		bool rest = DarkRest.Visuals;
-		FrameworkElement child;
-		if (codepoint == 57621 || codepoint == 59155)   // E115 / E713 Settings gear -> the ONE canonical launcher gear (white on the tile)
+		int code = IconFor.TryGetValue(codepoint, out int mapped) ? mapped : codepoint;
+		return new TextBlock
 		{
-			child = new System.Windows.Controls.Image
-			{
-				Source = SettingsGlyph.Gear(rest ? DarkRestPalette.InkColor : Colors.White),
-				Width = 12.0,
-				Height = 12.0,
-				HorizontalAlignment = HorizontalAlignment.Center,
-				VerticalAlignment = VerticalAlignment.Center
-			};
-		}
-		else
-		{
-			bool sym = codepoint >= 57600 && codepoint <= 57855;
-			child = new TextBlock
-			{
-				Text = ((char)codepoint).ToString(),
-				FontFamily = new FontFamily(sym ? "Segoe UI Symbol" : "Segoe MDL2 Assets"),
-				FontSize = (sym ? 10.0 : 9.0),
-				Foreground = rest ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White,
-				HorizontalAlignment = HorizontalAlignment.Center,
-				VerticalAlignment = VerticalAlignment.Center
-			};
-		}
-		return new Border
-		{
+			Text = ((char)code).ToString(),
+			FontFamily = IconFont,
+			FontSize = 16.0,
+			FontWeight = FontWeights.Normal,
 			Width = 16.0,
 			Height = 16.0,
-			Background = TileBrushFor(codepoint, rest),
-			SnapsToDevicePixels = true,
+			LineHeight = 16.0,
+			LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+			TextAlignment = TextAlignment.Center,
 			HorizontalAlignment = HorizontalAlignment.Center,
-			VerticalAlignment = VerticalAlignment.Center,
-			Child = child
+			VerticalAlignment = VerticalAlignment.Center
 		};
 	}
 
-	private static readonly Color[] TilePalette = new Color[7]
+	internal static MenuItem Iconed(MenuItem item, int codepoint)
 	{
-		Color.FromRgb(0x2D, 0x7F, 0xF9),   // blue
-		Color.FromRgb(0x82, 0x50, 0xDF),   // purple
-		Color.FromRgb(0x00, 0xA3, 0xA3),   // teal
-		Color.FromRgb(0x16, 0xA0, 0x1E),   // green
-		Color.FromRgb(0xCA, 0x50, 0x10),   // orange
-		Color.FromRgb(0xB4, 0x00, 0x9E),   // magenta
-		Color.FromRgb(0x5A, 0x6B, 0x85)    // slate
-	};
-
-	private static readonly Dictionary<int, Brush> _tileBrushCache = new Dictionary<int, Brush>();
-
-	private static Brush TileBrushFor(int codepoint, bool rest)
-	{
-		// the Dark rest colours under their own keys (codepoints stay below 0x110000)
-		int key = rest ? codepoint | 0x40000000 : codepoint;
-		lock (_tileBrushCache)
-		{
-			if (_tileBrushCache.TryGetValue(key, out Brush cached))
-			{
-				return cached;
-			}
-			Color c = TilePalette[(uint)codepoint % (uint)TilePalette.Length];
-			SolidColorBrush b = new SolidColorBrush(rest ? DarkRestPalette.Mute(c) : c);
-			b.Freeze();
-			_tileBrushCache[key] = b;
-			return b;
-		}
+		item.Icon = MenuGlyph(codepoint);
+		return item;
 	}
 
 	internal static MenuItem Check(string header, bool isChecked, Action<bool> onToggle)
@@ -1166,15 +1056,15 @@ public static class TaskbarContextMenu
 				// seen on it (1.5:1) and the keyboard-highlighted row in the accent fill with near-white text (4.5:1),
 				// in both skins.
 				AddHex("M.Bg", glass ? "#F00F0F0F" : "#FF0F0F0F");
-				AddHex("M.Fg", "#DCDCDC");
+				AddHex("M.Fg", "#E3DCD3");
 				AddHex("M.Dis", "#888888");
 				AddHex("M.Hover", "#323232");
 				AddHex("M.HoverBorder", "#00000000");
 				AddHex("M.Border", "#4D4D4D");
 				// separators that still show the grouping (1.7:1) and a submenu arrow in the soft ink
 				AddHex("M.Sep", "#3A3A3A");
-				AddHex("M.Arrow", "#DCDCDC");
-				AddHex("M.KbBg", "#4E7179");
+				AddHex("M.Arrow", "#E3DCD3");
+				AddHex("M.KbBg", "#7C6350");
 				AddHex("M.KbFg", "#EEEEEE");
 				AddHex("M.KbGesture", "#EEEEEE");
 				// toggles: a dark Off track, an outline on every track (3:1 on the menu and on the hover row) and a
@@ -1254,7 +1144,7 @@ public static class TaskbarContextMenu
 			_themePalette = palette;
 			return palette;
 
-			void AddHex(string key, string hex) => Add(key, (Color)ColorConverter.ConvertFromString(hex));
+			void AddHex(string key, string hex) => Add(key, rest ? Mods.Themed(hex) : (Color)ColorConverter.ConvertFromString(hex));
 			void Add(string key, Color color)
 			{
 				SolidColorBrush brush = new SolidColorBrush(color);
@@ -1419,66 +1309,16 @@ public static class TaskbarContextMenu
 		}
 	}
 
+	// The tools people look for by name. The menu above already has Task Manager and Settings.
 	internal static MenuItem SystemToolsSub()
 	{
-		return SystemToolsSub(includeTaskManager: true, includeWindowsTaskbar: false);
-	}
-
-	// includeTaskManager: false in the taskbar menu, which has its own Task Manager row. includeWindowsTaskbar: the
-	// Windows taskbar settings page (the taskbar menu's old Properties target) at the end. includePerformance: the
-	// desktop menu's former "Performance tools" group, now the first group here.
-	internal static MenuItem SystemToolsSub(bool includeTaskManager, bool includeWindowsTaskbar, bool includePerformance = false)
-	{
-		MenuItem sub = SystemToolsCore();
-		if (includePerformance)
-		{
-			int at = 0;
-			if (includeTaskManager)
-			{
-				sub.Items.Insert(at++, Leaf81("Task Manager", "taskmgr.png", 57832, delegate
-				{
-					Launch("taskmgr.exe");
-				}));
-			}
-			sub.Items.Insert(at++, Leaf81("Resource Monitor", "resmon.png", 57832, delegate
-			{
-				Launch("resmon.exe");
-			}));
-			sub.Items.Insert(at++, Leaf81("Performance Monitor", "perfmon.png", 57832, delegate
-			{
-				Launch("perfmon.exe");
-			}));
-			sub.Items.Insert(at, Sep());
-		}
-		else if (includeTaskManager)
-		{
-			sub.Items.Insert(0, Leaf81("Task Manager", "taskmgr.png", 57832, delegate
-			{
-				Launch("taskmgr.exe");
-			}));
-		}
-		if (includeWindowsTaskbar)
-		{
-			sub.Items.Add(Sep());
-			sub.Items.Add(Leaf("Windows taskbar settings", 57621, delegate
-			{
-				OpenUri("ms-settings:taskbar");
-			}));
-		}
-		return sub;
-	}
-
-	private static MenuItem SystemToolsCore()
-	{
-		return Sub("System tools", 59663, Leaf("Settings", 57621, delegate
-		{
-			OpenUri("ms-settings:");
-		}), Leaf81("Control Panel", "control.png", 57587, delegate
-		{
-			Launch("control.exe");
-		}), Leaf81("Device Manager", "mmc.png", 59767, delegate
-		{
-			Launch("devmgmt.msc");
-		}), Leaf81("Terminal", "cmd.png", 59222, OpenTerminal), Leaf("Run", 59222, RunDialog), Sep(), LeafExe("Restart Explorer", "explorer.exe", 57673, ShellRestart.RestartExplorer), Leaf("Empty Recycle Bin", 59213, EmptyRecycleBin));
+		return Sub("Tools", 0xEC7A,
+			Leaf("Control Panel", 0xE9E9, delegate { Launch("control.exe"); }),
+			Leaf("Device Manager", 0xE772, delegate { Launch("devmgmt.msc"); }),
+			Leaf("Terminal", 0xE756, OpenTerminal),
+			Leaf("Run...", 0xE8A7, RunDialog),
+			Sep(),
+			Leaf("Restart Explorer", 0xE72C, ShellRestart.RestartExplorer),
+			Leaf("Empty Recycle Bin", 0xE74D, EmptyRecycleBin));
 	}
 }

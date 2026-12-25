@@ -120,11 +120,12 @@ internal static class ArchiveTools
 		return false;
 	}
 
-	// Compress the item into <dir>\<base>.<fmt> next to it. 7zG shows a progress window; fmt is "7z" or "zip".
-	internal static void CompressTo(string path, string fmt)
+	// Compress the items into one new archive next to the first, named after it (an existing archive is never added to).
+	// 7zG shows a progress window; fmt is "7z" or "zip".
+	internal static void CompressTo(System.Collections.Generic.IReadOnlyList<string> paths, string fmt)
 	{
 		Probe();
-		if (_gui == null || string.IsNullOrEmpty(path))
+		if (_gui == null || paths.Count == 0)
 		{
 			return;
 		}
@@ -133,14 +134,19 @@ internal static class ArchiveTools
 		{
 			try
 			{
-				string dir = Path.GetDirectoryName(path) ?? string.Empty;
-				string bas = Path.GetFileNameWithoutExtension(path.TrimEnd('\\'));
-				if (string.IsNullOrEmpty(bas))
+				string first = paths[0].TrimEnd('\\');
+				string dir = Path.GetDirectoryName(first) ?? string.Empty;
+				string stem = Directory.Exists(first) ? Path.GetFileName(first) : Path.GetFileNameWithoutExtension(first);
+				string archive = FileShell.UniquePath(dir, string.IsNullOrEmpty(stem) ? Path.GetFileName(first) : stem, "." + fmt);
+				string names = "\"" + string.Join("\" \"", paths) + "\"";
+				if (names.Length > 8000)
 				{
-					bas = Path.GetFileName(path.TrimEnd('\\'));
+					// too long for a command line: 7-Zip reads the names from a file
+					string list = Path.Combine(Path.GetTempPath(), "win81-zip-" + Guid.NewGuid().ToString("N") + ".txt");
+					File.WriteAllLines(list, paths);
+					names = "-scsUTF-8 @\"" + list + "\"";
 				}
-				string archive = Path.Combine(dir, bas + "." + fmt);
-				Start(gui, "a \"" + archive + "\" \"" + path + "\"");
+				Start(gui, "a \"" + archive + "\" " + names);
 			}
 			catch (Exception ex)
 			{

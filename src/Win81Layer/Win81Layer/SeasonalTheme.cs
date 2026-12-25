@@ -979,9 +979,12 @@ internal static class SeasonalTheme
 	{
 		new SeasonPreset(Halloween, "Halloween", "pumpkins", "#FF22103A", "#FFE0620B", "bats", "halloween"),
 		new SeasonPreset(Christmas, "Christmas", "ornaments", "#FF0B3D2C", "#FFC8102E", "snow", "christmas"),
-		// True black. No ambient effect and no seasonal icons; the accent is a muted dark teal (HSL 191, 0.22, 0.34).
-		new SeasonPreset(Rest, "Dark rest", SeasonalArt.RestPattern, "#FF000000", "#FF44636A", "", SeasonalArt.RestArt)
+		// True black. No ambient effect and no seasonal icons; the accent is a dark, warm brown (HSL 26, 0.22, 0.36).
+		new SeasonPreset(Rest, "Dark rest", SeasonalArt.RestPattern, "#FF000000", "#FF705948", "", SeasonalArt.RestArt)
 	};
+
+	// The teal accent Dark rest wrote until December 2026; a stored one is moved to the present accent once.
+	public const string TealRestAccent = "#FF44636A";
 
 	// The Dark rest Start values of the earlier version (slate background, blue-grey accent, the "dusk" pattern).
 	public const string LegacyRestBase = "#FF121519";

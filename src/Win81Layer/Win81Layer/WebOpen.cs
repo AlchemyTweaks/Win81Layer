@@ -13,8 +13,40 @@ namespace Win81Layer;
 // must NOT be routed here - callers guard on http/https first.
 public static class WebOpen
 {
-	private static string DefaultMetroDir =>
-		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "MetroBrowser");
+	private static string? _metroDir;
+
+	// The Desktop, or one folder below it: the browser folder gets filed into a category folder now and then.
+	private static string DefaultMetroDir
+	{
+		get
+		{
+			if (_metroDir != null && Directory.Exists(_metroDir))
+			{
+				return _metroDir;
+			}
+			string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+			string found = Path.Combine(desktop, "MetroBrowser");
+			try
+			{
+				if (!Directory.Exists(found))
+				{
+					foreach (string sub in Directory.EnumerateDirectories(desktop))
+					{
+						string candidate = Path.Combine(sub, "MetroBrowser");
+						if (Directory.Exists(candidate))
+						{
+							found = candidate;
+							break;
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return _metroDir = found;
+		}
+	}
 
 	private static string ResolveMetroDir()
 	{

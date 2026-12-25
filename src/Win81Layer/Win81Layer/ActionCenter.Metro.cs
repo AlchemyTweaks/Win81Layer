@@ -751,8 +751,12 @@ public sealed partial class ActionCenter
 		};
 	}
 
+	// Maps and Connect are kept out of the way unless the user asks for them (PC settings > Taskbar).
+	private bool _extraTiles;
+
 	private void BuildMetroTiles()
 	{
+		_extraTiles = !SettingsStore.ReadOnlyDiagnostics && SettingsStore.FastSnapshot.ActionCenterExtraTiles;
 		_metroTiles.Clear();
 		_tiles.Children.Clear();
 		_tiles.ColumnDefinitions.Clear();
@@ -772,9 +776,9 @@ public sealed partial class ActionCenter
 		AddMetroTile("notifications", "Notifications", System.Windows.Media.Color.FromRgb(0, 174, 184), OpenNotificationCenter, () => string.Empty);
 		// tiles without a state show no status line
 		AddMetroTile("theme", "Theme", System.Windows.Media.Color.FromRgb(199, 35, 130), OpenMetroPersonalize, () => string.Empty);
-		AddMetroTile("maps", "Maps", System.Windows.Media.Color.FromRgb(45, 183, 44), OpenMetroMaps, () => string.Empty);
+		AddMetroTile("maps", "Maps", System.Windows.Media.Color.FromRgb(45, 183, 44), OpenMetroMaps, () => string.Empty, null, () => _extraTiles);
 		AddMetroTile("project", "Project", System.Windows.Media.Color.FromRgb(0, 126, 229), OpenProject, () => _projectConnected ? "Connected" : "Disconnected", () => _projectConnected);
-		AddMetroTile("connect", "Connect", System.Windows.Media.Color.FromRgb(100, 48, 210), OpenConnect, () => string.Empty);
+		AddMetroTile("connect", "Connect", System.Windows.Media.Color.FromRgb(100, 48, 210), OpenConnect, () => string.Empty, null, () => _extraTiles);
 		AddMetroTile("battery", "Battery saver", System.Windows.Media.Color.FromRgb(0, 155, 170), () => OpenExternal("Battery saver", BatterySaverSettingsTarget, PowerSleepSettingsTarget), () => _batteryStatus, () => _batterySaver, () => _isLaptop, laptopOnly: true);
 		AddMetroTile("nightlight", "Night light", System.Windows.Media.Color.FromRgb(58, 95, 196), () => OpenExternal("Night light", NightLightSettingsTarget, DisplaySettingsTarget), () => string.Empty, null, () => _isLaptop && IsNightLightSupported(), laptopOnly: true);
 		ArrangeMetroTiles();
@@ -1056,7 +1060,7 @@ public sealed partial class ActionCenter
 		tile.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 		// Dark rest mutes the tile colours. A switch that is off is a dark field with an outline and a softer label,
 		// so On and Off read apart by more than the check mark; the other mixes stay the same.
-		System.Windows.Media.Color fill = _restPalette ? DarkRestPalette.Mute(tile.BaseColor) : tile.BaseColor;
+		System.Windows.Media.Color fill = !_restPalette ? tile.BaseColor : on ? DarkRestPalette.AccentColor : DarkRestPalette.Mute(tile.BaseColor);
 		System.Windows.Media.Color target = Mix(fill, System.Windows.Media.Colors.Black, on ? 0.0 : 0.10);
 		if (_restPalette)
 		{

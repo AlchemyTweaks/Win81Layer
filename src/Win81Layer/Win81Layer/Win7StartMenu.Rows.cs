@@ -111,7 +111,7 @@ internal sealed class W7Row : Grid
             break;
         case Kind.Place31:
             height = 31.0;
-            iconCol = 10.0;
+            iconCol = 34.0;
             hotInset = 0.0;
             break;
         default:
@@ -222,6 +222,24 @@ internal sealed class W7Row : Grid
             UpdateTrim();
         };
         ToolTipService.SetInitialShowDelay(this, 700);
+    }
+
+    private static readonly FontFamily PlaceIconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    // The line icon of a right-column link (Documents, This PC...), in the row's own ink.
+    internal void SetGlyph(int code)
+    {
+        TextBlock glyph = new TextBlock
+        {
+            Text = ((char)code).ToString(),
+            FontFamily = PlaceIconFont,
+            FontSize = 15.0,
+            Margin = new Thickness(10.0, 0.0, 0.0, 0.0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        glyph.SetResourceReference(TextBlock.ForegroundProperty, OnGlass ? "W7.GlassInk" : "W7.Ink");
+        Children.Add(glyph);
     }
 
     internal Kind RowKind { get; }

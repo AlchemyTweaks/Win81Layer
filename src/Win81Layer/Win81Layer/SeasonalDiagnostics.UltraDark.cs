@@ -71,7 +71,7 @@ internal static partial class SeasonalDiagnostics
 			string rest = SeasonalArt.WallpaperFileName(SeasonalArt.RestArt, 1920, 1080);
 			string h = SeasonalArt.WallpaperFileName("halloween", 1920, 1080);
 			string c = SeasonalArt.WallpaperFileName("christmas", 1920, 1080);
-			Check("rest-wallpaper-name", rest == "rest-v2-1920x1080.png" && h == "halloween-v1-1920x1080.png" && c == "christmas-v1-1920x1080.png", $"{rest} {h} {c}");
+			Check("rest-wallpaper-name", rest == "rest-v3-1920x1080.png" && h == "halloween-v1-1920x1080.png" && c == "christmas-v1-1920x1080.png", $"{rest} {h} {c}");
 		}
 		UpgradeChecks();
 		StartupPredicateChecks();
@@ -138,7 +138,7 @@ internal static partial class SeasonalDiagnostics
 		// the migration itself
 		foreach ((string name, string? picture, string expect) in new (string, string?, string)[2]
 		{
-			("rest-upgrade-migrates", null, "rest-v2-1920x1080.png"),
+			("rest-upgrade-migrates", null, "rest-v3-1920x1080.png"),
 			("rest-upgrade-picture", "rest-picture-0badf00d-1920x1080.png", "rest-picture-0badf00d-1920x1080.png")
 		})
 		{
@@ -274,7 +274,7 @@ internal static partial class SeasonalDiagnostics
 		// content for every look
 		foreach ((string look, string marker, string accent) in new (string, string, string)[4]
 		{
-			("normal", "", "#FF2672EC"), ("halloween", SeasonalTheme.Halloween, "#FFE0620B"), ("christmas", SeasonalTheme.Christmas, "#FFC8102E"), ("rest", SeasonalTheme.Rest, "#FF44636A")
+			("normal", "", "#FF2672EC"), ("halloween", SeasonalTheme.Halloween, "#FFE0620B"), ("christmas", SeasonalTheme.Christmas, "#FFC8102E"), ("rest", SeasonalTheme.Rest, "#FF705948")
 		})
 		{
 			string folder = Path.Combine(root, "content-" + look);
@@ -324,7 +324,7 @@ internal static partial class SeasonalDiagnostics
 		}
 		string main = Path.Combine(root, "content-rest");
 		string target = Path.Combine(main, ShellLookLink.FileName);
-		ShellLookLink.LookState restState = ShellLookLink.Current(new AppSettings { SeasonalActive = SeasonalTheme.Rest, StartAccentColor = "#FF44636A" });
+		ShellLookLink.LookState restState = ShellLookLink.Current(new AppSettings { SeasonalActive = SeasonalTheme.Rest, StartAccentColor = "#FF705948" });
 		// no rewrite when nothing changed
 		{
 			byte[] before = File.ReadAllBytes(target);
@@ -335,7 +335,7 @@ internal static partial class SeasonalDiagnostics
 		}
 		// a changed accent is written, with a newer time stamp
 		{
-			ShellLookLink.LookState changed = restState with { Accent = "#4E7179" };
+			ShellLookLink.LookState changed = restState with { Accent = "#7C6350" };
 			ShellLookLink.Outcome o = ShellLookLink.WriteIfChanged(main, changed, t0.AddMinutes(1));
 			bool read = ShellLookLink.TryRead(target, out ShellLookLink.LookState back);
 			string text = File.ReadAllText(target);

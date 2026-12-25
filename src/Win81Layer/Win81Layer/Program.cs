@@ -11,6 +11,10 @@ internal static class Program
 	public static void Main(string[] args)
 	{
 		BootTimeline.Mark("main");
+		if (Array.IndexOf(args, "--supervisor") >= 0)
+		{
+			App.PrelaunchShell();
+		}
 		if (IsLeanMode(args))
 		{
 			App app = new App();

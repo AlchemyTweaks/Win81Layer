@@ -390,7 +390,7 @@ public sealed class TaskbarManager
 		bar?.ShowDesktopMenu(x, y);
 	}
 
-	public void ShowFileMenu(int x, int y, string path, bool isDir)
+	internal void ShowFileMenu(int x, int y, DesktopPick pick)
 	{
 		TaskbarWindow bar = null;
 		foreach (TaskbarWindow b in _bars)
@@ -405,6 +405,6 @@ public sealed class TaskbarManager
 		{
 			bar = _bars[0];
 		}
-		bar?.ShowFileMenu(x, y, path, isDir);
+		bar?.ShowFileMenu(x, y, pick);
 	}
 }

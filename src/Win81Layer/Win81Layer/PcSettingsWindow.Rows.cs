@@ -360,7 +360,7 @@ internal sealed class HubPalette
 		CaptionPress = Frozen(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
 		// the Dark rest control family's own slider (its overlay writes the same tokens)
 		SliderTrackColor = (DarkRestPalette.Token("Metro81.SliderTrack") as SolidColorBrush)?.Color ?? Hex("#3A3A3A");
-		SliderFillColor = (DarkRestPalette.Token("Metro81.SliderFill") as SolidColorBrush)?.Color ?? Hex("#6798A2");
+		SliderFillColor = (DarkRestPalette.Token("Metro81.SliderFill") as SolidColorBrush)?.Color ?? Hex("#A48670");
 		SliderFill = Frozen(SliderFillColor);
 		ScrollThumb = Frozen(Color.FromArgb(0x73, Ink2Color.R, Ink2Color.G, Ink2Color.B));
 		ScrollThumbHover = Frozen(Color.FromArgb(0xB3, Ink2Color.R, Ink2Color.G, Ink2Color.B));

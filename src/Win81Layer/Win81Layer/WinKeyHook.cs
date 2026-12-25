@@ -364,7 +364,10 @@ public sealed class WinKeyHook : IDisposable
 
 	// Right-click on a desktop ICON that resolved to a file: x, y, the file path, and whether it is a directory. The shell
 	// shows its own file context menu for it (Explorer's native icon menu is unreliable under the launcher's takeover).
-	public event Action<int, int, string, bool>? DesktopIconRightClick;
+	internal event Action<int, int, DesktopPick>? DesktopIconRightClick;
+
+	// When the last right-click on the desktop was released: the menu logs how long it took to appear.
+	internal static long DesktopClickStamp;
 
 	public event Action? VolumeUp;
 
@@ -820,6 +823,11 @@ public sealed class WinKeyHook : IDisposable
 		{
 			ShellClock.RequestKick();
 		}
+		// Most events are plain moves and nothing needs them unless a zone or a drag is armed.
+		if (wm == 512 && !TrackMouseDrag && _hotZones.Length == 0)
+		{
+			return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+		}
 		// Hot-corner zones: a few compares per move; only a change of the zones under the pointer is reported.
 		if (wm == 512 && nCode >= 0)
 		{
@@ -902,6 +910,7 @@ public sealed class WinKeyHook : IDisposable
 						_swallowNextRUp = false;
 						int px = _rcX;
 						int py = _rcY;
+						DesktopClickStamp = System.Diagnostics.Stopwatch.GetTimestamp();
 						ThreadPool.QueueUserWorkItem(delegate
 						{
 							ClassifyDesktopRightClick(px, py);
@@ -927,7 +936,8 @@ public sealed class WinKeyHook : IDisposable
 					Raise(StartButtonClicked);
 					return 1;
 				}
-				if (wm == 516 && ReplaceDesktopMenu && DesktopHit.IsDesktop(x, y))
+				// Shift + right-click goes to Windows untouched: its own full menu, as everywhere else.
+				if (wm == 516 && ReplaceDesktopMenu && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 && DesktopHit.IsDesktop(x, y))
 				{
 					_swallowNextRUp = true;
 					_rcX = x;
@@ -944,10 +954,11 @@ public sealed class WinKeyHook : IDisposable
 		bool empty = false;
 		int role = -9;
 		string? name = null;
+		DesktopPick? pick = null;
 		long t0 = Environment.TickCount64;
 		try
 		{
-			empty = EmptyBackgroundBounded(x, y, 400, out role, out name);
+			empty = EmptyBackgroundBounded(x, y, 400, out role, out name, out pick);
 		}
 		catch (Exception ex)
 		{
@@ -959,17 +970,18 @@ public sealed class WinKeyHook : IDisposable
 			DesktopRightClick?.Invoke(x, y);
 			return;
 		}
-		// Over an icon. Explorer's native desktop menu is unreliable while the launcher owns the shell (it opens slowly or
-		// not at all - a TrackPopupMenu whose owner is not foreground), so show the launcher's OWN file context menu for the
-		// clicked item instead. Resolve the icon's label to a desktop file; only special/unresolved items fall back to the
-		// native menu re-inject.
-		string? path = null;
-		bool isDir = false;
-		bool resolved = role == 34 /* ROLE_SYSTEM_LISTITEM = a desktop icon */ && !string.IsNullOrEmpty(name) && DesktopShell.ResolveDesktopItem(name, out path, out isDir);
-		Logger.Log("[rc-diag] pt=(" + x + "," + y + ") empty=False role=" + role + " name='" + (name ?? "") + "' ms=" + (Environment.TickCount64 - t0) + " -> " + (resolved ? ("launcher-file-menu:" + path) : "reinject-native"));
-		if (resolved && path != null)
+		// Over an icon: the launcher's own menu for the file or the system item behind it. Anything that cannot be named with
+		// certainty goes back to Explorer.
+		bool exact = pick != null;
+		if (pick == null && role == 34 /* ROLE_SYSTEM_LISTITEM = a desktop icon */ && !string.IsNullOrEmpty(name) && DesktopShell.ResolveDesktopItem(name, out string path, out bool isDir))
 		{
-			DesktopIconRightClick?.Invoke(x, y, path, isDir);
+			pick = new DesktopPick(path, isDir, new string[] { path });   // by its label, when the desktop did not say which file it is
+		}
+		bool ours = pick != null && pick.All.Count > 0;
+		Logger.Log("[rc-diag] pt=(" + x + "," + y + ") empty=False role=" + role + " name='" + (name ?? "") + "' ms=" + (Environment.TickCount64 - t0) + " -> " + (ours ? ((exact ? "launcher-file-menu:" : "launcher-file-menu by label:") + pick!.Path + (pick.All.Count > 1 ? " +" + (pick.All.Count - 1) : "")) : "reinject-native"));
+		if (ours)
+		{
+			DesktopIconRightClick?.Invoke(x, y, pick!);
 			return;
 		}
 		ReinjectRightClick(x, y);
@@ -981,22 +993,26 @@ public sealed class WinKeyHook : IDisposable
 	// menu never appears - exactly the "right-click does nothing and freezes on certain icons" report. Bound it: if the
 	// check does not answer quickly, treat the point as not-empty and re-inject, so the worst case is the native menu a
 	// moment later, never a lost click. The stuck probe is left on its own background thread; it returns or dies with us.
-	private static bool EmptyBackgroundBounded(int x, int y, int timeoutMs, out int role, out string? itemName)
+	private static bool EmptyBackgroundBounded(int x, int y, int timeoutMs, out int role, out string? itemName, out DesktopPick? pick)
 	{
 		bool result = false;
 		int probedRole = -9;
 		string? probedName = null;
+		DesktopPick? probedPick = null;
 		ManualResetEventSlim done = new ManualResetEventSlim(false);
 		Thread probe = new Thread(delegate()
 		{
 			try
 			{
-				result = DesktopHit.IsEmptyBackground(x, y, out probedRole, out probedName);
+				result = DesktopHit.IsEmptyBackground(x, y, out probedRole, out probedName, out int index);
+				if (!result && !string.IsNullOrEmpty(probedName))
+				{
+					probedPick = DesktopView.Pick(index, probedName);
+				}
 			}
 			catch
 			{
-				result = false;
-				probedRole = -3;
+				probedPick = null;   // the label still decides
 			}
 			finally
 			{
@@ -1007,63 +1023,36 @@ public sealed class WinKeyHook : IDisposable
 			IsBackground = true,
 			Name = "DesktopRCClassify"
 		};
+		probe.SetApartmentState(ApartmentState.STA);
 		probe.Start();
 		if (!done.Wait(timeoutMs))
 		{
 			role = -9;
 			itemName = null;
+			pick = null;
 			Logger.Log("Desktop RC classify: accessibility check slow (> " + timeoutMs + " ms) - using the native menu");
 			return false;
 		}
 		role = probedRole;
 		itemName = probedName;
+		pick = probedPick;
 		return result;
 	}
 
+	// Hands the click back to Explorer as a real right-click, so Windows shows its own menu. The extra-info tag keeps our hook
+	// from taking it again. (Posting WM_CONTEXTMENU instead opened nothing on the Recycle Bin: a posted message neither selects
+	// the item nor carries the input the Windows 11 menu wants.)
 	private static void ReinjectRightClick(int x, int y)
 	{
 		try
 		{
-			// A native context menu (TrackPopupMenu) dismisses the instant its owner window is not the foreground window.
-			// While the launcher is active, Explorer's desktop (Progman/WorkerW) is NOT foreground, so the icon menu that
-			// our re-injected click asks Explorer to show flashed and vanished - "right-click on an icon does nothing".
-			// Give the desktop the foreground first (AttachThreadInput beats the foreground-change lock), then click.
-			nint root = DesktopHit.DesktopRootAt(x, y);
-			nint fgBefore = GetForegroundWindow();
-			bool setFg = false;
-			if (root != IntPtr.Zero)
+			SetCursorPos(x, y);
+			INPUT[] inputs = new INPUT[2]
 			{
-				uint tgt = GetWindowThreadProcessId(root, out _);
-				uint me = GetCurrentThreadId();
-				bool attached = tgt != me && AttachThreadInput(me, tgt, fAttach: true);
-				setFg = SetForegroundWindow(root);
-				if (attached)
-				{
-					AttachThreadInput(me, tgt, fAttach: false);
-				}
-			}
-			// Ask Explorer directly to show the icon's menu: post WM_CONTEXTMENU to the window under the cursor (the desktop
-			// SysListView32). This is the exact message DefView opens the menu from, and avoids the synthetic right-click,
-			// which Explorer may ignore as injected input (so the menu never appeared even with the desktop foreground).
-			nint leaf = DesktopHit.LeafUnder(x, y);
-			nint lp = (nint)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
-			bool posted = leaf != IntPtr.Zero && PostMessage(leaf, 0x007Bu, leaf, lp);
-			Logger.Log("[rc-diag] ctxmenu: fgBefore=" + ClassOf(fgBefore) + " leaf=" + ClassOf(leaf) + " root=" + ((root == IntPtr.Zero) ? "none" : ClassOf(root)) + " setFg=" + setFg + " posted=" + posted);
-			// Did a native menu (#32768) actually appear? Poll briefly so the log tells "never shown" from "shown then gone".
-			ThreadPool.QueueUserWorkItem(delegate
-			{
-				for (int i = 0; i < 16; i++)
-				{
-					Thread.Sleep(45);
-					nint menu = FindWindow("#32768", null);
-					if (menu != IntPtr.Zero)
-					{
-						Logger.Log("[rc-diag] menu #32768 present after " + (i * 45) + "ms (hwnd=" + menu + ")");
-						return;
-					}
-				}
-				Logger.Log("[rc-diag] menu #32768 NOT seen within ~720ms");
-			});
+				MakeMouse(8u),
+				MakeMouse(16u)
+			};
+			SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
 		}
 		catch (Exception ex)
 		{
@@ -1071,23 +1060,21 @@ public sealed class WinKeyHook : IDisposable
 		}
 	}
 
-	private static string ClassOf(nint h)
+	// "Full Windows menu": Windows' own menu at the same place. Waits until the launcher's menu is off the screen, so the
+	// click lands on the desktop.
+	internal static void ShowNativeMenu(int x, int y)
 	{
-		if (h == IntPtr.Zero)
+		ThreadPool.QueueUserWorkItem(delegate
 		{
-			return "0";
-		}
-		try
-		{
-			System.Text.StringBuilder sb = new System.Text.StringBuilder(64);
-			GetClassName(h, sb, sb.Capacity);
-			GetWindowThreadProcessId(h, out var pid);
-			return sb.ToString() + "#" + pid;
-		}
-		catch
-		{
-			return "?";
-		}
+			for (int i = 0; i < 40 && !DesktopHit.IsDesktop(x, y); i++)
+			{
+				Thread.Sleep(15);
+			}
+			if (DesktopHit.IsDesktop(x, y))
+			{
+				ReinjectRightClick(x, y);
+			}
+		});
 	}
 
 	private static INPUT MakeMouse(uint flags)
@@ -1360,15 +1347,4 @@ public sealed class WinKeyHook : IDisposable
 	[DllImport("user32.dll")]
 	private static extern uint GetWindowThreadProcessId(nint hWnd, out uint pid);
 
-	[DllImport("user32.dll")]
-	private static extern bool SetForegroundWindow(nint hWnd);
-
-	[DllImport("user32.dll")]
-	private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
-	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-	private static extern int GetClassName(nint hWnd, System.Text.StringBuilder buf, int max);
-
-	[DllImport("user32.dll")]
-	private static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
 }

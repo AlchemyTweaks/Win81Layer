@@ -127,7 +127,9 @@ internal static partial class SeasonalDiagnostics
 			"osd-rest.png", "tooltip-rest.png", "caption-rest.png", "caption-normal-before.png", "pointer-rest.png", "contextmenu-rest.png",
 			"contextmenu-normal-before.png", "pattern-nightgrid.png", "charmsclock-rest.png", "searchscope-rest.png", "settings-power-rest.png",
 			"contextmenu-toggles-rest.png", "combo-rest.png", "powerflyout-normal-before.png", "share-normal-before.png", "share-rest.png", "devices-rest.png",
-			"searchpane-built-in-rest-normal.png"
+			"searchpane-built-in-rest-normal.png",
+			// one flat colour when the wallpaper is black
+			"taskbar-normal.png"
 		};
 		List<string> missing = expected.Where(n => !File.Exists(Path.Combine(outDir, n)) || new FileInfo(Path.Combine(outDir, n)).Length <= (small.Contains(n) ? 1024 : 10240)).ToList();
 		Check("renders-present", missing.Count == 0, missing.Count == 0 ? $"{expected.Length} renders" : "missing or small: " + string.Join(", ", missing));

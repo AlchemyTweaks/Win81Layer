@@ -1295,7 +1295,7 @@ internal static partial class PcHubDiagnostics
 				{
 					Color on = (w.TryFindResource("MenuAccent") as SolidColorBrush)?.Color ?? Colors.Transparent;
 					Color field = (w.TryFindResource("Metro81.Surface") as SolidColorBrush)?.Color ?? Colors.Transparent;
-					Check("rest-tokens", on == HubPalette.Hex("#4E7179") && field == HubPalette.Hex("#141414"), $"toggle on {on} field {field}");
+					Check("rest-tokens", on == HubPalette.Hex("#7C6350") && field == HubPalette.Hex("#141414"), $"toggle on {on} field {field}");
 				}
 			}
 			catch (Exception ex)

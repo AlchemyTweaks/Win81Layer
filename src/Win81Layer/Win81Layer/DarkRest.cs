@@ -110,41 +110,41 @@ internal static class DarkRest
 	}
 }
 
-// The Dark rest colours: a true black family. Black canvas, near-black raised surfaces, soft off-white ink (never pure
-// white), neutral greys with no hue, and one muted teal accent family for selection, focus and links. Text keeps at
+// The Dark rest colours: a true black family. Black canvas, near-black raised surfaces, soft warm off-white ink (never pure
+// white), neutral greys with no hue, and one dark, warm accent family for selection, focus and links. Text keeps at
 // least 4.5:1 against what it sits on, secondary text 7:1, and the outlines of interactive controls 3:1. Every brush is
 // frozen, so it can be shared across windows and threads.
 internal static class DarkRestPalette
 {
 	// ----- the neutral family (no hue)
-	public static readonly Color CanvasColor = C("#FF000000");
+	public static readonly Color CanvasColor = Mods.ThemeColor("canvas");
 
-	public static readonly Color PanelColor = C("#FF0A0A0A");
+	public static readonly Color PanelColor = Mods.ThemeColor("panel");
 
-	public static readonly Color PopupColor = C("#FF0F0F0F");
+	public static readonly Color PopupColor = Mods.ThemeColor("popup");
 
-	public static readonly Color CardColor = C("#FF121212");
+	public static readonly Color CardColor = Mods.ThemeColor("card");
 
-	public static readonly Color FieldColor = C("#FF141414");
+	public static readonly Color FieldColor = Mods.ThemeColor("field");
 
-	public static readonly Color HoverColor = C("#FF1F1F1F");
+	public static readonly Color HoverColor = Mods.ThemeColor("hover");
 
-	public static readonly Color PressedColor = C("#FF2A2A2A");
+	public static readonly Color PressedColor = Mods.ThemeColor("pressed");
 
-	public static readonly Color MenuHoverColor = C("#FF262626");
+	public static readonly Color MenuHoverColor = Mods.ThemeColor("menuHover");
 
 	// Decorative only (never the only cue).
-	public static readonly Color SeparatorColor = C("#FF262626");
+	public static readonly Color SeparatorColor = Mods.ThemeColor("separator");
 
 	// The container outline of popups (decorative).
-	public static readonly Color PopupEdgeColor = C("#FF4D4D4D");
+	public static readonly Color PopupEdgeColor = Mods.ThemeColor("outline");
 
 	// The outline of an interactive control: 3:1 or more against every surface above.
 	public static readonly Color BoundaryColor = C("#FF6E6E6E");
 
-	public static readonly Color InkColor = C("#FFDCDCDC");
+	public static readonly Color InkColor = Mods.ThemeColor("text");
 
-	public static readonly Color Ink2Color = C("#FFAAAAAA");
+	public static readonly Color Ink2Color = Mods.ThemeColor("text2");
 
 	public static readonly Color HintColor = C("#FF888888");
 
@@ -152,17 +152,17 @@ internal static class DarkRestPalette
 	// pure white, 4.5:1 on AccentFill.
 	public static readonly Color InkOnAccentColor = C("#FFEEEEEE");
 
-	// ----- the accent family: hue 191 at a low saturation, the colour of the Dark rest picture's faint grid
-	public static readonly Color AccentColor = C("#FF44636A");
+	// ----- the accent family: a dark, warm brown (hue 26, saturation 0.22)
+	public static readonly Color AccentColor = Mods.ThemeColor("accent");
 
 	// Selected rows, primary buttons, toggles that are on, the keyboard-highlighted menu row.
-	public static readonly Color AccentFillColor = C("#FF4E7179");
+	public static readonly Color AccentFillColor = Mods.ThemeColor("accentFill");
 
 	// Focus borders, indicator lines, slider, progress and OSD fills.
-	public static readonly Color AccentLineColor = C("#FF6798A2");
+	public static readonly Color AccentLineColor = Mods.ThemeColor("accentLine");
 
 	// Links and headings.
-	public static readonly Color AccentInkColor = C("#FF9ABAC1");
+	public static readonly Color AccentInkColor = Mods.ThemeColor("accentText");
 
 	public static readonly Brush Canvas = Frozen(CanvasColor);
 
@@ -215,7 +215,7 @@ internal static class DarkRestPalette
 	public static readonly Brush TileScrim = Hex("#59000000");
 
 	// The header's icon glyph ink (the soft ink at the same 90% the white glyph uses).
-	public static readonly Brush InkSoft = Hex("#E6DCDCDC");
+	public static readonly Brush InkSoft = Frozen(WithAlpha(InkColor, 0xE6));
 
 	// Hover wash of the Start lists and the semantic zoom letters: a neutral lift, visible on black.
 	public static readonly Brush StartHover = Hex("#2EFFFFFF");
@@ -229,7 +229,7 @@ internal static class DarkRestPalette
 
 	// The Start selection bar and the Personalize pane: opaque (on a black board translucency only lets the header and
 	// the tiles show through as smudges).
-	public static readonly Brush StartPane = Hex("#FF0A0A0A");
+	public static readonly Brush StartPane = Panel;
 
 	// The tile app bar and its top line (the popups' outline, so the bar's edge shows on the black board).
 	public static readonly Brush AppBar = Popup;
@@ -259,12 +259,12 @@ internal static class DarkRestPalette
 	public static readonly Color TaskbarAccent = AccentLineColor;
 
 	// The tray overflow and the open-apps overflow.
-	public static readonly Color FlyoutBg = C("#F20F0F0F");
+	public static readonly Color FlyoutBg = WithAlpha(PopupColor, 0xF2);
 
 	// ----- charms bar
 	public static readonly Color Charms = PanelColor;
 
-	public static readonly Color CharmsGlass = C("#E60A0A0A");
+	public static readonly Color CharmsGlass = WithAlpha(PanelColor, 0xE6);
 
 	// ----- Action Center
 	public static readonly Color PanelTop = PanelColor;
@@ -289,7 +289,7 @@ internal static class DarkRestPalette
 	public static readonly Brush FieldHint = Hint;
 
 	// ----- volume and brightness OSD
-	public static readonly Brush OsdCard = Hex("#F20F0F0F");
+	public static readonly Brush OsdCard = Frozen(FlyoutBg);
 
 	public static readonly Brush OsdEmpty = Separator;
 
@@ -354,7 +354,7 @@ internal static class DarkRestPalette
 	private static readonly (string Key, string Hex)[] ControlTokens = new (string, string)[54]
 	{
 		("Metro81.Surface", "#FF141414"),
-		("Metro81.Ink", "#FFDCDCDC"),
+		("Metro81.Ink", "#FFE3DCD3"),
 		("Metro81.Ink2", "#FFAAAAAA"),
 		("Metro81.Border", "#FF6E6E6E"),
 		("Metro81.DisabledInk", "#FF888888"),
@@ -369,43 +369,43 @@ internal static class DarkRestPalette
 		("Metro81.ControlFillHover", "#FF3D3D3D"),
 		("Metro81.ControlFillBorder", "#FF6E6E6E"),
 		("Metro81.ToggleTrack", "#FF0A0A0A"),
-		("Metro81.ToggleThumb", "#FFDCDCDC"),
-		("Metro81.SliderThumbFill", "#FFDCDCDC"),
+		("Metro81.ToggleThumb", "#FFE3DCD3"),
+		("Metro81.SliderThumbFill", "#FFE3DCD3"),
 		("Metro81.MenuSurface", "#FF0F0F0F"),
 		("Metro81.MenuBorder", "#FF4D4D4D"),
 		("Metro81.MenuHover", "#FF262626"),
-		("Metro81.HighlightSurface", "#FF4E7179"),
+		("Metro81.HighlightSurface", "#FF7C6350"),
 		("Metro81.HighlightInk", "#FFEEEEEE"),
 		("Metro81.HighlightGesture", "#FFEEEEEE"),
 		// the shortcut column of a menu: 8.6:1 on the menu, 6.0:1 on the hover row
 		("Metro81.MenuGesture", "#FFAAAAAA"),
 		("Metro81.OnAccentInk", "#FFEEEEEE"),
-		("Metro81.NavInk", "#FFDCDCDC"),
+		("Metro81.NavInk", "#FFE3DCD3"),
 		("Metro81.SliderTrack", "#FF333333"),
 		("Metro81.SliderDarkTrack", "#FF333333"),
-		("Metro81.SliderDarkThumb", "#FFDCDCDC"),
-		("Metro81.SliderFill", "#FF6798A2"),
-		("Metro81.FocusBorder", "#FF9ABAC1"),
-		("Metro81.LinkInk", "#FF9ABAC1"),
-		("Metro81.LinkInkHover", "#FFDCDCDC"),
-		("MenuAccent", "#FF4E7179"),
-		("MenuAccentPressed", "#FF3A555B"),
+		("Metro81.SliderDarkThumb", "#FFE3DCD3"),
+		("Metro81.SliderFill", "#FFA48670"),
+		("Metro81.FocusBorder", "#FFC0AB9B"),
+		("Metro81.LinkInk", "#FFC0AB9B"),
+		("Metro81.LinkInkHover", "#FFE3DCD3"),
+		("MenuAccent", "#FF7C6350"),
+		("MenuAccentPressed", "#FF5A483A"),
 		// a slider thumb under the mouse and while dragged, and a pressed toggle thumb: light, so they never fade into
 		// the track; the drag value box is a dark popup
 		("Metro81.SliderThumbHover", "#FFEEEEEE"),
 		("Metro81.SliderThumbDrag", "#FFAAAAAA"),
 		("Metro81.ToggleThumbPressed", "#FFEEEEEE"),
 		("Metro81.ValuePopupSurface", "#FF0F0F0F"),
-		("Metro81.ValuePopupInk", "#FFDCDCDC"),
+		("Metro81.ValuePopupInk", "#FFE3DCD3"),
 		// the outline of slider and progress tracks, the progress track, and the resting outline of a plain button
 		("Metro81.SliderTrackBorder", "#FF6E6E6E"),
 		("Metro81.ProgressTrack", "#FF333333"),
 		("Metro81.ButtonBorder", "#FF6E6E6E"),
 		// selected text in a field: the accent line (with the opacity below)
-		("Metro81.TextSelection", "#FF6798A2"),
+		("Metro81.TextSelection", "#FFA48670"),
 		// the hover wash and the selected row of command and navigation buttons
 		("Metro81.CommandHover", "#28FFFFFF"),
-		("Metro81.CommandSelected", "#FF44636A"),
+		("Metro81.CommandSelected", "#FF705948"),
 		// tooltips belong to the popup family (not to the fields)
 		("Metro81.TooltipSurface", "#FF0F0F0F"),
 		("Metro81.TooltipBorder", "#FF4D4D4D"),
@@ -415,7 +415,7 @@ internal static class DarkRestPalette
 		("Metro81.PaneHover20", "#28FFFFFF"),
 		// the keyboard position in an open drop-down list: an accent outline around the highlighted row (5.8:1), which
 		// the hover lift alone (1.4:1) does not show clearly
-		("Metro81.ItemHighlightBorder", "#FF6798A2"),
+		("Metro81.ItemHighlightBorder", "#FFA48670"),
 		// the outline a disabled button keeps (3:1 on black), so its extent stays visible
 		("Metro81.DisabledBorder", "#FF5E5E5E")
 	};
@@ -452,11 +452,11 @@ internal static class DarkRestPalette
 		Dictionary<string, Brush> d = new Dictionary<string, Brush>(StringComparer.Ordinal);
 		foreach ((string key, string hex) in ControlTokens)
 		{
-			d[key] = Hex(hex);
+			d[key] = Frozen(Mods.Themed(hex));
 		}
 		foreach ((string key, string hex) in ScrollTokens)
 		{
-			Brush b = Hex(hex);
+			Brush b = Frozen(Mods.Themed(hex));
 			d[key] = b;
 			d[key + "Dark"] = b;
 		}
@@ -756,12 +756,13 @@ internal static class DarkRestPalette
 		}
 	}
 
-	// A tile colour toned down for the dark panel: the hue stays recognisable, the saturation drops to about a third
-	// and the lightness sits in a narrow dark band. For example Wi-Fi #00A0E7 becomes #325767.
+	// A panel tile in Dark rest: the accent's warm hue, dark; only the lightness of the tile's own colour is kept, in a
+	// narrow band. The icon and the name say what the tile is, not its colour.
 	public static Color Mute(Color c)
 	{
-		ColorMath.RgbToHsl(c.R / 255.0, c.G / 255.0, c.B / 255.0, out double h, out double s, out double l);
-		return FromHsl(h, s * 0.35, Math.Clamp(l, 0.24, 0.30), c.A);
+		ColorMath.RgbToHsl(c.R / 255.0, c.G / 255.0, c.B / 255.0, out _, out _, out double l);
+		ColorMath.RgbToHsl(AccentColor.R / 255.0, AccentColor.G / 255.0, AccentColor.B / 255.0, out double h, out double s, out _);
+		return FromHsl(h, Math.Min(s, 0.30), Math.Clamp(l * 0.5, 0.20, 0.25), c.A);
 	}
 
 	// A Start tile colour toned down for the black board while the tiles are dimmed: the hue stays, the saturation drops
@@ -796,7 +797,7 @@ internal static class DarkRestPalette
 
 	// The rest rule of SettingsPane.AccentToneColor. The darker tones are neutral (black family: scrims, cards, panes);
 	// the lighter ones take the accent's hue at a low saturation (selected items, buttons, badges). For the preset
-	// accent #44636A: 0.16 -> #050505, 0.28 -> #121212, 0.34 -> #0A0A0A, 0.46 -> #44636A, 0.50 -> #4E7179.
+	// accent #705948: 0.16 -> #050505, 0.28 -> #121212, 0.34 -> #0A0A0A, 0.46 -> #705948, 0.50 -> #7C6350.
 	public static Color AccentTone(Color accent, double lightness)
 	{
 		if (lightness < 0.20)
@@ -812,7 +813,7 @@ internal static class DarkRestPalette
 			return PanelColor;
 		}
 		ColorMath.RgbToHsl(accent.R / 255.0, accent.G / 255.0, accent.B / 255.0, out double h, out double s, out _);
-		return FromHsl(h, Math.Clamp(s, 0.08, 0.22), lightness < 0.48 ? 0.34 : 0.39, 255);
+		return FromHsl(h, Math.Clamp(s, 0.08, 0.22), lightness < 0.48 ? 0.36 : 0.40, 255);
 	}
 
 	// WCAG 2 contrast ratio of two opaque colours.
@@ -832,6 +833,11 @@ internal static class DarkRestPalette
 	private static byte B(double v)
 	{
 		return (byte)Math.Clamp((int)Math.Round(v * 255.0), 0, 255);
+	}
+
+	private static Color WithAlpha(Color c, byte alpha)
+	{
+		return Color.FromArgb(alpha, c.R, c.G, c.B);
 	}
 
 	private static Color C(string hex)
@@ -960,7 +966,7 @@ internal static class DarkRestIcons
 		}
 	}
 
-	// Every colour scaled down so pure white becomes the soft ink (#DCDCDC); alpha and the shading are kept.
+	// Every colour scaled down so pure white becomes the soft ink (#E3DCD3); alpha and the shading are kept.
 	private static BitmapSource Soften(BitmapSource bitmap)
 	{
 		BitmapSource bmp = bitmap.Format == PixelFormats.Bgra32 ? bitmap : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0.0);

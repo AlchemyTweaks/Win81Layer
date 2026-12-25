@@ -380,7 +380,8 @@ public sealed partial class Win7StartMenu
             {
                 continue;
             }
-            used.Add((a, RecentScore(count, last, now), last));
+            double boost = _qa ? 1.0 : UsageStore.TimeOfDayBoost(a.LaunchPath, now);
+            used.Add((a, RecentScore(count, last, now) * boost, last));
         }
         recent.AddRange(used
             .OrderByDescending(((AppEntry App, double Score, long Last) u) => u.Score)

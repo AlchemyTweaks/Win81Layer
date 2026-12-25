@@ -21,12 +21,12 @@ internal static class SeasonalArt
 
 	// Dark rest's drawn scene has its own version (its file name changes when the scene is redrawn); the seasons keep
 	// WallpaperVersion, so their files are not touched.
-	public const int RestWallpaperVersion = 2;
+	public const int RestWallpaperVersion = 3;
 
 	// Dark rest's fitted copy of the user's picture is decoded without the picture's colour profile (an embedded sRGB
 	// profile run through the imaging codec turns the darkest levels to black). Its file name carries this version, so
 	// a copy fitted the earlier way is fitted again.
-	public const int RestPictureVersion = 2;
+	public const int RestPictureVersion = 3;
 
 	public static readonly string SeasonalDir = Path.Combine(
 		Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -1224,8 +1224,8 @@ internal static class SeasonalArt
 
 	// ----- Dark rest "Black grid"
 
-	// True black with a very faint dark-teal square grid (a line every 10 px at 1080 lines) and a soft glow at the top
-	// centre, after the Dark rest picture. Most of the screen is pure black; the brightest line pixel is about #151A1B and
+	// True black with a very faint, warm square grid (a line every 10 px at 1080 lines) and a soft glow at the top
+	// centre, after the Dark rest picture. Most of the screen is pure black; the brightest line pixel is about #1B1815 and
 	// the corners fade to #030303. The glow spans only a few colour levels across the screen, which 8-bit drawing shows
 	// as steps, so every pixel is computed in floating point and then ordered-dithered with a fixed 8 x 8 Bayer matrix:
 	// smooth, and exactly the same every time (no randomness). Pure computation: safe on any thread.
@@ -1274,15 +1274,15 @@ internal static class SeasonalArt
 				if (lineRow || lineColumn[x])
 				{
 					double v = 3.0 + 23.0 * g;
-					r = 0.82 * v;
-					gg = v;
-					b = 1.02 * v;
+					r = 1.02 * v;
+					gg = 0.92 * v;
+					b = 0.82 * v;
 				}
 				else
 				{
-					r = 1.0 * g;
-					gg = 1.4 * g;
-					b = 2.4 * g;
+					r = 2.4 * g;
+					gg = 1.6 * g;
+					b = 1.0 * g;
 				}
 				double dither = (Bayer8[by + (x & 7)] + 0.5) / 64.0;
 				int i = row + x * 4;
@@ -1342,9 +1342,33 @@ internal static class SeasonalArt
 		int stride = width * 4;
 		byte[] px = new byte[stride * height];
 		bgr.CopyPixels(new Int32Rect(0, 0, cw, ch), px, stride, 0);
+		WarmNearBlack(px);
 		BitmapSource result = BitmapSource.Create(width, height, 96.0, 96.0, PixelFormats.Bgr32, null, px, stride);
 		result.Freeze();
 		return result;
+	}
+
+	// A near-black picture with a cold cast (blue above red) is shown warm: blue and red change places. The file itself is
+	// not touched, and a brighter picture, or one that is already warm, keeps its own colours.
+	private static void WarmNearBlack(byte[] bgr32)
+	{
+		long blue = 0;
+		long red = 0;
+		long sum = 0;
+		for (int i = 0; i + 3 < bgr32.Length; i += 4)
+		{
+			blue += bgr32[i];
+			red += bgr32[i + 2];
+			sum += bgr32[i] + bgr32[i + 1] + bgr32[i + 2];
+		}
+		if (blue <= red || sum > 12L * 3 * (bgr32.Length / 4))
+		{
+			return;
+		}
+		for (int i = 0; i + 3 < bgr32.Length; i += 4)
+		{
+			(bgr32[i], bgr32[i + 2]) = (bgr32[i + 2], bgr32[i]);
+		}
 	}
 
 	// ----- Halloween "Moonlit hill"

@@ -266,38 +266,39 @@ internal static class Win7Palette
     // blue is left), with the power button outlined in the control grey and labelled in the soft ink.
     private static void ApplyRest(ResourceDictionary d)
     {
+        static SolidColorBrush S(string hex) => F(Mods.Themed(hex));
         d["W7.PicFrameFill"] = Grad(V0, V1, (H("#2A2A2A"), 0.0), (H("#141414"), 1.0));
         d["W7.PowerStroke"] = S("#6E6E6E");
         d["W7.PowerHotFill"] = Grad(V0, V1, (H("#1F1F1F"), 0.0), (H("#1F1F1F"), 1.0));
-        d["W7.PowerHotStroke"] = S("#6798A2");
+        d["W7.PowerHotStroke"] = S("#A48670");
         d["W7.PowerPressFill"] = S("#2A2A2A");
-        d["W7.PowerInk"] = S("#DCDCDC");
+        d["W7.PowerInk"] = S("#E3DCD3");
         // the light plate behind dark icons, at the secondary ink (a dark icon keeps 9:1 on it)
         d["W7.IconPlateLight"] = S("#AAAAAA");
         d["W7.PaneBg"] = F(PaneRest);
         d["W7.PaneBorder"] = S("#262626");
-        d["W7.Ink"] = S("#DCDCDC");
+        d["W7.Ink"] = S("#E3DCD3");
         d["W7.Ink2"] = S("#AAAAAA");
         // the list separators and the group rules still show the grouping on black (1.7:1)
         Color sep = H("#3A3A3A");
         d["W7.Sep"] = Grad(H0, H1, (Color.FromArgb(0, sep.R, sep.G, sep.B), 0.0), (sep, 0.15), (sep, 0.85), (Color.FromArgb(0, sep.R, sep.G, sep.B), 1.0));
         d["W7.Arrow"] = S("#AAAAAA");
         d["W7.HotFill"] = Grad(V0, V1, (H("#1F1F1F"), 0.0), (H("#1F1F1F"), 1.0));
-        d["W7.HotStroke"] = S("#6798A2");
+        d["W7.HotStroke"] = S("#A48670");
         d["W7.HotInner"] = S("#00000000");
         d["W7.PressFill"] = Grad(V0, V1, (H("#2A2A2A"), 0.0), (H("#2A2A2A"), 1.0));
-        d["W7.PressStroke"] = S("#9ABAC1");
-        d["W7.GroupHeaderInk"] = S("#9ABAC1");
+        d["W7.PressStroke"] = S("#C0AB9B");
+        d["W7.GroupHeaderInk"] = S("#C0AB9B");
         d["W7.GroupRule"] = S("#3A3A3A");
         d["W7.SearchBg"] = S("#141414");
         d["W7.SearchBorder"] = S("#6E6E6E");
-        d["W7.SearchBorderFocus"] = S("#6798A2");
-        d["W7.SearchInk"] = S("#DCDCDC");
+        d["W7.SearchBorderFocus"] = S("#A48670");
+        d["W7.SearchInk"] = S("#E3DCD3");
         d["W7.SearchHint"] = S("#888888");
-        d["W7.SearchCaret"] = S("#DCDCDC");
-        d["W7.SearchSelection"] = S("#44636A");
+        d["W7.SearchCaret"] = S("#E3DCD3");
+        d["W7.SearchSelection"] = S("#705948");
         d["W7.SearchGlyph"] = S("#AAAAAA");
-        d["W7.GlassInk"] = S("#DCDCDC");
+        d["W7.GlassInk"] = S("#E3DCD3");
         d["W7.ScrollThumb"] = S("#5E5E5E");
         d["W7.ScrollThumbHot"] = S("#767676");
         d["W7.ScrollThumbDrag"] = S("#8A8A8A");
@@ -306,16 +307,16 @@ internal static class Win7Palette
         d["W7.MenuGutter"] = S("#0F0F0F");
         d["W7.MenuGutterLine"] = S("#0A0A0A");
         d["W7.MenuGutterLine2"] = S("#262626");
-        d["W7.MenuInk"] = S("#DCDCDC");
+        d["W7.MenuInk"] = S("#E3DCD3");
         d["W7.MenuInkDisabled"] = S("#888888");
         d["W7.MenuHotFill"] = Grad(V0, V1, (H("#262626"), 0.0), (H("#262626"), 1.0));
-        d["W7.MenuHotStroke"] = S("#6798A2");
+        d["W7.MenuHotStroke"] = S("#A48670");
         d["W7.MenuHotInner"] = S("#00000000");
         d["W7.MenuSep"] = S("#0A0A0A");
         d["W7.MenuSep2"] = S("#3A3A3A");
         d["W7.TipBg"] = S("#0F0F0F");
         d["W7.TipBorder"] = S("#4D4D4D");
-        d["W7.TipInk"] = S("#DCDCDC");
+        d["W7.TipInk"] = S("#E3DCD3");
     }
 
     // The keys a popup (menu, tooltip, the search box's edit menu) needs: popups are outside the window's resource scope.

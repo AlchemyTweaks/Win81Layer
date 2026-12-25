@@ -5,25 +5,26 @@ using System.Collections.Generic;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace Win81Layer;
 
 internal static class FileContextMenu
 {
-	private sealed class MenuTarget
-	{
-		internal MenuTarget(string path, Action? openOverride)
-		{
-			Path = path;
-			OpenOverride = openOverride;
-		}
+	// What the menu acts on. All holds every selected item (one, when nothing else is selected); Shift is read at the click.
+	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false);
 
-		internal string Path { get; }
+	// A menu kept for its kind of item, with the rows that only some files of that kind show.
+	private sealed record CachedMenu(ContextMenu Menu, List<(MenuItem Row, Func<MenuTarget, bool> Fits)> Sometimes);
 
-		internal Action? OpenOverride { get; }
-	}
+	private const int OpenAtOnce = 15;
 
-	private static readonly Dictionary<int, ContextMenu> CachedMenus = new Dictionary<int, ContextMenu>();
+	private static readonly Dictionary<int, CachedMenu> CachedMenus = new Dictionary<int, CachedMenu>();
+
+	private static int _modsVersion;
+
+	// The icons are made for the look they were built in.
+	private static bool _cachedRest;
 
 	// (path, app id): the app id is the window's or pin's AppUserModelID when the caller knows it (null otherwise), so
 	// an app whose app-list id is not a path (Chrome, Discord) is still found for the Windows 7 menu.
@@ -31,21 +32,16 @@ internal static class FileContextMenu
 
 	internal static Action<string>? PinToTaskbar;
 
-	internal static void Warm()
-	{
-		for (int kind = 0; kind < 3; kind++)
-		{
-			WarmKind(kind);
-		}
-	}
+	internal const int Kinds = 4;
 
 	internal static void WarmKind(int kind)
 	{
 		string system = Environment.SystemDirectory;
 		ContextMenu menu = kind switch
 		{
-			0 => Build(system, isDir: true),
-			1 => Build(Path.Combine(system, "notepad.exe"), isDir: false),
+			0 => Build("C:\\shortcut.lnk", isDir: false),   // most of what lies on a desktop
+			1 => Build(system, isDir: true),
+			2 => Build(Path.Combine(system, "notepad.exe"), isDir: false),
 			_ => Build(Path.Combine(system, "desktop.ini"), isDir: false)
 		};
 		TaskbarContextMenu.PrepareForInstantOpen(menu);
@@ -78,8 +74,18 @@ internal static class FileContextMenu
 		}));
 	}
 
-	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null)
+	// For the desktop: one icon or all the selected ones. showNative opens Windows' own menu at the same place.
+	internal static ContextMenu Build(DesktopPick pick, Action showNative)
 	{
+		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative)) : Build(pick.Path, pick.IsDir, null, showNative);
+	}
+
+	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null, Action? showNative = null)
+	{
+		if (DesktopShell.IsSystemItem(path))
+		{
+			return BuildSystemItem(path, showNative);
+		}
 		bool isExe = !isDir && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 		// A shortcut to a program pins like the program (the launcher resolves its target, args and "Start in").
 		bool isLnk = !isDir && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
@@ -90,31 +96,35 @@ internal static class FileContextMenu
 			| (PinToTaskbar != null ? 8 : 0)
 			| (isLnk ? 16 : 0)
 			| (isArchive ? 32 : 0);
-		if (!CachedMenus.TryGetValue(key, out ContextMenu? menu) || menu == null || menu.IsOpen)
+		Mods.Menus();
+		if (_modsVersion != Mods.Version || _cachedRest != DarkRest.Visuals)
 		{
-			menu = CreateMenu(isDir, isExe, isLnk, PinToStart != null, PinToTaskbar != null, isArchive);
-			if (!menu.IsOpen)
-			{
-				CachedMenus[key] = menu;
-			}
+			_modsVersion = Mods.Version;
+			_cachedRest = DarkRest.Visuals;
+			CachedMenus.Clear();
 		}
-		menu.Tag = new MenuTarget(path, openOverride);
-		TaskbarContextMenu.ApplyTheme(menu);
-		return menu;
+		if (!CachedMenus.TryGetValue(key, out CachedMenu? cached) || cached.Menu.IsOpen)
+		{
+			cached = CreateMenu(isDir, isExe, isLnk, PinToStart != null, PinToTaskbar != null, isArchive);
+			CachedMenus[key] = cached;
+		}
+		MenuTarget target = new MenuTarget(path, new string[] { path }, openOverride, showNative);
+		cached.Menu.Tag = target;
+		foreach ((MenuItem row, Func<MenuTarget, bool> fits) in cached.Sometimes)
+		{
+			row.Visibility = fits(target) ? Visibility.Visible : Visibility.Collapsed;
+		}
+		TaskbarContextMenu.ApplyTheme(cached.Menu);
+		return cached.Menu;
 	}
 
-	// Win8.1 "Send to" submenu: the two common defaults done natively (Desktop shortcut, Compressed folder) plus any real
-	// .lnk entries in the user's shell:sendto folder. The SendTo list is read at build time (it changes rarely).
+	// "Send to": a desktop shortcut plus the user's own entries in shell:sendto, read at build time (they change rarely).
 	private static MenuItem BuildSendToSub(Func<MenuTarget> capture)
 	{
-		MenuItem sub = TaskbarContextMenu.Sub("Send to", 59172);
-		sub.Items.Add(TaskbarContextMenu.LeafCaptured("Desktop (create shortcut)", 59163, capture, delegate(MenuTarget target)
+		MenuItem sub = TaskbarContextMenu.Sub("Send to", 0xE724);
+		sub.Items.Add(TaskbarContextMenu.LeafCaptured("Desktop (shortcut)", 59163, capture, delegate(MenuTarget target)
 		{
 			FileShell.SendToDesktopShortcut(target.Path);
-		}));
-		sub.Items.Add(TaskbarContextMenu.LeafCaptured("Compressed (zipped) folder", 59575, capture, delegate(MenuTarget target)
-		{
-			FileShell.SendToZip(target.Path);
 		}));
 		System.Collections.Generic.List<(string Name, string LnkPath)> lnks = FileShell.SendToLnks();
 		if (lnks.Count > 0)
@@ -132,7 +142,7 @@ internal static class FileContextMenu
 		return sub;
 	}
 
-	private static ContextMenu CreateMenu(bool isDir, bool isExe, bool isLnk, bool hasPinToStart, bool hasPinToTaskbar, bool isArchive)
+	private static CachedMenu CreateMenu(bool isDir, bool isExe, bool isLnk, bool hasPinToStart, bool hasPinToTaskbar, bool isArchive)
 	{
 		ResourceDictionary res = Application.Current.Resources;
 		ContextMenu menu = new ContextMenu
@@ -141,9 +151,21 @@ internal static class FileContextMenu
 		};
 		Func<MenuTarget> capture = delegate
 		{
-			return menu.Tag as MenuTarget ?? throw new InvalidOperationException("File context menu target is missing.");
+			return menu.Tag is MenuTarget target
+				? target with { Shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) }
+				: throw new InvalidOperationException("File context menu target is missing.");
 		};
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Open", 59621, capture, delegate(MenuTarget target)
+		List<(MenuItem Row, Func<MenuTarget, bool> Fits)> sometimes = new List<(MenuItem, Func<MenuTarget, bool>)>();
+		MenuItem Row(string header, int icon, Action<MenuTarget> act)
+		{
+			return TaskbarContextMenu.LeafCaptured(header, icon, capture, act);
+		}
+		MenuItem Only(Func<MenuTarget, bool> fits, MenuItem row)
+		{
+			sometimes.Add((row, fits));
+			return row;
+		}
+		MenuItem open = Row("Open", isDir ? 0xE838 : 0xE8A7, delegate(MenuTarget target)
 		{
 			if (target.OpenOverride != null)
 			{
@@ -153,55 +175,47 @@ internal static class FileContextMenu
 			{
 				FileShell.Open(target.Path);
 			}
-		}));
-		if (!isDir)
+		});
+		open.FontWeight = FontWeights.SemiBold;   // what a double-click does
+		menu.Items.Add(open);
+		if (isExe || isLnk)
 		{
-			menu.Items.Add(TaskbarContextMenu.LeafCaptured("Open with…", 59308, capture, delegate(MenuTarget target)
-			{
-				FileShell.OpenWith(target.Path);
-			}));
+			menu.Items.Add(Row("Run as administrator", 0xEA18, t => FileShell.RunAsAdmin(t.Path)));
 		}
-		if (isDir)
+		else if (!isDir)
 		{
-			menu.Items.Add(TaskbarContextMenu.Leaf81Captured("Open command prompt here", "cmd.png", 59222, capture, delegate(MenuTarget target)
-			{
-				FileShell.TerminalHere(target.Path, powershell: false);
-			}));
-			menu.Items.Add(TaskbarContextMenu.Leaf81Captured("Open PowerShell here", "powershell.png", 59222, capture, delegate(MenuTarget target)
-			{
-				FileShell.TerminalHere(target.Path, powershell: true);
-			}));
+			MenuItem with = TaskbarContextMenu.Sub("Open with", 0xE7AC, Row("Another app...", 0xE712, t => FileShell.OpenWith(t.Path)));
+			menu.Items.Add(with);
+			menu.Opened += delegate { OpenWithMenu.Fill(with, capture().Path); };
+			menu.Items.Add(Only(t => FileVerbs.IsBatch(t.Path), Row("Run as administrator", 0xEA18, t => FileShell.RunAsAdmin(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsPowerShell(t.Path), Row("Run with PowerShell", 0xE756, t => FileVerbs.RunPowerShell(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsText(t.Path), Row("Edit in Notepad", 0xE70F, t => FileVerbs.EditInNotepad(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsPicture(t.Path), Row("Set as wallpaper", 0xE91B, t => FileVerbs.SetWallpaper(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsDiscImage(t.Path), Row("Mount as a drive", 0xE958, t => FileVerbs.Mount(t.Path))));
 		}
-		if (isExe)
+		if (ArchiveTools.Available && isArchive)
 		{
-			MenuItem runAsAdmin = TaskbarContextMenu.LeafCaptured("Run as administrator", 57767, capture, delegate(MenuTarget target)
-			{
-				FileShell.RunAsAdmin(target.Path);
-			});
-			runAsAdmin.Icon = TaskbarContextMenu.MenuStockIcon(TaskbarContextMenu.SIID_SHIELD, 57767);   // authentic UAC shield
-			menu.Items.Add(runAsAdmin);
+			menu.Items.Add(Row("Extract here", 0xE8B7, t => ArchiveTools.ExtractHere(t.Path)));
+			menu.Items.Add(Row("Extract to a new folder", 0xE8F4, t => ArchiveTools.ExtractToFolder(t.Path)));
+			menu.Items.Add(Row("Look inside (7-Zip)", 0xF012, t => ArchiveTools.Open(t.Path)));
+		}
+		else if (ArchiveTools.Available && !isLnk)
+		{
+			menu.Items.Add(TaskbarContextMenu.Sub("Compress", 0xF012,
+				Row("ZIP file", 0xF012, t => ArchiveTools.CompressTo(t.All, "zip")),
+				Row("7z file (smaller)", 0xF012, t => ArchiveTools.CompressTo(t.All, "7z"))));
+		}
+		else if (!isLnk && !isArchive)
+		{
+			menu.Items.Add(Row("Compress to ZIP", 0xF012, t => FileShell.SendToZip(t.Path)));
 		}
 		menu.Items.Add(TaskbarContextMenu.Sep());
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Cut", 59590, capture, delegate(MenuTarget target)
-		{
-			FileShell.Cut(target.Path);
-		}));
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Copy", 59592, capture, delegate(MenuTarget target)
-		{
-			FileShell.Copy(target.Path);
-		}));
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Copy as path", 59592, capture, delegate(MenuTarget target)
-		{
-			FileShell.CopyPath(target.Path, quoted: true);
-		}));
+		menu.Items.Add(Row("Cut", 0xE8C6, t => FileShell.Cut(t.Path)));
+		menu.Items.Add(Row("Copy", 0xE8C8, t => FileShell.Copy(t.Path)));
 		if (isDir)
 		{
-			// Paste INTO the folder (authentic Explorer offers this on a folder). Enablement is refreshed per-open since
-			// the menu instance is cached; the handler is a no-op when the clipboard has no files.
-			MenuItem pasteItem = TaskbarContextMenu.LeafCaptured("Paste", 59263, capture, delegate(MenuTarget target)
-			{
-				FileShell.PasteInto(target.Path);
-			});
+			// Paste INTO the folder. Enabled per open, since the menu is cached; it does nothing when the clipboard has no files.
+			MenuItem pasteItem = Row("Paste into folder", 0xE77F, t => FileShell.PasteInto(t.Path));
 			menu.Items.Add(pasteItem);
 			menu.Opened += delegate
 			{
@@ -209,86 +223,115 @@ internal static class FileContextMenu
 				catch { pasteItem.IsEnabled = true; }
 			};
 		}
+		menu.Items.Add(Row("Rename", 0xE8AC, t => FileShell.AskRename(t.Path)));
+		menu.Items.Add(Row("Delete", 0xE74D, t => FileShell.Recycle(t.All, forever: t.Shift)));
 		menu.Items.Add(TaskbarContextMenu.Sep());
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Open file location", 57736, capture, delegate(MenuTarget target)
-		{
-			FileShell.OpenLocation(target.Path);
-		}));
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Create shortcut", 59163, capture, delegate(MenuTarget target)
-		{
-			FileShell.CreateShortcut(target.Path);
-		}));
-		// 7-Zip (when installed): compress / extract via 7zG.exe, which shows a progress window so the user can see
-		// when it finishes. Entries carry the authentic registered .7z/.zip shell icons so they are recognisable.
-		MenuItem ArchiveLeaf(string header, string ext, Action<MenuTarget> act)
-		{
-			MenuItem it = TaskbarContextMenu.LeafCaptured(header, 59621, capture, act);
-			System.Windows.Media.ImageSource? ic = TaskbarContextMenu.ShellExtIcon(ext);
-			if (ic != null)
-			{
-				it.Icon = new Image { Source = ic, Width = 16.0, Height = 16.0 };
-			}
-			return it;
-		}
-		if (ArchiveTools.Available)
-		{
-			MenuItem sevenZip = TaskbarContextMenu.Sub("7-Zip");
-			System.Windows.Media.ImageSource? z7 = TaskbarContextMenu.ShellExtIcon(".7z");
-			if (z7 != null)
-			{
-				sevenZip.Icon = new Image { Source = z7, Width = 16.0, Height = 16.0 };
-			}
-			if (isArchive)
-			{
-				sevenZip.Items.Add(ArchiveLeaf("Extract here", ".7z", delegate(MenuTarget t) { ArchiveTools.ExtractHere(t.Path); }));
-				sevenZip.Items.Add(ArchiveLeaf("Extract to folder", ".7z", delegate(MenuTarget t) { ArchiveTools.ExtractToFolder(t.Path); }));
-				sevenZip.Items.Add(TaskbarContextMenu.Sep());
-				sevenZip.Items.Add(ArchiveLeaf("Open with 7-Zip", ".7z", delegate(MenuTarget t) { ArchiveTools.Open(t.Path); }));
-			}
-			else
-			{
-				sevenZip.Items.Add(ArchiveLeaf("Compress to .7z", ".7z", delegate(MenuTarget t) { ArchiveTools.CompressTo(t.Path, "7z"); }));
-				sevenZip.Items.Add(ArchiveLeaf("Compress to .zip", ".zip", delegate(MenuTarget t) { ArchiveTools.CompressTo(t.Path, "zip"); }));
-			}
-			menu.Items.Add(sevenZip);
-		}
-				menu.Items.Add(BuildSendToSub(capture));
 		if ((isDir || isExe || isLnk) && hasPinToStart)
 		{
-			menu.Items.Add(TaskbarContextMenu.LeafCaptured("Pin to Start", 57665, capture, delegate(MenuTarget target)
-			{
-				PinToStart?.Invoke(target.Path, null);
-			}));
+			menu.Items.Add(Row("Pin to Start", 0xE718, t => PinToStart?.Invoke(t.Path, null)));
 		}
 		if ((isExe || isLnk) && hasPinToTaskbar)
 		{
-			menu.Items.Add(TaskbarContextMenu.LeafCaptured("Pin to taskbar", 57665, capture, delegate(MenuTarget target)
-			{
-				PinToTaskbar?.Invoke(target.Path);
-			}));
+			menu.Items.Add(Row("Pin to taskbar", 0xE840, t => PinToTaskbar?.Invoke(t.Path)));
 		}
-		menu.Items.Add(TaskbarContextMenu.Sep());
-		MenuItem renameItem = TaskbarContextMenu.LeafCaptured("Rename", 59564, capture, delegate(MenuTarget target)
+		MenuItem more = TaskbarContextMenu.Sub("More", 0xE712,
+			Row("Open file location", 0xE838, t => FileShell.OpenLocation(t.Path)),
+			Row("Copy path", 0xE8C8, t => FileShell.CopyPath(t.Path, quoted: true)),
+			Row("Create shortcut", 0xE71B, t => FileShell.CreateShortcut(t.Path)));
+		if (!isDir)
 		{
-			string? text = TextPrompt.Show("Rename", Path.GetFileName(target.Path));
-			if (!string.IsNullOrWhiteSpace(text) && text != Path.GetFileName(target.Path))
+			more.Items.Add(Row("Share", 0xE72D, t => FileVerbs.Share(t.All)));
+			more.Items.Add(Only(t => FileVerbs.CanPrint(t.Path), Row("Print", 0xE749, t => FileVerbs.Print(t.Path))));
+		}
+		else
+		{
+			more.Items.Add(Row("Open terminal here", 0xE756, t => FileShell.TerminalHere(t.Path, powershell: true)));
+		}
+		more.Items.Add(BuildSendToSub(capture));
+		menu.Items.Add(more);
+		menu.Items.Add(Only(t => t.ShowNative != null, Row("Full Windows menu", 0xE8FD, t => t.ShowNative?.Invoke())));
+		menu.Items.Add(Row("Properties", 0xE946, t => FileShell.Properties(t.Path)));
+		Mods.ApplyTo(menu, isDir ? "folder" : "file", () => (menu.Tag as MenuTarget)?.Path);
+		sometimes.RemoveAll(s => s.Row.Visibility != Visibility.Visible);   // hidden by the user's own menus.json: stays hidden
+		return new CachedMenu(menu, sometimes);
+	}
+
+	// Several icons selected: every row acts on all of them, and says so.
+	private static ContextMenu BuildMany(MenuTarget target)
+	{
+		IReadOnlyList<string> all = target.All;
+		string count = " " + all.Count + " items";
+		ContextMenu menu = new ContextMenu
+		{
+			Style = (Style)Application.Current.Resources["Win81ContextMenu"]
+		};
+		MenuItem open = TaskbarContextMenu.Leaf("Open" + count, 0xE8A7, delegate
+		{
+			foreach (string path in all)
 			{
-				FileShell.Rename(target.Path, text);
+				FileShell.Open(path);
 			}
 		});
-		renameItem.Icon = TaskbarContextMenu.MenuStockIcon(TaskbarContextMenu.SIID_RENAME, 59564);
-		menu.Items.Add(renameItem);
-		MenuItem deleteItem = TaskbarContextMenu.LeafCaptured("Delete", 59213, capture, delegate(MenuTarget target)
+		open.IsEnabled = all.Count <= OpenAtOnce;
+		menu.Items.Add(open);
+		if (ArchiveTools.Available)
 		{
-			FileShell.Recycle(target.Path);
-		});
-		deleteItem.Icon = TaskbarContextMenu.MenuStockIcon(TaskbarContextMenu.SIID_DELETE, 59213);
-		menu.Items.Add(deleteItem);
+			menu.Items.Add(TaskbarContextMenu.Sub("Compress" + count, 0xF012,
+				TaskbarContextMenu.Leaf("ZIP file", 0xF012, () => ArchiveTools.CompressTo(all, "zip")),
+				TaskbarContextMenu.Leaf("7z file (smaller)", 0xF012, () => ArchiveTools.CompressTo(all, "7z"))));
+		}
 		menu.Items.Add(TaskbarContextMenu.Sep());
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Properties", 59718, capture, delegate(MenuTarget target)
+		menu.Items.Add(TaskbarContextMenu.Leaf("Cut" + count, 0xE8C6, () => FileShell.Cut(all)));
+		menu.Items.Add(TaskbarContextMenu.Leaf("Copy" + count, 0xE8C8, () => FileShell.Copy(all)));
+		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Delete" + count, 0xE74D, () => Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), shift => FileShell.Recycle(all, forever: shift)));
+		menu.Items.Add(TaskbarContextMenu.Sep());
+		menu.Items.Add(TaskbarContextMenu.Leaf("Copy paths", 0xE8C8, () => FileShell.CopyPaths(all, quoted: true)));
+		menu.Items.Add(TaskbarContextMenu.Leaf("Share", 0xE72D, () => FileVerbs.Share(all)));
+		if (target.ShowNative != null)
 		{
-			FileShell.Properties(target.Path);
+			menu.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, target.ShowNative));
+		}
+		TaskbarContextMenu.ApplyTheme(menu);
+		return menu;
+	}
+
+	// Recycle Bin, This PC and the other system items on the desktop: they are not files, so only what applies to them.
+	private static ContextMenu BuildSystemItem(string item, Action? showNative)
+	{
+		ContextMenu menu = new ContextMenu
+		{
+			Style = (Style)Application.Current.Resources["Win81ContextMenu"]
+		};
+		bool bin = item == DesktopShell.RecycleBinItem;
+		MenuItem open = TaskbarContextMenu.Leaf("Open", 0xE838, delegate { FileShell.Open(item); });
+		open.FontWeight = FontWeights.SemiBold;
+		menu.Items.Add(open);
+		if (bin)
+		{
+			menu.Items.Add(TaskbarContextMenu.Leaf("Empty Recycle Bin", 0xE74D, TaskbarContextMenu.EmptyRecycleBin));
+		}
+		if (item == DesktopShell.ThisPcItem)
+		{
+			menu.Items.Add(TaskbarContextMenu.Leaf("Disk Management", 0xEDA2, delegate { TaskbarContextMenu.Launch("diskmgmt.msc"); }));
+			menu.Items.Add(TaskbarContextMenu.Leaf("Device Manager", 0xE772, delegate { TaskbarContextMenu.Launch("devmgmt.msc"); }));
+		}
+		menu.Items.Add(TaskbarContextMenu.Sep());
+		menu.Items.Add(TaskbarContextMenu.Leaf("Properties", 0xE946, delegate
+		{
+			if (item == DesktopShell.ThisPcItem)
+			{
+				TaskbarContextMenu.OpenUri("ms-settings:about");
+			}
+			else
+			{
+				FileShell.Properties(item.Substring("shell:".Length));
+			}
 		}));
+		if (showNative != null)
+		{
+			menu.Items.Insert(menu.Items.Count - 1, TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, showNative));
+		}
+		TaskbarContextMenu.ApplyTheme(menu);
 		return menu;
 	}
 }

@@ -4,10 +4,19 @@ namespace Win81Layer;
 
 public sealed class AppSettings
 {
-	public bool HotCornersEnabled { get; set; } = true;
+	public bool HotCornersEnabled { get; set; }
+
+	// Pull in from the right screen edge to open the charms (Win+C always works).
+	public bool EdgeCharms { get; set; }
+
+	// The lean defaults were applied once (SettingsStore.MigrateLeanDefaults).
+	public bool LeanDefaultsV1 { get; set; }
 
 	// App switcher (left-edge / top-left) mouse reveal. Off = open it only via Win+Tab or the taskbar Task View button.
-	public bool SwitcherEdgeReveal { get; set; } = true;
+	public bool SwitcherEdgeReveal { get; set; }
+
+	// Maps and Connect in the Action center.
+	public bool ActionCenterExtraTiles { get; set; }
 
 	// How long the mouse must rest at the left edge before the switcher appears (ms), in the "Edge" mode only. Higher = fewer
 	// accidental reveals.
@@ -155,11 +164,11 @@ public sealed class AppSettings
 	// Seasonal preferences (kept across Normal): also set a matching desktop wallpaper, and show the Start effect.
 	public bool SeasonalWallpaper { get; set; } = true;
 
-	public bool SeasonalAmbient { get; set; } = true;
+	public bool SeasonalAmbient { get; set; }
 
 	// While a season is on, apps with a picture in <launcher folder>\seasonal\<season>-icons show it on every launcher
 	// surface (SeasonalAppIcons). Not profile-owned.
-	public bool SeasonalAppIcons { get; set; } = true;
+	public bool SeasonalAppIcons { get; set; }
 
 	// Dark rest options (SeasonalActive = "rest"): a calm drawn desktop wallpaper, calmer animations (Motion plays as
 	// Reduced, the Motion setting itself is not changed) and slightly dimmed Start tiles. Not profile-owned; kept
@@ -176,7 +185,7 @@ public sealed class AppSettings
 
 	// Notification-area icons with a seasonal picture: "live" keeps the app's status visible (badges on the picture, the
 	// app's own icon during calls and other states, SeasonalTrayIcons); "original" always shows the app's own icon.
-	public string SeasonalTrayIcons { get; set; } = "live";
+	public string SeasonalTrayIcons { get; set; } = "original";
 
 	public bool StartGridFilledV1 { get; set; }
 
@@ -244,9 +253,9 @@ public sealed class AppSettings
 
 	public bool TaskbarTransparent { get; set; }
 
-	public bool ShowSearch { get; set; } = true;
+	public bool ShowSearch { get; set; }
 
-	public bool ShowTaskView { get; set; } = true;
+	public bool ShowTaskView { get; set; }
 
 	public bool ShowActionCenter { get; set; } = true;
 

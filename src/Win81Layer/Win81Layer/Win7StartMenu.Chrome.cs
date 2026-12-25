@@ -94,8 +94,7 @@ public sealed partial class Win7StartMenu
 
     private static readonly string[] FixedLinkLabels =
     {
-        "Documents", "Pictures", "Music", "Recent Items", "Computer", "Network", "PC settings", "Control Panel", "Devices and Printers",
-        "Default Programs", "Help and Support"
+        "Documents", "Downloads", "Pictures", "Recent Items", "This PC", "PC settings", "Control Panel"
     };
 
     private static double _rwMeasured;
@@ -115,7 +114,7 @@ public sealed partial class Win7StartMenu
             FormattedText ft = new FormattedText(label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, tf, 12.0, Brushes.Black, null, TextFormattingMode.Display, 1.0);
             max = Math.Max(max, ft.WidthIncludingTrailingWhitespace);
         }
-        _rwMeasured = Math.Max(143.0, Math.Ceiling(max) + 34.0);
+        _rwMeasured = Math.Max(143.0, Math.Ceiling(max) + 58.0);
         return _rwMeasured;
     }
 
@@ -486,28 +485,19 @@ public sealed partial class Win7StartMenu
         _nameRow = PlaceRow(SafeUserName(), delegate
         {
             Act("shell:UsersFilesFolder", delegate { OpenShell("shell:UsersFilesFolder"); });
-        }, key: null, what: "user folder");
-        _nameRow.TextMaxWidth = rw - 30.0;
+        }, key: null, what: "user folder", glyph: 0xE77B);
+        _nameRow.TextMaxWidth = rw - 54.0;
         _rightLinks.Children.Add(_nameRow);
-        _rightLinks.Children.Add(PlaceRow("Documents", () => Act("shell:Personal", () => OpenShell("shell:Personal"))));
-        _rightLinks.Children.Add(PlaceRow("Pictures", () => Act("shell:My Pictures", () => OpenShell("shell:My Pictures"))));
-        _rightLinks.Children.Add(PlaceRow("Music", () => Act("shell:My Music", () => OpenShell("shell:My Music"))));
-        _rightLinks.Children.Add(PlaceRow("Recent Items", () => Act("shell:Recent", () => OpenShell("shell:Recent"))));
+        _rightLinks.Children.Add(PlaceRow("Documents", () => Act("shell:Personal", () => OpenShell("shell:Personal")), glyph: 0xE8A5));
+        _rightLinks.Children.Add(PlaceRow("Downloads", () => Act("shell:Downloads", () => OpenShell("shell:Downloads")), glyph: 0xE896));
+        _rightLinks.Children.Add(PlaceRow("Pictures", () => Act("shell:My Pictures", () => OpenShell("shell:My Pictures")), glyph: 0xE8B9));
+        _rightLinks.Children.Add(PlaceRow("Recent Items", () => Act("shell:Recent", () => OpenShell("shell:Recent")), glyph: 0xE81C));
         _rightLinks.Children.Add(GlassSeparator());
-        _rightLinks.Children.Add(PlaceRow("Computer", () => Act("shell:MyComputerFolder", () => OpenShell("shell:MyComputerFolder"))));
-        _rightLinks.Children.Add(PlaceRow("Network", () => Act("shell:NetworkPlacesFolder", () => OpenShell("shell:NetworkPlacesFolder"))));
+        _rightLinks.Children.Add(PlaceRow("This PC", () => Act("shell:MyComputerFolder", () => OpenShell("shell:MyComputerFolder")), glyph: 0xE977));
         _rightLinks.Children.Add(GlassSeparator());
-        // The launcher's own PC settings hub, right above Control Panel (it opens through the launch delegate like a
-        // program, as "win81:pcsettings").
-        _rightLinks.Children.Add(PlaceRow("PC settings", () => Act("win81:pcsettings", () => _launch(new AppEntry { Name = "PC settings", LaunchPath = "win81:pcsettings", TileBrush = System.Windows.Media.Brushes.Transparent }, false))));
-        _rightLinks.Children.Add(PlaceRow("Control Panel", () => Act("control.exe", () => RunShell("control.exe", null))));
-        _rightLinks.Children.Add(PlaceRow("Devices and Printers", () => Act("control.exe printers", () => RunShell("control.exe", "printers"))));
-        _rightLinks.Children.Add(PlaceRow("Default Programs", () => Act("control.exe /name Microsoft.DefaultPrograms", () => RunShell("control.exe", "/name Microsoft.DefaultPrograms"))));
-        _rightLinks.Children.Add(PlaceRow("Help and Support", delegate
-        {
-            string help = HelpTarget();
-            Act(help, () => OpenHelp(help));
-        }));
+        // The launcher's own settings (it opens through the launch delegate like a program, as "win81:pcsettings").
+        _rightLinks.Children.Add(PlaceRow("PC settings", () => Act("win81:pcsettings", () => _launch(new AppEntry { Name = "PC settings", LaunchPath = "win81:pcsettings", TileBrush = System.Windows.Media.Brushes.Transparent }, false)), glyph: 0xE713));
+        _rightLinks.Children.Add(PlaceRow("Control Panel", () => Act("control.exe", () => RunShell("control.exe", null)), glyph: 0xE9E9));
         _glass.Children.Add(_rightLinks);
     }
 
@@ -523,7 +513,7 @@ public sealed partial class Win7StartMenu
         }
     }
 
-    private W7Row PlaceRow(string text, Action onClick, string? key = "", string? what = null)
+    private W7Row PlaceRow(string text, Action onClick, string? key = "", string? what = null, int glyph = 0)
     {
         W7Row row = new W7Row(W7Row.Kind.Place31, onGlass: true)
         {
@@ -532,6 +522,10 @@ public sealed partial class Win7StartMenu
             ToolTipFactory = W7ToolTip
         };
         row.SetText(text);
+        if (glyph != 0)
+        {
+            row.SetGlyph(glyph);
+        }
         row.OnActivate = delegate
         {
             LaunchAndClose(what ?? text, onClick);

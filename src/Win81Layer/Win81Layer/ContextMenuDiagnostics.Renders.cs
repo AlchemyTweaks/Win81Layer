@@ -121,6 +121,48 @@ internal static partial class ContextMenuDiagnostics
 				written.Add(RenderMenu(taskbar, Path.Combine(directory, $"contextmenu-taskbar-{look}.png")));
 				ContextMenu desktop = DesktopContextMenu.Build();
 				written.Add(RenderMenu(desktop, Path.Combine(directory, $"contextmenu-desktop-{look}.png")));
+				string sys = Environment.SystemDirectory;
+				foreach ((string name, string path, bool dir) in new[]
+				{
+					("file", Path.Combine(sys, "desktop.ini"), false),
+					("program", Path.Combine(sys, "notepad.exe"), false),
+					("shortcut", Path.Combine(sys, "x.lnk"), false),
+					("archive", Path.Combine(sys, "x.zip"), false),
+					("picture", Path.Combine(sys, "x.png"), false),
+					("script", Path.Combine(sys, "x.ps1"), false),
+					("disc", Path.Combine(sys, "x.iso"), false),
+					("folder", sys, true),
+					("bin", DesktopShell.RecycleBinItem, false)
+				})
+				{
+					written.Add(RenderMenu(FileContextMenu.Build(path, dir, null, delegate { }), Path.Combine(directory, $"contextmenu-{name}-{look}.png")));
+				}
+				written.Add(RenderMenu(FileContextMenu.Build(new DesktopPick("C:\\a.txt", false, new string[] { "C:\\a.txt", "C:\\b.txt", "C:\\c.txt" }), delegate { }), Path.Combine(directory, $"contextmenu-many-{look}.png")));
+				foreach ((string name, ContextMenu from, string row) in new[]
+				{
+					("more", FileContextMenu.Build(Path.Combine(sys, "x.txt"), isDir: false, null, delegate { }), "More"),
+					("view", DesktopContextMenu.Build(), "View")
+				})
+				{
+					// a submenu's rows, shown as a menu of their own
+					ContextMenu flat = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
+					TaskbarContextMenu.ApplyTheme(flat);
+					if (Find(from, row) is { } parent)
+					{
+						object[] rows = parent.Items.Cast<object>().ToArray();
+						parent.Items.Clear();
+						foreach (object item in rows)
+						{
+							flat.Items.Add(item);
+						}
+						written.Add(RenderMenu(flat, Path.Combine(directory, $"contextmenu-{name}-{look}.png")));
+						flat.Items.Clear();
+						foreach (object item in rows)
+						{
+							parent.Items.Add(item);
+						}
+					}
+				}
 				MenuItem? position = taskbar.Items.OfType<MenuItem>().FirstOrDefault(m => m.Header as string == "Taskbar position");
 				if (position != null)
 				{

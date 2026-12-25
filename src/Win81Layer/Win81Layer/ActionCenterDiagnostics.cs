@@ -62,13 +62,13 @@ internal static class ActionCenterDiagnostics
 				(bool paletteOk, string palette) = PaletteChecks(laptop);
 				(bool migrationOk, List<string> migration) = MigrationChecks();
 				(bool noSurfaceOk, string noSurface) = NoNotificationSurface(metrics);
-				string[] desktopOrder = { "bluetooth", "notifications", "theme", "maps", "project", "connect" };
+				string[] desktopOrder = { "bluetooth", "notifications", "theme", "project" };
 				var checks = new Dictionary<string, bool>
 				{
 					["panel-width-376"] = metrics.All(m => m.WidthDiu == 376.0),
-					["height-sized-to-content"] = laptop.HeightDiu == 357.0 && desktop.HeightDiu == 247.0
+					["height-sized-to-content"] = laptop.HeightDiu == 357.0 && desktop.HeightDiu == 177.0
 						&& laptop.HeightDiu == laptop.ExpectedHeightDiu && desktop.HeightDiu == desktop.ExpectedHeightDiu
-						&& laptop.ExpectedHeightDiu == 71.0 + (3 * 66.0 + 2 * 4.0) + 40.0 * 2 && desktop.ExpectedHeightDiu == 71.0 + (2 * 66.0 + 4.0) + 40.0,
+						&& laptop.ExpectedHeightDiu == 71.0 + (3 * 66.0 + 2 * 4.0) + 40.0 * 2 && desktop.ExpectedHeightDiu == 71.0 + 66.0 + 40.0,
 					// Clamped: never taller than the available 260 DIP, and the tile viewport shows whole rows only (k x 66 + (k - 1) x 4),
 					// so the panel is the chrome + those rows + the sliders and the rest of the tiles scroll.
 					["height-clamped-to-available"] = clamped.HeightDiu <= 260.0 && clamped.TileScrollableHeightDiu > 0.0
@@ -78,7 +78,7 @@ internal static class ActionCenterDiagnostics
 						&& laptop.SlidersAndFooterInside && desktop.SlidersAndFooterInside && laptop.TileScrollableHeightDiu <= 0.5 && desktop.TileScrollableHeightDiu <= 0.5,
 					["anchoring-per-edge"] = anchoringOk,
 					["four-column-reference-order"] = metrics.All(m => m.TileColumns == 4 && m.FourColumnReferenceOrder)
-						&& laptop.VisibleTileOrder.SequenceEqual(ActionCenter.TileReferenceOrder) && desktop.VisibleTileOrder.SequenceEqual(desktopOrder)
+						&& laptop.VisibleTileOrder.SequenceEqual(ActionCenter.TileReferenceOrder.Where(id => id is not ("maps" or "connect"))) && desktop.VisibleTileOrder.SequenceEqual(desktopOrder)
 						&& Math.Abs(laptop.TileWidthDiu - 85.0) < 0.5,
 					["exact-route-contracts"] = metrics.All(m => m.RouteContracts == 13 && m.FunctionalRoutes == 13 && m.ExactRouteContracts
 						&& m.RouteContractMap.TryGetValue("notifications", out string n) && n == "shell:Win+N|fallback:ms-settings:notifications"
@@ -92,8 +92,8 @@ internal static class ActionCenterDiagnostics
 					["premium-vector-icons-and-active-state"] = metrics.All(m => m.IconsAreVectors && m.IconsUseUniformPremiumGeometry && m.TileIconSizeDiu == 20.0
 						&& m.ActiveChecksPresent && m.StatefulTiles >= 5) && laptop.ChecksShown >= 1,
 					["laptop-and-desktop-device-rules"] = metrics.All(m => m.LaptopRulesPassed && m.DesktopRulesPassed)
-						&& laptop.VisibleTiles == 11 && laptop.SliderRows == 2 && laptop.TileRows == 3
-						&& desktop.VisibleTiles == 6 && desktop.SliderRows == 1 && desktop.TileRows == 2,
+						&& laptop.VisibleTiles == 9 && laptop.SliderRows == 2 && laptop.TileRows == 3
+						&& desktop.VisibleTiles == 4 && desktop.SliderRows == 1 && desktop.TileRows == 1,
 					["volume-and-brightness-are-live-controls"] = metrics.All(m => m.SlidersAreLiveControls),
 					["no-notification-surface"] = noSurfaceOk,
 					["flyout-palette-shared"] = paletteOk,

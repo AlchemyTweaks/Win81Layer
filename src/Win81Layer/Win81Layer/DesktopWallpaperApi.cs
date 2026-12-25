@@ -127,6 +127,20 @@ internal static class DesktopWallpaperApi
 	[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
 	private static extern bool SystemParametersInfoSet(uint action, uint uParam, string pvParam, uint fWinIni);
 
+	// "Set as wallpaper": the picture on every monitor, as Windows does.
+	internal static void SetPicture(string path)
+	{
+		IDesktopWallpaper dw = Create();
+		try
+		{
+			dw.SetWallpaper(null, path);
+		}
+		finally
+		{
+			Marshal.FinalReleaseComObject(dw);
+		}
+	}
+
 	private static IDesktopWallpaper Create()
 	{
 		Type type = Type.GetTypeFromCLSID(DesktopWallpaperClsid, throwOnError: true)!;

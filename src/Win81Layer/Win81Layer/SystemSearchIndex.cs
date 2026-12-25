@@ -757,7 +757,7 @@ internal sealed class SystemSearchIndex
 
     // How old a cache may get before a start refreshes it in the background (the key already covers the OS build, the
     // languages, the source files, the installed Control Panel items, the Start menu names and the hardware).
-    internal static readonly TimeSpan RefreshAge = TimeSpan.FromDays(7);
+    internal static readonly TimeSpan RefreshAge = TimeSpan.FromDays(30);
 
     internal static SystemSearchIndex? Current => Volatile.Read(ref s_current);
 

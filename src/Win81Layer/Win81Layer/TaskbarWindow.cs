@@ -3956,7 +3956,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void OnBatteryRightClick(object sender, MouseButtonEventArgs e)
 	{
-		ShowTrayMenu((FrameworkElement)sender, TaskbarContextMenu.Leaf("Power & sleep settings", 59368, delegate
+		ShowTrayMenu((FrameworkElement)sender, TaskbarContextMenu.Leaf("Power settings", 0xE7E8, delegate
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:powersleep");
 		}), TaskbarContextMenu.Leaf("Power Options", delegate
@@ -4050,17 +4050,28 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	// Show the launcher's own file context menu for a desktop icon at (sx, sy). Uses the same anchor and placement
 	// as the desktop menu, so it is reliable where Explorer's native icon menu is not under the shell takeover.
-	public void ShowFileMenu(int sx, int sy, string path, bool isDir)
+	internal void ShowFileMenu(int sx, int sy, DesktopPick pick)
 	{
 		try
 		{
-			_pendingIconMenu = FileContextMenu.Build(path, isDir);
+			_pendingIconMenu = FileContextMenu.Build(pick, () => WinKeyHook.ShowNativeMenu(sx, sy));
 			ShowDesktopMenu(sx, sy);
 		}
 		catch (System.Exception ex)
 		{
 			_pendingIconMenu = null;
 			Logger.Log("ShowFileMenu failed: " + ex.Message);
+		}
+	}
+
+	private void OnDesktopMenuClosed(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			_menuHost?.Hide();
+		}
+		catch
+		{
 		}
 	}
 
@@ -4143,19 +4154,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_menuHost.Top = (double)sy / dy;
 			_menuHost.Show();
 			_menuHost.Activate();
-			System.Windows.Controls.ContextMenu menu = _pendingIconMenu ?? DesktopContextMenu.Build(); _pendingIconMenu = null;
+			System.Windows.Controls.ContextMenu menu = _pendingIconMenu ?? DesktopContextMenu.Build(() => WinKeyHook.ShowNativeMenu(sx, sy));
+			_pendingIconMenu = null;
 			menu.PlacementTarget = _menuHost;
 			menu.Placement = PlacementMode.Bottom;
-			menu.Closed += delegate
-			{
-				try
-				{
-					_menuHost?.Hide();
-				}
-				catch
-				{
-				}
-			};
+			menu.Closed -= OnDesktopMenuClosed;   // the menus are kept and shown again
+			menu.Closed += OnDesktopMenuClosed;
 			OpenTrackedMenu(menu);
 			int px = sx;
 			int py = sy;
@@ -4184,6 +4188,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					if (fy < mon.Top) { fy = mon.Top; }
 					if (fy + mh > mon.Bottom) { fy = mon.Bottom - mh; }
 					SetWindowPos(hwndSource.Handle, IntPtr.Zero, fx, fy, 0, 0, 21u);
+					long click = WinKeyHook.DesktopClickStamp;
+					if (click != 0L)
+					{
+						Logger.Log($"[rc-diag] menu on screen {Stopwatch.GetElapsedTime(click).TotalMilliseconds:F0} ms after the click");
+					}
 				}
 			}, (DispatcherPriority)6, Array.Empty<object>());
 		}
@@ -4582,6 +4591,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					{
 						icon = AppIconOverrides.ResolveByExe(exePath);
 					}
+					// The Settings window runs in a host that has no icon of its own (nor, on newer builds, an app id): the app's.
+					if (icon == null && !string.IsNullOrEmpty(exePath))
+					{
+						string? packaged = System.IO.Path.GetFileName(exePath).Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) ? SettingsAumid
+							: IsSharedHostExe(exePath) && windowAppId?.Contains('!') == true ? windowAppId : null;
+						if (packaged != null)
+						{
+							icon = AppInventory.LoadIcon("shell:AppsFolder\\" + packaged);
+						}
+					}
 					if (icon == null && IsExplorerHost(exePath))
 					{
 						// explorer-hosted shell app (e.g. Control Panel): use the shell item's own icon by its AUMID.
@@ -4646,6 +4665,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	}
 
 	private const string ExplorerAumid = "Microsoft.Windows.Explorer";
+
+	private const string SettingsAumid = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
 	// explorer.exe is the shared host for several distinct shell "apps" (File Explorer, Control Panel,
 	// This PC, ...). Detect it so we can split those into separate taskbar identities by per-window AUMID.
@@ -10618,7 +10639,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		bool minimized = IsIconic(hwnd);
 		if (minimized)
 		{
-			menu.Items.Add(TaskbarContextMenu.Leaf("Restore", 59559, delegate
+			menu.Items.Add(TaskbarContextMenu.Leaf("Restore", 0xE923, delegate
 			{
 				WindowList.Activate(hwnd);
 			}));
@@ -10703,7 +10724,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		if (tw.Members.Count > 1)
 		{
-			menu.Items.Add(TaskbarContextMenu.Leaf("Close all windows", 59579, delegate
+			menu.Items.Add(TaskbarContextMenu.Leaf("Close all", 0xE8BB, delegate
 			{
 				foreach (nint current in tw.Members.ToList())
 				{
@@ -10713,7 +10734,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		else
 		{
-			menu.Items.Add(TaskbarContextMenu.Leaf("Close window", 59579, delegate
+			menu.Items.Add(TaskbarContextMenu.Leaf("Close", 0xE8BB, delegate
 			{
 				WindowList.Close(hwnd);
 			}));
@@ -11162,7 +11183,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			return;
 		}
-		System.Windows.Controls.MenuItem groupMenu = TaskbarContextMenu.Sub("Add to group", TaskbarContextMenu.Leaf("New group…", delegate
+		System.Windows.Controls.MenuItem groupMenu = TaskbarContextMenu.Sub("Add to group", 0xECC8, TaskbarContextMenu.Leaf("New group…", delegate
 		{
 			AddToNewGroup(tile);
 		}));

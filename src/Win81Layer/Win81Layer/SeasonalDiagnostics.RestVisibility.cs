@@ -227,7 +227,7 @@ internal static partial class SeasonalDiagnostics
         string source = Path.Combine(_fixturePicture, "rest.png");
         string rest = SeasonalArt.CustomWallpaperFileName(SeasonalArt.RestArt, source, 1920, 1080);
         string halloween = SeasonalArt.CustomWallpaperFileName("halloween", source, 1920, 1080);
-        bool ok = Regex.IsMatch(rest, "^rest-picture-v2-[0-9a-f]{8}-1920x1080\\.png$") && Regex.IsMatch(halloween, "^halloween-picture-[0-9a-f]{8}-1920x1080\\.png$");
+        bool ok = Regex.IsMatch(rest, "^rest-picture-v3-[0-9a-f]{8}-1920x1080\\.png$") && Regex.IsMatch(halloween, "^halloween-picture-[0-9a-f]{8}-1920x1080\\.png$");
         Check("rest-picture-file-name", ok, $"{rest} {halloween}");
     }
 
@@ -277,7 +277,7 @@ internal static partial class SeasonalDiagnostics
             string folder = Path.Combine(root, "retry");
             Directory.CreateDirectory(folder);
             DateTime t0 = new DateTime(2026, 10, 17, 9, 30, 0, DateTimeKind.Utc);
-            ShellLookLink.LookState a = new ShellLookLink.LookState("rest", true, "#44636A");
+            ShellLookLink.LookState a = new ShellLookLink.LookState("rest", true, "#705948");
             ShellLookLink.LookState b = new ShellLookLink.LookState("normal", false, "#2672EC");
             ShellLookLink.WriteIfChanged(folder, a, t0);
             string target = Path.Combine(folder, ShellLookLink.FileName);

@@ -22,14 +22,14 @@ public static class IconResolver
 		Color.FromRgb(16, 137, 62),   // green
 		Color.FromRgb(202, 80, 16),   // orange
 		Color.FromRgb(180, 0, 158),   // magenta
-		Color.FromRgb(0, 153, 188),   // cyan
+		Color.FromRgb(146, 94, 28),   // amber
 		Color.FromRgb(122, 117, 116), // taupe
 		Color.FromRgb(104, 33, 122),  // purple
-		Color.FromRgb(0, 130, 114),   // teal
+		Color.FromRgb(106, 104, 40),  // olive
 		Color.FromRgb(191, 0, 119),   // pink
 		Color.FromRgb(67, 81, 112),   // slate
 		Color.FromRgb(218, 59, 1),    // vermilion
-		Color.FromRgb(45, 125, 154)   // steel
+		Color.FromRgb(140, 74, 58)    // brick
 	};
 
 	private static readonly Dictionary<string, ImageSource> _tileCache = new Dictionary<string, ImageSource>();

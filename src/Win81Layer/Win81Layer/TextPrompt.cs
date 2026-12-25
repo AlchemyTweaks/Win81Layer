@@ -8,7 +8,8 @@ namespace Win81Layer;
 
 internal static class TextPrompt
 {
-	internal static string? Show(string title, string initial, string? caption = null)
+	// select: how many characters are selected at first (a file name without its ending); -1 = all.
+	internal static string? Show(string title, string initial, string? caption = null, int select = -1)
 	{
 		try
 		{
@@ -52,6 +53,7 @@ internal static class TextPrompt
 				Text = title,
 				FontFamily = new FontFamily("Segoe UI"),
 				FontSize = 14.0,
+				TextWrapping = TextWrapping.Wrap,
 				Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
 			};
 			label.SetResourceReference(TextBlock.ForegroundProperty, "Metro81.Ink");
@@ -118,8 +120,16 @@ internal static class TextPrompt
 			}
 			box.Loaded += delegate
 			{
-				box.SelectAll();
+				win.Activate();
 				box.Focus();
+				if (select < 0)
+				{
+					box.SelectAll();
+				}
+				else
+				{
+					box.Select(0, Math.Min(select, box.Text.Length));
+				}
 			};
 			return (win.ShowDialog() == true) ? result : null;
 		}

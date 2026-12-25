@@ -13,6 +13,8 @@ internal static class DesktopContextMenu
 	// change of look builds the menu again.
 	private static bool _cachedRest;
 
+	private static int _cachedMods;
+
 	private static MenuItem? _large;
 
 	private static MenuItem? _medium;
@@ -28,6 +30,14 @@ internal static class DesktopContextMenu
 	private static MenuItem? _modified;
 
 	private static MenuItem? _paste;
+
+	private static MenuItem? _arrange;
+
+	private static MenuItem? _grid;
+
+	private static MenuItem? _icons;
+
+	private static System.Action? _showNative;
 
 	static DesktopContextMenu()
 	{
@@ -49,10 +59,13 @@ internal static class DesktopContextMenu
 		TaskbarContextMenu.PrepareForInstantOpen(menu);
 	}
 
-	internal static ContextMenu Build()
+	// showNative: opens Windows' own menu at the same place (null where there is no such place, as in the tests).
+	internal static ContextMenu Build(System.Action? showNative = null)
 	{
+		_showNative = showNative;
 		bool rest = DarkRest.Visuals;
-		if (_cachedMenu != null && _cachedRest != rest)
+		Mods.Menus();
+		if (_cachedMenu != null && (_cachedRest != rest || _cachedMods != Mods.Version))
 		{
 			_cachedMenu = null;
 		}
@@ -79,7 +92,10 @@ internal static class DesktopContextMenu
 		{
 			DesktopView.SetIconSize(32);
 		});
-		ctx.Items.Add(TaskbarContextMenu.Sub81("View", "win2012.png", 57656, _large, _medium, _small));
+		_arrange = TaskbarContextMenu.Check("Auto arrange icons", false, on => DesktopView.SetFlag(DesktopView.FlagAutoArrange, on));
+		_grid = TaskbarContextMenu.Check("Align icons to grid", false, on => DesktopView.SetFlag(DesktopView.FlagSnapToGrid, on));
+		_icons = TaskbarContextMenu.Check("Show icons", true, on => DesktopView.SetFlag(DesktopView.FlagNoIcons, !on));
+		ctx.Items.Add(TaskbarContextMenu.Sub("View", 0xE890, _large, _medium, _small, TaskbarContextMenu.Sep(), _arrange, _grid, _icons));
 		_name = TaskbarContextMenu.Choice("Name", false, delegate
 		{
 			DesktopView.SortBy(DesktopView.PkName, ascending: true);
@@ -96,25 +112,12 @@ internal static class DesktopContextMenu
 		{
 			DesktopView.SortBy(DesktopView.PkDateModified, ascending: false);
 		});
-		ctx.Items.Add(TaskbarContextMenu.Sub("Sort by", 59595, _name, _size, _type, _modified));
-		// Refresh now flushes (blocks ~15 ms), so keep it off the UI thread.
-		ctx.Items.Add(TaskbarContextMenu.Leaf("Refresh", 57673, () => ShellLaunch.Run(DesktopShell.Refresh)));
+		ctx.Items.Add(TaskbarContextMenu.Sub("Sort by", 0xE8CB, _name, _size, _type, _modified));
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Refresh", 57673, DesktopShell.Refresh));
 		ctx.Items.Add(TaskbarContextMenu.Sep());
 		_paste = TaskbarContextMenu.Leaf("Paste", DesktopShell.Paste, enabled: false);
 		_paste.Icon = TaskbarContextMenu.MenuGlyph(59263);
 		ctx.Items.Add(_paste);
-		ctx.Items.Add(TaskbarContextMenu.Sep());
-		// the three terminals in one submenu
-		MenuItem psAdmin = TaskbarContextMenu.Leaf("PowerShell (Admin)", DesktopShell.OpenPowerShellHereAdmin);
-		psAdmin.Icon = TaskbarContextMenu.MenuStockIcon(TaskbarContextMenu.SIID_SHIELD, 57767);   // authentic UAC shield
-		ctx.Items.Add(TaskbarContextMenu.Sub81("Open terminal here", "cmd.png", 59222,
-			TaskbarContextMenu.Leaf81("Command prompt", "cmd.png", 59222, DesktopShell.OpenTerminalHere),
-			TaskbarContextMenu.Leaf81("PowerShell", "powershell.png", 59222, DesktopShell.OpenPowerShellHere),
-			psAdmin));
-		ctx.Items.Add(TaskbarContextMenu.Sep());
-		// "Performance tools" is the first group of System tools: Task Manager, Resource Monitor, Performance Monitor
-		ctx.Items.Add(TaskbarContextMenu.SystemToolsSub(includeTaskManager: true, includeWindowsTaskbar: false, includePerformance: true));
-		ctx.Items.Add(TaskbarContextMenu.Sep());
 		System.Collections.Generic.List<object> newChildren = new System.Collections.Generic.List<object>
 		{
 			TaskbarContextMenu.LeafFolderIcon("Folder", 57736, DesktopShell.NewFolder),
@@ -149,15 +152,19 @@ internal static class DesktopContextMenu
 		}
 		ctx.Items.Add(TaskbarContextMenu.Sub("New", 57609, newChildren.ToArray()));
 		ctx.Items.Add(TaskbarContextMenu.Sep());
-		ctx.Items.Add(TaskbarContextMenu.Leaf("Screen resolution", 59380, delegate
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Open terminal here", 0xE756, DesktopShell.OpenTerminalHere));
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Display settings", 0xE7F4, delegate
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:display");
 		}));
-		ctx.Items.Add(TaskbarContextMenu.Leaf("Personalize", 59249, delegate
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Wallpaper and theme", 0xE771, delegate
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:personalization");
 		}));
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, () => _showNative?.Invoke()));
+		Mods.ApplyTo(ctx, "desktop");
 		_cachedMenu = ctx;
+		_cachedMods = Mods.Version;
 		_cachedRest = rest;
 		RefreshState(ctx);
 		return ctx;
@@ -174,6 +181,10 @@ internal static class DesktopContextMenu
 		if (_size != null) _size.IsChecked = ok && sortPid == 12;
 		if (_type != null) _type.IsChecked = ok && sortPid == 4;
 		if (_modified != null) _modified.IsChecked = ok && sortPid == 14;
+		uint flags = DesktopView.Flags;
+		if (_arrange != null) _arrange.IsChecked = (flags & DesktopView.FlagAutoArrange) != 0;
+		if (_grid != null) _grid.IsChecked = (flags & DesktopView.FlagSnapToGrid) != 0;
+		if (_icons != null) _icons.IsChecked = (flags & DesktopView.FlagNoIcons) == 0;
 		if (_paste != null) _paste.IsEnabled = DesktopShell.CanPaste();
 	}
 }

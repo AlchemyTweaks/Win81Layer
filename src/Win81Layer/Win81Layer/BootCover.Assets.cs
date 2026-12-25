@@ -474,6 +474,24 @@ internal static partial class BootCover
 
 	// ---- preload.txt, once per build ----------------------------------------------------------------------------------
 
+	// What the process had loaded when the bars came up. Only these are worth reading ahead at the next sign-in: the list used
+	// to be taken half a minute later and made the stub read 382 MB (the display driver and Windows' XAML among them) while the
+	// shell was waiting for the same disk.
+	private static string[]? _readyModules;
+
+	internal static void CaptureReadyModules()
+	{
+		try
+		{
+			using Process self = Process.GetCurrentProcess();
+			_readyModules = self.Modules.Cast<ProcessModule>().Select(m => m.FileName ?? string.Empty).ToArray();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[boot-cover] module list: " + ex.Message);
+		}
+	}
+
 	internal static void WritePreloadList()
 	{
 		if (!WritesAllowed)
@@ -499,9 +517,8 @@ internal static partial class BootCover
 		List<string> windows = new List<string>();
 		using (Process self = Process.GetCurrentProcess())
 		{
-			foreach (ProcessModule module in self.Modules)
+			foreach (string? file in _readyModules ?? self.Modules.Cast<ProcessModule>().Select(m => m.FileName ?? string.Empty).ToArray())
 			{
-				string? file = module.FileName;
 				if (string.IsNullOrEmpty(file))
 				{
 					continue;

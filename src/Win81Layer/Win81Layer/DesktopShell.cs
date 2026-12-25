@@ -10,30 +10,6 @@ namespace Win81Layer;
 
 internal static class DesktopShell
 {
-	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-	private struct SHFILEOPSTRUCT
-	{
-		public nint hwnd;
-
-		public uint wFunc;
-
-		[MarshalAs(UnmanagedType.LPWStr)]
-		public string pFrom;
-
-		[MarshalAs(UnmanagedType.LPWStr)]
-		public string pTo;
-
-		public ushort fFlags;
-
-		[MarshalAs(UnmanagedType.Bool)]
-		public bool fAnyOperationsAborted;
-
-		public nint hNameMappings;
-
-		[MarshalAs(UnmanagedType.LPWStr)]
-		public string lpszProgressTitle;
-	}
-
 	private const uint SHCNE_CREATE = 2u;
 
 	private const uint SHCNE_MKDIR = 8u;
@@ -45,15 +21,16 @@ internal static class DesktopShell
 	// Blocks until the shell has processed the event (~15 ms); only ever sent through NotifyFlushedAsync, so no caller waits.
 	private const uint SHCNF_FLUSH = 4096u;
 
-	private const uint FO_MOVE = 1u;
+	// QA: a scratch folder that stands in for the desktop.
+	internal static string? TestDir;
 
-	private const uint FO_COPY = 2u;
+	internal static string DesktopDir => TestDir ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-	private const ushort FOF_ALLOWUNDO = 64;
-
-	private const ushort FOF_NOCONFIRMMKDIR = 512;
-
-	private static string DesktopDir => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+	internal static bool IsDesktopFolder(string? folder)
+	{
+		return !string.IsNullOrEmpty(folder) && (string.Equals(folder, DesktopDir, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(folder, Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), StringComparison.OrdinalIgnoreCase));
+	}
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
 	private static extern void SHChangeNotify(uint eventId, uint flags, string item1, nint item2);
@@ -101,19 +78,7 @@ internal static class DesktopShell
 		return string.IsNullOrWhiteSpace(name) ? "Shortcut" : name;
 	}
 
-	private static string UniquePath(string dir, string name, string ext)
-	{
-		string path = Path.Combine(dir, name + ext);
-		int n = 2;
-		while (File.Exists(path))
-		{
-			path = Path.Combine(dir, name + " (" + n + ")" + ext);
-			n++;
-		}
-		return path;
-	}
-
-	// Writes the shortcut file directly: a .url internet shortcut for a web link, or a .lnk through WScript.Shell for a file,
+	// Writes the shortcut file directly: a .url internet shortcut for a web link, or a .lnk for a file,
 	// folder or program. The old rundll32 appwiz.cpl,NewLinkHere wizard opened but created nothing on this Windows build.
 	private static void CreateShortcutFile(string path, string target, bool isUrl)
 	{
@@ -122,37 +87,7 @@ internal static class DesktopShell
 			File.WriteAllText(path, "[InternetShortcut]\r\nURL=" + target + "\r\n", new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 			return;
 		}
-		Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-		if ((object)shellType == null)
-		{
-			return;
-		}
-		dynamic shell = Activator.CreateInstance(shellType);
-		if ((object)shell == null)
-		{
-			return;
-		}
-		dynamic sc = null;
-		try
-		{
-			sc = shell.CreateShortcut(path);
-			sc.TargetPath = target;
-			try
-			{
-				string? dir = Path.GetDirectoryName(target);
-				if (Directory.Exists(target)) { sc.WorkingDirectory = target; }
-				else if (!string.IsNullOrEmpty(dir)) { sc.WorkingDirectory = dir; }
-			}
-			catch
-			{
-			}
-			sc.Save();
-		}
-		finally
-		{
-			try { if (sc != null) { Marshal.FinalReleaseComObject(sc); } } catch { }
-			try { Marshal.FinalReleaseComObject(shell); } catch { }
-		}
+		ShellLinkFile.Create(path, target);
 	}
 
 	// Flushed notify (the shell applies it at once) handed to the thread pool, so a hung Explorer can never stall the
@@ -199,65 +134,25 @@ internal static class DesktopShell
 
 	internal static void Paste()
 	{
-		ShellLaunch.Run(delegate
-		{
-			try
-			{
-				if (!Clipboard.ContainsFileDropList())
-				{
-					return;
-				}
-				StringCollection files = Clipboard.GetFileDropList();
-				if (files.Count == 0)
-				{
-					return;
-				}
-				bool move = false;
-				try
-				{
-					if (Clipboard.GetData("Preferred DropEffect") is MemoryStream ms && ms.Length >= 4)
-					{
-						byte[] buf = new byte[4];
-						ms.ReadExactly(buf, 0, 4);
-						int effect = BitConverter.ToInt32(buf, 0);
-						move = (effect & 2) != 0;
-					}
-				}
-				catch
-				{
-				}
-				string from = string.Join('\0', files.Cast<string>()) + "\0\0";
-				string to = DesktopDir + "\0\0";
-				SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
-				{
-					wFunc = (move ? 1u : 2u),
-					pFrom = from,
-					pTo = to,
-					fFlags = 576
-				};
-				SHFileOperation(ref op);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Desktop paste failed: " + ex.Message);
-			}
-		});
+		FileShell.PasteInto(DesktopDir);
 	}
 
+	// New folder and new file: the name first (Enter keeps the usual one), then the item, so nothing has to be renamed after.
 	internal static void NewFolder()
+	{
+		if (TextPrompt.Show("Name", "New folder", "New folder") is { } name)
+		{
+			CreateFolder(name);
+		}
+	}
+
+	internal static void CreateFolder(string name)
 	{
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				string baseName = "New folder";
-				string path = Path.Combine(DesktopDir, baseName);
-				int i = 2;
-				while (Directory.Exists(path) || File.Exists(path))
-				{
-					path = Path.Combine(DesktopDir, $"{baseName} ({i})");
-					i++;
-				}
+				string path = FileShell.UniquePath(DesktopDir, SanitizeFileName(string.IsNullOrWhiteSpace(name) ? "New folder" : name), "");
 				Directory.CreateDirectory(path);
 				// Without an explicit flushed notify the desktop waits on its own file-system poll (0.3-1.3 s).
 				NotifyFlushedAsync(SHCNE_MKDIR, path);
@@ -272,19 +167,28 @@ internal static class DesktopShell
 	// Create a new file on the desktop from a ShellNew template (authentic Windows "New >" behaviour).
 	internal static void NewFile(ShellNewItem item)
 	{
+		if (TextPrompt.Show("Name", "New " + item.Label, "New " + item.Label) is { } name)
+		{
+			CreateFile(item, name);
+		}
+	}
+
+	internal static void CreateFile(ShellNewItem item, string name)
+	{
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
 				string ext = (item.Ext.StartsWith('.') ? item.Ext : ("." + item.Ext));
-				string baseName = "New " + item.Label;
-				string path = Path.Combine(DesktopDir, baseName + ext);
-				int i = 2;
-				while (File.Exists(path) || Directory.Exists(path))
+				name = SanitizeFileName(string.IsNullOrWhiteSpace(name) ? ("New " + item.Label) : name);
+				// A name typed with its own ending keeps it: "notes.md" from a text document is a Markdown file.
+				string typed = Path.GetExtension(name);
+				if (typed.Equals(ext, StringComparison.OrdinalIgnoreCase) || (ext == ".txt" && FileVerbs.IsText(name)))
 				{
-					path = Path.Combine(DesktopDir, $"{baseName} ({i}){ext}");
-					i++;
+					ext = typed;
+					name = Path.GetFileNameWithoutExtension(name);
 				}
+				string path = FileShell.UniquePath(DesktopDir, name, ext);
 				switch (item.Kind)
 				{
 				case ShellNewKind.FileName:
@@ -334,14 +238,18 @@ internal static class DesktopShell
 		{
 			return;
 		}
-		string finalName = SanitizeFileName(string.IsNullOrWhiteSpace(name) ? DefaultShortcutName(target, url) : name);
-		string finalTarget = target;
+		CreateShortcut(target, string.IsNullOrWhiteSpace(name) ? DefaultShortcutName(target, url) : name);
+	}
+
+	internal static void CreateShortcut(string target, string name)
+	{
+		bool url = LooksLikeUrl(target);
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				string path = UniquePath(DesktopDir, finalName, url ? ".url" : ".lnk");
-				CreateShortcutFile(path, finalTarget, url);
+				string path = FileShell.UniquePath(DesktopDir, SanitizeFileName(name), url ? ".url" : ".lnk");
+				CreateShortcutFile(path, target, url);
 				NotifyFlushedAsync(SHCNE_CREATE, path);
 				Logger.Log("New shortcut created: " + path + (url ? " (url)" : ""));
 			}
@@ -352,8 +260,23 @@ internal static class DesktopShell
 		});
 	}
 
-	// Resolve a desktop icon's label (read via MSAA) to a real file or folder on the user or public Desktop, so the shell
-	// can show its OWN file context menu for it. Returns false for special items (Recycle Bin, This PC) that are not files.
+	// The system items that can sit on the desktop, as the shell names them.
+	internal const string RecycleBinItem = "shell:::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+	internal const string ThisPcItem = "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+	private static readonly string[] SystemItems = new string[]
+	{
+		RecycleBinItem,
+		ThisPcItem,
+		"shell:::{59031A47-3F72-44A7-89C5-5595FE6B30EE}",   // the user's folder
+		"shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}",   // Network
+		"shell:::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}"    // Control Panel
+	};
+
+	// The file, folder or system item whose desktop label is `name`. Labels are compared as the shell shows them (hidden
+	// extensions, translated names). Two items with the same label (a.txt and a.docx with extensions hidden) are never
+	// guessed at, because Delete and Rename act on the answer: the caller then lets Explorer show its own menu.
 	internal static bool ResolveDesktopItem(string name, out string path, out bool isDir)
 	{
 		path = string.Empty;
@@ -362,117 +285,88 @@ internal static class DesktopShell
 		{
 			return false;
 		}
-		string[] roots = new string[]
+		int hits = 0;
+		foreach (string dir in new string[]
 		{
 			Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
 			Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
-		};
-		foreach (string dir in roots)
+		})
 		{
 			if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
 			{
 				continue;
 			}
-			foreach (string ext in new string[] { ".lnk", ".url", ".exe", "" })
+			foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
 			{
-				string cand = Path.Combine(dir, name + ext);
-				if (File.Exists(cand))
+				// cheap filter first: the label is the file name, whole or without its extension, except for translated names
+				string file = Path.GetFileName(entry);
+				if (file.StartsWith(name, StringComparison.CurrentCultureIgnoreCase) && string.Equals(LabelOf(entry), name, StringComparison.CurrentCultureIgnoreCase))
 				{
-					path = cand;
-					isDir = false;
-					return true;
+					hits++;
+					path = entry;
 				}
-			}
-			string folder = Path.Combine(dir, name);
-			if (Directory.Exists(folder))
-			{
-				path = folder;
-				isDir = true;
-				return true;
-			}
-			// The icon label can differ from the file name only by a hidden extension; match on the stem as a fallback.
-			try
-			{
-				foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
-				{
-					if (string.Equals(Path.GetFileNameWithoutExtension(entry), name, StringComparison.OrdinalIgnoreCase))
-					{
-						path = entry;
-						isDir = Directory.Exists(entry);
-						return true;
-					}
-				}
-			}
-			catch
-			{
 			}
 		}
-		return false;
+		foreach (string item in SystemItems)
+		{
+			if (string.Equals(LabelOf(item), name, StringComparison.CurrentCultureIgnoreCase))
+			{
+				hits++;
+				path = item;
+			}
+		}
+		if (hits != 1)
+		{
+			path = string.Empty;
+			return false;
+		}
+		isDir = Directory.Exists(path);
+		return true;
 	}
 
-	internal static void OpenTerminalHere()
+	internal static bool IsSystemItem(string path)
 	{
-		string dir = DesktopDir;
-		ShellLaunch.Run(delegate
-		{
-			try
-			{
-				Process.Start(new ProcessStartInfo("cmd.exe")
-				{
-					UseShellExecute = true,
-					WorkingDirectory = dir
-				});
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Open command prompt here failed: " + ex.Message);
-			}
-		});
+		return path.StartsWith("shell:::", StringComparison.OrdinalIgnoreCase);
 	}
 
-	internal static void OpenPowerShellHere()
+	internal static string LabelOf(string pathOrItem)
 	{
-		string dir = DesktopDir;
-		ShellLaunch.Run(delegate
+		nint pidl = IntPtr.Zero;
+		nint text = IntPtr.Zero;
+		try
 		{
-			try
+			string parse = IsSystemItem(pathOrItem) ? pathOrItem.Substring("shell:".Length) : pathOrItem;
+			if (SHParseDisplayName(parse, IntPtr.Zero, out pidl, 0u, out _) == 0 && SHGetNameFromIDList(pidl, 0u, out text) == 0)
 			{
-				Process.Start(new ProcessStartInfo("powershell.exe")
-				{
-					UseShellExecute = true,
-					WorkingDirectory = dir
-				});
+				return Marshal.PtrToStringUni(text) ?? string.Empty;
 			}
-			catch (Exception ex)
-			{
-				Logger.Log("Open PowerShell here failed: " + ex.Message);
-			}
-		});
-	}
-
-	// Elevated PowerShell in the Desktop folder (UAC prompt via the "runas" verb). A cancelled UAC prompt throws
-	// Win32Exception 1223 which is swallowed here — never breaks the shell.
-	internal static void OpenPowerShellHereAdmin()
-	{
-		string dir = DesktopDir;
-		ShellLaunch.Run(delegate
+		}
+		catch
 		{
-			try
+		}
+		finally
+		{
+			if (text != IntPtr.Zero)
 			{
-				Process.Start(new ProcessStartInfo("powershell.exe")
-				{
-					UseShellExecute = true,
-					Verb = "runas",
-					WorkingDirectory = dir
-				});
+				Marshal.FreeCoTaskMem(text);
 			}
-			catch (Exception ex)
+			if (pidl != IntPtr.Zero)
 			{
-				Logger.Log("Open PowerShell here (admin) failed/cancelled: " + ex.Message);
+				Marshal.FreeCoTaskMem(pidl);
 			}
-		});
+		}
+		return string.Empty;
 	}
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-	private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+	private static extern int SHParseDisplayName(string name, nint bindContext, out nint pidl, uint attributesIn, out uint attributesOut);
+
+	[DllImport("shell32.dll")]
+	private static extern int SHGetNameFromIDList(nint pidl, uint form, out nint name);
+
+	internal static void OpenTerminalHere()
+	{
+		FileShell.TerminalHere(DesktopDir, powershell: true);
+	}
+
 }

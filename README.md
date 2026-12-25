@@ -25,6 +25,8 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Windows 7 style Start menu with a most used list and per item actions
 - Charms bar, app switcher and action center with quick toggles
 - Search for apps, settings, a calculator and place cards
+- Desktop and file menus that open at once, act on every selected icon, work with
+  7-Zip, and can still open the full Windows menu (or hold Shift)
 - Per user settings, applied without a restart where possible
 - Multi monitor support
 - Optional sign-in cover: a small native program shows the desktop and the bar
@@ -60,6 +62,18 @@ You can also run the built `Win81Layer.exe` from the build output folder.
 
 To close the shell overlay and return to the normal desktop, press
 `Ctrl + Alt + Shift + Backspace`.
+
+## Customize
+
+Open "Launcher settings", then "Launcher", then "Customize menus and colours".
+This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
+
+- `menus.json` hides rows of the context menus and adds your own. Changes apply
+  the next time a menu opens.
+- `theme.json` sets the colours of the dark look. Changes apply after the
+  launcher restarts.
+
+Delete a file to go back to the normal menus or colours.
 
 ## Assets
 

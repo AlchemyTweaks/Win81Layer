@@ -378,7 +378,7 @@ internal static partial class SeasonalDiagnostics
 				// saturation.
 				(string Hex, double L)[] table = new (string, double)[8]
 				{
-					("#050505", 0.16), ("#121212", 0.28), ("#121212", 0.30), ("#0A0A0A", 0.32), ("#0A0A0A", 0.34), ("#44636A", 0.46), ("#4E7179", 0.50), ("#4E7179", 0.52)
+					("#050505", 0.16), ("#121212", 0.28), ("#121212", 0.30), ("#0A0A0A", 0.32), ("#0A0A0A", 0.34), ("#705948", 0.46), ("#7C6350", 0.50), ("#7C6350", 0.52)
 				};
 				double accentHue = Hsl(accent.R, accent.G, accent.B).H;
 				List<string> got = new List<string>();
@@ -396,7 +396,7 @@ internal static partial class SeasonalDiagnostics
 						bad.Add($"{l:F2}: s={s:F3} hue={h:F1} accent hue={accentHue:F1}");
 					}
 				}
-				foreach ((string from, string want) in new (string, string)[3] { ("#FF00A0E7", "#325767"), ("#FFCF2056", "#603945"), ("#FF2DB72C", "#3C5D3C") })
+				foreach ((string from, string want) in new (string, string)[3] { ("#FF00A0E7", "#46382D"), ("#FFCF2056", "#493A2F"), ("#FF2DB72C", "#45372C") })
 				{
 					Color m = DarkRestPalette.Mute(SeasonalArt.Hex(from));
 					got.Add($"mute {from}={Hex(m)}");
@@ -966,7 +966,7 @@ internal static partial class SeasonalDiagnostics
 					Color chrome = TaskbarTheme.ChromeColor();
 					Color source = TaskbarTheme.SourceAccent();
 					bool cached = TaskbarTheme.TryCachedSourceAccent(out Color cachedSource);
-					if (bg != SeasonalArt.Hex("#FF000000") || chrome != SeasonalArt.Hex("#FF0F0F0F") || source != SeasonalArt.Hex("#FF44636A") || !cached || cachedSource != source)
+					if (bg != SeasonalArt.Hex("#FF000000") || chrome != SeasonalArt.Hex("#FF0F0F0F") || source != SeasonalArt.Hex("#FF705948") || !cached || cachedSource != source)
 					{
 						bad.Add($"{mode}/{transparent}/{owns}: bg={bg} chrome={chrome} source={source} cached={cached}");
 					}
@@ -1051,9 +1051,9 @@ internal static partial class SeasonalDiagnostics
 		Want("TB.ClockBody", 1, "#FF0A0A0A");
 		Want("TB.ClockFooter", 0, "#FF0A0A0A");
 		Want("TB.ClockBorder", 0, "#FF4D4D4D");
-		Want("TB.ClockLink", 0, "#FF9ABAC1");
-		Want("TB.ClockSelection", 0, "#FF4E7179");
-		Want("TB.Ink", 0, "#FFDCDCDC");
+		Want("TB.ClockLink", 0, "#FFC0AB9B");
+		Want("TB.ClockSelection", 0, "#FF7C6350");
+		Want("TB.Ink", 0, "#FFE3DCD3");
 		Want("TB.FlyoutBg", 0, "#F20F0F0F");
 		string volume = Path.Combine(outDir, "flyout-volume-rest.png");
 		RestVolumeRender(volume, taskbar);
@@ -1062,9 +1062,9 @@ internal static partial class SeasonalDiagnostics
 		taskbar.QaRenderNetworkFlyout(network, QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
 		Want("TB.NetworkState", 0, "#FF141414");
 		Want("TB.SoundBorder", 0, "#FF4D4D4D");
-		Want("TB.NetworkLink", 0, "#FF9ABAC1");
+		Want("TB.NetworkLink", 0, "#FFC0AB9B");
 		// the volume slider fill and the foreground button's line: the accent line, not a near-white accent
-		Want("TB.Accent", 0, "#FF6798A2");
+		Want("TB.Accent", 0, "#FFA48670");
 		Want("Metro81.ScrollThumbBrushDark", 0, "#FF5E5E5E");
 		Metrics["RestFlyoutTones"] = got;
 		Check("rest-flyout-tones", bad.Count == 0, bad.Count == 0 ? string.Join(" ", got) : string.Join(" ; ", bad) + " | " + string.Join(" ", got));
@@ -1142,7 +1142,7 @@ internal static partial class SeasonalDiagnostics
 		RestSwitcherSelectedRender(Path.Combine(outDir, "switcher-rest-selected.png"), sw);
 		// Windows 7 Start menu: Dark rest's black set on the dark one, with the muted accent as its glass colour, over the
 		// black desktop (not the harness's blue-green test backdrop)
-		Color glass = SeasonalArt.Hex("#FF44636A");
+		Color glass = SeasonalArt.Hex("#FF705948");
 		string win7Path = Path.Combine(outDir, "win7start-rest.png");
 		Color? pane = f.Win7.QaRenderPreset(win7Path, glass, SeasonalArt.Hex("#FF000000"));
 		Color[] stops = Win7Palette.GlassStopColors(glass, dark: true, transparency: true, out _, out _, rest: true);
@@ -1192,7 +1192,7 @@ internal static partial class SeasonalDiagnostics
 		double toggleC = Contrast(on, off);
 		double knobC = Math.Min(Contrast(knob, on), Contrast(knob, off));
 		bool quietThumb = thumb.A == 255 && Hsl(thumb.R, thumb.G, thumb.B).S <= 0.05 && Contrast(thumb, track) >= 3.0;
-		Check("rest-pcsettings-controls", frameC >= 3.0 && toggleC >= 3.0 && knobC >= 3.0 && quietThumb && field == SeasonalArt.Hex("#FF141414") && on == SeasonalArt.Hex("#FF4E7179"),
+		Check("rest-pcsettings-controls", frameC >= 3.0 && toggleC >= 3.0 && knobC >= 3.0 && quietThumb && field == SeasonalArt.Hex("#FF141414") && on == SeasonalArt.Hex("#FF7C6350"),
 			$"selectedFrame={Hex(frame)} {frameC:F2}:1 toggleOn={Hex(on)} off={Hex(off)} {toggleC:F2}:1 knob={knobC:F2}:1 thumb={Hex(thumb)} on {Hex(track)} {Contrast(thumb, track):F2}:1 field={Hex(field)}");
 	}
 

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace Win81Layer;
@@ -389,6 +390,29 @@ public static class SettingsStore
 		}
 	}
 
+	// Once, for everybody: the extras that cost something or get in the way go off. Each has its switch in PC settings, and
+	// what the user turns on afterwards stays on.
+	internal static void MigrateLeanDefaults(AppSettings settings)
+	{
+		if (settings.LeanDefaultsV1)
+		{
+			return;
+		}
+		settings.LeanDefaultsV1 = true;
+		settings.HotCornersEnabled = false;
+		settings.SwitcherEdgeReveal = false;
+		settings.EdgeCharms = false;
+		settings.Win81CustomExplorer = false;
+		settings.EnableExperimentalFeatures = false;
+		settings.ForceRebootOnShellFailure = false;
+		settings.SeasonalAmbient = false;
+		settings.SeasonalAppIcons = false;
+		settings.SeasonalTrayIcons = "original";
+		settings.ShowSearch = false;
+		settings.ShowTaskView = false;
+		settings.TaskbarAddressBar = false;
+	}
+
 	private static void Normalize(AppSettings settings, bool rebindBundledPath)
 	{
 		// One-shot boot-to-desktop migration: older installs persisted BootToStart=true (the Metro Start screen
@@ -403,6 +427,11 @@ public static class SettingsStore
 		if (!ReadOnlyDiagnostics)
 		{
 			MigrateSoftwareRenderDefault(settings);
+			MigrateLeanDefaults(settings);
+		}
+		if (!ReadOnlyDiagnostics && SeasonalTheme.IsRest(SeasonalTheme.NormalizeId(settings.SeasonalActive)) && string.Equals(settings.StartAccentColor, SeasonalTheme.TealRestAccent, StringComparison.OrdinalIgnoreCase))
+		{
+			settings.StartAccentColor = SeasonalTheme.Presets.First(x => x.Id == SeasonalTheme.Rest).Accent;
 		}
 		settings.TrayOrder ??= new List<string>();
 		settings.TrayForceShown ??= new List<string>();

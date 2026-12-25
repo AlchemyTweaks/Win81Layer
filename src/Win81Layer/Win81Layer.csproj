@@ -50,6 +50,8 @@
        that is really hot still reaches tier 1, so Start opens get about 1.5 ms faster over the first minutes of use. -->
   <ItemGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
     <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="30000" Trim="false" />
+    <!-- The shell runs precompiled code: instrumenting it for profile-guided rejits costs more CPU than it returns. -->
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredPGO" Value="false" Trim="false" />
   </ItemGroup>
 
   <!-- WPF application definition + pages (BAML) -->
