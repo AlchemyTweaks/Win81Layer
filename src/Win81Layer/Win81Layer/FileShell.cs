@@ -157,7 +157,7 @@ internal static class FileShell
 
 	// Copying, deleting and zipping can take minutes. Each gets a thread of its own, so the two launch workers stay free and
 	// opening an app never waits behind a big copy.
-	private static void Work(string what, Action action)
+	internal static void Work(string what, Action action)
 	{
 		ShellLaunch.AllowForeground();
 		System.Threading.Thread thread = new System.Threading.Thread((System.Threading.ThreadStart)delegate

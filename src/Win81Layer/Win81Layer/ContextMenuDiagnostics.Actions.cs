@@ -196,7 +196,9 @@ internal static partial class ContextMenuDiagnostics
 		{
 			DesktopShell.TestDir = null;
 			RestoreClipboard(clipboard);
+			lines.Add(await CheckEmptyBinRow("while-the-bin-has-items"));
 			int purged = PurgeRecycled(root);
+			lines.Add(await CheckEmptyBinRow("after-the-clean-up"));
 			try
 			{
 				Directory.Delete(root, recursive: true);
@@ -208,6 +210,17 @@ internal static partial class ContextMenuDiagnostics
 			lines.Add("PASS clean-up: " + purged + " test item(s) taken out of the Recycle Bin");
 		}
 		return lines;
+	}
+
+	// "Empty Recycle Bin" follows the real bin: usable with items in it, grey without. The bin itself is never emptied here.
+	private static async Task<string> CheckEmptyBinRow(string when)
+	{
+		MenuItem row = TaskbarContextMenu.EmptyBinRow();
+		long items = TaskbarContextMenu.BinItems();
+		row.IsEnabled = items == 0;   // the wrong way round, so that only a real answer can pass
+		TaskbarContextMenu.RefreshEmptyBinRow(row);
+		bool ok = await Until(() => row.IsEnabled == (items != 0), 3000);
+		return $"{(ok ? "PASS" : "FAIL")} empty-bin-row-{when}: {items} item(s), {(row.IsEnabled ? "usable" : "grey")}";
 	}
 
 	private static ContextMenu DesktopWithFile(string path)

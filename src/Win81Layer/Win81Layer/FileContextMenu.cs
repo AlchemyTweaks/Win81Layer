@@ -308,7 +308,7 @@ internal static class FileContextMenu
 		menu.Items.Add(open);
 		if (bin)
 		{
-			menu.Items.Add(TaskbarContextMenu.Leaf("Empty Recycle Bin", 0xE74D, TaskbarContextMenu.EmptyRecycleBin));
+			menu.Items.Add(TaskbarContextMenu.EmptyBinRow());
 		}
 		if (item == DesktopShell.ThisPcItem)
 		{

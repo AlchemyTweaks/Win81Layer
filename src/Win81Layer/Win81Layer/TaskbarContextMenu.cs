@@ -322,6 +322,17 @@ public static class TaskbarContextMenu
 	[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 	private static extern int SHEmptyRecycleBin(nint hwnd, string? pszRootPath, uint dwFlags);
 
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+	private struct SHQUERYRBINFO
+	{
+		public int cbSize;
+		public long i64Size;
+		public long i64NumItems;
+	}
+
+	[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+	private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO info);
+
 	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 	private struct SHSTOCKICONINFO
 	{
@@ -1273,16 +1284,43 @@ public static class TaskbarContextMenu
 	// Safe fallback: any failure is logged and swallowed so the shell never breaks.
 	internal static void EmptyRecycleBin()
 	{
-		ShellLaunch.Run(delegate
+		// On a thread of its own: Windows' question can stay open for minutes, and a launch worker must not wait behind it.
+		FileShell.Work("empty bin", delegate
 		{
-			try
+			int hr = SHEmptyRecycleBin(nint.Zero, null, 0u);
+			Logger.Log($"empty bin: hr=0x{hr:X8}, {BinItems()} item(s) left");
+		});
+	}
+
+	// How many items the Recycle Bin holds on all drives; -1 when Windows cannot say.
+	internal static long BinItems()
+	{
+		SHQUERYRBINFO info = default;
+		info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf<SHQUERYRBINFO>();
+		return SHQueryRecycleBin(null, ref info) == 0 ? info.i64NumItems : -1;
+	}
+
+	// "Empty Recycle Bin" is grey while the bin is empty, as in Windows. The count is read each time the row comes on screen
+	// and off the UI thread, so a slow drive never holds the menu back; until it is known the row stays usable.
+	internal static MenuItem EmptyBinRow()
+	{
+		MenuItem row = Leaf("Empty Recycle Bin", 0xE74D, EmptyRecycleBin);
+		row.IsVisibleChanged += delegate
+		{
+			if (row.IsVisible)
 			{
-				SHEmptyRecycleBin(nint.Zero, null, 0u);
+				RefreshEmptyBinRow(row);
 			}
-			catch (Exception ex)
-			{
-				Logger.Log("Empty Recycle Bin failed: " + ex.Message);
-			}
+		};
+		return row;
+	}
+
+	internal static void RefreshEmptyBinRow(MenuItem row)
+	{
+		System.Threading.Tasks.Task.Run(delegate
+		{
+			long items = BinItems();
+			row.Dispatcher.BeginInvoke((Action)delegate { row.IsEnabled = items != 0; });
 		});
 	}
 
@@ -1319,6 +1357,6 @@ public static class TaskbarContextMenu
 			Leaf("Run...", 0xE8A7, RunDialog),
 			Sep(),
 			Leaf("Restart Explorer", 0xE72C, ShellRestart.RestartExplorer),
-			Leaf("Empty Recycle Bin", 0xE74D, EmptyRecycleBin));
+			EmptyBinRow());
 	}
 }
