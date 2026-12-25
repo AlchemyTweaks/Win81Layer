@@ -196,6 +196,7 @@ internal static partial class ContextMenuDiagnostics
 		{
 			DesktopShell.TestDir = null;
 			RestoreClipboard(clipboard);
+			lines.Add(CheckToggleGap());
 			lines.Add(await CheckEmptyBinRow("while-the-bin-has-items"));
 			int purged = PurgeRecycled(root);
 			lines.Add(await CheckEmptyBinRow("after-the-clean-up"));
@@ -210,6 +211,21 @@ internal static partial class ContextMenuDiagnostics
 			lines.Add("PASS clean-up: " + purged + " test item(s) taken out of the Recycle Bin");
 		}
 		return lines;
+	}
+
+	// The longest label of a menu sets its width, so it is the one that could touch its switch.
+	private static string CheckToggleGap()
+	{
+		MenuItem row = TaskbarContextMenu.Check("Auto arrange icons", false, delegate { });
+		row.ApplyTemplate();
+		row.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		row.Arrange(new Rect(row.DesiredSize));
+		row.UpdateLayout();
+		FrameworkElement toggle = (FrameworkElement)row.Template.FindName("Toggle", row);
+		ContentPresenter label = ((Grid)toggle.Parent).Children.OfType<ContentPresenter>().First(c => Grid.GetColumn(c) == 1);
+		double end = label.TranslatePoint(default, row).X + label.DesiredSize.Width - label.Margin.Left;
+		double gap = toggle.TranslatePoint(default, row).X - end;
+		return $"{(gap >= 12.0 ? "PASS" : "FAIL")} label-keeps-clear-of-its-switch: {gap:0.#} DIP";
 	}
 
 	// "Empty Recycle Bin" follows the real bin: usable with items in it, grey without. The bin itself is never emptied here.
