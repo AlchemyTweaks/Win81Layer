@@ -543,14 +543,19 @@ internal static class FileShell
 				IDataObject? data = Clipboard.GetDataObject();
 				files = data?.GetData(DataFormats.FileDrop) as string[] ?? Array.Empty<string>();
 				move = false;
+				bool marked = false;
 				if (data?.GetData("Preferred DropEffect") is MemoryStream effect && effect.Length >= 4)
 				{
+					marked = true;
 					byte[] value = new byte[4];
 					effect.Position = 0L;
 					effect.ReadExactly(value, 0, 4);
 					move = (BitConverter.ToInt32(value, 0) & 2) != 0;
 				}
-				if (stamp == GetClipboardSequenceNumber())
+				// Another program holding the clipboard makes a read come back empty with no error. When files, or the
+				// cut mark, are announced but did not arrive, the read is not an answer yet.
+				bool missing = (files.Length == 0 && IsClipboardFormatAvailable(CF_HDROP)) || (!marked && IsClipboardFormatAvailable(DropEffectFormat));
+				if (stamp == GetClipboardSequenceNumber() && !missing)
 				{
 					return files.Length > 0;
 				}
@@ -588,11 +593,35 @@ internal static class FileShell
 			int rc = SHFileOperation(ref op);
 			Logger.Log($"paste: {from.Length} item(s), rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
 			// The cut files are gone from their old place. Something copied in the meantime is not ours to clear.
-			if (move && rc == 0 && !op.fAnyOperationsAborted && clipboard == GetClipboardSequenceNumber())
+			if (move && rc == 0 && !op.fAnyOperationsAborted)
 			{
-				Clipboard.Clear();
+				ClearClipboardIfStill(clipboard);
 			}
 		});
+	}
+
+	// Looks and clears while holding the clipboard, so nothing new can land between the two.
+	private static void ClearClipboardIfStill(uint stamp)
+	{
+		for (int attempt = 0; attempt < 20 && GetClipboardSequenceNumber() == stamp; attempt++)
+		{
+			if (OpenClipboard(nint.Zero))
+			{
+				try
+				{
+					if (GetClipboardSequenceNumber() == stamp)
+					{
+						EmptyClipboard();
+					}
+				}
+				finally
+				{
+					CloseClipboard();
+				}
+				return;
+			}
+			System.Threading.Thread.Sleep(25);
+		}
 	}
 
 	// The shell's own verbs (print, mount). className names the file type to ask when another program owns the extension.
@@ -789,6 +818,25 @@ internal static class FileShell
 
 	[DllImport("user32.dll")]
 	private static extern uint GetClipboardSequenceNumber();
+
+	private const uint CF_HDROP = 15u;
+
+	private static readonly uint DropEffectFormat = RegisterClipboardFormat("Preferred DropEffect");
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern uint RegisterClipboardFormat(string name);
+
+	[DllImport("user32.dll")]
+	private static extern bool IsClipboardFormatAvailable(uint format);
+
+	[DllImport("user32.dll")]
+	private static extern bool OpenClipboard(nint owner);
+
+	[DllImport("user32.dll")]
+	private static extern bool EmptyClipboard();
+
+	[DllImport("user32.dll")]
+	private static extern bool CloseClipboard();
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
 	private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);

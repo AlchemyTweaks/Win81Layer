@@ -163,6 +163,7 @@ internal static partial class BootCoverDiagnostics
 		TaskChecks();
 		LogonRowChecks();
 		TickChecks(app);
+		Check("click-through-layer-is-not-fullscreen", TaskbarWindow.IsClickThrough(0x08280028) && !TaskbarWindow.IsClickThrough(0x00080008) && !TaskbarWindow.IsClickThrough(0x00000028) && !TaskbarWindow.IsClickThrough(0));
 		Check("fullscreen-class", TaskbarWindow.NeverFullscreenClass(BootCover.CoverWindowClass) && TaskbarWindow.NeverFullscreenClass("Progman") && !TaskbarWindow.NeverFullscreenClass("Chrome_WidgetWin_1"), "the bar's class filter holds the cover class and not an ordinary app");
 		PreloadTextCheck();
 		if (stubPresent)
@@ -859,7 +860,8 @@ internal static partial class BootCoverDiagnostics
 			int code = WaitExit(p, 6000);
 			long ms = sw.ElapsedMilliseconds;
 			bool noIo = !File.Exists(Path.Combine(dir, "boot.log"));
-			Check("stub-watchdog", up && code == 3 && ms >= 2500L && ms <= 3000L && noIo && FindCovers(p.Id).Count == 0, $"UI thread stuck: exit {code} at {ms} ms (2500 +500), no log written={noIo}, window gone");
+			// The stub counts in system ticks of about 16 ms, so it can end one tick early on this stopwatch.
+			Check("stub-watchdog", up && code == 3 && ms >= 2500L - 16L && ms <= 3000L && noIo && FindCovers(p.Id).Count == 0, $"UI thread stuck: exit {code} at {ms} ms (2500 +500), no log written={noIo}, window gone");
 			Check("stub-watchdog-counts", Strikes(dir) == 1, $"the timeouts file says {Strikes(dir)}");
 		}
 
@@ -968,7 +970,7 @@ internal static partial class BootCoverDiagnostics
 			bool up = WaitCover(p, out _);
 			int code = WaitExit(p, 6000);
 			long ms = sw.ElapsedMilliseconds;
-			Check("stub-watchdog-from-creation", up && code == 3 && ms >= 2500L && ms <= 3000L, $"exit {code} at {ms} ms (2500 - 1000 + 1000, +500)");
+			Check("stub-watchdog-from-creation", up && code == 3 && ms >= 2500L - 16L && ms <= 3000L, $"exit {code} at {ms} ms (2500 - 1000 + 1000, +500)");
 		}
 		{
 			// click_ms 3000, 2900 ms gone: one press ends it at once.

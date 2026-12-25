@@ -12319,7 +12319,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return false;
 		}
-		return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom;
+		return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom && !IsClickThrough(GetWindowLong(w, -20));
+	}
+
+	// A see-through layer that lets every click pass (screen recorders, screen sharing, game overlays) can cover a whole
+	// monitor and even own the foreground, but it is not an app the user is in: the bar stays. A real fullscreen app under
+	// it is still found, because WindowFromPoint looks through such a layer.
+	internal static bool IsClickThrough(int exStyle)
+	{
+		const int WS_EX_TRANSPARENT = 0x20, WS_EX_LAYERED = 0x80000;
+		return (exStyle & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == (WS_EX_TRANSPARENT | WS_EX_LAYERED);
 	}
 
 	// The desktop, the tray hosts and the boot cover fill a monitor without being a fullscreen app: the bar must not hide
@@ -12363,7 +12372,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			case "Shell_SecondaryTrayWnd":
 				return false;
 			}
-			return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom;
+			return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom && !IsClickThrough(GetWindowLong(fg, -20));
 		}
 		catch
 		{
