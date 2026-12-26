@@ -256,6 +256,19 @@ internal static partial class SeasonalDiagnostics
 		{
 			hub.QaRender(Path.Combine(outDir, "settings-" + page + ".png"), page, 1100.0, 760.0);
 		}
+		string before = bar.QaWhere();
+		(bool chooseOk, string choose) = bar.QaTrayChoice(1920.0, Path.Combine(outDir, "tray-choice.png"));
+		choose += " | bar before " + before + ", after " + bar.QaWhere();
+		// the same made-up apps in the arrow's right-click list and in PC settings
+		s.TrayForceShown = new System.Collections.Generic.List<string> { "notepad", "charmap" };
+		hub.QaRender(Path.Combine(outDir, "settings-tray.png"), "taskbar", 1100.0, 1900.0);
+		System.Windows.Controls.ContextMenu trayMenu = bar.QaTrayMenu();
+		TaskbarContextMenu.PrepareForInstantOpen(trayMenu);
+		RenderTargetBitmap trayShot = new RenderTargetBitmap(Math.Max(1, (int)trayMenu.ActualWidth), Math.Max(1, (int)trayMenu.ActualHeight), 96.0, 96.0, PixelFormats.Pbgra32);
+		trayShot.Render(trayMenu);
+		SavePng(trayShot, Path.Combine(outDir, "tray-menu.png"));
+		s.TrayForceShown = new System.Collections.Generic.List<string>();
+		bar.QaTrayIcons();
 		hub.Close();
 
 		SavePng(Desktop(strip, startShot, LoadPng(Path.Combine(outDir, "clock.png")), start), Path.Combine(outDir, "desktop.png"));
@@ -270,7 +283,7 @@ internal static partial class SeasonalDiagnostics
 			TaskbarWorkArea.QaFitHeight(0, 0, 1920, 1080, 56), TaskbarWorkArea.QaFitHeight(-8, -8, 1928, 1088, 56), TaskbarWorkArea.QaFitHeight(-8, -8, 1928, 1032, 56), TaskbarWorkArea.QaFitHeight(200, 100, 1200, 900, 56)
 		};
 		Rule("maximized-windows-follow-the-bar", fit.SequenceEqual(new[] { 1040, 1024, 1048, 0, 0, 0, 0 }), string.Join(",", fit));
-		Rule("test-bar-off-the-screens", bar.QaOffScreen(), "");
+		Rule("test-bar-off-the-screens", bar.QaOffScreen(), bar.QaWhere());
 		(bool iconsOk, string icons) = LookIcons(Path.Combine(outDir, "icons.png"), moreIcons.Prepend(SettingsAppPath).Concat(exes.Take(4)));
 		Rule("icons-keep-their-soft-edges", iconsOk, icons);
 		foreach (int px in Look.Premium ? new[] { 16, 20, 24, 32, 48 } : Array.Empty<int>())
@@ -279,6 +292,7 @@ internal static partial class SeasonalDiagnostics
 			Rule("tray-symbols-" + px, symbolsOk, symbols);
 		}
 		SavePng(SymbolSheet(), Path.Combine(outDir, "symbols.png"));
+		Rule("tray-icons-as-chosen", chooseOk, choose);
 		Rule("tray-habits", TaskbarWindow.TrayQuiet(new AppSettings()) == Look.Premium && !TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "All" }) && TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "Hidden" })
 			&& TraySymbols.Style("") == (Look.Premium ? TraySymbols.LineId : TraySymbols.Win81Id) && TaskbarWindow.BarBody("nonsense") == GlassBack.GlassId && GlassBack.KindOf("nonsense") == (Look.Premium ? GlassBack.GlassId : GlassBack.SolidId), "");
 		if (Look.Premium)

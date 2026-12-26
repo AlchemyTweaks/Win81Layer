@@ -2857,6 +2857,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarAlignmentChanged -= ApplyAlignment;
 		TaskbarButtonsChanged -= ApplyBarButtons;
 		TrayLayoutChanged -= QueueTrayScan;
+		if (ReferenceEquals(_trayBar, this)) { _trayBar = null; }
 		TaskbarPositionChanged -= OnPositionChanged;
 		TaskbarColorChanged -= InvalidateTaskbarContextMenu;
 		TaskbarSizeChanged -= InvalidateTaskbarContextMenu;
@@ -5433,6 +5434,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			// This bar answers Shell_NotifyIconGetRect (a re-created primary bar takes over).
 			TrayHostService.IconRectProvider = _iconRectProvider ??= QueryTrayIconRect;
+			_trayBar = this;
 		}
 		EnsureSystemTrayButtons();
 		if (_shellPid == 0)
@@ -5440,9 +5442,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_shellPid = TrayReader.ShellProcessId();
 		}
 		AppSettings st = SettingsStore.Current;
-		bool quiet = TrayQuiet(st);
-		HashSet<string> forceShown = new HashSet<string>(st.TrayForceShown ?? new List<string>());
-		HashSet<string> forceHidden = new HashSet<string>(st.TrayForceHidden ?? new List<string>());
 		HashSet<string> seen = new HashSet<string>();
 		int index = 0;
 		foreach (TrayIconInfo info in live)
@@ -5491,15 +5490,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					stable = key;
 				}
 			}
-			bool over = info.FromOverflow || quiet;
-			if (forceShown.Contains(stable))
-			{
-				over = false;
-			}
-			else if (forceHidden.Contains(stable))
-			{
-				over = true;
-			}
+			bool over = TrayChoice.Behind(st, stable, info.FromOverflow);
 			ObservableCollection<TrayAppIcon> coll = (over ? _overflowIcons : _appIcons);
 			Dictionary<string, TrayAppIcon> dict = (over ? _overflowByKey : _appByKey);
 			ObservableCollection<TrayAppIcon> otherColl = (over ? _appIcons : _overflowIcons);
@@ -5539,6 +5530,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ApplyCallbackAndVersion(vm, info);
 			vm.IsAudioSwitcher = audioSwitcher;
 			vm.IsOwn = ownerPid == _ownPid;
+			vm.FromOverflow = info.FromOverflow;
 			vm.Hidden = info.Hidden; vm.ExecutablePath = info.ExecutablePath;
 			vm.Tooltip = (string.IsNullOrEmpty(info.Tooltip) ? "" : info.Tooltip);
 			if (info.HIcon != vm.HIcon || vm.Image == null)
@@ -5612,11 +5604,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_lastTrayDiagSig = diagSig;
 			Logger.Log($"[traydiag] source={(TrayHostService.Active ? "host" : (Win11TrayReader.IsWin11 ? "registry" : "toolbar"))} live={live.Count} bar={_appIcons.Count} overflow={_overflowIcons.Count} nocallback={noCallback}");
 		}
-		OverflowChevron.Visibility = ((_overflowIcons.Count <= 0) ? Visibility.Collapsed : Visibility.Visible);
-		if (_overflowIcons.Count == 0 && OverflowPopup.IsOpen)
-		{
-			OverflowPopup.IsOpen = false;
-		}
+		ShowTrayArrow();
 		DeliverPendingTrayEvent();
 		ArmTraySettle();
 	}
@@ -5868,6 +5856,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TrayAppIcon item = _trayDragItem;
 		_trayDragItem = null;
 		_trayDragging = true;
+		ShowTrayDropPlaces(item);
 		_trayGhost = new TrayDragGhost(item.Image);
 		UIElement src = (UIElement)sender;
 		src.GiveFeedback += OnFeedback;
@@ -5886,6 +5875,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_trayGhost = null;
 			ClearTrayDropHints();
 			_trayDragging = false;
+			ShowTrayDropPlaces(null);
+			RefreshTrayChoices();
 			if (_trayApplyDeferred)
 			{
 				// An icon change (a repaired callback, a removal, a version) arrived during the drag: pick it up now.
@@ -5989,7 +5980,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		bool draggedOverflow = _overflowIcons.Contains(dragged);
 		if (draggedOverflow != targetOverflow)
 		{
-			MoveTrayZone(dragged, targetOverflow);
+			PlaceTrayApp(dragged.StableKey, onBar: !targetOverflow);
 		}
 		ObservableCollection<TrayAppIcon> coll = (targetOverflow ? _overflowIcons : _appIcons);
 		if (coll.Contains(dragged) && coll.Contains(target))
@@ -6021,28 +6012,15 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void OnTrayStripDrop(object sender, System.Windows.DragEventArgs e)
 	{
-		if (!e.Data.GetDataPresent("Win81TrayIcon"))
-		{
-			return;
-		}
-		e.Handled = true;
-		if (!(e.Data.GetData("Win81TrayIcon") is TrayAppIcon dragged))
-		{
-			return;
-		}
-		if (_overflowIcons.Contains(dragged))
-		{
-			MoveTrayZone(dragged, toOverflow: false);
-		}
-		if (_appIcons.Contains(dragged))
+		if (DropTrayIconOnBar(e) && DraggedTrayIcon(e) is TrayAppIcon dragged)
 		{
 			int f = _appIcons.IndexOf(dragged);
-			if (f != _appIcons.Count - 1)
+			if (f >= 0 && f != _appIcons.Count - 1)
 			{
 				_appIcons.Move(f, _appIcons.Count - 1);
+				SaveTrayOrder();
 			}
 		}
-		SaveTrayOrder();
 	}
 
 	private void OnTrayHideDrop(object sender, System.Windows.DragEventArgs e)
@@ -6052,38 +6030,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			e.Handled = true;
 			if (e.Data.GetData("Win81TrayIcon") is TrayAppIcon dragged && dragged.HostElement == null && !_overflowIcons.Contains(dragged))
 			{
-				MoveTrayZone(dragged, toOverflow: true);
+				PlaceTrayApp(dragged.StableKey, onBar: false);
 			}
-		}
-	}
-
-	private void MoveTrayZone(TrayAppIcon a, bool toOverflow)
-	{
-		ObservableCollection<TrayAppIcon> fromColl = (toOverflow ? _appIcons : _overflowIcons);
-		ObservableCollection<TrayAppIcon> toColl = (toOverflow ? _overflowIcons : _appIcons);
-		Dictionary<string, TrayAppIcon> fromDict = (toOverflow ? _appByKey : _overflowByKey);
-		Dictionary<string, TrayAppIcon> toDict = (toOverflow ? _overflowByKey : _appByKey);
-		string key = a.Key;
-		fromColl.Remove(a);
-		fromDict.Remove(key);
-		if (!toColl.Contains(a))
-		{
-			toColl.Add(a);
-		}
-		toDict[key] = a;
-		if (!string.IsNullOrEmpty(a.StableKey))
-		{
-			SettingsStore.Update(delegate(AppSettings s)
-			{
-				s.TrayForceShown.Remove(a.StableKey);
-				s.TrayForceHidden.Remove(a.StableKey);
-				(toOverflow ? s.TrayForceHidden : s.TrayForceShown).Add(a.StableKey);
-			});
-		}
-		OverflowChevron.Visibility = ((_overflowIcons.Count <= 0) ? Visibility.Collapsed : Visibility.Visible);
-		if (_overflowIcons.Count == 0 && OverflowPopup.IsOpen)
-		{
-			OverflowPopup.IsOpen = false;
 		}
 	}
 
@@ -6097,10 +6045,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				keys.Add(a.StableKey);
 			}
 		}
-		SettingsStore.Update(delegate(AppSettings s)
-		{
-			s.TrayOrder = keys;
-		});
+		TrayChoice.Write(delegate(AppSettings s) { s.TrayOrder = keys; });
 	}
 
 	private void OnOverflowChevron(object sender, RoutedEventArgs e)
@@ -12136,12 +12081,22 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		// Accept a classic app (.exe/.lnk FileDrop) OR a virtual app dragged from the shell (UWP / Start-menu item,
 		// which arrives as a "Shell IDList Array" with no file path). ShellDropResolver.CanPin covers both.
+		// A tray icon can land anywhere on the bar too.
+		if (DraggedTrayIcon(e) != null)
+		{
+			OnTrayDragOver(sender, e);
+			return;
+		}
 		e.Effects = (ShellDropResolver.CanPin(e.Data) ? System.Windows.DragDropEffects.Link : System.Windows.DragDropEffects.None);
 		e.Handled = true;
 	}
 
 	private void OnPinFileDrop(object sender, System.Windows.DragEventArgs e)
 	{
+		if (DropTrayIconOnBar(e))
+		{
+			return;
+		}
 		try
 		{
 			List<PinnedApp> resolved = ShellDropResolver.Resolve(e.Data);

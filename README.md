@@ -73,6 +73,9 @@ In the Premium look the panels and the taskbar are frosted glass. "Appearance"
 and "Desktop & taskbar" in PC settings also offer light glass, a solid colour,
 and a taskbar that is only its icons on the wallpaper.
 
+Each app's tray icon can stay on the taskbar or wait behind the arrow: drag it
+there, right-click the arrow for a list, or use the switches in PC settings.
+
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
 

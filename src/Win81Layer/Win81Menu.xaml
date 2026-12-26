@@ -74,6 +74,7 @@
       <Trigger Property="FrameworkElement.Tag" Value="toggle">
         <Setter TargetName="Toggle" Property="Visibility" Value="Visible" />
         <Setter TargetName="Check" Property="Visibility" Value="Collapsed" />
+        <Setter TargetName="IconHost" Property="Visibility" Value="Visible" />
       </Trigger>
       <MultiTrigger>
         <MultiTrigger.Conditions>
@@ -155,6 +156,7 @@
       <Trigger Property="FrameworkElement.Tag" Value="toggle">
         <Setter TargetName="Toggle" Property="Visibility" Value="Visible" />
         <Setter TargetName="Check" Property="Visibility" Value="Collapsed" />
+        <Setter TargetName="IconHost" Property="Visibility" Value="Visible" />
       </Trigger>
       <MultiTrigger>
         <MultiTrigger.Conditions>

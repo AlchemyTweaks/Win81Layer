@@ -26,6 +26,9 @@ public sealed class TrayAppIcon : INotifyPropertyChanged
 
 	public bool Hidden;
 
+	// The classic toolbar itself keeps this icon in its overflow.
+	internal bool FromOverflow;
+
 	// True for the repurposed system audio/volume indicator (explorer-owned, no callback). Left-click cycles the default
 	// output device; right-click opens a device picker. Distinguishes it from real forwardable tray icons.
 	public bool IsAudioSwitcher;

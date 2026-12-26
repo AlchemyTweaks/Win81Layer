@@ -1340,7 +1340,7 @@ internal static partial class SeasonalDiagnostics
 			start.QaRenderSeason(Path.Combine(outDir, "start-normal.png"), 1920.0, 1080.0, withAmbient: true);
 			bool normalSettled = start.QaBackgroundSettled;
 			(int diff, int total) = PixelDiff(Path.Combine(outDir, "start-before.png"), Path.Combine(outDir, "start-normal.png"));
-			Check("normal-look-matches-before", beforeSettled && normalSettled && diff == 0, $"differing pixels={diff}/{total} settled={beforeSettled}/{normalSettled} mode={real.StartBgMode}");
+			Check("normal-look-matches-before", beforeSettled && normalSettled && diff == 0, $"differing pixels={diff}/{total} settled={beforeSettled}/{normalSettled} mode={real.StartBgMode} restored={start.QaRestored}");
 			Metrics["NormalVsBeforeDiffPixels"] = diff;
 			ActionCenter.QaRenderMetro(Path.Combine(outDir, "actioncenter-normal.png"), ActionCenterQaDevice.Laptop, currentTheme: true);
 			RenderTaskbarNormal(Path.Combine(outDir, "taskbar-normal.png"), real);

@@ -327,6 +327,12 @@ public partial class TaskbarWindow
 	}
 
 	// QA: where the window really is (it must stay off the screens in a test).
+	internal string QaWhere()
+	{
+		bool ok = GetWindowRect(new System.Windows.Interop.WindowInteropHelper(this).Handle, out RECT r);
+		return $"known={ok} {r.left},{r.top} to {r.right},{r.bottom}";
+	}
+
 	internal bool QaOffScreen()
 	{
 		nint h = new System.Windows.Interop.WindowInteropHelper(this).Handle;

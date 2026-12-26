@@ -1416,10 +1416,24 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		return (wallpapers.Count, sw.ElapsedMilliseconds);
 	}
 
-	internal long QaRenderPersonalize(string outPath, double width = 1366.0, double height = 768.0)
+	// How often a render found this window minimized (somebody pressed Show desktop during the test): it then ignores its
+	// size, so it is put back first.
+	internal int QaRestored { get; private set; }
+
+	private void QaResize(double width, double height)
 	{
+		if (WindowState != WindowState.Normal)
+		{
+			QaRestored++;
+			WindowState = WindowState.Normal;
+		}
 		Width = width;
 		Height = height;
+	}
+
+	internal long QaRenderPersonalize(string outPath, double width = 1366.0, double height = 768.0)
+	{
+		QaResize(width, height);
 		Left = -4000.0;
 		Top = -4000.0;
 		// Never activated (so no deactivation can hide Start mid-render), and any pending background work (a picture
@@ -1473,8 +1487,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 	// without activation. Only used with the synthetic diagnostics board.
 	internal void QaRenderSeason(string outPath, double width, double height, bool withAmbient, bool allApps = false)
 	{
-		Width = width;
-		Height = height;
+		QaResize(width, height);
 		Left = -6000.0;
 		Top = -6000.0;
 		base.ShowActivated = false;

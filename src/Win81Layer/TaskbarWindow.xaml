@@ -731,9 +731,9 @@
           <TextBlock Foreground="#DDFFFFFF" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding RamText}" />
           <TextBlock Foreground="#AAFFFFFF" FontFamily="Segoe UI" FontSize="11" VerticalAlignment="Center" Text="{Binding NetText}" />
         </StackPanel>
-        <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Show hidden icons (drop an icon here to hide it)" Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
+        <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Hidden icons. Drag one onto the taskbar to keep it there, or right-click to choose." Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" MouseRightButtonUp="OnOverflowChevronRightClick" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
         <Popup Name="OverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=OverflowChevron}" Opened="OnBarPopupOpened">
-          <local:RimBorder Glass="True" Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="4,4" UseLayoutRounding="True">
+          <local:RimBorder Glass="True" Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="4,4" UseLayoutRounding="True" AllowDrop="True" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop">
             <ItemsControl Name="OverflowHost" ItemTemplate="{StaticResource TrayIconTemplate}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -750,6 +750,9 @@
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
         </ItemsControl>
+        <Grid Name="TrayDropSlot" Width="{DynamicResource TB.TraySlotWidth}" Visibility="Collapsed">
+          <Border Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}" Background="{DynamicResource TB.GlyphHover}" BorderBrush="{DynamicResource MenuAccent}" BorderThickness="1" />
+        </Grid>
         <Button Name="NetButton" Style="{StaticResource TrayIcon}" ToolTip="{Binding NetTip}" Click="OnNetworkClick" MouseRightButtonUp="OnNetworkRightClick">
           <Image Width="{DynamicResource TB.Win81TrayIconSize}" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" Source="{Binding NetImage}" Opacity="{DynamicResource TB.SystemGlyphOpacity}" />
         </Button>

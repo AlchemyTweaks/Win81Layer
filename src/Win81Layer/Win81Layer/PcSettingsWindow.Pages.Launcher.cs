@@ -584,11 +584,6 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}, width: 200.0));
 		pg.Header("Clock & icons");
-		pg.Add(ChoiceRow("taskbar.trayicons", new[] { "Behind the arrow", "All on the bar" }, TaskbarWindow.TrayQuiet(s) ? 0 : 1, delegate(int i)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.TrayAppIcons = i == 0 ? "Hidden" : "All"; });
-			TaskbarWindow.RaiseTrayChanged();
-		}, secondary: "Drag an icon out of the arrow to keep it on the bar", width: 200.0));
 		pg.Add(ChoiceRow("taskbar.symbols", new[] { "Thin lines", "Windows 8.1 pictures" }, TraySymbols.Style(s.TraySymbols) == TraySymbols.LineId ? 0 : 1, delegate(int i)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TraySymbols = i == 0 ? TraySymbols.LineId : TraySymbols.Win81Id; });
@@ -599,6 +594,18 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ClockShowDate = on; });
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}));
+		pg.Header("App icons beside the clock");
+		List<Action> follow = new List<Action>();
+		foreach (TrayApp app in TaskbarWindow.TrayApps())
+		{
+			pg.Add(TrayAppRow(app, follow));
+		}
+		pg.Add(ChoiceRow("taskbar.trayicons", new[] { "Behind the arrow", "On the bar" }, TaskbarWindow.TrayQuiet(s) ? 0 : 1, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.TrayAppIcons = i == 0 ? "Hidden" : "All"; });
+			TaskbarWindow.RaiseTrayChanged();
+			follow.ForEach(f => f());
+		}, secondary: "And the ones you install later", width: 200.0));
 		pg.Header("Corners & edges");
 		pg.Add(ToggleRow("taskbar.hotcorners", s.HotCornersEnabled, delegate(bool on)
 		{
@@ -639,6 +646,17 @@ public sealed partial class PcSettingsWindow
 		pg.Header("More");
 		pg.Add(LinkRow("taskbar.windows"));
 		return pg.Done();
+	}
+
+	// One app's icon: on = on the bar, off = behind the arrow.
+	private FrameworkElement TrayAppRow(TrayApp app, List<Action> follow)
+	{
+		ToggleButton t = CompactToggle(app.OnBar, delegate(bool on) { TaskbarWindow.ChooseTrayApp(app.Key, on); });
+		// an app without a choice of its own goes where the row under the list says
+		follow.Add(() => SetQuiet(t, !TrayChoice.Behind(SettingsStore.Current, app.Key, fromOverflow: false)));
+		Grid row = RowShell(app.Name, null, null, t, out TextBlock label);
+		(label.Parent as StackPanel)?.Children.Insert(0, new Image { Source = app.Image, Width = 16.0, Height = 16.0, Margin = new Thickness(0.0, 0.0, 10.0, 0.0), VerticalAlignment = VerticalAlignment.Center });
+		return row;
 	}
 
 	// ===== Start & search =====
