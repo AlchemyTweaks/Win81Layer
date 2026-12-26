@@ -53,7 +53,7 @@ internal static class GlassBack
 	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least.
 	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read);
 
-	private static Material Of(string kind) => kind == ClearId ? new Material(4, 3, 0.32, 1.25, 3.7) : new Material(8, 4, 0.60, 1.4, 5.0);
+	private static Material Of(string kind) => kind == ClearId ? new Material(4, 3, 0.22, 1.25, 3.7) : new Material(8, 3, 0.36, 1.5, 4.5);
 
 	// The body for a panel at this place of the screen (device pixels); null keeps the plain body.
 	internal static ImageSource? Behind(Rectangle at, Brush? body)
@@ -395,7 +395,7 @@ internal static class GlassBack
 			BarGlass made;
 			try
 			{
-				Material m = Of(kind) with { Step = 4, Radius = kind == ClearId ? 1 : 5 };
+				Material m = Of(kind) with { Step = 4, Radius = kind == ClearId ? 1 : 4 };
 				string? own = probe ? DesktopWallpaperApi.PathAt(monitor) : null;
 				Small s = Wallpaper(own ?? path, position, desktop, monitor, strip, m.Step);
 				byte alpha = Alpha(s, body);
