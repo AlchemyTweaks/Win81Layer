@@ -1,0 +1,247 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media;
+
+namespace Win81Layer;
+
+// The network, sound and notification symbols beside the clock as thin lines of one weight: Windows' own icon font, drawn
+// on its own 16 pixel grid so the lines stay sharp. The Windows 8.1 pictures remain a setting (AppSettings.TraySymbols),
+// and they are what the Classic look shows.
+internal static class TraySymbols
+{
+	internal const string LineId = "Line";
+
+	internal const string Win81Id = "Windows81";
+
+	private static bool? _line;
+
+	internal static bool Line => _line ??= Style(SettingsStore.FastSnapshot.TraySymbols) == LineId && Family != null;
+
+	// The bars call this before they lay out their tray, so a changed setting shows at once.
+	internal static void Reload() => _line = null;
+
+	internal static string Style(string? setting)
+	{
+		return setting switch
+		{
+			LineId => LineId,
+			Win81Id => Win81Id,
+			_ => Look.Premium ? LineId : Win81Id
+		};
+	}
+
+	private const double Behind = 0.32;
+
+	private static readonly Dictionary<string, ImageSource> Cache = new Dictionary<string, ImageSource>(StringComparer.Ordinal);
+
+	// The font comes with Windows 11; without it the pictures are used.
+	private static readonly GlyphTypeface? Family = Load();
+
+	private static GlyphTypeface? Load()
+	{
+		try
+		{
+			FontFamily f = new FontFamily("Segoe Fluent Icons");
+			Typeface t = new Typeface(f, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+			return t.TryGetGlyphTypeface(out GlyphTypeface g) && g.CharacterToGlyphMap.ContainsKey(0xE839) && g.CharacterToGlyphMap.ContainsKey(0xE995) ? g : null;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	// null: this state has no line symbol, the caller keeps its picture.
+	internal static ImageSource? Network(NetState81 state, int px)
+	{
+		if (!Line)
+		{
+			return null;
+		}
+		NetworkIconState s = state.EffectiveIconState;
+		bool error = s is NetworkIconState.NotConnected or NetworkIconState.CableUnplugged or NetworkIconState.NetworkError;
+		bool warn = s is NetworkIconState.Limited or NetworkIconState.NoInternet or NetworkIconState.Unidentified or NetworkIconState.CaptivePortal or NetworkIconState.DataWarning;
+		switch (state.Kind)
+		{
+			case NetKind.Ethernet:
+				return Draw(px, error ? 0xEB55 : warn ? 0xEB56 : 0xE839);
+			case NetKind.Wifi:
+				if (error || warn)
+				{
+					return Draw(px, error ? 0xEB5E : 0xEB63);
+				}
+				return state.Bars switch
+				{
+					>= 4 => Draw(px, 0xE701),
+					3 => Draw(px, 0xE874, 0xE701),
+					2 => Draw(px, 0xE873, 0xE701),
+					_ => Draw(px, 0xE872, 0xE701)
+				};
+			case NetKind.Airplane:
+				return Draw(px, 0xE709);
+			case NetKind.Offline:
+				return Draw(px, 0xF384);
+			default:
+				return null;
+		}
+	}
+
+	internal static ImageSource? Volume(int percent, bool muted, int px)
+	{
+		if (!Line)
+		{
+			return null;
+		}
+		return muted ? Draw(px, 0xE74F)
+			: percent <= 0 ? Draw(px, 0xE992, 0xE995)
+			: percent < 34 ? Draw(px, 0xE993, 0xE995)
+			: percent < 67 ? Draw(px, 0xE994, 0xE995)
+			: Draw(px, 0xE995);
+	}
+
+	internal static ImageSource? Notifications(int px) => Line ? Draw(px, 0xE91C) : null;
+
+	// The font's em for a tray frame: always a multiple of 4, which is where its lines fall on whole pixels.
+	internal static int Em(int px) => px switch
+	{
+		<= 16 => px,
+		<= 20 => 16,
+		<= 24 => 20,
+		<= 32 => 24,
+		<= 40 => 32,
+		<= 48 => 40,
+		_ => 48
+	};
+
+	// A picture of px by px device pixels: the symbol in the middle, on whole pixels; behind it, faint, the full symbol it is
+	// a part of (the waves a lower volume or a weaker signal does not reach).
+	private static ImageSource? Draw(int px, int symbol, int behind = 0)
+	{
+		string key = $"{px}:{symbol:X}:{behind:X}";
+		if (Cache.TryGetValue(key, out ImageSource? cached))
+		{
+			return cached;
+		}
+		int em = Em(px);
+		Geometry? front = Outline(symbol, em);
+		if (front == null)
+		{
+			return null;
+		}
+		int at = (px - em) / 2;
+		DrawingGroup g = new DrawingGroup();
+		g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0.0, 0.0, px, px))));
+		DrawingGroup lines = new DrawingGroup { Transform = new TranslateTransform(at, at) };
+		if (behind != 0 && Outline(behind, em) is Geometry back)
+		{
+			DrawingGroup faint = new DrawingGroup { Opacity = Behind };
+			faint.Children.Add(new GeometryDrawing(Brushes.White, null, back));
+			lines.Children.Add(faint);
+		}
+		lines.Children.Add(new GeometryDrawing(Brushes.White, null, front));
+		g.Children.Add(lines);
+		DrawingImage image = new DrawingImage(g);
+		image.Freeze();
+		Cache[key] = image;
+		return image;
+	}
+
+	private static Geometry? Outline(int symbol, int em)
+	{
+		try
+		{
+			if (Family == null || !Family.CharacterToGlyphMap.TryGetValue(symbol, out ushort glyph))
+			{
+				return null;
+			}
+			// (the em box from its top: the outline itself is measured from the baseline)
+			Geometry g = Family.GetGlyphOutline(glyph, em, em).Clone();
+			g.Transform = new TranslateTransform(0.0, Math.Round(Family.Baseline * em));
+			g.Freeze();
+			return g;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	// QA (--looktest): every symbol exists in the font, sits inside its frame and has lines that are fully lit (a symbol
+	// between two pixels would be grey all over).
+	internal static (bool Ok, string Note) Qa(int px)
+	{
+		if (Family == null)
+		{
+			return (true, "no line font on this PC, the pictures are used");
+		}
+		NetState81 Net(NetKind kind, int bars, NetworkIconState state) => new NetState81(kind, "", bars, true, state);
+		(string Name, ImageSource? Image)[] all =
+		{
+			("ethernet", Network(Net(NetKind.Ethernet, 0, NetworkIconState.Connected), px)),
+			("ethernet-off", Network(Net(NetKind.Ethernet, 0, NetworkIconState.CableUnplugged), px)),
+			("ethernet-warn", Network(Net(NetKind.Ethernet, 0, NetworkIconState.NoInternet), px)),
+			("wifi-1", Network(Net(NetKind.Wifi, 1, NetworkIconState.Connected), px)),
+			("wifi-2", Network(Net(NetKind.Wifi, 2, NetworkIconState.Connected), px)),
+			("wifi-3", Network(Net(NetKind.Wifi, 3, NetworkIconState.Connected), px)),
+			("wifi-4", Network(Net(NetKind.Wifi, 4, NetworkIconState.Connected), px)),
+			("wifi-warn", Network(Net(NetKind.Wifi, 4, NetworkIconState.NoInternet), px)),
+			("airplane", Network(Net(NetKind.Airplane, 0, NetworkIconState.Airplane), px)),
+			("offline", Network(Net(NetKind.Offline, 0, NetworkIconState.Offline), px)),
+			("volume-off", Volume(50, true, px)),
+			("volume-0", Volume(0, false, px)),
+			("volume-1", Volume(20, false, px)),
+			("volume-2", Volume(50, false, px)),
+			("volume-3", Volume(100, false, px)),
+			("notifications", Notifications(px))
+		};
+		List<string> bad = new List<string>();
+		foreach ((string name, ImageSource? image) in all)
+		{
+			if (image is not DrawingImage { Drawing: DrawingGroup d } || image.Width != px || image.Height != px)
+			{
+				bad.Add(name + (image == null ? " missing" : $" {image.Width:0.##}x{image.Height:0.##}"));
+				continue;
+			}
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext dc = v.RenderOpen())
+			{
+				dc.DrawImage(image, new Rect(0.0, 0.0, px, px));
+			}
+			System.Windows.Media.Imaging.RenderTargetBitmap rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(px, px, 96.0, 96.0, PixelFormats.Pbgra32);
+			rtb.Render(v);
+			byte[] bits = new byte[px * px * 4];
+			rtb.CopyPixels(bits, px * 4, 0);
+			int full = 0, some = 0;
+			for (int i = 3; i < bits.Length; i += 4)
+			{
+				if (bits[i] >= 0xE0) full++;
+				if (bits[i] >= 0x10) some++;
+			}
+			// (the waves of a weak signal are curves: only their dot is fully lit)
+			if (some < px || full < (name.StartsWith("wifi", StringComparison.Ordinal) ? 4 : px / 2))
+			{
+				bad.Add($"{name} lit={full}/{some}");
+			}
+		}
+		return (bad.Count == 0, bad.Count == 0 ? $"{all.Length} symbols at {px} px" : string.Join("; ", bad));
+	}
+
+	internal static IEnumerable<ImageSource> QaSheet(int px)
+	{
+		NetState81 Net(NetKind kind, int bars, NetworkIconState state) => new NetState81(kind, "", bars, true, state);
+		return new[]
+		{
+			Network(Net(NetKind.Ethernet, 0, NetworkIconState.Connected), px), Network(Net(NetKind.Ethernet, 0, NetworkIconState.CableUnplugged), px),
+			Network(Net(NetKind.Ethernet, 0, NetworkIconState.NoInternet), px), Network(Net(NetKind.Wifi, 1, NetworkIconState.Connected), px),
+			Network(Net(NetKind.Wifi, 2, NetworkIconState.Connected), px), Network(Net(NetKind.Wifi, 3, NetworkIconState.Connected), px),
+			Network(Net(NetKind.Wifi, 4, NetworkIconState.Connected), px), Network(Net(NetKind.Airplane, 0, NetworkIconState.Airplane), px),
+			Network(Net(NetKind.Offline, 0, NetworkIconState.Offline), px), Volume(50, true, px), Volume(0, false, px), Volume(20, false, px),
+			Volume(50, false, px), Volume(100, false, px), Notifications(px)
+		}.Where(i => i != null)!;
+	}
+}

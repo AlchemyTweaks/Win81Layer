@@ -9,7 +9,8 @@ namespace Win81Layer;
 // The launcher's one design language. Every surface takes its corners, its gaps and its light edge from here, so the
 // taskbar, the menus, Start and the flyouts read as one piece. AppSettings.ShellLook picks it: "Premium" (the default) or
 // "Classic", the flat square look of Windows 8.1. Read once at start, like theme.json, so a change needs a restart.
-// Nothing here costs anything while the launcher is idle: no blur, no effects, only frozen brushes and rounded borders.
+// Nothing here costs anything while the launcher is idle: only frozen brushes and rounded borders. The frosted glass of the
+// panels (GlassBack) is a still picture made once when a panel opens.
 public static class Look
 {
 	internal const string ClassicId = "Classic";
@@ -213,6 +214,12 @@ public static class Look
 
 	// A panel's edge: a thin rim that catches light at the top and fades towards the bottom.
 	public static readonly Brush Rim = Vertical(Color.FromArgb(0x34, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x14, 0xFF, 0xF4, 0xE8));
+
+	// Glass catches more light along its edge.
+	internal static readonly Brush GlassRim = Vertical(Color.FromArgb(0x5C, 0xFF, 0xF8, 0xF0), Color.FromArgb(0x1C, 0xFF, 0xF4, 0xE8));
+
+	// The strip at a glass panel's foot: a little darker than the glass.
+	internal static readonly Brush Dim = Solid(Color.FromArgb(0x26, 0x00, 0x00, 0x00));
 
 	internal static readonly Brush RimSoft = Vertical(Color.FromArgb(0x26, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x0E, 0xFF, 0xF4, 0xE8));
 

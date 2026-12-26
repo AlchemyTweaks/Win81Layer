@@ -122,7 +122,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 
 	// TRAY speaker: the same state as the 1:1 ink-centred tray canvas at _trayPx. Separate from VolumeImage so the flyout's
 	// square speaker is unaffected. Null exactly when VolumeImage is null (same manifest entry).
-	public ImageSource? TrayVolumeImage => Win81AssetResolver.GetTrayAsset(VolumeSemantic, _trayPx);
+	public ImageSource? TrayVolumeImage => TraySymbols.Volume(_volumePct, Muted, _trayPx) ?? Win81AssetResolver.GetTrayAsset(VolumeSemantic, _trayPx);
 
 	// FLYOUT header icon (large, ~44px). The authentic SndVolSSO raster tops out at a 32px native frame, so it upscaled
 	// SOFT in the big header ("θολό"). Use a crisp VECTOR of the Segoe MDL2 speaker instead — razor-sharp at any header
@@ -130,9 +130,9 @@ public sealed class TrayVm : INotifyPropertyChanged
 	// glyph buttons (Playback / Recording / Sounds / Settings). fillFraction 0.72 restores the padding the old asset needed.
 	public ImageSource? VolumeImagePadded => GlyphImage81.Get("Segoe MDL2 Assets", VolumeCp, System.Windows.Media.Colors.White, 0.72);
 
-	public System.Windows.Visibility VolumeImageVis => VolumeImage != null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+	public System.Windows.Visibility VolumeImageVis => TraySymbols.Line || VolumeImage != null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
-	public System.Windows.Visibility VolumeGlyphVis => VolumeImage != null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+	public System.Windows.Visibility VolumeGlyphVis => TraySymbols.Line || VolumeImage != null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
 
 	public string VolumeTip => Muted ? "Volume: muted" : $"Volume: {_volumePct}%";
 
@@ -411,7 +411,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 		{
 			NetImage = NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, _trayPx);
 		}
-		OnCh("VolumeImage"); OnCh("VolumeImagePadded"); OnCh("TrayVolumeImage");
+		OnCh("VolumeImage"); OnCh("VolumeImagePadded"); OnCh("VolumeImageVis"); OnCh("VolumeGlyphVis"); OnCh("TrayVolumeImage");
 	}
 
 	public void SetNetwork(NetState81 state)
@@ -420,7 +420,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 		// Prefer the AUTHENTIC extracted Windows 8.1 network icon (pnidui.dll); fall back to the vector renderer if the
 		// asset library isn't present or lacks this state, so the tray icon can never break. Requested at the bar's tray
 		// frame (_trayPx) as the 1:1 ink-centred tray canvas, so it matches the speaker and flag in size and centre line.
-		NetImage = Win81AssetResolver.NetworkTrayImage(state, _trayPx) ?? NetIcons81.For(state, _trayPx);
+		NetImage = TraySymbols.Network(state, _trayPx) ?? Win81AssetResolver.NetworkTrayImage(state, _trayPx) ?? NetIcons81.For(state, _trayPx);
 		string name = state.Kind switch
 		{
 			NetKind.Wifi => string.IsNullOrWhiteSpace(state.Label) ? "Wi-Fi" : state.Label,

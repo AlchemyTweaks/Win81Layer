@@ -1195,7 +1195,18 @@ internal static partial class SeasonalDiagnostics
 				(double pr, double pg, double pb) = RegionAverage(devices, 120, soundRow, 90, rowPart);
 				double navC = Contrast(Color.FromRgb((byte)sr, (byte)sg, (byte)sb), Color.FromRgb((byte)pr, (byte)pg, (byte)pb));
 				got.Add($"pc nav selected fill={navC:F2}");
-				if (navC < 3.0)
+				if (Look.Premium)
+				{
+					// a soft wash, and the accent line at its left end is the mark that has to stand out
+					(double lr, double lg, double lb) = RegionAverage(devices, 9, 147, 2, 12);
+					double lineC = Contrast(Color.FromRgb((byte)lr, (byte)lg, (byte)lb), Color.FromRgb((byte)pr, (byte)pg, (byte)pb));
+					got.Add($"pc nav selected line={lineC:F2}");
+					if (navC < 1.5 || lineC < 3.0)
+					{
+						bad.Add($"pc nav selected fill {navC:F2} < 1.5 or line {lineC:F2} < 3");
+					}
+				}
+				else if (navC < 3.0)
 				{
 					bad.Add($"pc nav selected fill {navC:F2} < 3");
 				}

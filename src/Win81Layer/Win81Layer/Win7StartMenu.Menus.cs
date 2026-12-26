@@ -633,7 +633,7 @@ public sealed partial class Win7StartMenu
     // Popup: a 4 px transparent margin on the right and bottom holds a two-step painted shadow (offsets 2 and 4); the menu
     // is W7.MenuBg with a 1 px border and 2 px padding, and a 26 px gutter with a two-tone line at x 26 and 27.
     private static readonly Lazy<Style?> W7MenuStyle = new Lazy<Style?>(() => ParseXaml<Style>(
-        "<Style " + XamlNs + " TargetType=\"ContextMenu\">" +
+        "<Style " + XamlNs + " xmlns:l=\"clr-namespace:Win81Layer;assembly=" + typeof(RimBorder).Assembly.GetName().Name + "\" TargetType=\"ContextMenu\">" +
         "<Setter Property=\"OverridesDefaultStyle\" Value=\"True\"/>" +
         "<Setter Property=\"HasDropShadow\" Value=\"False\"/>" +
         "<Setter Property=\"SnapsToDevicePixels\" Value=\"True\"/>" +
@@ -650,14 +650,14 @@ public sealed partial class Win7StartMenu
         "<Grid Margin=\"0,0,4,4\">" +
         "<Border Margin=\"4,4,-4,-4\" Background=\"{DynamicResource W7.MenuShadow2}\"/>" +
         "<Border Margin=\"2,2,-2,-2\" Background=\"{DynamicResource W7.MenuShadow1}\"/>" +
-        "<Border Background=\"{DynamicResource W7.MenuBg}\" BorderBrush=\"{DynamicResource W7.MenuBorder}\" BorderThickness=\"1\" " + (Look.Premium ? "CornerRadius=\"12\" Padding=\"5\"" : "Padding=\"2\"") + ">" +
+        "<l:RimBorder Glass=\"True\" Background=\"{DynamicResource W7.MenuBg}\" BorderBrush=\"{DynamicResource W7.MenuBorder}\" BorderThickness=\"1\" " + (Look.Premium ? "CornerRadius=\"12\" Padding=\"5\"" : "Padding=\"2\"") + ">" +
         "<Grid>" +
         "<Rectangle Width=\"26\" HorizontalAlignment=\"Left\" Fill=\"{DynamicResource W7.MenuGutter}\"/>" +
         "<Rectangle Width=\"1\" HorizontalAlignment=\"Left\" Margin=\"26,0,0,0\" Fill=\"{DynamicResource W7.MenuGutterLine}\"/>" +
         "<Rectangle Width=\"1\" HorizontalAlignment=\"Left\" Margin=\"27,0,0,0\" Fill=\"{DynamicResource W7.MenuGutterLine2}\"/>" +
         "<ItemsPresenter KeyboardNavigation.DirectionalNavigation=\"Cycle\"/>" +
         "</Grid>" +
-        "</Border>" +
+        "</l:RimBorder>" +
         "</Grid>" +
         "</ControlTemplate>" +
         "</Setter.Value></Setter>" +

@@ -45,6 +45,7 @@
       <SolidColorBrush x:Key="TB.FlyoutValueInk" Color="#E8FFFFFF" />
       <SolidColorBrush x:Key="TB.FlyoutSecondaryInk" Color="#B8FFFFFF" />
       <SolidColorBrush x:Key="TB.NetworkBackground" Color="#FF07345F" />
+      <SolidColorBrush x:Key="TB.NetworkInner" Color="#FF07345F" />
       <SolidColorBrush x:Key="TB.NetworkHeader" Color="#FF084A85" />
       <SolidColorBrush x:Key="TB.NetworkFooter" Color="#FF052D55" />
       <SolidColorBrush x:Key="TB.NetworkBorder" Color="#FF0B72C4" />
@@ -667,7 +668,7 @@
       </ItemsControl>
       <Button Name="TaskOverflowButton" Grid.Column="1" Width="40" Style="{StaticResource TrayGlyph}" Content="&#xE70D;" ToolTip="More open apps" Visibility="Collapsed" Click="OnTaskOverflow" />
       <Popup Name="TaskOverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=TaskOverflowButton}" Opened="OnBarPopupOpened">
-        <local:RimBorder Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="6" MinWidth="188" MaxWidth="268" UseLayoutRounding="True">
+        <local:RimBorder Glass="True" Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="6" MinWidth="188" MaxWidth="268" UseLayoutRounding="True">
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="464">
             <StackPanel>
               <StackPanel Name="PinOverflowSection" Visibility="Collapsed">
@@ -732,7 +733,7 @@
         </StackPanel>
         <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Show hidden icons (drop an icon here to hide it)" Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
         <Popup Name="OverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=OverflowChevron}" Opened="OnBarPopupOpened">
-          <local:RimBorder Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="4,4" UseLayoutRounding="True">
+          <local:RimBorder Glass="True" Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="4,4" UseLayoutRounding="True">
             <ItemsControl Name="OverflowHost" ItemTemplate="{StaticResource TrayIconTemplate}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -753,11 +754,11 @@
           <Image Width="{DynamicResource TB.Win81TrayIconSize}" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" Source="{Binding NetImage}" Opacity="{DynamicResource TB.SystemGlyphOpacity}" />
         </Button>
         <Popup Name="NetPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=NetButton}" Opened="OnNetworkPopupOpened" Closed="OnNetworkPopupClosed">
-          <local:RimBorder x:Name="NetworkFlyoutRoot" Width="376" Height="444" Background="#00000000" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder Glass="True" x:Name="NetworkFlyoutRoot" Width="376" Height="444" Background="#00000000" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform>
               <TranslateTransform x:Name="NetworkFlyoutSlide" />
             </Border.RenderTransform>
-            <Grid Background="{DynamicResource TB.NetworkBackground}" local:Look.ClipRadius="15">
+            <Grid Background="{DynamicResource TB.NetworkInner}" local:Look.ClipRadius="15">
               <Grid.RowDefinitions>
                 <RowDefinition x:Name="NetworkHeaderRow" Height="100" />
                 <RowDefinition Height="*" />
@@ -871,7 +872,7 @@
           </local:RimBorder>
         </Popup>
         <Popup Name="NetworkCommandPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=NetButton}" Opened="OnNetworkCommandPopupOpened" Closed="OnTrayCommandPopupClosed">
-          <local:RimBorder x:Name="NetworkCommandRoot" Width="290" Background="{DynamicResource TB.NetworkBackground}" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder Glass="True" x:Name="NetworkCommandRoot" Width="290" Background="{DynamicResource TB.NetworkBackground}" BorderBrush="{DynamicResource TB.NetworkBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform><TranslateTransform x:Name="NetworkCommandSlide" /></Border.RenderTransform>
             <StackPanel Name="NetworkCommandList" Margin="{x:Static local:Look.CommandListMargin}">
               <!-- the default command: a neutral row with a SemiBold label (an accent fill read as a stuck hover) -->
@@ -913,7 +914,7 @@
           <!-- The volume flyout: a compact quick-settings panel in the Action Center family, 376 DIP wide and as tall as its
                content (the master row, the output devices, the input device and the app volumes behind two disclosure rows,
                the footer). The frame and body appear at once; only VolumeContent moves and fades. -->
-          <local:RimBorder x:Name="VolumeFlyoutRoot" Width="376" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained" PreviewKeyDown="OnVolumeFlyoutKeyDown">
+          <local:RimBorder Glass="True" x:Name="VolumeFlyoutRoot" Width="376" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained" PreviewKeyDown="OnVolumeFlyoutKeyDown">
             <Grid ClipToBounds="True" local:Look.ClipRadius="15">
               <Grid Name="VolumeContent">
                 <Grid.RenderTransform>
@@ -1165,7 +1166,7 @@
           </local:RimBorder>
         </Popup>
         <Popup Name="SoundCommandPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=VolumeButton}" Opened="OnSoundCommandPopupOpened" Closed="OnTrayCommandPopupClosed">
-          <local:RimBorder x:Name="SoundCommandRoot" Width="272" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+          <local:RimBorder Glass="True" x:Name="SoundCommandRoot" Width="272" Background="{DynamicResource TB.SoundBackground}" BorderBrush="{DynamicResource TB.SoundBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
             <Border.RenderTransform><TranslateTransform x:Name="SoundCommandSlide" /></Border.RenderTransform>
             <StackPanel Name="SoundCommandList" Margin="{x:Static local:Look.CommandListMargin}">
               <!-- the default command: a neutral row with a SemiBold label; the icons are the flyout tiles' icons -->
@@ -1225,7 +1226,7 @@
         <!-- The clock and calendar: a compact quick-settings panel in the Action Center family, 376 x 357 DIP (the time and
              the date, the month and its navigation, six week rows, the settings footer). The frame and body appear at once;
              only ClockContent moves and fades. -->
-        <local:RimBorder x:Name="ClockFlyoutRoot" Width="376" Height="357" Background="{DynamicResource TB.ClockBackground}" BorderBrush="{DynamicResource TB.ClockBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnClockFlyoutKeyDown">
+        <local:RimBorder Glass="True" x:Name="ClockFlyoutRoot" Width="376" Height="357" Background="{DynamicResource TB.ClockBackground}" BorderBrush="{DynamicResource TB.ClockBorder}" BorderThickness="1" CornerRadius="{x:Static local:Look.PanelRadius}" ClipToBounds="True" SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnClockFlyoutKeyDown">
           <Grid ClipToBounds="True" local:Look.ClipRadius="15">
             <Grid Name="ClockContent">
               <Grid.RenderTransform>

@@ -1336,6 +1336,25 @@ public sealed partial class ActionCenter
 		return OpenExternal("Maps", GoogleMapsTarget);
 	}
 
+	// Once after the start, at idle: the panel's first layout and first Show, unseen, so the first real one is a warm one.
+	private void Rehearse()
+	{
+		_showing = true;
+		try
+		{
+			_isLaptop = SafeIsLaptop();
+			_projectConnected = System.Windows.Forms.Screen.AllScreens.Length > 1;
+			ApplyMetroTheme();
+			PlaceOnEdge();
+			RefreshMetroTileStates(animate: false);
+			WindowUtil.Rehearse(this);
+		}
+		finally
+		{
+			_showing = false;
+		}
+	}
+
 	private void ShowMetroPanel()
 	{
 		_dismissing = false;
@@ -1365,7 +1384,11 @@ public sealed partial class ActionCenter
 		_showing = true;
 		try
 		{
-			if (!base.IsVisible) Show();
+			if (!base.IsVisible)
+			{
+				(_frame as RimBorder)?.TakeGlass(_placedPx);
+				Show();
+			}
 			// in physical pixels once shown, so a window last hidden on a monitor of another DPI lands and sizes exactly
 			ApplyPlacementPx();
 			// Robustly take the real foreground (WindowUtil.ForceForeground, never attaching this thread), like Start. Plain

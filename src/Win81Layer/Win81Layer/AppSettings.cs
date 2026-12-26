@@ -268,6 +268,23 @@ public sealed class AppSettings
 	// consistent across displays.
 	public string ActionCenterPosition { get; set; } = "Right";
 
+	// What the bar is drawn on in the Premium look: "Glass" (the wallpaper under it, frosted; the default), "Clear" (the
+	// wallpaper shows through), "Solid", or "None" (only the icons, on the wallpaper).
+	public string TaskbarBody { get; set; } = "";
+
+	// Start, the menus and the panels: "Glass" (what is behind them, frosted; the default), "Clear" (lighter glass) or "Solid".
+	public string PanelGlass { get; set; } = "";
+
+	// The apps' icons beside the clock: "All" on the bar, "Hidden" behind an arrow (an icon dragged out of it stays on the
+	// bar), or empty for the look's own habit (hidden in Premium, all in Classic).
+	public string TrayAppIcons { get; set; } = "";
+
+	// The network, sound and notification symbols: "Line" (thin lines), "Windows81" (the 8.1 pictures), or empty for the
+	// look's own.
+	public string TraySymbols { get; set; } = "";
+
+	public bool ClockShowDate { get; set; } = true;
+
 	public bool TaskbarSameOnAllDisplays { get; set; } = true;
 
 	// Taskbar surfaces (bar, preview, tooltips, menus) on non-primary monitors render in software, so the shell never

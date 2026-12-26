@@ -979,6 +979,13 @@ public sealed partial class PcSettingsWindow : Window
 		Border tile = MiniTile(p.Tile, p.Glyph, 20.0, 13.0);
 		tile.HorizontalAlignment = HorizontalAlignment.Left;
 		tile.Margin = new Thickness(8.0 + NavIndent, 0.0, 0.0, 0.0);
+		if (_pal.QuietRail && tile.Child is TextBlock sign)
+		{
+			// one accent for every page says nothing: the plain symbol, in the entry's own ink
+			tile.Background = Brushes.Transparent;
+			sign.FontSize = 16.0;
+			sign.Foreground = _pal.RailInk;
+		}
 		g.Children.Add(tile);
 		label = new TextBlock
 		{

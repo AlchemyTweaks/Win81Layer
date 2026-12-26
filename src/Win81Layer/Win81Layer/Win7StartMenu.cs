@@ -206,6 +206,7 @@ public sealed partial class Win7StartMenu : Window
         // 3. Content.
         int iconLoadsBefore = W7Icons.SyncLoads;
         Stopwatch prep = Stopwatch.StartNew();
+        double beforeMs = total.Elapsed.TotalMilliseconds;
         PrepareForShow(maxWindowDip);
         double prepMs = prep.Elapsed.TotalMilliseconds;
         if (_qa)
@@ -240,12 +241,14 @@ public sealed partial class Win7StartMenu : Window
 
         // 5. Show and activate. Show()+ForceForeground can bounce activation; _showing tells OnDeactivated it is ours.
         _showing = true;
+        double shownMs = 0.0, frontMs = 0.0;
         try
         {
             if (!IsVisible)
             {
                 Show();
             }
+            shownMs = total.Elapsed.TotalMilliseconds;
             if (!_qa)
             {
                 WindowUtil.ForceForeground(this);
@@ -254,6 +257,7 @@ public sealed partial class Win7StartMenu : Window
         finally
         {
             _showing = false;
+            frontMs = total.Elapsed.TotalMilliseconds;
         }
         if (!IsVisible)
         {
@@ -305,7 +309,7 @@ public sealed partial class Win7StartMenu : Window
         {
             _qaShowMs.Add(tookMs);
         }
-        Trace($"Win7 Start: show via {route} screen={(_openDevice ?? "none")} edge={edge} active={IsActive} fg={(_qa ? "qa" : WindowUtil.ForegroundDescription())} prep={prepMs:0.0}ms took={tookMs:0.0}ms");
+        Trace($"Win7 Start: show via {route} screen={(_openDevice ?? "none")} edge={edge} active={IsActive} fg={(_qa ? "qa" : WindowUtil.ForegroundDescription())} glass={(GlassBack.On ? GlassBack.LastMs : 0.0):0.0} before={beforeMs:0.0}ms prep={prepMs:0.0}ms shown={shownMs:0.0}ms front={frontMs:0.0}ms took={tookMs:0.0}ms");
     }
 
     // Undoes a dismiss that ran inside Show(): a clean-frame hide still waiting for its frame, or a close fade in flight.
@@ -353,11 +357,13 @@ public sealed partial class Win7StartMenu : Window
 
     private bool _prewarmQueued;
 
+    private bool _rehearsed;
+
     // Builds everything an open needs while the menu is hidden, at idle, so the first open is as fast as a warm one: the
     // window handle, the palette, the main view and its layout for the primary monitor, All Programs, the main view's icons
     // (loaded on the icon worker; All Programs' wait until the menu first opens, W7Icons.HoldRequests), the account and the
     // shortcut index (search target names and the All Programs folders; a tree built before the index is ready is built
-    // again when it arrives). Never shows the window.
+    // again when it arrives), and once the window's own first Show, cloaked (WindowUtil.Rehearse).
     internal void Prewarm()
     {
         if (_closed || IsVisible)
@@ -390,6 +396,19 @@ public sealed partial class Win7StartMenu : Window
             }
             _root.Measure(new Size(_layout.W, _layout.H));
             _root.Arrange(new Rect(0.0, 0.0, _layout.W, _layout.H));
+            if (!_rehearsed && !PerfProbe.NoRehearsal)
+            {
+                _rehearsed = true;
+                _showing = true;
+                try
+                {
+                    WindowUtil.Rehearse(this);
+                }
+                finally
+                {
+                    _showing = false;
+                }
+            }
             _prewarmed = true;
             Trace($"Win7 Start: prewarmed in {sw.Elapsed.TotalMilliseconds:0.0}ms (main rows={_mainPins + _mainRecent}, all programs entries={_allNodes.Count}, V={_layout.V:0})");
         }
@@ -537,6 +556,10 @@ public sealed partial class Win7StartMenu : Window
         }
         _openDevice = scr.DeviceName;
         _placedScale = scale;
+        if (Look.Premium && !IsVisible)
+        {
+            TakeGlass(x, y, scale);
+        }
         return btn.HasValue ? edge : edge + "(no-button)";
     }
 

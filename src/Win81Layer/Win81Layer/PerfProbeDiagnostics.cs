@@ -28,6 +28,9 @@ internal static class PerfProbe
 	// --policy legacy: reproduce the previous scheduling inside the same binary (A/B without a second build).
 	internal static bool LegacyPolicy;
 
+	// Skips the unseen first Show at idle (to measure what it saves).
+	internal static bool NoRehearsal;
+
 	private static readonly List<string> RefusalLog = new List<string>();
 
 	internal static string[] Refusals
@@ -91,6 +94,8 @@ internal static partial class PerfProbeDiagnostics
 
 	internal static string OutDir => _outDir;
 
+	private static bool _firstOnly;
+
 	public static void Begin(App app, string[] args)
 	{
 		_app = app;
@@ -106,6 +111,8 @@ internal static partial class PerfProbeDiagnostics
 		PerfProbe.LegacyPolicy = pol >= 0 && pol + 1 < args.Length && string.Equals(args[pol + 1], "legacy", StringComparison.OrdinalIgnoreCase);
 		_assumeIdle = args.Contains("--assume-idle");
 		_metroCold = args.Contains("--cold");
+		_firstOnly = args.Contains("--first");
+		PerfProbe.NoRehearsal = args.Contains("--no-rehearsal");
 		bool softwareRender = args.Contains("--software-render");
 		Directory.CreateDirectory(_outDir);
 		// Hard deadline: whatever happens on the UI thread, the process is gone within 115 s.
@@ -532,6 +539,10 @@ internal static partial class PerfProbeDiagnostics
 				if (forOpen)
 				{
 					s.Win7.QaInit();   // never placed, never activated, -4000,-4000
+					if (_firstOnly)
+					{
+						s.Win7.QaNoIndex();
+					}
 				}
 				s.Win7.Prewarm();
 			}
@@ -1043,6 +1054,17 @@ internal static partial class PerfProbeDiagnostics
 			NoActivate(ac);
 		}
 		string[] surfaces = { "win7", "actioncenter", "metro" };
+		// the first open of each after the start, as the user meets it
+		foreach (string name in surfaces)
+		{
+			(double first, _) = await OpenOnce(s, ac, name);
+			Note($"first open {name}: {first:0.0} ms (rehearsed={!PerfProbe.NoRehearsal})");
+			await Delay(150);
+		}
+		if (_firstOnly)
+		{
+			return;
+		}
 		// Warm: three opens each.
 		for (int i = 0; i < 3; i++)
 		{
@@ -1127,9 +1149,18 @@ internal static partial class PerfProbeDiagnostics
 			s.Start.Show();
 			break;
 		}
+		double called = sw.Elapsed.TotalMilliseconds;
 		await frame;
 		double ms = sw.Elapsed.TotalMilliseconds;
+		if (ms > 60.0)
+		{
+			Note($"{name}: the call took {called:0.0} ms, its first frame came at {ms:0.0} ms");
+		}
 		uint f1 = Memory().PageFaults;
+		if (_firstOnly && name == "win7" && s.Win7 != null)
+		{
+			Note(s.Win7.QaLastShow());
+		}
 		await Delay(120);
 		switch (name)
 		{

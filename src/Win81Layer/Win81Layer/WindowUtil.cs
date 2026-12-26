@@ -29,6 +29,46 @@ internal static class WindowUtil
 	//      app may answer later: the helper then still hands the foreground over, but only for the latest request and
 	//      only while the window is still shown (never for a surface that was closed or replaced meanwhile).
 	//   3. The same-thread calls (raise, activate, focus) run here once no queue is attached.
+	// The first Show of a window is its slow one: the render target, the first layout of the real window, code that has not
+	// run yet. Rehearse does it once at idle, where nobody waits for it: the window is cloaked (Windows does not draw it),
+	// off every screen, takes no focus and is hidden again before this returns. Nothing happens when it cannot be cloaked.
+	internal static bool Rehearse(Window window)
+	{
+		if (window.IsVisible)
+		{
+			return false;
+		}
+		nint hwnd = new WindowInteropHelper(window).EnsureHandle();
+		int on = 1;
+		if (hwnd == IntPtr.Zero || DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref on, sizeof(int)) != 0)
+		{
+			return false;
+		}
+		bool activates = window.ShowActivated;
+		(double left, double top) = (window.Left, window.Top);
+		try
+		{
+			window.ShowActivated = false;
+			window.Left = window.Top = -16000.0;
+			window.Show();
+			window.UpdateLayout();
+		}
+		finally
+		{
+			window.Hide();
+			window.ShowActivated = activates;
+			(window.Left, window.Top) = (left, top);
+			on = 0;
+			DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref on, sizeof(int));
+		}
+		return true;
+	}
+
+	private const int DWMWA_CLOAK = 13;
+
+	[DllImport("dwmapi.dll")]
+	private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
 	public static void ForceForeground(Window window)
 	{
 		nint hwnd = new WindowInteropHelper(window).EnsureHandle();

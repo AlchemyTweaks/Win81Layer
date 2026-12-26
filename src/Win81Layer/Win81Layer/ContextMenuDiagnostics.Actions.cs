@@ -70,19 +70,26 @@ internal static partial class ContextMenuDiagnostics
 			await Act("cut", Menu(move), "Cut", () => Clipboard.GetFileDropList().Contains(move), 1000);
 			await Act("paste-moves-a-cut-file", Menu(sub), "Paste into folder", () => File.Exists(Path.Combine(sub, "move me.txt")) && !File.Exists(move), 1500);
 			int lost = 0;
+			string lostWhy = "";
 			for (int i = 1; i <= 25; i++)
 			{
 				// as fast as a machine can: cut, paste at once, look
 				string quick = New("quick " + i + ".txt");
 				FileShell.Cut(quick);
-				await Until(() => Clipboard.GetFileDropList().Contains(quick), 2000);
+				bool onClipboard = await Until(() => Clipboard.GetFileDropList().Contains(quick), 2000);
 				FileShell.PasteInto(sub);
 				if (!await Until(() => !File.Exists(quick) && File.Exists(Path.Combine(sub, Path.GetFileName(quick))), 2500))
 				{
+					// late (the disk or the virus scanner was busy) or never, and what the clipboard held
 					lost++;
+					Stopwatch late = Stopwatch.StartNew();
+					bool came = await Until(() => !File.Exists(quick) && File.Exists(Path.Combine(sub, Path.GetFileName(quick))), 4000);
+					string held = "";
+					Try(() => { held = string.Join("|", Clipboard.GetFileDropList().Cast<string>().Select(Path.GetFileName)); return true; });
+					lostWhy += $"; #{i} cut seen={onClipboard} {(came ? $"came {2500 + late.ElapsedMilliseconds} ms after the paste" : $"never (source there={File.Exists(quick)}, copy there={File.Exists(Path.Combine(sub, Path.GetFileName(quick)))}, clipboard={held})")} {FileShell.LastPaste}";
 				}
 			}
-			Check("cut-and-paste-25-times", lost == 0, lost + " lost");
+			Check("cut-and-paste-25-times", lost == 0, lost + " lost" + lostWhy);
 			await Act("copy-path", Menu(note), "Copy path", () => Clipboard.GetText() == "\"" + note + "\"", 1000);
 
 			// delete

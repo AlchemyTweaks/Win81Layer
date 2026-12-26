@@ -67,6 +67,7 @@ public partial class TaskbarWindow
 			TrayIsland.Margin = new Thickness(-6.0, step, 6.0, step);
 			ShowDesktop.Width = 6.0;
 			ActionCenterBtn.Margin = islands ? new Thickness(0.0, 0.0, step, 0.0) : default;
+			OverflowChevron.FontSize = 12.0;
 		}
 	}
 
@@ -79,8 +80,20 @@ public partial class TaskbarWindow
 		}
 		Color body = DarkRest.Visuals ? DarkRestPalette.PopupColor : (base.Background as SolidColorBrush)?.Color ?? Color.FromRgb(0x19, 0x16, 0x14);
 		byte alpha = DarkRest.Visuals ? (byte)0xF4 : (byte)System.Math.Max(body.A, (byte)0xD8);
+		string kind = HasIslands ? BarBody(SettingsStore.Current.TaskbarBody) : GlassBack.SolidId;
+		GlassBack.BarGlass? glass = kind is GlassBack.GlassId or GlassBack.ClearId ? BarGlass(body, kind) : null;
+		if (kind == GlassBack.ClearId && glass != null)
+		{
+			alpha = glass.Alpha;
+		}
 		Brush fill = Look.Body(body, alpha);
-		base.Resources["TB.Island"] = fill;
+		base.Resources["TB.Island"] = kind == "None" ? Brushes.Transparent : fill;
+		AppIsland.BorderBrush = TrayIsland.BorderBrush = kind == "None" ? Brushes.Transparent : Look.Rim;
+		Size whole = new Size(System.Math.Max(1.0, base.ActualWidth), TaskbarMetrics.BarHeight);
+		AppIsland.SetGlass(glass?.Image, whole);
+		TrayIsland.SetGlass(glass?.Image, whole);
+		// without a body the white symbols and the clock need an edge of their own on a light picture
+		TrayRoot.Effect = kind == "None" ? OnPicture : null;
 		base.Background = HasIslands ? Look.HitOnly : fill;
 		base.Resources["TB.BtnHover"] = Look.Lift1;
 		base.Resources["TB.BtnActive"] = Look.Lift2;
@@ -89,6 +102,73 @@ public partial class TaskbarWindow
 		base.Resources["TB.GlyphHover"] = Look.Lift1;
 		base.Resources["TB.GlyphPressed"] = Look.Lift3;
 	}
+
+	// The wallpaper's glass for this bar; null until it is made (the solid body shows meanwhile).
+	private GlassBack.BarGlass? BarGlass(Color body, string kind)
+	{
+		System.Drawing.Rectangle monitor = SettingsStore.ReadOnlyDiagnostics ? new System.Drawing.Rectangle(0, 0, 1920, 1080) : (_screen ?? System.Windows.Forms.Screen.PrimaryScreen!).Bounds;
+		int thick = (int)System.Math.Round(TaskbarMetrics.BarHeight * (SettingsStore.ReadOnlyDiagnostics ? 1.0 : DpiScale()));
+		System.Drawing.Rectangle strip = new System.Drawing.Rectangle(monitor.X, _position == "Top" ? monitor.Y : monitor.Bottom - thick, monitor.Width, thick);
+		return GlassBack.ForBar(monitor, strip, body, kind, () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (System.Action)ApplyBarSurface));
+	}
+
+	// The flyouts' own bands and bodies step back when the panel behind them is glass.
+	private void ApplyGlassBands()
+	{
+		bool glass = GlassBack.On;
+		base.Resources["TB.NetworkInner"] = glass ? Brushes.Transparent : base.Resources["TB.NetworkBackground"];
+		if (glass)
+		{
+			base.Resources["TB.NetworkHeader"] = Look.Lift1;
+			if (DarkRest.Visuals)
+			{
+				base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Look.Lift1;
+			}
+			base.Resources["TB.NetworkFooter"] = base.Resources["TB.SoundFooter"] = base.Resources["TB.ClockFooter"] = Look.Dim;
+		}
+	}
+
+	private static readonly System.Windows.Media.Effects.DropShadowEffect OnPicture = Shade();
+
+	private static System.Windows.Media.Effects.DropShadowEffect Shade()
+	{
+		System.Windows.Media.Effects.DropShadowEffect e = new System.Windows.Media.Effects.DropShadowEffect
+		{
+			Color = Colors.Black, BlurRadius = 5.0, ShadowDepth = 0.0, Opacity = 0.9, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+		};
+		e.Freeze();
+		return e;
+	}
+
+	internal static string BarBody(string? setting) => setting is GlassBack.ClearId or GlassBack.SolidId or "None" ? setting : GlassBack.GlassId;
+
+	// The apps' tray icons wait behind the arrow; the ones dragged out of it (AppSettings.TrayForceShown) stay on the bar.
+	internal static bool TrayQuiet(AppSettings s) => s.TrayAppIcons == "Hidden" || (s.TrayAppIcons != "All" && Look.Premium);
+
+	// The clock: with the date under it or the time alone. In Premium its box is no wider than its text needs, so the gap
+	// before it is the tray's own.
+	private void ApplyClockText()
+	{
+		bool date = SettingsStore.Current.ClockShowDate;
+		ClockDate.Visibility = date ? Visibility.Visible : Visibility.Collapsed;
+		if (_orientedVertical == true)
+		{
+			return;
+		}
+		ClockText.MinWidth = !Look.Premium ? (date ? 70.0 : 40.0) : date ? 60.0 : 36.0;
+		ClockText.Margin = Look.Premium ? new Thickness(9.0, 0.0, 11.0, 0.0) : new Thickness(12.0, 0.0, 12.0, 0.0);
+	}
+
+	// A tray setting changed: sort the icons again (off the UI thread's current turn, like any other scan).
+	internal static void RaiseTrayChanged()
+	{
+		TraySymbols.Reload();
+		RaiseTaskbarSizeChanged();
+		RaiseTaskbarButtonsChanged();
+		TrayLayoutChanged?.Invoke();
+	}
+
+	private static event System.Action? TrayLayoutChanged;
 }
 
 // QA (--looktest): this bar with sample apps, laid out at a width and drawn on a transparent bitmap.
@@ -131,6 +211,40 @@ public partial class TaskbarWindow
 		root.UpdateLayout();
 		start = StartButton.TransformToAncestor(root).TransformBounds(new Rect(StartButton.RenderSize));
 		tray = TrayRoot.TransformToAncestor(root).TransformBounds(new Rect(TrayRoot.RenderSize));
+		System.Windows.Media.Imaging.RenderTargetBitmap rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
+		rtb.Render(root);
+		return rtb;
+	}
+
+	private System.Collections.Generic.IEnumerable<RimBorder> QaGlassPanels() => new[] { NetworkFlyoutRoot, VolumeFlyoutRoot, ClockFlyoutRoot };
+
+	internal System.Collections.Generic.IEnumerable<string> QaWithoutGlass() => System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(QaGlassPanels(), p => !p.HasGlass), p => p.Name);
+
+	internal void QaDropGlass()
+	{
+		foreach (RimBorder p in QaGlassPanels())
+		{
+			p.SetGlass(null, default);
+		}
+	}
+
+	// The bar again after its settings changed, and what those settings are about.
+	internal System.Windows.Media.Imaging.BitmapSource QaRedraw(double width, out string state)
+	{
+		ApplyBarButtons();
+		ApplyTaskbarSize();
+		ApplyTaskbarColor();
+		FrameworkElement root = (FrameworkElement)base.Content;
+		for (int pass = 0; pass < 3; pass++)
+		{
+			root.Measure(new Size(width, HeightPx));
+			root.Arrange(new Rect(0.0, 0.0, width, HeightPx));
+			root.UpdateLayout();
+			ReflowAppStrip();
+		}
+		root.UpdateLayout();
+		string fill = TrayIsland.HasGlass ? "glass" : TrayIsland.Background is SolidColorBrush b ? b.Color.A.ToString("X2") : TrayIsland.Background is LinearGradientBrush g ? g.GradientStops[0].Color.A.ToString("X2") : "none";
+		state = $"fill={fill} rim={(TrayIsland.BorderBrush == Brushes.Transparent ? "no" : "yes")} shade={(TrayRoot.Effect != null ? "yes" : "no")} date={(ClockDate.IsVisible || ClockDate.Visibility == Visibility.Visible ? "yes" : "no")} tray={TrayIsland.ActualWidth:0}";
 		System.Windows.Media.Imaging.RenderTargetBitmap rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
 		rtb.Render(root);
 		return rtb;

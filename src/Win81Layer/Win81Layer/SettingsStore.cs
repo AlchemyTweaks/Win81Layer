@@ -151,7 +151,7 @@ public static class SettingsStore
 		{
 			AppSettings settings = LoadCore(force: false, 8, out _);
 			mutate(settings);
-			SaveCore(settings);
+			SaveSoon(settings);
 		}
 	}
 
@@ -225,7 +225,7 @@ public static class SettingsStore
 		}
 		lock (Gate)
 		{
-			SaveCore(settings);
+			SaveSoon(settings);
 		}
 	}
 
@@ -261,6 +261,12 @@ public static class SettingsStore
 		if (!force && _cache != null && !LoadWasDegraded && Environment.TickCount64 - _lastHealthyProbeMs < 500L)
 		{
 			source = "cache-ttl";
+			return _cache.Clone();
+		}
+		if (!force && _cache != null && !LoadWasDegraded && DurableStateStore.IsOurs("settings", SettingsPath))
+		{
+			_lastHealthyProbeMs = Environment.TickCount64;
+			source = "cache-own-write";
 			return _cache.Clone();
 		}
 		DateTime stateStamp = DurableStateStore.GetStateStampUtc("settings", SettingsPath);
@@ -343,6 +349,25 @@ public static class SettingsStore
 		LoadWasDegraded = File.Exists(SettingsPath);
 		source = LoadWasDegraded ? "defaults-degraded" : "defaults-first-run";
 		return defaults;
+	}
+
+	// Update and Save: every reader sees the new settings at once, and the file follows in the background, so a click on a
+	// setting never waits for the disk. When the file cannot be written the next read goes back to what it holds.
+	private static void SaveSoon(AppSettings settings)
+	{
+		Normalize(settings, rebindBundledPath: true);
+		string json = JsonSerializer.Serialize(settings, JsonOptions);
+		_cache = settings.Clone();
+		_cacheStampUtc = DateTime.MinValue;
+		_lastHealthyProbeMs = Environment.TickCount64;
+		LoadWasDegraded = false;
+		string what = $"DesktopCompositionMode={settings.DesktopCompositionMode}, TaskbarEnabled={settings.TaskbarEnabled}, StartBgMode={settings.StartBgMode}";
+		DurableStateStore.CommitSoon("settings", SettingsPath, json, ValidateSettingsJson, delegate(DurableStateCommitResult r)
+		{
+			Logger.Log(r.IsDurable
+				? $"Settings saved durably: {what}; primary={(r.PrimaryCommitted ? "committed" : "queued")}; path={SettingsPath}"
+				: "Settings save FAILED: neither primary nor pending journal accepted the state");
+		});
 	}
 
 	private static bool SaveCore(AppSettings settings)

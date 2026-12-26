@@ -59,6 +59,7 @@ public sealed partial class PcSettingsWindow
 		}
 		pg.Header("Pictures");
 		pg.Add(LinkRow("appearance.background", "Picture, solid colour or slideshow (Windows)"));
+		pg.Add(PictureFitRow());
 		pg.Add(Win81WallpaperRow(s));
 		pg.Add(LockScreenRow());
 		pg.Add(LinkRow("appearance.accountpicture"));
@@ -142,6 +143,17 @@ public sealed partial class PcSettingsWindow
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
 		pg.Add(ShellLookRow(s));
+		if (Look.Premium)
+		{
+			string[] glassVals = { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId };
+			pg.Add(ChoiceRow("appearance.glass", new[] { "Frosted glass", "Light glass", "Solid" }, Math.Max(0, Array.IndexOf(glassVals, GlassBack.KindOf(s.PanelGlass))), delegate(int i)
+			{
+				string v = glassVals[i];
+				SettingsStore.Update(delegate(AppSettings x) { x.PanelGlass = v; });
+				GlassBack.Reload();
+				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
+			}, "Glass is made once from what is behind a panel when it opens, so it costs nothing while the panel is up. Its light is held back so text stays readable over any window. The taskbar has its own choice under Desktop & taskbar.", width: 200.0));
+		}
 		pg.Add(DrillRow("appearance.seasonal", null, delegate { Navigate("appearance/seasonal", null, push: true); }, "Wallpaper, pictures, effects, pointers and icons"));
 		pg.Add(DrillRow("appearance.rest", null, delegate { Navigate("appearance/rest", null, push: true); }, "Wallpaper, picture, calmer motion and dimmer tiles of Dark rest"));
 	}
@@ -810,6 +822,31 @@ public sealed partial class PcSettingsWindow
 	}
 
 	// ===== Pictures =====
+
+	// Windows' own setting. Fill keeps the picture's proportions and leaves no edge bare; Stretch distorts it, Fit and Centre
+	// can leave black bands (which then show around the floating bar).
+	private FrameworkElement? PictureFitRow()
+	{
+		string[] opts = { "Fill the screen", "Fit", "Stretch", "Centre", "Tile", "Span all screens" };
+		int[] vals = { 4, 3, 2, 0, 1, 5 };
+		int now = SettingsStore.ReadOnlyDiagnostics ? 4 : GlassBack.WallpaperPosition();
+		if (now < 0)
+		{
+			return null;
+		}
+		return ChoiceRow("appearance.picturefit", opts, Math.Max(0, Array.IndexOf(vals, now)), delegate(int i)
+		{
+			if (!SettingsStore.ReadOnlyDiagnostics)
+			{
+				int v = vals[i];
+				Task.Run(() =>
+				{
+					DesktopWallpaperApi.SetPosition(v);
+					Dispatcher.BeginInvoke((Action)TaskbarWindow.RaiseTaskbarColorChanged);
+				});
+			}
+		}, "Fill keeps the picture's proportions and covers the whole screen. Stretch changes its proportions. Fit and Centre can leave black bands.");
+	}
 
 	private FrameworkElement? Win81WallpaperRow(AppSettings s)
 	{

@@ -15,6 +15,7 @@ internal static class ShellProfileChangeSignal
 	{
 		try
 		{
+			DurableStateStore.Flush();   // the other process reads the files
 			Handle().Set();
 		}
 		catch (Exception ex)

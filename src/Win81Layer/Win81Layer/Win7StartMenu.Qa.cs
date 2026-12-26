@@ -157,6 +157,15 @@ public sealed partial class Win7StartMenu
         RefreshList();
     }
 
+    // The speed probe: no search index (QA loads it on the calling thread; the live menu never does).
+    internal void QaNoIndex()
+    {
+        _qaSystemIndexOff = true;
+        W7Icons.Synchronous = false;
+    }
+
+    internal string QaLastShow() => _qaTrace.LastOrDefault(t => t.Contains("Win7 Start: show")) ?? "";
+
     internal void QaInit()
     {
         _qa = true;

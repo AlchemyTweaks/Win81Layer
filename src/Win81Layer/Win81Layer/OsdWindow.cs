@@ -187,7 +187,7 @@ public sealed class OsdWindow : Window
 	private void PrepareVolume(int pct, bool muted)
 	{
 		System.Windows.Media.ImageSource img = null;
-		try { img = Win81AssetResolver.VolumeImage(pct, muted, 32); } catch { }
+		try { img = TraySymbols.Volume(pct, muted, 24) ?? Win81AssetResolver.VolumeImage(pct, muted, 32); } catch { }
 		if (img != null)
 		{
 			_iconImg.Source = img;
@@ -263,13 +263,20 @@ public sealed class OsdWindow : Window
 	private void ShowNow()
 	{
 		((Border)base.Content).Background = CardBackground();
-		if (!base.IsVisible)
+		bool opening = !base.IsVisible;
+		if (opening)
 		{
 			base.Opacity = 0.0;
 		}
 		Show();
 		UpdateLayout();
 		Reposition();
+		if (opening && base.Content is RimBorder card && PresentationSource.FromVisual(this)?.CompositionTarget is CompositionTarget target)
+		{
+			// (still fully transparent: the screen shows what is behind the card)
+			double sx = target.TransformToDevice.M11, sy = target.TransformToDevice.M22;
+			card.TakeGlass(new Rectangle((int)Math.Round((base.Left + card.Margin.Left) * sx), (int)Math.Round((base.Top + card.Margin.Top) * sy), (int)Math.Round(card.ActualWidth * sx), (int)Math.Round(card.ActualHeight * sy)));
+		}
 		_fadingOut = false;
 		// in over 83 ms linear (FadeInShort)
 		BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, Motion.Dur(Motion.Tok.FadeInShort)) { EasingFunction = Motion.Ease(Motion.Tok.FadeInShort) }, HandoffBehavior.SnapshotAndReplace);

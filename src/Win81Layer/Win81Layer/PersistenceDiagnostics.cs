@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Win81Layer;
@@ -125,6 +127,36 @@ public static class PersistenceDiagnostics
 			DurableStateReadResult concurrent = DurableStateStore.Read(stateName, primary, null, validator, 2);
 			Require(concurrent.Json != null && validator(concurrent.Json), "concurrent final state validity");
 			checks.Add("serialized-concurrent-commits");
+
+			// the background write: the caller does not wait, a read right after sees the newest state, a state changed by
+			// someone else is noticed, a direct commit wins over an older one still on its way, and Flush leaves nothing behind
+			Stopwatch caller = Stopwatch.StartNew();
+			for (int i = 1; i <= 50; i++)
+			{
+				DurableStateStore.CommitSoon(stateName, primary, $"{{\"generation\":{1000 + i}}}", validator);
+			}
+			double callerMs = caller.Elapsed.TotalMilliseconds;
+			Require(DurableStateStore.IsOurs(stateName, primary), "own state recognised while it is being written");
+			DurableStateReadResult soon = DurableStateStore.Read(stateName, primary, null, validator, 2);
+			Require(soon.Json != null && soon.Json.Contains("\"generation\":1050", StringComparison.Ordinal), "a read after 50 background writes sees the last one");
+			Require(callerMs < 25.0, $"50 background writes kept the caller {callerMs:0.0} ms");
+			DurableStateStore.Flush();
+			Require(DurableStateStore.IsOurs(stateName, primary), "own state recognised once written");
+			Thread.Sleep(30);
+			File.WriteAllText(primary, "{\"generation\":7}");
+			Require(!DurableStateStore.IsOurs(stateName, primary), "a change by someone else is noticed");
+			DurableStateStore.CommitSoon(stateName, primary, "{\"generation\":2001}", validator);
+			DurableStateStore.Commit(stateName, primary, "{\"generation\":2002}", validator);
+			DurableStateStore.Flush();
+			Thread.Sleep(60);
+			Require(File.ReadAllText(primary).Contains("\"generation\":2002", StringComparison.Ordinal), "a direct commit wins over an older background write");
+			using (new FileStream(primary, FileMode.Open, FileAccess.Read, FileShare.Read))
+			{
+				DurableStateStore.CommitSoon(stateName, primary, "{\"generation\":2003}", validator);
+				DurableStateStore.Flush();
+			}
+			Require(File.ReadAllText(DurableStateStore.PendingPath(stateName)).Contains("\"generation\":2003", StringComparison.Ordinal), "a locked file leaves the change in the journal");
+			checks.Add($"background-writes ({callerMs:0.00} ms for 50)");
 			passed = true;
 		}
 		catch (Exception ex)

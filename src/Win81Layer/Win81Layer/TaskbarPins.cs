@@ -101,6 +101,10 @@ public static class TaskbarPins
 			CaptureStoreStampOnce();
 			DateTime stateStamp = DurableStateStore.GetStateStampUtc("taskbar-pins", PinsPath);
 			long now = Environment.TickCount64;
+			if (_cache != null && !LoadWasDegraded && DurableStateStore.IsOurs("taskbar-pins", PinsPath))
+			{
+				return ClonePins(_cache);
+			}
 			if (_cache != null && stateStamp == _cacheStampUtc && (!LoadWasDegraded || now - _lastDegradedProbeMs < 2000L))
 			{
 				return ClonePins(_cache);
@@ -157,7 +161,7 @@ public static class TaskbarPins
 		lock (Gate)
 		{
 			CaptureStoreStampOnce();
-			SaveCore(pins ?? new List<PinnedApp>(), "user change");
+			SaveSoon(pins ?? new List<PinnedApp>(), "user change");
 		}
 	}
 
@@ -169,6 +173,27 @@ public static class TaskbarPins
 			CaptureStoreStampOnce();
 			return SaveCore(pins ?? new List<PinnedApp>(), reason);
 		}
+	}
+
+	// A pin moved or changed by hand: the bar has it at once and the file follows in the background.
+	private static void SaveSoon(List<PinnedApp> pins, string reason)
+	{
+		foreach (PinnedApp pin in pins)
+		{
+			NormalizePin(pin);
+			AppLauncher.NormalizePinnedApp(pin);
+		}
+		string json = JsonSerializer.Serialize(pins, JsonOptions);
+		int count = pins.Count;
+		LoadWasDegraded = false;
+		CachePins(pins);
+		_cacheStampUtc = DateTime.MinValue;
+		DurableStateStore.CommitSoon("taskbar-pins", PinsPath, json, ValidatePinsJson, delegate(DurableStateCommitResult r)
+		{
+			Logger.Log(r.IsDurable
+				? $"Pins saved durably: {count}; primary={(r.PrimaryCommitted ? "committed" : "queued")}; reason={reason}"
+				: "Pins save FAILED: neither primary nor pending journal accepted the state");
+		});
 	}
 
 	private static bool SaveCore(List<PinnedApp> pins, string reason)

@@ -290,6 +290,7 @@ internal static class HubCatalog
 			"power.button" => power && caps?.PowerButtonPresent == true,
 			"power.sleepbutton" => power && caps?.SleepButtonPresent == true,
 			"power.lid" => power && caps?.LidPresent == true,
+			"taskbar.body" or "appearance.glass" => Look.Premium,
 			_ => true
 		};
 	}
@@ -569,6 +570,8 @@ internal static class HubCatalog
 			R("appearance.accent", "Colour", "Accent colour", "Χρώμα έμφασης", "accent colour color tile|χρώμα έμφασης πλακίδια", Cu),
 			R("appearance.frameaccent", "Colour", "Use a different colour for window frames", "Διαφορετικό χρώμα για τα πλαίσια παραθύρων", "window border caption colour|περίγραμμα παραθύρου", Tg),
 			R("appearance.background", "Pictures", "Desktop background", "Φόντο επιφάνειας εργασίας", "wallpaper background picture desktop slideshow|ταπετσαρία φόντο εικόνα επιφάνεια εργασίας", Ln, P("ms-settings:personalization-background", "control.exe", "/name Microsoft.Personalization /page pageWallpaper")),
+			R("appearance.glass", "Look", "Start, menus and panels", "Start, μενού και πάνελ", "glass transparent transparency blur acrylic frosted see through macos solid opaque|γυαλί διαφάνεια διάφανο θόλωμα συμπαγές", Ch),
+			R("appearance.picturefit", "Pictures", "How the picture fills the screen", "Πώς γεμίζει η εικόνα την οθόνη", "wallpaper fill fit stretch center tile span black bars position|ταπετσαρία γέμισμα τέντωμα κέντρο μαύρες λωρίδες θέση", Ch),
 			R("appearance.wallpaper81", "Pictures", "Windows 8.1 desktop picture", "Εικόνα επιφάνειας εργασίας Windows 8.1", "wallpaper background|ταπετσαρία φόντο", Tg),
 			R("appearance.lockscreen", "Pictures", "Lock screen", "Οθόνη κλειδώματος", "lock screen picture background|εικόνα οθόνης κλειδώματος", Cu, P("ms-settings:lockscreen")),
 			R("appearance.accountpicture", "Pictures", "Account picture", "Εικόνα λογαριασμού", "avatar user picture|άβαταρ", Ln, P("ms-settings:yourinfo", "control.exe", "userpasswords")),
@@ -594,6 +597,7 @@ internal static class HubCatalog
 			R("taskbar.alignment", "Taskbar", "Taskbar alignment", "Στοίχιση γραμμής εργασιών", "center left icons|κέντρο αριστερά", Ch),
 			R("taskbar.combine", "Taskbar", "Group windows of the same app", "Ομαδοποίηση παραθύρων ίδιας εφαρμογής", "combine taskbar buttons group buttons labels|ομαδοποίηση κουμπιών", Ch),
 			R("taskbar.color", "Taskbar", "Taskbar colour", "Χρώμα γραμμής εργασιών", "transparent wallpaper colour|διάφανη χρώμα", Ch),
+			R("taskbar.body", "Taskbar", "Taskbar background", "Φόντο γραμμής εργασιών", "transparent clear glass see through island minimal icons only|διάφανο γυαλί νησί μόνο εικονίδια", Ch),
 			R("taskbar.autohide", "Taskbar", "Auto-hide the taskbar", "Αυτόματη απόκρυψη", "hide taskbar|απόκρυψη γραμμής εργασιών", Tg),
 			R("taskbar.lock", "Taskbar", "Lock the taskbar", "Κλείδωμα γραμμής εργασιών", "lock move resize|κλείδωμα μετακίνηση", Tg),
 			R("taskbar.perfmon", "Taskbar", "Show CPU and memory", "Εμφάνιση επεξεργαστή και μνήμης", "performance monitor cpu ram network meter|επεξεργαστής μνήμη δίκτυο", Tg),
@@ -603,6 +607,9 @@ internal static class HubCatalog
 			R("taskbar.acbtn", "Buttons", "Show Action center button", "Κουμπί κέντρου ενεργειών", "action center quick settings|κέντρο ενεργειών", Tg),
 			R("taskbar.acextra", "Buttons", "Maps and Connect in the Action center", "Χάρτες και Σύνδεση στο κέντρο ενεργειών", "action center tiles cast wireless display|πλακίδια ασύρματη οθόνη", Tg),
 			R("taskbar.acpos", "Buttons", "Action center position", "Θέση κέντρου ενεργειών", "clock action center|ρολόι", Ch),
+			R("taskbar.trayicons", "Clock & icons", "App icons beside the clock", "Εικονίδια εφαρμογών δίπλα στο ρολόι", "tray notification area hidden icons arrow overflow minimal|περιοχή ειδοποιήσεων κρυφά εικονίδια βέλος", Ch),
+			R("taskbar.symbols", "Clock & icons", "Network and sound symbols", "Σύμβολα δικτύου και ήχου", "tray icons thin line windows 8.1 volume wifi|εικονίδια λεπτά γραμμή ένταση", Ch),
+			R("taskbar.clockdate", "Clock & icons", "Show the date under the clock", "Ημερομηνία κάτω από το ρολόι", "clock date time only|ρολόι ημερομηνία μόνο ώρα", Tg),
 			R("taskbar.hotcorners", "Corners & edges", "Open things from the screen corners", "Άνοιγμα από τις γωνίες της οθόνης", "hot corners charms start corner|γωνίες", Tg),
 			R("taskbar.edgecharms", "Corners & edges", "Pull in from the right edge for the charms", "Τράβηγμα από τη δεξιά άκρη για τα charms", "charms edge swipe|charms άκρη", Tg),
 			R("taskbar.switcheredge", "Corners & edges", "Open the app switcher with the mouse", "Άνοιγμα της εναλλαγής εφαρμογών με το ποντίκι", "left edge switcher side panel open windows turn off|αριστερή άκρη πλαϊνό πάνελ ανοιχτά παράθυρα απενεργοποίηση", Tg),

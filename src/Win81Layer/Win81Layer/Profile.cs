@@ -457,15 +457,15 @@ public static class Profile
 				}).ToList()
 			};
 			string json = JsonSerializer.Serialize(record, JsonOptions);
-			DurableStateCommitResult committed = DurableStateStore.Commit("profile", ProfilePath, json, ValidateProfileJson);
-			if (!committed.IsDurable)
-			{
-				Logger.Log("Profile save FAILED: neither primary nor pending journal accepted the state");
-				return;
-			}
 			LoadWasDegraded = false;
 			LastDropped = 0;
-			Logger.Log($"Profile saved durably: {record.Groups.Count} groups, {record.Groups.Sum((GroupRecord g) => g.Tiles.Count)} tiles; primary={(committed.PrimaryCommitted ? "committed" : "queued")}; path={ProfilePath}");
+			string what = $"{record.Groups.Count} groups, {record.Groups.Sum((GroupRecord g) => g.Tiles.Count)} tiles";
+			DurableStateStore.CommitSoon("profile", ProfilePath, json, ValidateProfileJson, delegate(DurableStateCommitResult r)
+			{
+				Logger.Log(r.IsDurable
+					? $"Profile saved durably: {what}; primary={(r.PrimaryCommitted ? "committed" : "queued")}; path={ProfilePath}"
+					: "Profile save FAILED: neither primary nor pending journal accepted the state");
+			});
 		}
 		catch (Exception ex)
 		{

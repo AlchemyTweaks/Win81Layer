@@ -77,6 +77,10 @@ internal static class DurableStateStore
 		object gate = Gates.GetOrAdd(stateName, static _ => new object());
 		lock (gate)
 		{
+			if (!SettingsStore.ReadOnlyDiagnostics && Later.TryGetValue(stateName, out LaterWrite? mine))
+			{
+				WriteNewest(stateName, mine);
+			}
 			if (repair) Directory.CreateDirectory(RecoveryRoot);
 			string pendingPath = PendingPath(stateName);
 			if (TryReadValid(pendingPath, validate, 4, out string? pendingJson, out _))
@@ -146,8 +150,188 @@ internal static class DurableStateStore
 		object gate = Gates.GetOrAdd(stateName, static _ => new object());
 		lock (gate)
 		{
+			if (Later.TryGetValue(stateName, out LaterWrite? w))
+			{
+				lock (w)
+				{
+					w.Json = null;   // older than this one
+					w.StampTicks = 0;
+				}
+			}
 			return CommitCore(stateName, primaryPath, json, validate);
 		}
+	}
+
+	// ---- Writing in the background -----------------------------------------------------------------------------------
+	// A verified commit writes four files through to the disk, about 27 ms: too long for the thread that draws. CommitSoon
+	// takes the newest state and returns at once; a pool thread writes it through the same journal. States handed over
+	// while one is being written replace each other, so only the newest follows. Read and Commit for the same state
+	// always come after what was handed over here, and Flush (at process exit, and before another process is told to look)
+	// writes what is left.
+	private sealed class LaterWrite
+	{
+		internal string? Json;   // the newest state that is not in the file yet
+
+		internal string PrimaryPath = "";
+
+		internal Func<string, bool> Validate = static _ => true;
+
+		internal Action<DurableStateCommitResult>? Written;
+
+		internal long StampTicks;   // the files' stamp after our own last write
+
+		internal int Failures;
+
+		internal bool Running;
+	}
+
+	private const int MaxFailures = 5;
+
+	private static readonly ConcurrentDictionary<string, LaterWrite> Later = new ConcurrentDictionary<string, LaterWrite>(StringComparer.OrdinalIgnoreCase);
+
+	private static int _exitHooked;
+
+	public static void CommitSoon(string stateName, string primaryPath, string json, Func<string, bool> validate, Action<DurableStateCommitResult>? written = null)
+	{
+		if (SettingsStore.ReadOnlyDiagnostics) throw new InvalidOperationException("State writes are disabled in read-only diagnostics mode.");
+		if (Interlocked.Exchange(ref _exitHooked, 1) == 0)
+		{
+			AppDomain.CurrentDomain.ProcessExit += static (_, _) => Flush();
+		}
+		LaterWrite w = Later.GetOrAdd(stateName, static _ => new LaterWrite());
+		lock (w)
+		{
+			w.Json = json;
+			w.PrimaryPath = primaryPath;
+			w.Validate = validate;
+			w.Written = written;
+			w.Failures = 0;
+			if (w.Running)
+			{
+				return;
+			}
+			w.Running = true;
+		}
+		ThreadPool.UnsafeQueueUserWorkItem(static s => WriteUntilDone(s.stateName, s.w), (stateName, w), preferLocal: false);
+	}
+
+	// True while the newest state is the one this process handed to CommitSoon: still on its way to the file, or in it
+	// and not changed by anyone since. The caller's own copy in memory is then the state.
+	public static bool IsOurs(string stateName, string primaryPath)
+	{
+		if (!Later.TryGetValue(stateName, out LaterWrite? w))
+		{
+			return false;
+		}
+		long stamp;
+		lock (w)
+		{
+			if (w.Json != null)
+			{
+				return true;
+			}
+			stamp = w.StampTicks;
+		}
+		return stamp != 0 && GetStateStampUtc(stateName, primaryPath).Ticks == stamp;
+	}
+
+	// Writes whatever is still on its way, on the calling thread.
+	public static void Flush()
+	{
+		foreach (string stateName in Later.Keys)
+		{
+			object gate = Gates.GetOrAdd(stateName, static _ => new object());
+			bool taken = false;
+			try
+			{
+				Monitor.TryEnter(gate, 2000, ref taken);
+				if (taken)
+				{
+					WriteNewest(stateName, Later[stateName]);
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log($"State[{stateName}] flush failed: {ex.Message}");
+			}
+			finally
+			{
+				if (taken)
+				{
+					Monitor.Exit(gate);
+				}
+			}
+		}
+	}
+
+	private static void WriteUntilDone(string stateName, LaterWrite w)
+	{
+		while (true)
+		{
+			bool ok = false;
+			try
+			{
+				lock (Gates.GetOrAdd(stateName, static _ => new object()))
+				{
+					ok = WriteNewest(stateName, w);
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log($"State[{stateName}] background write failed: {ex.Message}");
+			}
+			lock (w)
+			{
+				if (!ok && w.Json != null && ++w.Failures >= MaxFailures)
+				{
+					Logger.Log($"State[{stateName}] background write given up after {w.Failures} attempts; the file keeps its last state");
+					w.Json = null;
+					w.StampTicks = 0;
+				}
+				if (w.Json == null)
+				{
+					w.Running = false;
+					return;
+				}
+			}
+			if (!ok)
+			{
+				Thread.Sleep(400);
+			}
+		}
+	}
+
+	// Under the state's gate: the newest handed-over state goes to the files. True when there is nothing left to retry.
+	private static bool WriteNewest(string stateName, LaterWrite w)
+	{
+		string? json;
+		string path;
+		Func<string, bool> validate;
+		Action<DurableStateCommitResult>? written;
+		lock (w)
+		{
+			(json, path, validate, written) = (w.Json, w.PrimaryPath, w.Validate, w.Written);
+		}
+		if (json == null)
+		{
+			return true;
+		}
+		DurableStateCommitResult result = CommitCore(stateName, path, json, validate);
+		if (result.IsDurable)
+		{
+			long stamp = GetStateStampUtc(stateName, path).Ticks;
+			lock (w)
+			{
+				w.StampTicks = stamp;
+				w.Failures = 0;
+				if (ReferenceEquals(w.Json, json))
+				{
+					w.Json = null;
+				}
+			}
+		}
+		written?.Invoke(result);
+		return result.IsDurable;
 	}
 
 	private static DurableStateCommitResult CommitCore(string stateName, string primaryPath, string json, Func<string, bool> validate)

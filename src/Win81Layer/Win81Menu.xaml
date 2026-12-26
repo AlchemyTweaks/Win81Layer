@@ -128,7 +128,7 @@
         </Grid>
         <TextBlock Name="Gesture" Grid.Column="2" Text="{Binding InputGestureText, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12" Foreground="{DynamicResource M.Gesture}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,10,0" />
         <Popup Name="PART_Popup" AllowsTransparency="True" Placement="Right" HorizontalOffset="{DynamicResource M.SubOffsetX}" VerticalOffset="{DynamicResource M.SubOffsetY}" Focusable="False" PopupAnimation="None" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
-          <local:RimBorder Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
+          <local:RimBorder Glass="True" Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
           </local:RimBorder>
         </Popup>
@@ -232,7 +232,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ContextMenu}">
-          <local:RimBorder Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
+          <local:RimBorder Glass="True" Background="{DynamicResource M.Bg}" BorderBrush="{DynamicResource M.Border}" BorderThickness="{DynamicResource M.BorderThickness}" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="{x:Static local:Look.MenuPadding}" Grid.IsSharedSizeScope="True" SnapsToDevicePixels="True" UseLayoutRounding="True">
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
           </local:RimBorder>
         </ControlTemplate>

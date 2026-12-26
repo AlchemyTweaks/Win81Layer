@@ -565,9 +565,13 @@ internal static class FileShell
 			}
 			System.Threading.Thread.Sleep(25);
 		}
-		Logger.Log("paste: the clipboard stayed busy");
+		LastPaste = "the clipboard stayed busy";
+		Logger.Log("paste: " + LastPaste);
 		return files.Length > 0;
 	}
+
+	// What the last paste did (the log line; the tests read it).
+	internal static volatile string LastPaste = "";
 
 	internal static void PasteInto(string destDir)
 	{
@@ -591,7 +595,8 @@ internal static class FileShell
 				fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (samePlace ? FOF_RENAMEONCOLLISION : 0))
 			};
 			int rc = SHFileOperation(ref op);
-			Logger.Log($"paste: {from.Length} item(s), rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
+			LastPaste = $"{from.Length} item(s) {(move ? "moved" : "copied")}, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}";
+			Logger.Log("paste: " + LastPaste);
 			// The cut files are gone from their old place. Something copied in the meantime is not ours to clear.
 			if (move && rc == 0 && !op.fAnyOperationsAborted)
 			{

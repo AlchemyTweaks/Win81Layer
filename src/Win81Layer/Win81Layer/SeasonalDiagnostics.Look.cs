@@ -38,6 +38,175 @@ internal static partial class SeasonalDiagnostics
 		});
 	}
 
+	// The bar's settings one after the other: a see-through body, none at all, the time without its date, and back.
+	private static (bool Ok, string Note) LookBarOptions(TaskbarWindow bar, string outDir)
+	{
+		AppSettings s = SettingsStore.DiagnosticsOverride!;
+		(string body, bool date) = (s.TaskbarBody, s.ClockShowDate);
+		TaskbarTheme.DiagnosticsWallpaperPath = Path.Combine(outDir, "scene.png");
+		SavePng(Scene(window: false), TaskbarTheme.DiagnosticsWallpaperPath);
+		(string Name, string Body, bool Date)[] looks = { ("solid", "Solid", true), ("clear", "Clear", true), ("none", "None", true), ("glass", "Glass", true), ("time", "Solid", false) };
+		System.Collections.Generic.Dictionary<string, string> seen = new System.Collections.Generic.Dictionary<string, string>();
+		DrawingVisual sheet = new DrawingVisual();
+		using (DrawingContext dc = sheet.RenderOpen())
+		{
+			double y = 0.0;
+			CroppedBitmap under = new CroppedBitmap(LoadPng(TaskbarTheme.DiagnosticsWallpaperPath), new Int32Rect(0, 1016, 1920, 64));
+			for (int i = 0; i < looks.Length; i++)
+			{
+				dc.DrawImage(under, new Rect(0.0, 64.0 * i, 1920.0, 64.0));
+			}
+			foreach ((string name, string b, bool d) in looks)
+			{
+				s.TaskbarBody = b;
+				s.ClockShowDate = d;
+				BitmapSource shot = bar.QaRedraw(1920.0, out string state);
+				seen[name] = state;
+				dc.DrawImage(shot, new Rect(0.0, y + 4.0, shot.PixelWidth, shot.PixelHeight));
+				y += 64.0;
+			}
+		}
+		RenderTargetBitmap rtb = new RenderTargetBitmap(1920, 64 * looks.Length, 96.0, 96.0, PixelFormats.Pbgra32);
+		rtb.Render(sheet);
+		SavePng(rtb, Path.Combine(outDir, "bar-options.png"));
+		(s.TaskbarBody, s.ClockShowDate) = (body, date);
+		bar.QaRedraw(1920.0, out string back);
+		TaskbarTheme.DiagnosticsWallpaperPath = null;
+		int Width(string state) => int.Parse(state.Substring(state.IndexOf("tray=", StringComparison.Ordinal) + 5));
+		bool ok = seen.Values.Distinct().Count() == looks.Length && back == seen["solid"] && seen["none"].Contains("rim=no shade=yes") && seen["clear"].Contains("rim=yes shade=no")
+			&& seen["time"].Contains("date=no") && Width(seen["time"]) < Width(seen["solid"]) && bar.Background is SolidColorBrush { Color.A: > 0 };
+		return (ok, string.Join(" | ", seen.Select(k => k.Key + ": " + k.Value)) + (back == seen["solid"] ? "" : " | back: " + back));
+	}
+
+	// A bright, busy desktop: a landscape, and a white window full of text over it.
+	private static BitmapSource Scene(bool window)
+	{
+		DrawingVisual dv = new DrawingVisual();
+		using (DrawingContext dc = dv.RenderOpen())
+		{
+			dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x2E, 0x5E, 0x9E), Color.FromRgb(0xF2, 0xB4, 0x7C), 90.0), null, new Rect(0.0, 0.0, 1920.0, 1080.0));
+			dc.DrawEllipse(new RadialGradientBrush(Color.FromRgb(0xFF, 0xF4, 0xD8), Color.FromArgb(0, 0xFF, 0xD0, 0x90)), null, new Point(1420.0, 620.0), 420.0, 420.0);
+			Color[] hills = { Color.FromRgb(0x8A, 0x4A, 0x5E), Color.FromRgb(0x4E, 0x34, 0x5A), Color.FromRgb(0x1F, 0x5A, 0x4C) };
+			for (int i = 0; i < hills.Length; i++)
+			{
+				for (int k = 0; k < 6; k++)
+				{
+					dc.DrawEllipse(new SolidColorBrush(hills[i]), null, new Point(k * 420.0 + i * 170.0 - 100.0, 1180.0 + i * 40.0), 330.0, 380.0 - i * 90.0);
+				}
+			}
+			if (window)
+			{
+				dc.DrawRectangle(Brushes.White, null, new Rect(560.0, 80.0, 1200.0, 860.0));
+				dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x1A, 0x73, 0xE8)), null, new Rect(560.0, 80.0, 1200.0, 60.0));
+				dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xE5, 0x39, 0x35)), null, new Rect(1480.0, 560.0, 220.0, 160.0));
+				dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x4F)), null, new Rect(640.0, 640.0, 260.0, 180.0));
+				for (int line = 0; line < 38; line++)
+				{
+					FormattedText t = new FormattedText("The quick brown fox jumps over the lazy dog, and the window behind the menu is full of small dark letters like these.",
+						System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 14.0, Brushes.Black, 1.0);
+					dc.DrawText(t, new Point(600.0 + line % 3 * 20.0, 160.0 + line * 20.0));
+				}
+			}
+		}
+		return Render(dv, 1920, 1080);
+	}
+
+	// Every panel as glass over that desktop, in both kinds, and what a panel's glass costs.
+	private static (bool Ok, string Note) LookGlass(TaskbarWindow bar, Win7StartMenu menu, string outDir)
+	{
+		AppSettings s = SettingsStore.DiagnosticsOverride!;
+		(string body, string panels) = (s.TaskbarBody, s.PanelGlass);
+		BitmapSource scene = Scene(window: true);
+		byte[] all = new byte[1920 * 1080 * 4];
+		scene.CopyPixels(all, 1920 * 4, 0);
+		// where each picture is put below: Start in the middle, the flyouts at the right end, the rest over the text
+		(int X, int Y) Place(int w, int h) => w > 500 ? ((1920 - w) / 2, 1014 - h) : w == 376 ? (1920 - 376 - 6, 1014 - h) : (700, 200);
+		GlassBack.QaScreen = r =>
+		{
+			(int x, int y) = Place(r.Width, r.Height);
+			int w = Math.Min(r.Width, 1920 - x), h = Math.Min(r.Height, 1080 - y);
+			byte[] part = new byte[w * h * 4];
+			for (int i = 0; i < h; i++)
+			{
+				Buffer.BlockCopy(all, ((y + i) * 1920 + x) * 4, part, i * w * 4, w * 4);
+			}
+			return BitmapSource.Create(w, h, 96.0, 96.0, PixelFormats.Bgr32, null, part, w * 4);
+		};
+		TaskbarTheme.DiagnosticsWallpaperPath = Path.Combine(outDir, "scene.png");
+		System.Collections.Generic.List<string> bad = new System.Collections.Generic.List<string>();
+		System.Collections.Generic.List<double> cost = new System.Collections.Generic.List<double>();
+		try
+		{
+			foreach (string kind in new[] { GlassBack.GlassId, GlassBack.ClearId })
+			{
+				s.TaskbarBody = s.PanelGlass = kind;
+				GlassBack.Reload();
+				bar.QaDropGlass();
+				string tag = kind.ToLowerInvariant() + "-";
+				BitmapSource strip = bar.QaRedraw(1920.0, out _);
+				menu.QaTakeGlass();
+				BitmapSource start = menu.QaLook("main");
+				for (int i = 0; i < 9; i++)
+				{
+					GlassBack.Behind(new System.Drawing.Rectangle(0, 0, 586, 554), DarkRestPalette.Popup);
+					cost.Add(GlassBack.LastWorkMs);
+				}
+				bar.QaRenderClockCalendar(Path.Combine(outDir, tag + "clock.png"), FlyoutSample);
+				bar.QaRenderSoundFlyout(Path.Combine(outDir, tag + "volume.png"), probes: false);
+				bar.QaRenderNetworkFlyout(Path.Combine(outDir, tag + "network.png"), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
+				RenderContextMenu(Path.Combine(outDir, tag + "menu.png"));
+				SavePng(start, Path.Combine(outDir, tag + "start.png"));
+				DrawingVisual dv = new DrawingVisual();
+				using (DrawingContext dc = dv.RenderOpen())
+				{
+					dc.DrawImage(scene, new Rect(0.0, 0.0, 1920.0, 1080.0));
+					dc.DrawImage(strip, new Rect(0.0, 1080.0 - strip.PixelHeight, 1920.0, strip.PixelHeight));
+					dc.DrawImage(start, new Rect(Math.Round((1920.0 - start.PixelWidth) / 2.0), 1080.0 - strip.PixelHeight - start.PixelHeight + 6.0, start.PixelWidth, start.PixelHeight));
+					BitmapSource clock = LoadPng(Path.Combine(outDir, tag + "clock.png"));
+					dc.DrawImage(clock, new Rect(1920.0 - clock.PixelWidth - 6.0, 1080.0 - strip.PixelHeight - clock.PixelHeight - 10.0, clock.PixelWidth, clock.PixelHeight));
+				}
+				SavePng(Render(dv, 1920, 1080), Path.Combine(outDir, tag + "desktop.png"));
+				bad.AddRange(bar.QaWithoutGlass().Select(n => tag + n));
+			}
+		}
+		finally
+		{
+			(s.TaskbarBody, s.PanelGlass) = (body, panels);
+			GlassBack.QaScreen = null;
+			GlassBack.Reload();
+			TaskbarTheme.DiagnosticsWallpaperPath = null;
+			bar.QaRedraw(1920.0, out _);
+			bar.QaDropGlass();
+			menu.QaTakeGlass();
+		}
+		cost.Sort();
+		return (bad.Count == 0 && cost[cost.Count / 2] < 6.0, (bad.Count == 0 ? "all" : "plain: " + string.Join(", ", bad)) + $"; a Start-sized panel's glass takes {cost[cost.Count / 2]:0.0} ms without the copy of the screen");
+	}
+
+	private static BitmapSource SymbolSheet()
+	{
+		int[] sizes = { 16, 20, 24, 32 };
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen())
+		{
+			dc.DrawRectangle(new SolidColorBrush(DarkRestPalette.PopupColor), null, new Rect(0.0, 0.0, 640.0, 140.0));
+			double y = 8.0;
+			foreach (int px in sizes)
+			{
+				double x = 8.0;
+				foreach (ImageSource image in TraySymbols.QaSheet(px))
+				{
+					dc.DrawImage(image, new Rect(x, y, px, px));
+					x += 40.0;
+				}
+				y += px + 10.0;
+			}
+		}
+		RenderTargetBitmap rtb = new RenderTargetBitmap(640, 140, 96.0, 96.0, PixelFormats.Pbgra32);
+		rtb.Render(v);
+		return rtb;
+	}
+
 	// moreIcons: shell paths of further apps for the icon sheet.
 	private static int RunLook(string outDir, string[] moreIcons)
 	{
@@ -47,6 +216,9 @@ internal static partial class SeasonalDiagnostics
 		s.TaskbarCombine = "Always";
 		s.ShowSearch = false;
 		s.ShowTaskView = false;
+		// the plain bodies first; LookGlass draws the glass ones
+		s.TaskbarBody = GlassBack.SolidId;
+		s.PanelGlass = GlassBack.SolidId;
 		SettingsStore.DiagnosticsOverride = s;
 		SeasonalTheme.DiagnosticsOwnsWallpaper = false;
 		ShellTheme.ForceForTest(true);
@@ -101,6 +273,14 @@ internal static partial class SeasonalDiagnostics
 		Rule("test-bar-off-the-screens", bar.QaOffScreen(), "");
 		(bool iconsOk, string icons) = LookIcons(Path.Combine(outDir, "icons.png"), moreIcons.Prepend(SettingsAppPath).Concat(exes.Take(4)));
 		Rule("icons-keep-their-soft-edges", iconsOk, icons);
+		foreach (int px in Look.Premium ? new[] { 16, 20, 24, 32, 48 } : Array.Empty<int>())
+		{
+			(bool symbolsOk, string symbols) = TraySymbols.Qa(px);
+			Rule("tray-symbols-" + px, symbolsOk, symbols);
+		}
+		SavePng(SymbolSheet(), Path.Combine(outDir, "symbols.png"));
+		Rule("tray-habits", TaskbarWindow.TrayQuiet(new AppSettings()) == Look.Premium && !TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "All" }) && TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "Hidden" })
+			&& TraySymbols.Style("") == (Look.Premium ? TraySymbols.LineId : TraySymbols.Win81Id) && TaskbarWindow.BarBody("nonsense") == GlassBack.GlassId && GlassBack.KindOf("nonsense") == (Look.Premium ? GlassBack.GlassId : GlassBack.SolidId), "");
 		if (Look.Premium)
 		{
 			(bool edgeOk, string edge) = LookEdge();
@@ -116,6 +296,14 @@ internal static partial class SeasonalDiagnostics
 			(bool lightOk, string light) = bar.QaHighlights(Path.Combine(outDir, "bar-hover.png"));
 			Rule("bar-highlights-round-and-inside", lightOk, light);
 			Rule("bar-window-takes-the-mouse", bar.Background is SolidColorBrush { Color.A: > 0 }, $"background={bar.Background}");
+			(bool optionsOk, string options) = LookBarOptions(bar, outDir);
+			Rule("bar-options", optionsOk, options);
+			(bool glassOk, string glass) = GlassBack.Qa();
+			Rule("glass-keeps-text-readable", glassOk, glass);
+			(bool realOk, string real) = GlassBack.QaReal();
+			Rule("glass-from-the-real-screen", realOk, real);
+			(bool seenOk, string seenNote) = LookGlass(bar, menu, outDir);
+			Rule("glass-on-every-panel", seenOk, seenNote);
 			(bool keysOk, string keys) = menu.QaPremiumKeys();
 			Rule("start-arrow-keys", keysOk, keys);
 			(bool startOk, string startNote) = menu.QaPremiumBehavior();

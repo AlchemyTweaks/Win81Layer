@@ -31,6 +31,8 @@ internal sealed class HubPalette
 	internal Brush RailInk2 = Brushes.White;
 	internal Brush Selected = Brushes.Transparent;
 	internal Brush? SelectedBar;
+	// Dark rest in the Premium look: plain symbols in the sidebar and a soft wash on the page shown.
+	internal bool QuietRail;
 	internal Brush Hover = Brushes.Transparent;
 	internal Brush Page = Brushes.White;
 	internal Brush Card = Brushes.White;
@@ -333,6 +335,12 @@ internal sealed class HubPalette
 		// The selected entry: the muted accent (3:1 on the black pane, the soft ink 4.7:1 on it) with the accent line.
 		Selected = DarkRestPalette.NavSelected;
 		SelectedBar = DarkRestPalette.AccentLine;
+		if (Look.Premium)
+		{
+			// the accent line marks the entry; the fill only has to be seen
+			QuietRail = true;
+			Selected = Look.Lift3;
+		}
 		Hover = DarkRestPalette.HoverWash;
 		PageColor = DarkRestPalette.CanvasColor;
 		Page = DarkRestPalette.Canvas;
@@ -854,6 +862,8 @@ public sealed partial class PcSettingsWindow
 		return b;
 	}
 
+	private const double InfoAtRest = 0.4;
+
 	// A short description stays as the second line; a long one moves into the info button.
 	private const int SecondaryMax = 64;
 
@@ -884,7 +894,16 @@ public sealed partial class PcSettingsWindow
 		line.Children.Add(label);
 		if (!string.IsNullOrEmpty(help))
 		{
-			line.Children.Add(InfoButton(help!));
+			Button info = InfoButton(help!);
+			line.Children.Add(info);
+			if (Look.Premium && !_pal.HighContrast)
+			{
+				// faint until the mouse is on the row or the keyboard on the button
+				info.Opacity = InfoAtRest;
+				g.MouseEnter += delegate { info.Opacity = 1.0; };
+				g.MouseLeave += delegate { info.Opacity = info.IsKeyboardFocused ? 1.0 : InfoAtRest; };
+				info.IsKeyboardFocusedChanged += delegate { info.Opacity = info.IsKeyboardFocused || g.IsMouseOver ? 1.0 : InfoAtRest; };
+			}
 		}
 		text.Children.Add(line);
 		if (!string.IsNullOrEmpty(secondary))

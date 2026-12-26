@@ -116,7 +116,10 @@ public static class Motion
 	// The Win7 Start menu's own open curve (unchanged) and its close, now a linear fade.
 	public static IEasingFunction Win7OpenEase => QuinticOut;
 
-	// Reduced plays at 1.0x: calm motion is gentle (shorter travel), never shorter in time.
+	// Dark rest calms the travel; a user who chose Fast keeps the short times.
+	private static bool CalmButFast => CalmOverride && _userMode == MotionMode.Fast;
+
+	// Reduced plays at 1.0x: calm motion is gentle (shorter travel), not shorter in time.
 	private static double Scale
 	{
 		get
@@ -124,7 +127,7 @@ public static class Motion
 			return Mode switch
 			{
 				MotionMode.Fast => 0.8,
-				MotionMode.Reduced => 1.0,
+				MotionMode.Reduced => CalmButFast ? 0.8 : 1.0,
 				MotionMode.Off => 0.06,
 				_ => 1.0,
 			};
@@ -195,7 +198,7 @@ public static class Motion
 	// A token's duration in the current mode: Off is instant, Fast 0.8x, Authentic and Reduced 1.0x.
 	public static TimeSpan Time(Tok t)
 	{
-		return TimeSpan.FromMilliseconds(TokMs(t, Mode));
+		return TimeSpan.FromMilliseconds(TokMs(t, CalmButFast ? MotionMode.Fast : Mode));
 	}
 
 	public static Duration Dur(Tok t)

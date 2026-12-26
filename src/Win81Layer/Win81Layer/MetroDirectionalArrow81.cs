@@ -227,6 +227,46 @@ public sealed class MetroDirectionalArrow81 : Button
 		UseLayoutRounding = true;
 	}
 
+	// The small arrows of the Premium look: a thin chevron, and a rounded wash under the mouse instead of the ring.
+	private void DrawQuiet(DrawingContext dc, MetroArrowState81 state, double opacity)
+	{
+		double w = RenderSize.Width;
+		double h = RenderSize.Height;
+		Brush? wash = state switch
+		{
+			MetroArrowState81.Hover => Look.Lift1,
+			MetroArrowState81.Pressed => Look.Lift3,
+			_ => null
+		};
+		if (wash != null)
+		{
+			dc.DrawRoundedRectangle(wash, null, new Rect(2.0, 2.0, Math.Max(0.0, w - 4.0), Math.Max(0.0, h - 4.0)), 7.0, 7.0);
+		}
+		dc.PushOpacity(state == MetroArrowState81.Disabled ? 0.38 : opacity);
+		dc.PushTransform(new TranslateTransform(Math.Round(w * 0.5), Math.Round(h * 0.5)));
+		dc.PushTransform(new RotateTransform(Direction switch
+		{
+			MetroArrowDirection81.Right => 90.0,
+			MetroArrowDirection81.Down => 180.0,
+			MetroArrowDirection81.Left => 270.0,
+			_ => 0.0
+		}));
+		dc.DrawGeometry(null, QuietPen, QuietChevron);
+		dc.Pop();
+		dc.Pop();
+		dc.Pop();
+	}
+
+	private static readonly Geometry QuietChevron = Frozen(Geometry.Parse("M -4.5,2.25 L 0,-2.25 L 4.5,2.25"));
+
+	private static readonly Pen QuietPen = Frozen(new Pen(Brushes.White, 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
+
+	private static T Frozen<T>(T value) where T : Freezable
+	{
+		value.Freeze();
+		return value;
+	}
+
 	protected override void OnRender(DrawingContext drawingContext)
 	{
 		base.OnRender(drawingContext);
@@ -248,6 +288,11 @@ public sealed class MetroDirectionalArrow81 : Button
 		// Dark rest lowers the glyph opacity (Metro81.GlyphOpacity), so the white ring and arrow sit at the soft ink's
 		// brightness on the black surfaces.
 		double opacity = GlyphOpacity;
+		if (Look.Premium && size <= 24.0)
+		{
+			DrawQuiet(drawingContext, state, opacity);
+			return;
+		}
 		bool dimmed = opacity < 1.0;
 		if (dimmed)
 		{

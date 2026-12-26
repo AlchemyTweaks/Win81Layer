@@ -141,6 +141,74 @@ internal static class DesktopWallpaperApi
 		}
 	}
 
+	// How the picture sits on the screen (DESKTOP_WALLPAPER_POSITION: 0 centre, 1 tile, 2 stretch, 3 fit, 4 fill, 5 span);
+	// -1 when Windows does not say.
+	internal static int Position()
+	{
+		IDesktopWallpaper? dw = null;
+		try
+		{
+			dw = Create();
+			return dw.GetPosition();
+		}
+		catch
+		{
+			return -1;
+		}
+		finally
+		{
+			Release(dw);
+		}
+	}
+
+	// The picture on the monitor with these bounds; null when Windows does not say.
+	internal static string? PathAt(System.Drawing.Rectangle monitor)
+	{
+		IDesktopWallpaper? dw = null;
+		try
+		{
+			dw = Create();
+			foreach (string id in AttachedMonitors(dw))
+			{
+				RECT r = dw.GetMonitorRECT(id);
+				if (r.Left == monitor.Left && r.Top == monitor.Top)
+				{
+					string? path = dw.GetWallpaper(id);
+					return System.IO.File.Exists(path) ? path : null;
+				}
+			}
+		}
+		catch
+		{
+		}
+		finally
+		{
+			Release(dw);
+		}
+		return null;
+	}
+
+	internal static bool SetPosition(int position)
+	{
+		GuardWrites();
+		IDesktopWallpaper? dw = null;
+		try
+		{
+			dw = Create();
+			dw.SetPosition(position);
+			return dw.GetPosition() == position;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Wallpaper position: " + ex.Message);
+			return false;
+		}
+		finally
+		{
+			Release(dw);
+		}
+	}
+
 	private static IDesktopWallpaper Create()
 	{
 		Type type = Type.GetTypeFromCLSID(DesktopWallpaperClsid, throwOnError: true)!;

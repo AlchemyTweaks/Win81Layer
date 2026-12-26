@@ -677,6 +677,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarLayoutChanged += Refresh;
 		TaskbarAlignmentChanged += ApplyAlignment;
 		TaskbarButtonsChanged += ApplyBarButtons;
+		TrayLayoutChanged += QueueTrayScan;
 		TaskbarPositionChanged += OnPositionChanged;
 		TaskbarColorChanged += InvalidateTaskbarContextMenu;
 		TaskbarSizeChanged += InvalidateTaskbarContextMenu;
@@ -802,16 +803,17 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ApplyActionCenterPosition(s.ActionCenterPosition);
 		// The 8.1 notification icon is gated by the "Win8.1 app icons" toggle (reverts to the native MDL2 glyph when off),
 		// so the whole custom-icon set toggles together.
-		bool win81Icons = s.Replace81AppIcons;
+		bool win81Icons = s.Replace81AppIcons || TraySymbols.Line;
 		NotifIcon81.Visibility = (win81Icons ? Visibility.Visible : Visibility.Collapsed);
 		NotifGlyphNative.Visibility = (win81Icons ? Visibility.Collapsed : Visibility.Visible);
 		if (win81Icons)
 		{
 			// Prefer the AUTHENTIC Win8.1 Action Center flag (ActionCenter.dll) at this bar's tray frame (1:1, ink-centred
 			// canvas, same as network/volume); keep the recreated PNG as fallback. ApplyTrayIconMetrics refreshes it on resize.
-			System.Windows.Media.ImageSource notif = Win81AssetResolver.GetTrayAsset("Notifications.Flag", _trayPx);
+			System.Windows.Media.ImageSource notif = TraySymbols.Notifications(_trayPx) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", _trayPx);
 			if (notif != null) { NotifIcon81.Source = notif; }
 		}
+		ApplyClockText();
 	}
 
 	// Places the Action center button in the tray. "Left" puts it just before the clock (Win8.1 style); anything else
@@ -964,7 +966,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.TraySlotWidth"] = TaskbarMetrics.TraySlotPx(px) / s;
 		_trayPx = px;
 		_tray?.SetTrayPx(px);
-		System.Windows.Media.ImageSource flag = Win81AssetResolver.GetTrayAsset("Notifications.Flag", px);
+		System.Windows.Media.ImageSource flag = TraySymbols.Notifications(px) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", px);
 		if (flag != null && NotifIcon81 != null)
 		{
 			NotifIcon81.Source = flag;
@@ -1470,6 +1472,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.DaySelectedInk"] = surface.SelectionInk;
 		base.Resources["TB.ClockGear"] = surface.Gear;
 		ApplyTrayFlyoutTokens(surface);
+		ApplyGlassBands();
 	}
 
 	private void ApplySoundFlyoutTheme()
@@ -1496,6 +1499,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.SoundLink"] = surface.Link;
 		base.Resources["TB.SoundGear"] = surface.Gear;
 		ApplyTrayFlyoutTokens(surface);
+		ApplyGlassBands();
 	}
 
 	private void ApplyNetworkFlyoutTheme()
@@ -1509,6 +1513,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				? StartBackgroundFactory.Parse(settings.StartBgColor, accent)
 				: accent;
 			ApplyNetworkFlyoutPalette(accent, themeBase);
+			ApplyGlassBands();
 		}
 		catch (Exception ex)
 		{
@@ -1530,6 +1535,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			base.Resources["TB.NetworkWifiTile"] = Fz(DarkRestPalette.Mute(NormalSoundTone(accent, 0.0, 0.60, 0.49)));
 			base.Resources["TB.NetworkConnectionsTile"] = Fz(DarkRestPalette.Mute(NormalSoundTone(accent, 0.02, 0.56, 0.39)));
 			base.Resources["TB.NetworkTroubleshootTile"] = Fz(DarkRestPalette.Mute(NormalSoundTone(accent, 0.09, 0.58, 0.48)));
+			if (Look.Premium)
+			{
+				// the Action Center's quiet tiles
+				base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Fz(Win7Palette.Over(((SolidColorBrush)Look.Lift1).Color, DarkRestPalette.PanelColor));
+			}
 			return;
 		}
 		System.Windows.Media.Color bodyTop = SoundTone(themeBase, 0.0, 0.0, 0.25);
@@ -2846,6 +2856,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarLayoutChanged -= Refresh;
 		TaskbarAlignmentChanged -= ApplyAlignment;
 		TaskbarButtonsChanged -= ApplyBarButtons;
+		TrayLayoutChanged -= QueueTrayScan;
 		TaskbarPositionChanged -= OnPositionChanged;
 		TaskbarColorChanged -= InvalidateTaskbarContextMenu;
 		TaskbarSizeChanged -= InvalidateTaskbarContextMenu;
@@ -3477,7 +3488,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	internal static string ThemeSignature(AppSettings s)
 	{
-		return $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}";
+		return $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}|{GlassBack.WallpaperPosition()}";
 	}
 
 	private double DpiScale()
@@ -3619,6 +3630,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ClockText.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
 			ClockTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
 			ClockDate.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+			ApplyClockText();
 			ApplyAlignment();
 		}
 		DateTime now = DateTime.Now;
@@ -5428,6 +5440,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			_shellPid = TrayReader.ShellProcessId();
 		}
 		AppSettings st = SettingsStore.Current;
+		bool quiet = TrayQuiet(st);
 		HashSet<string> forceShown = new HashSet<string>(st.TrayForceShown ?? new List<string>());
 		HashSet<string> forceHidden = new HashSet<string>(st.TrayForceHidden ?? new List<string>());
 		HashSet<string> seen = new HashSet<string>();
@@ -5478,7 +5491,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					stable = key;
 				}
 			}
-			bool over = info.FromOverflow;
+			bool over = info.FromOverflow || quiet;
 			if (forceShown.Contains(stable))
 			{
 				over = false;
@@ -8318,7 +8331,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		_networkHeroKind = state.Kind;
 		_networkHeroState = state.EffectiveIconState;
-		NetHeroImage.Source = NetIcons81.For(state, 32);
+		// the line symbol is drawn at one of its own sizes, not stretched
+		ImageSource? line = TraySymbols.Network(state, 48);
+		NetHeroImage.Stretch = line != null ? Stretch.None : Stretch.Uniform;
+		NetHeroImage.Source = line ?? NetIcons81.For(state, 32);
 	}
 
 	private static string SignalStrengthLabel(int bars)

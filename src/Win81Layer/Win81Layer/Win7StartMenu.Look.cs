@@ -138,6 +138,16 @@ public sealed partial class Win7StartMenu
         _progScroll.Height = l.V;
     }
 
+    // Before the window shows: the panel's glass, from what it is about to cover.
+    private void TakeGlass(int x, int y, double scale)
+    {
+        int band = (int)Math.Round(Band * scale);
+        ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(x + band, y + band, (int)Math.Round(_layout.Gw * scale), (int)Math.Round(_layout.Gh * scale)));
+    }
+
+    // QA (--looktest): the glass again for the picture that follows.
+    internal void QaTakeGlass() => ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(0, 0, (int)_layout.Gw, (int)_layout.Gh));
+
     private UIElement BuildPremiumRoot()
     {
         Grid root = new Grid

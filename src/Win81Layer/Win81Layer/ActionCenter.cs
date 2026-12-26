@@ -140,7 +140,14 @@ public sealed partial class ActionCenter : Window
 	{
 		try
 		{
-			_instance ??= new ActionCenter();
+			if (_instance == null)
+			{
+				_instance = new ActionCenter();
+				if (!PerfProbe.NoRehearsal)
+				{
+					_instance.Rehearse();
+				}
+			}
 		}
 		catch (Exception ex)
 		{

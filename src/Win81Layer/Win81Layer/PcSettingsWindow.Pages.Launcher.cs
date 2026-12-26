@@ -524,6 +524,17 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarColorMode = v; });
 			TaskbarWindow.RaiseTaskbarColorChanged();
 		}, secondary: DarkRest.IsOn ? "Dark rest keeps the taskbar dark for now" : null, width: 200.0));
+		if (Look.Premium)
+		{
+			string[] bodyOpts = { "Frosted glass", "See-through", "Solid", "None, only the icons" };
+			string[] bodyVals = { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId, "None" };
+			pg.Add(ChoiceRow("taskbar.body", bodyOpts, Math.Max(0, Array.IndexOf(bodyVals, TaskbarWindow.BarBody(s.TaskbarBody))), delegate(int i)
+			{
+				string v = bodyVals[i];
+				SettingsStore.Update(delegate(AppSettings x) { x.TaskbarBody = v; });
+				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
+			}, secondary: "The wallpaper shows around the bar with all of them", width: 200.0));
+		}
 		pg.Add(ToggleRow("taskbar.autohide", s.TaskbarAutoHide, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarAutoHide = on; });
@@ -572,6 +583,22 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ActionCenterPosition = v; });
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}, width: 200.0));
+		pg.Header("Clock & icons");
+		pg.Add(ChoiceRow("taskbar.trayicons", new[] { "Behind the arrow", "All on the bar" }, TaskbarWindow.TrayQuiet(s) ? 0 : 1, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.TrayAppIcons = i == 0 ? "Hidden" : "All"; });
+			TaskbarWindow.RaiseTrayChanged();
+		}, secondary: "Drag an icon out of the arrow to keep it on the bar", width: 200.0));
+		pg.Add(ChoiceRow("taskbar.symbols", new[] { "Thin lines", "Windows 8.1 pictures" }, TraySymbols.Style(s.TraySymbols) == TraySymbols.LineId ? 0 : 1, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.TraySymbols = i == 0 ? TraySymbols.LineId : TraySymbols.Win81Id; });
+			TaskbarWindow.RaiseTrayChanged();
+		}, width: 200.0));
+		pg.Add(ToggleRow("taskbar.clockdate", s.ClockShowDate, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.ClockShowDate = on; });
+			TaskbarWindow.RaiseTaskbarButtonsChanged();
+		}));
 		pg.Header("Corners & edges");
 		pg.Add(ToggleRow("taskbar.hotcorners", s.HotCornersEnabled, delegate(bool on)
 		{
