@@ -26,9 +26,12 @@ namespace Win81Layer;
 // One line of such a card. Link: a web address, or an app's own name in Windows.
 internal sealed record WidgetLine(string Title, string Under, string? Link, string? Color = null, DateTime? When = null);
 
-// What a card shows. Says: a sentence instead of lines; Connect: with a button to connect.
-internal sealed record WidgetLines(WidgetLine[] Lines, int Count, string? Says = null, bool Connect = false)
+// What a card shows. Says: a sentence instead of lines, with more under it and a button that opens something; Connect: with a
+// button to connect.
+internal sealed record WidgetLines(WidgetLine[] Lines, int Count, string? Says = null, bool Connect = false, string More = "", string? Button = null, string? Link = null)
 {
+	internal static WidgetLines Say(string text, string more, string button, string link) => new WidgetLines(Array.Empty<WidgetLine>(), 0, text, false, more, button, link);
+
 	internal static WidgetLines Say(string text, bool connect = false) => new WidgetLines(Array.Empty<WidgetLine>(), 0, text, connect);
 }
 
@@ -166,7 +169,7 @@ internal static class WidgetFeeds
 		}
 		// Only web addresses, and apps by their name in Windows: nothing that comes from outside is run as a path.
 		string? what = link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(link, UriKind.Absolute, out Uri? web) ? web.AbsoluteUri
-			: link.StartsWith("app:", StringComparison.Ordinal) ? "shell:AppsFolder\\" + link.Substring(4) : null;
+			: link.StartsWith("app:", StringComparison.Ordinal) ? "shell:AppsFolder\\" + link.Substring(4) : link == "ms-settings:notifications" ? link : null;
 		if (what != null)
 		{
 			ShellLaunch.Run(delegate
@@ -218,7 +221,7 @@ internal abstract class ListCard : WidgetView
 		}
 		WidgetLines all = (Sample ? Pretend() : Read()) ?? WidgetLines.Say("Looking for what is new");
 		DateTime now = Sample ? new DateTime(2026, 12, 27, 18, 30, 0) : DateTime.Now;
-		string key = all.Count + "|" + all.Says + "|" + string.Join("\n", all.Lines.Select(l => l.Title + "\t" + l.Under + "\t" + l.Link + "\t" + l.Color + "\t" + Ago(l.When, now)));
+		string key = all.Count + "|" + all.Says + "|" + all.More + "|" + all.Button + "|" + string.Join("\n", all.Lines.Select(l => l.Title + "\t" + l.Under + "\t" + l.Link + "\t" + l.Color + "\t" + Ago(l.When, now)));
 		if (key == _shown)
 		{
 			return;
@@ -262,13 +265,32 @@ internal abstract class ListCard : WidgetView
 		says.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
 		s.Children.Add(sign);
 		s.Children.Add(says);
-		if (all.Connect)
+		if (all.Button != null)
 		{
-			Border b = new Border { Background = Tone.Lift2, CornerRadius = new CornerRadius(Look.Premium ? 13.0 : 0.0), Padding = new Thickness(14.0, 4.0, 14.0, 5.0), Margin = new Thickness(0.0, 10.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Center, Cursor = Cursors.Hand, Child = Text("Connect", 12.5, weight: FontWeights.SemiBold) };
+			says.FontSize = 13.0;
+			says.FontWeight = FontWeights.SemiBold;
+			says.Foreground = Tone.Ink;
+			says.TextAlignment = TextAlignment.Center;
+		}
+		if (all.More.Length > 0)
+		{
+			TextBlock more = Text(all.More, Size == "S" ? 11.0 : 12.0, Tone.Ink2, at: HorizontalAlignment.Center);
+			more.TextWrapping = TextWrapping.Wrap;
+			more.TextAlignment = TextAlignment.Center;
+			more.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
+			s.Children.Add(more);
+		}
+		if (all.Connect || (all.Button != null && Size != "S"))   // (the small card opens it wherever it is clicked)
+		{
+			Border b = new Border { Background = Tone.Lift2, CornerRadius = new CornerRadius(Look.Premium ? 13.0 : 0.0), Padding = new Thickness(14.0, 4.0, 14.0, 5.0), Margin = new Thickness(0.0, 10.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Center, Cursor = Cursors.Hand, Child = Text(all.Button ?? "Connect", 12.5, weight: FontWeights.SemiBold) };
 			b.MouseLeftButtonUp += delegate(object _, MouseButtonEventArgs e)
 			{
 				e.Handled = true;
-				if (!Sample)
+				if (!Sample && all.Button != null)
+				{
+					WidgetFeeds.Open(all.Link);
+				}
+				else if (!Sample)
 				{
 					Connect();
 				}
@@ -276,7 +298,7 @@ internal abstract class ListCard : WidgetView
 			s.Children.Add(b);
 			return s;
 		}
-		return Click(s, null);
+		return Click(s, all.Link);
 	}
 
 	private FrameworkElement Small(WidgetLines all, DateTime now)
@@ -765,12 +787,30 @@ internal sealed class NewsView : ListCard
 			return null;
 		}
 		WidgetNotes.Note[] mine = all.Where(Matches).ToArray();
-		return mine.Length == 0 ? WidgetLines.Say(_service != null ? "New messages from Slack show here." : "No notifications.") : new WidgetLines(mine.Take(8).Select(Line).ToArray(), mine.Length);
+		if (_service == null)
+		{
+			return mine.Length == 0 ? WidgetLines.Say("No notifications.") : new WidgetLines(mine.Take(8).Select(Line).ToArray(), mine.Length);
+		}
+		WidgetNotes.Note[] earlier = Keep(mine);
+		return mine.Length + earlier.Length == 0 ? WidgetPulse.Now()?.Say(DateTime.Now) ?? WidgetLines.Say("New messages from Slack show here.")
+			: new WidgetLines(mine.Select(Line).Concat(earlier.Select(n => Line(n) with { Color = "#8C857D" })).Take(8).ToArray(), mine.Length);
+	}
+
+	// A message that has been read leaves Windows' list. The latest ones stay on the card, with a grey dot, as long as the
+	// launcher runs; they are never written down.
+	private static readonly List<WidgetNotes.Note> Kept = new List<WidgetNotes.Note>();
+
+	internal static WidgetNotes.Note[] Keep(WidgetNotes.Note[] mine)
+	{
+		WidgetNotes.Note[] gone = Kept.Except(mine).ToArray();
+		Kept.Clear();
+		Kept.AddRange(mine.Concat(gone).OrderByDescending(n => n.When).Take(8));
+		return Kept.Except(mine).ToArray();
 	}
 
 	private WidgetLine Line(WidgetNotes.Note n) => new WidgetLine(n.Title, _service != null ? n.Text : WidgetNotes.NameOf(n.App) + (n.Text.Length > 0 ? " · " + n.Text : ""), "app:" + n.App, null, n.When);
 
-	protected override WidgetLines Pretend() => new WidgetLines(_service != null ? new[]
+	protected override WidgetLines Pretend() => _service != null && WidgetPulse.Qa != null ? WidgetPulse.Qa.Say(new DateTime(2026, 12, 27, 18, 30, 0)) : new WidgetLines(_service != null ? new[]
 	{
 		new WidgetLine("Maria in #design", "The new icons are up, have a look when you can", null, null, new DateTime(2026, 12, 27, 18, 21, 0)),
 		new WidgetLine("Nikos", "Lunch tomorrow?", null, null, new DateTime(2026, 12, 27, 17, 40, 0)),
@@ -789,6 +829,14 @@ internal sealed class NewsView : ListCard
 	{
 		if (_service != null)
 		{
+			if (Kept.Count > 0)
+			{
+				m.Items.Add(TaskbarContextMenu.Leaf("Clear read messages", 0xE74D, delegate
+				{
+					Kept.Clear();
+					Refresh();
+				}));
+			}
 			return;
 		}
 		string[] only = Only;

@@ -112,6 +112,16 @@ internal static partial class SeasonalDiagnostics
 		WidgetNotes.Note? note = WidgetNotes.Read("Chrome", "<toast launch=\"x\"><visual><binding template=\"ToastGeneric\"><text>Maria</text><text>Lunch &amp; a\n walk?</text><text placement=\"attribution\">app.slack.com</text></binding></visual></toast>\0", DateTime.Now);
 		Check("notification-texts", note is { Title: "Maria", Text: "Lunch & a walk?", From: "app.slack.com" } && WidgetNotes.Read("x", "<toast><visual/></toast>", DateTime.Now) == null && WidgetNotes.Read("x", "<toast", DateTime.Now) == null);
 		Check("app-names", WidgetNotes.Plain("com.squirrel.slack.slack") == "Slack" && WidgetNotes.Plain("Vendor.Mail_8wekyb3d8bbwe!App") == "Mail" && WidgetNotes.Plain("Chrome") == "Chrome");
+		// Slack without a message: the card says why, and what to do
+		DateTime then = new DateTime(2026, 12, 27, 18, 30, 0);
+		Check("slack-window", WidgetPulse.Heard("general (Channel) - Acme - 3 new items - Slack") == (3, "Acme") && WidgetPulse.Heard("Maria (DM) - Acme - Slack") == (0, "Acme") && WidgetPulse.Heard("Slack") == (0, "") && WidgetPulse.Heard("a - b - Notepad") == (0, ""));
+		WidgetPulse closed = new WidgetPulse("x!Slack", false, "", false, new DateTime(2026, 12, 24, 11, 48, 0)), idle = closed with { Runs = true, Window = "general (Channel) - Acme - Slack", Last = then.AddHours(-2.0) };
+		WidgetPulse[] pulses = { closed, idle, idle with { Window = "general (Channel) - Acme - 3 new items - Slack" }, closed with { Quiet = true }, new WidgetPulse(null, false, "", false, null) };
+		WidgetLines[] told = pulses.Select(p => p.Say(then)).ToArray();
+		Check("slack-says", told[0] is { Says: "Slack is closed", Link: "app:x!Slack", Button: "Open Slack" } && told[0].More.EndsWith("came on 24 December.", StringComparison.Ordinal) && told[1].Says == "You are all caught up" && told[1].More.EndsWith("Acme show here. The last one came today at 16:30.", StringComparison.Ordinal)
+			&& told[2] is { Says: "3 new items", More: "in Acme" } && told[3].Link == "ms-settings:notifications" && told[4].Link == "https://app.slack.com/client", string.Join(" | ", told.Select(t => t.Says + ": " + t.More)));
+		WidgetNotes.Note first = new WidgetNotes.Note("s", "Maria", "1", "", then), second = first with { Text = "2", When = then.AddMinutes(1.0) };
+		Check("slack-read-messages-stay", NewsView.Keep(new[] { first }).Length == 0 && NewsView.Keep(new[] { second }).SequenceEqual(new[] { first }) && NewsView.Keep(Array.Empty<WidgetNotes.Note>()).SequenceEqual(new[] { second, first }));
 		(double mx, double my) = MapView.Pixel(0.0, 0.0, 1);
 		(double ax, double ay) = MapView.Pixel(37.9838, 23.7275, 12);   // (Athens lies in tile 2317, 1580 of step 12)
 		Check("map-place", mx == 256.0 && Math.Abs(my - 256.0) < 0.001 && (int)(ax / 256.0) == 2317 && (int)(ay / 256.0) == 1580, $"{ax / 256.0:0.00} {ay / 256.0:0.00}");
@@ -141,12 +151,14 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
 			double glassMs = sw.Elapsed.TotalMilliseconds;
 			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
-			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }) })
+			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }), ("f", new[] { "slack", "slack", "slack" }), ("g", new[] { "slack", "slack" }) })
 			{
 				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
 				double left = 60.0;
+				int turn = part == "g" ? 3 : 0;
 				foreach (string kind in kinds)
 				{
+					WidgetPulse.Qa = part is "f" or "g" ? pulses[turn++] : null;
 					WidgetKind k = WidgetKind.Find(kind)!;
 					foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 0.0, 176.0), ("L", 0.0, 352.0) }.Where(z => k.Sizes.Contains(z.Item1)))
 					{
@@ -180,6 +192,7 @@ internal static partial class SeasonalDiagnostics
 				SavePng(new CroppedBitmap(shot, new Int32Rect(0, 60, 1500, 860)), Path.Combine(outDir, "cards-" + part + (tone.IsDark ? "-dark.png" : "-light.png")));
 			}
 		}
+		WidgetPulse.Qa = null;
 		Check("cards-fit", wrong.Count == 0, string.Join(" | ", wrong));
 
 		// live content, menus, and the windows themselves, beyond the edge of every screen
