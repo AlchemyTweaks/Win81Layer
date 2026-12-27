@@ -203,6 +203,36 @@ internal static class SnapDiagnostics
 				bad.AddRange(seen.Select(x => (outline ? "outline, " : "") + x));
 			}
 			note.Add("the sides hold");
+			// thrown there and let go at once: no step of the drag saw the pointer at the edge
+			void Throw(string name, Point at, Rectangle want, uint age = 0u, bool resized = false)
+			{
+				Rectangle free = new Rectangle(Area.Left + 400, Area.Top + 200, 700, 420);
+				snap.Put(h[1], free);
+				Pump(220);
+				snap.QaBegin(h[1]);
+				snap.Track(new Point(Area.Left + 900, mid));
+				if (resized)
+				{
+					SetWindowPos(h[1], IntPtr.Zero, free.Left, free.Top, 900, 420, 0x14u);
+				}
+				SnapLayouts.FrameOf(h[1], out Rectangle before);
+				snap.QaPointer = at;
+				snap.QaDrop(age);
+				snap.QaPointer = null;
+				Pump(260);
+				SnapLayouts.FrameOf(h[1], out Rectangle put);
+				if (put != (want == Rectangle.Empty ? before : want))
+				{
+					bad.Add($"thrown, {name}: {put} instead of {(want == Rectangle.Empty ? before : want)}");
+				}
+			}
+			Throw("left", new Point(Area.Left, mid), half);
+			Throw("right", new Point(Area.Right - 1, mid), right);
+			Throw("corner", new Point(Area.Right - 1, Area.Bottom - 3), At(lower));
+			Throw("not quite at the edge", new Point(Area.Left + 30, mid), Rectangle.Empty);
+			Throw("news of it late", new Point(Area.Left, mid), Rectangle.Empty, age: 200u);
+			Throw("resized up to the edge", new Point(Area.Right - 1, mid), Rectangle.Empty, resized: true);
+			note.Add("thrown counts");
 			// dragged away: the size from before
 			snap.QaGiveBack(h[0], first.Size);
 			Pump(350);
@@ -295,6 +325,23 @@ internal static class SnapDiagnostics
 			WindowUtil.ForceForeground(own[3]);
 			Pump(300);
 			bool gone = snap.QaPicker == null;
+			// thrown against the right side, told by Windows' own events: their time counts too
+			Rectangle rightHalf = SnapPlaces.On(Area, SnapPlaces.RightHalf);
+			NotifyWinEvent(10u, h[0], 0, 0);
+			Pump(60);
+			snap.Track(new Point(Area.Left + 700, Area.Top + 600));
+			snap.QaPointer = new Point(Area.Right - 1, Area.Top + 500);
+			NotifyWinEvent(11u, h[0], 0, 0);
+			Pump(500);
+			snap.QaPointer = null;
+			SnapLayouts.FrameOf(h[0], out Rectangle threw);
+			note.Add($"thrown right at {threw}: up={snap.QaPicker?.IsVisible}");
+			if (threw != rightHalf || snap.QaPicker?.IsVisible != true)
+			{
+				bad.Add(note[^1]);
+			}
+			WindowUtil.ForceForeground(own[3]);
+			Pump(300);
 			// a mere click on the title bar of a window that stands at the side offers nothing
 			NotifyWinEvent(10u, h[0], 0, 0);
 			Pump(40);

@@ -44,6 +44,8 @@ internal sealed class SnapLayouts : IDisposable
 
 	private bool _far;
 
+	private bool _held;   // known to be held by its title bar and not by an edge
+
 	private SnapBar? _bar;
 
 	private SnapGhost? _ghost;
@@ -103,7 +105,7 @@ internal sealed class SnapLayouts : IDisposable
 					EndDrag();   // Esc: the button is still held
 					return;
 				}
-				Drop();
+				Drop((uint)Math.Max(0, unchecked(Environment.TickCount - (int)time)));
 			}
 		}
 		catch (Exception ex)
@@ -122,7 +124,7 @@ internal sealed class SnapLayouts : IDisposable
 			return;
 		}
 		_moving = hwnd;
-		_sizing = false;
+		_sizing = _held = false;
 		Point at = _from = Cursor();
 		_far = false;
 		_began = Environment.TickCount64;
@@ -130,17 +132,24 @@ internal sealed class SnapLayouts : IDisposable
 		_poll.Start();
 		if (IsZoomed(hwnd))
 		{
+			_held = true;
 			return;   // a maximized window has no edge to pull; taken by its top it would answer like one once it is smaller
 		}
 		// an edge is being pulled, not the window: asked off this thread, the answer comes long before the pointer is anywhere
 		Task.Run(delegate
 		{
 			nint where = SendMessageTimeout(hwnd, 0x84u, IntPtr.Zero, (nint)((at.Y << 16) | (at.X & 0xFFFF)), 2u, 150u, out nint hit) == IntPtr.Zero ? 0 : hit;
-			if (where is >= 10 and <= 17)
+			bool edge = where is >= 10 and <= 17;
+			if (edge || where > 0)
 			{
 				_ui.BeginInvoke((Action)delegate
 				{
-					if (_moving == hwnd)
+					if (_moving != hwnd)
+					{
+						return;
+					}
+					_held = !edge;
+					if (edge)
 					{
 						_sizing = true;
 						EndDrag();
@@ -180,15 +189,18 @@ internal sealed class SnapLayouts : IDisposable
 
 	internal nint QaBarWindow => _bar?.Handle ?? 0;
 
+	internal Point? QaPointer;   // where the pointer is at the release
+
 	internal void QaBegin(nint hwnd, bool outline = false)
 	{
+		_held = false;
 		_outlineOnly = outline;
 		_far = true;
 		_moving = hwnd;
 		FrameOf(hwnd, out _before);
 	}
 
-	internal void QaDrop() => Drop();
+	internal void QaDrop(uint age = 0u) => Drop(age);
 
 	internal void QaGiveBack(nint hwnd, System.Drawing.Size was)
 	{
@@ -317,16 +329,39 @@ internal sealed class SnapLayouts : IDisposable
 			_side = side;
 		}
 		(int Layout, int Place) hot = off <= 12 * scale ? (-1, -1) : _bar!.At(at);
-		(SnapPlaces.Place[], int)? edge = null;
-		if (off <= 12 * scale)
-		{
-			int end = Math.Max((int)(70 * scale), _area.Height / 9), x = side < 0 ? 0 : 6;
-			int y = at.Y - _area.Top < end ? 0 : _area.Bottom - at.Y < end ? 6 : -1;
-			edge = y < 0 ? (new[] { SnapPlaces.LeftHalf, SnapPlaces.RightHalf }, side < 0 ? 0 : 1)
-				: (new[] { new SnapPlaces.Place(x, y, 6, 6), new SnapPlaces.Place(x, 6 - y, 6, 6), new SnapPlaces.Place(6 - x, 0, 6, 12) }, 0);
-		}
-		Light(hot, edge);
+		Light(hot, EdgeAt(at, _area, scale));
 		return true;
+	}
+
+	private static (SnapPlaces.Place[] Layout, int Index)? EdgeAt(Point at, Rectangle area, double scale)
+	{
+		int left = at.X - area.Left, right = area.Right - 1 - at.X;
+		if (Math.Min(left, right) > 12 * scale)
+		{
+			return null;
+		}
+		int end = Math.Max((int)(70 * scale), area.Height / 9), x = left <= right ? 0 : 6;
+		int y = at.Y - area.Top < end ? 0 : area.Bottom - at.Y < end ? 6 : -1;
+		return y < 0 ? (new[] { SnapPlaces.LeftHalf, SnapPlaces.RightHalf }, x == 0 ? 0 : 1)
+			: (new[] { new SnapPlaces.Place(x, y, 6, 6), new SnapPlaces.Place(x, 6 - y, 6, 6), new SnapPlaces.Place(6 - x, 0, 6, 12) }, 0);
+	}
+
+	// Thrown against the side and let go before a step of the drag saw the pointer there: looked at once more at the release.
+	// Not when the news of it comes late (the pointer has moved on since), nor when the window was resized up to the edge.
+	private (SnapPlaces.Place[] Layout, int Index)? Thrown(nint hwnd, uint age, out Rectangle area)
+	{
+		area = _area;
+		if (age > 60u || _sizing || (QaArea != null && QaPointer == null) || !FrameOf(hwnd, out Rectangle now) || !(_held || now.Size == _before.Size))
+		{
+			return null;
+		}
+		Point at = QaPointer ?? Cursor();
+		if (!_far && Math.Abs(at.X - _from.X) + Math.Abs(at.Y - _from.Y) <= 40)
+		{
+			return null;
+		}
+		area = AreaOf(Screen.FromPoint(at));
+		return EdgeAt(at, area, ScaleAt(at));
 	}
 
 	private bool Screens(int side)
@@ -335,11 +370,12 @@ internal sealed class SnapLayouts : IDisposable
 		return QaArea == null && Screen.AllScreens.Any(s => s.Bounds.Contains(beyond));
 	}
 
-	private void Drop()
+	private void Drop(uint age)
 	{
 		nint hwnd = _moving;
 		(SnapPlaces.Place[] Layout, int Index)? choice = _bar?.IsUp == true ? _choice : null;
 		Rectangle area = _area;
+		bool thrown = choice == null && (choice = Thrown(hwnd, age, out area)) != null;
 		Rectangle before = _before;
 		bool sizing = _sizing, far = _far;
 		EndDrag();
@@ -351,7 +387,7 @@ internal sealed class SnapLayouts : IDisposable
 		{
 			// a window dragged out of its maximized state has its own size again by now
 			Put(hwnd, SnapPlaces.On(area, choice.Value.Layout[choice.Value.Index]), FrameOf(hwnd, out Rectangle own) ? own.Size : before.Size);
-			Logger.Log($"Snap layouts: let go on place {choice.Value.Index + 1} of {choice.Value.Layout.Length}");
+			Logger.Log($"Snap layouts: let go on place {choice.Value.Index + 1} of {choice.Value.Layout.Length}{(thrown ? ", thrown there" : "")}");
 			Offer(hwnd, area, choice.Value.Layout, choice.Value.Index);
 			return;
 		}
