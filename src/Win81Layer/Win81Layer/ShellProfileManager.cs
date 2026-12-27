@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 
@@ -741,7 +742,7 @@ internal static class ShellProfileManager
 				value.Replace81AppIcons = false;
 				value.UseWin81Sounds = false;
 				value.UseWin81Cursors = false;
-				value.AlchemyCursors = AlchemyPalettes.Mac;
+				value.AlchemyCursors = PointerSets.ForMac();
 				value.SuspendNativeStart = true;
 				value.TaskbarEnabled = true;
 				value.DominantMode = true;
@@ -998,9 +999,10 @@ internal static class ShellProfileManager
 		state.LastError ??= string.Empty;
 	}
 
-	private static bool IsApplyTarget(string profileId)
+	// Every profile that is offered, and the user's own setup.
+	internal static bool IsApplyTarget(string profileId)
 	{
-		return profileId is ShellProfileIds.Windows81 or ShellProfileIds.Windows7 or ShellProfileIds.Native or ShellProfileIds.Custom;
+		return profileId == ShellProfileIds.Custom || Profiles.Any(p => p.Id == profileId);
 	}
 
 	private static string NormalizeTarget(string profileId)

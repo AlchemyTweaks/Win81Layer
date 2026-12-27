@@ -75,7 +75,7 @@ internal static class ShellProfileDiagnostics
 
 			AppSettings appliedMac = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, applied7).ApplyTo(applied7);
 			Require(appliedMac.MenuBar && appliedMac.TaskbarMagnify && appliedMac.TaskbarEnabled && appliedMac.DominantMode, "macOS style bars");
-			Require(appliedMac.AlchemyCursors == AlchemyPalettes.Mac && !appliedMac.UseWin81Cursors && !appliedMac.UseWin81Sounds, "macOS style pointers");
+			Require(appliedMac.AlchemyCursors == PointerSets.ForMac() && !appliedMac.UseWin81Cursors && !appliedMac.UseWin81Sounds, "macOS style pointers");
 			Require(CommonSettingsPreserved(common, appliedMac), "macOS style common settings preservation");
 			AppSettings from = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.Windows7, appliedMac).ApplyTo(appliedMac);
 			Require(!from.MenuBar && !from.TaskbarMagnify && from.StartLogo.Length == 0, "leaving the macOS style takes its bars along");

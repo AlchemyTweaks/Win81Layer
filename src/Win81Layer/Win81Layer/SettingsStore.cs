@@ -438,6 +438,19 @@ public static class SettingsStore
 		settings.TaskbarAddressBar = false;
 	}
 
+	// Once, for everybody: a look no longer brings its own desktop wallpaper unless the user asks for that. A picture a look
+	// has already put up stays until that look is left, which brings the user's own back as before.
+	internal static void MigrateWallpaperStays(AppSettings settings)
+	{
+		if (settings.WallpaperStaysV1)
+		{
+			return;
+		}
+		settings.WallpaperStaysV1 = true;
+		settings.SeasonalWallpaper = false;
+		settings.RestWallpaper = false;
+	}
+
 	private static void Normalize(AppSettings settings, bool rebindBundledPath)
 	{
 		// One-shot boot-to-desktop migration: older installs persisted BootToStart=true (the Metro Start screen
@@ -453,6 +466,7 @@ public static class SettingsStore
 		{
 			MigrateSoftwareRenderDefault(settings);
 			MigrateLeanDefaults(settings);
+			MigrateWallpaperStays(settings);
 		}
 		if (!ReadOnlyDiagnostics && SeasonalTheme.IsRest(SeasonalTheme.NormalizeId(settings.SeasonalActive)) && string.Equals(settings.StartAccentColor, SeasonalTheme.TealRestAccent, StringComparison.OrdinalIgnoreCase))
 		{

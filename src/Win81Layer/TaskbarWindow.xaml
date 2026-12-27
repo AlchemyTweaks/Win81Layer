@@ -97,7 +97,7 @@
         </Button>
       </DataTemplate>
       <DataTemplate x:Key="PinnedButtonTemplate" DataType="{x:Type local:PinItem}">
-        <Button Cursor="Hand" Width="48" FocusVisualStyle="{x:Null}" ToolTip="{Binding Name}" AutomationProperties.Name="{Binding Name}" Click="OnPinnedClick" MouseRightButtonUp="OnPinnedRightClick" PreviewMouseLeftButtonDown="OnPinnedDragStart" PreviewMouseMove="OnPinnedDragMove" PreviewMouseLeftButtonUp="OnPinnedDragEnd" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
+        <Button Cursor="Hand" Width="48" FocusVisualStyle="{x:Null}" ToolTip="{Binding Name}" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" AutomationProperties.Name="{Binding Name}" Click="OnPinnedClick" MouseRightButtonUp="OnPinnedRightClick" PreviewMouseLeftButtonDown="OnPinnedDragStart" PreviewMouseMove="OnPinnedDragMove" PreviewMouseLeftButtonUp="OnPinnedDragEnd" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
           <Control.Template>
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Height="{DynamicResource TB.BarHeight}" Background="#00FFFFFF">
@@ -152,7 +152,7 @@
         </Button>
       </DataTemplate>
       <DataTemplate x:Key="TaskButtonTemplate" DataType="{x:Type local:TaskWindow}">
-        <Button Cursor="Hand" MaxWidth="200" FocusVisualStyle="{x:Null}" ToolTip="{Binding Title}" AutomationProperties.Name="{Binding Title}" Click="OnTaskClick" MouseRightButtonUp="OnTaskRightClick" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
+        <Button Cursor="Hand" MaxWidth="200" FocusVisualStyle="{x:Null}" ToolTip="{Binding Title}" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" AutomationProperties.Name="{Binding Title}" Click="OnTaskClick" MouseRightButtonUp="OnTaskRightClick" MouseEnter="OnTaskbarBtnEnter" MouseLeave="OnTaskbarBtnLeave">
           <Control.Template>
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Height="{DynamicResource TB.BarHeight}" Background="#00FFFFFF">

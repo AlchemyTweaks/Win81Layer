@@ -2550,7 +2550,7 @@ public partial class App : System.Windows.Application
 		}
 		if (e.Args.Contains("--applycursors"))
 		{
-			SettingsStore.Update(delegate(AppSettings appSettings) { PointerScheme.SetChoice(appSettings, 1); });
+			SettingsStore.Update(delegate(AppSettings appSettings) { PointerScheme.SetChoice(appSettings, PointerScheme.Win81Choice); });
 			PointerResult applied = PointerScheme.ApplyBlocking("command line");
 			ShellProfileChangeSignal.Set();
 			Logger.Log("--applycursors: " + applied.Message);
@@ -2560,16 +2560,16 @@ public partial class App : System.Windows.Application
 		int applyPointersIndex = Array.IndexOf(e.Args, "--applypointers");
 		if (applyPointersIndex >= 0)
 		{
-			// --applypointers windows|win81|dark|light|auto|mac
-			string choice = applyPointersIndex + 1 < e.Args.Length ? e.Args[applyPointersIndex + 1].Trim().ToLowerInvariant() : "";
-			int index = Array.IndexOf(new string[6] { "windows", "win81", "dark", "light", "auto", "mac" }, choice);
-			if (index < 0)
+			// --applypointers windows|win81|dark|light|auto|mac|set-<folder in mods\pointers>
+			string choice = applyPointersIndex + 1 < e.Args.Length ? e.Args[applyPointersIndex + 1].Trim() : "";
+			choice = PointerScheme.Choices().Select(c => c.Id).FirstOrDefault(id => string.Equals(id, choice, StringComparison.OrdinalIgnoreCase)) ?? "";
+			if (choice.Length == 0)
 			{
-				Logger.Log("--applypointers needs windows, win81, dark, light, auto or mac.");
+				Logger.Log("--applypointers needs windows, win81, dark, light, auto, mac or set- and the name of a folder in mods\\pointers.");
 				Shutdown(2);
 				return;
 			}
-			SettingsStore.Update(delegate(AppSettings appSettings) { PointerScheme.SetChoice(appSettings, index); });
+			SettingsStore.Update(delegate(AppSettings appSettings) { PointerScheme.SetChoice(appSettings, choice); });
 			PointerResult applied = PointerScheme.ApplyBlocking("command line");
 			ShellProfileChangeSignal.Set();
 			Logger.Log("--applypointers " + choice + ": " + applied.Message);

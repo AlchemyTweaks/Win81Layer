@@ -391,7 +391,7 @@ internal sealed class PointerEngine
 			AlchemyPaletteFiles? files = _w.EnsurePalette(target.Palette);
 			if (files == null || files.Paths.Count < PointerScheme.RoleNames.Length)
 			{
-				return Fail(target, "Could not create the Alchemy pointers; nothing was changed.");
+				return Fail(target, PointerSets.IsSet(target.Palette) ? "The \"" + PointerSets.NameOf(target.Palette) + "\" pointers could not be read; nothing was changed." : "Could not create the Alchemy pointers; nothing was changed.");
 			}
 			paths = files.Paths;
 			generated = files.Generated;
@@ -750,7 +750,7 @@ internal sealed class PointerEngine
 		return t.Kind switch
 		{
 			PointerKind.Win81 => "Windows 8.1 pointers",
-			PointerKind.Alchemy => "Alchemy " + t.Palette + " pointers",
+			PointerKind.Alchemy => PointerSets.IsSet(t.Palette) ? "\"" + PointerSets.NameOf(t.Palette) + "\" pointers" : "Alchemy " + t.Palette + " pointers",
 			_ => "Your own Windows pointers"
 		};
 	}
@@ -795,8 +795,18 @@ internal static class PointerScheme
 
 	public static readonly string[] Keys = RoleNames.Concat(new string[2] { DefaultKey, SchemeSourceKey }).ToArray();
 
-	// The choices offered in PC Settings and the tray, in order.
-	public static readonly string[] ChoiceLabels = new string[6] { "Windows default", "Windows 8.1", "Alchemy dark", "Alchemy light", "Alchemy auto (follows light/dark mode)", "macOS style" };
+	public const string WindowsChoice = "windows", Win81Choice = "win81";
+
+	// The choices offered in PC settings, in order: the built-in ones, then the user's own sets.
+	public static (string Id, string Label)[] Choices()
+	{
+		(string, string)[] own = PointerSets.Ids().Select(id => (id, PointerSets.NameOf(id))).ToArray();
+		return new (string, string)[6]
+		{
+			(WindowsChoice, "Windows default"), (Win81Choice, "Windows 8.1"), (AlchemyPalettes.Dark, "Alchemy dark"), (AlchemyPalettes.Light, "Alchemy light"),
+			(AlchemyPalettes.Auto, "Alchemy auto (follows light/dark mode)"), (AlchemyPalettes.Mac, "macOS style")
+		}.Concat(own).ToArray();
+	}
 
 	internal static readonly JsonSerializerOptions Json = new JsonSerializerOptions
 	{
@@ -855,34 +865,18 @@ internal static class PointerScheme
 		return PointerTarget.Windows;
 	}
 
-	public static int ChoiceIndex(AppSettings s)
+	// The id of the saved choice (see Choices).
+	public static string Choice(AppSettings s)
 	{
-		if (s.UseWin81Cursors && AlchemyPalettes.NormalizeMode(s.AlchemyCursors).Length == 0)
-		{
-			return 1;
-		}
-		return AlchemyPalettes.NormalizeMode(s.AlchemyCursors) switch
-		{
-			AlchemyPalettes.Dark => 2,
-			AlchemyPalettes.Light => 3,
-			AlchemyPalettes.Auto => 4,
-			AlchemyPalettes.Mac => 5,
-			_ => 0
-		};
+		string mode = AlchemyPalettes.NormalizeMode(s.AlchemyCursors);
+		return mode.Length > 0 ? mode : (s.UseWin81Cursors ? Win81Choice : WindowsChoice);
 	}
 
 	// Writes a choice into the settings: one pointer scheme at a time.
-	public static void SetChoice(AppSettings x, int index)
+	public static void SetChoice(AppSettings x, string id)
 	{
-		x.UseWin81Cursors = index == 1;
-		x.AlchemyCursors = index switch
-		{
-			2 => AlchemyPalettes.Dark,
-			3 => AlchemyPalettes.Light,
-			4 => AlchemyPalettes.Auto,
-			5 => AlchemyPalettes.Mac,
-			_ => ""
-		};
+		x.UseWin81Cursors = id == Win81Choice;
+		x.AlchemyCursors = AlchemyPalettes.NormalizeMode(id);
 	}
 
 	// ===================================================================== apply
@@ -982,6 +976,7 @@ internal static class PointerScheme
 			PointerTarget target = Effective(settings!, ShellTheme.IsDark);
 			_busyAlchemy = target.Kind == PointerKind.Alchemy;
 			Logger.Log($"Pointers: apply {PointerEngine.Describe(target)} ({reason})");
+			PointerSize.FitBase(target, settings!);
 			PointerResult r = new PointerEngine(new RealPointerWorld()).Apply(target);
 			// A change Windows shows only after the next sign-in keeps its note in the status until then.
 			_lastFailure = r.Success && !r.ShowsAfterSignIn ? "" : r.Message;
@@ -1262,6 +1257,11 @@ internal static class PointerScheme
 			if (p?.Id == AlchemyPalettes.Mac)
 			{
 				text = "The macOS style pointers are on. Windows default puts back the pointers you had before.";
+				break;
+			}
+			if (PointerSets.IsSet(p?.Id))
+			{
+				text = "The \"" + PointerSets.NameOf(p!.Id) + "\" pointers are on. Windows default puts back the pointers you had before.";
 				break;
 			}
 			string tone = p?.Tone ?? AlchemyPalettes.Dark;

@@ -67,6 +67,9 @@ internal static class CursorDiagnostics
 		Baseline before = Baseline.Capture();
 		AppSettings real = SettingsStore.Load();
 		string files = Path.Combine(outDir, "files");
+		AppSettings usual = real.Clone();
+		usual.PointerSize = PointerSize.Medium;   // the checks compare with drawings of the usual size
+		SettingsStore.DiagnosticsOverride = usual;
 		try
 		{
 			SafetyChecks();
@@ -2023,7 +2026,7 @@ internal static class CursorDiagnostics
 	private static PointerTarget T(int choice, bool isDark = true, string season = "", bool seasonalOn = true)
 	{
 		AppSettings s = new AppSettings { SeasonalActive = season, AlchemyCursorsSeasonal = seasonalOn };
-		PointerScheme.SetChoice(s, choice);
+		PointerScheme.SetChoice(s, PointerScheme.Choices()[choice].Id);
 		return PointerScheme.Effective(s, isDark);
 	}
 
@@ -2652,7 +2655,7 @@ internal static class CursorDiagnostics
 			}
 		}
 		AppSettings mac = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, current).ApplyTo(current);
-		if (PointerScheme.Effective(mac, true).Kind != PointerKind.Alchemy || PointerScheme.Effective(mac, true).Palette != AlchemyPalettes.Mac)
+		if (PointerScheme.Effective(mac, true).Kind != PointerKind.Alchemy || PointerScheme.Effective(mac, true).Palette != PointerSets.ForMac())
 		{
 			bad.Add("macos: the macOS style pointers");
 		}

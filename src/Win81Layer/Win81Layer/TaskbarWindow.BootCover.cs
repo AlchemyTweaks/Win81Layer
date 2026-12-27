@@ -13,15 +13,36 @@ namespace Win81Layer;
 // shows a stale time. Running-app highlights stay as they are at capture.
 public partial class TaskbarWindow
 {
-	// UI thread. null when the bar is not on screen (an auto-hidden or fullscreen-hidden bar has no rect).
+	// UI thread. null when the bar is not on screen (an auto-hidden or fullscreen-hidden bar has no rect). One that has only
+	// stepped aside for a window is drawn in its place, as it is on the desktop.
 	internal BootCover.BarPixels? RenderForBootCover()
 	{
+		TranslateTransform? aside = SteppedAside ? RootLayout.RenderTransform as TranslateTransform : null;
 		if (!TryGetBarRect(out Rectangle px))
 		{
-			return null;
+			if (!SteppedAside)
+			{
+				return null;
+			}
+			px = new Rectangle(_tbTargetX, _tbTargetY, _tbTargetW, _tbTargetH);
 		}
 		Stopwatch sw = Stopwatch.StartNew();
+		(double x, double y) = (aside?.X ?? 0.0, aside?.Y ?? 0.0);
+		if (aside != null)
+		{
+			Put(0.0, 0.0);
+		}
 		BootCover.BarPixels pixels = RenderBarPixels(px);
+		if (aside != null)
+		{
+			Put(x, y);
+		}
+		void Put(double toX, double toY)
+		{
+			aside.BeginAnimation(TranslateTransform.XProperty, null);
+			aside.BeginAnimation(TranslateTransform.YProperty, null);
+			(aside.X, aside.Y) = (toX, toY);
+		}
 		Logger.Log($"[boot-cover] bar pixels {px.Width}x{px.Height} in {sw.ElapsedMilliseconds} ms");
 		return pixels;
 	}

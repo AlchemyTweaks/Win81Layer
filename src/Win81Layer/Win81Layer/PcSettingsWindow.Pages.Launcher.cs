@@ -506,6 +506,12 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.MenuBar = on; });
 			HostApp?.ApplyMenuBar();
 		}, "Two bars instead of one, as on a Mac: a slim line at the top with Start, the name of the app in front, the icons and the clock, and a dock below with your apps. The choices on this page then go for the dock.", secondary: "Start and the clock at the top, the apps below"));
+		pg.Add(ToggleRow("taskbar.makeroom", s.BarsMakeRoom, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.BarsMakeRoom = on; });
+			TaskbarWindow.RaiseAutoHideChanged();
+			TaskbarWorkArea.NudgeWindows();
+		}, "With the menu bar and the dock. They come back when the mouse rests on the top or the bottom edge of the screen, when Start opens, and when no window is maximized any more.", secondary: "The menu bar and the dock step aside for them"));
 		if (Look.Premium)
 		{
 			pg.Add(ToggleRow("taskbar.magnify", s.TaskbarMagnify, delegate(bool on)

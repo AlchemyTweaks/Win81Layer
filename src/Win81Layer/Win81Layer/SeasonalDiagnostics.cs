@@ -285,7 +285,9 @@ internal static partial class SeasonalDiagnostics
 				StartBgCustomPath = "C:\\Pictures\\mine.jpg",
 				StartBgColor = "#FFA61E5A",
 				StartPattern = "waves",
-				StartAccentColor = ""
+				StartAccentColor = "",
+				SeasonalWallpaper = true,
+				RestWallpaper = true
 			};
 			_settingsJson = JsonSerializer.Serialize(s);
 		}
@@ -685,6 +687,52 @@ internal static partial class SeasonalDiagnostics
 			SeasonalResult back = e.Apply(SeasonalTheme.Halloween);
 			bool onAgain = back.Success && w.Monitors.All(m => w.IsSeasonalFile(m.Path)) && w.LoadState().Original!.Wallpaper != null;
 			Check("wallpaper-option-off-restores", ok && onAgain, $"{w.World()} msg={r.Message} onAgain={onAgain}");
+		}
+		// the wallpaper is the user's: with the options off (the default) no look touches it, and a picture an earlier version
+		// remembered does not come back over the one the user has chosen since
+		{
+			AppSettings first = new AppSettings { SeasonalWallpaper = true, RestWallpaper = true };
+			SettingsStore.MigrateWallpaperStays(first);
+			bool once = !first.SeasonalWallpaper && !first.RestWallpaper && !new AppSettings().SeasonalWallpaper && !new AppSettings().RestWallpaper;
+			first.RestWallpaper = true;
+			SettingsStore.MigrateWallpaperStays(first);
+			once &= first.RestWallpaper;
+
+			FakeSeasonalWorld w = new FakeSeasonalWorld();
+			SeasonalEngine e = SeasonalTheme.CreateEngine(w);
+			e.Apply(SeasonalTheme.Rest);
+			bool remembered = w.LoadState().Original!.Wallpaper != null;
+			w.Monitors[0] = new MonitorWallpaper { MonitorId = "MON1", Path = "C:\\Pictures\\new1.png" };
+			w.Monitors[1] = new MonitorWallpaper { MonitorId = "MON2", Path = "C:\\Pictures\\new2.png" };
+			w.Position = 4;
+			w.SetSettings(delegate(AppSettings x)
+			{
+				x.SeasonalWallpaper = false;
+				x.RestWallpaper = false;
+			});
+			List<string> moved = new List<string>();
+			void Same(string step, bool ok)
+			{
+				if (!ok || w.Monitors[0].Path != "C:\\Pictures\\new1.png" || w.Monitors[1].Path != "C:\\Pictures\\new2.png" || w.Position != 4)
+				{
+					moved.Add(step);
+				}
+			}
+			e.Recover();
+			Same("start", true);
+			foreach (string look in new[] { SeasonalTheme.Rest, SeasonalTheme.Halloween, SeasonalTheme.Rest, SeasonalTheme.Normal, SeasonalTheme.Christmas, SeasonalTheme.Rest, SeasonalTheme.Normal })
+			{
+				Same(look.Length == 0 ? "normal" : look, e.Apply(look).Success);
+			}
+			// and straight from the remembered picture to Normal
+			FakeSeasonalWorld direct = new FakeSeasonalWorld();
+			SeasonalEngine d = SeasonalTheme.CreateEngine(direct);
+			d.Apply(SeasonalTheme.Rest);
+			direct.Monitors[0] = new MonitorWallpaper { MonitorId = "MON1", Path = "C:\\Pictures\\new1.png" };
+			direct.Monitors[1] = new MonitorWallpaper { MonitorId = "MON2", Path = "C:\\Pictures\\new2.png" };
+			d.Apply(SeasonalTheme.Normal);
+			bool left = direct.Monitors[0].Path.EndsWith("new1.png") && direct.Monitors[1].Path.EndsWith("new2.png");
+			Check("wallpaper-stays", once && remembered && moved.Count == 0 && left, $"once={once} remembered={remembered} moved={string.Join(",", moved)} left={left}");
 		}
 		// lost restore point: never snapshot a seasonal look
 		{

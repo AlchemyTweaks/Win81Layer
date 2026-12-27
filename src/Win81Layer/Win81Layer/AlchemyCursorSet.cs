@@ -18,6 +18,10 @@ internal sealed class AlchemyCursorManifest
 
 	public string Palette { get; set; } = "";
 
+	// For a set of the user's own: the state of its folder when the files were copied (PointerSets.Stamp). For a drawn one the
+	// size it was drawn at, empty for the usual one.
+	public string Source { get; set; } = "";
+
 	public DateTime CreatedUtc { get; set; }
 
 	public List<AlchemyCursorManifestFile> Files { get; set; } = new List<AlchemyCursorManifestFile>();
@@ -115,6 +119,10 @@ internal static class AlchemyCursorSet
 	// .cur of PNG images, see CursorFileFormat.AniImageOffsetLimit).
 	public static byte[] BuildFile(CursorRole role, AlchemyPalette p)
 	{
+		if (PointerSets.IsSet(p.Id))
+		{
+			return PointerSets.Build(p.Id, role) ?? BuildFile(role, AlchemyPalettes.Find(AlchemyPalettes.Mac)!);
+		}
 		if (AlchemyCursorArt.IsAnimated(role))
 		{
 			List<byte[]> frames = new List<byte[]>(AlchemyCursorArt.AnimFrames);
@@ -131,10 +139,12 @@ internal static class AlchemyCursorSet
 	private static byte[] BuildCur(CursorRole role, AlchemyPalette p, int frame, bool png)
 	{
 		List<CurFrame> frames = new List<CurFrame>(AlchemyCursorArt.Sizes.Length);
+		double share = PointerSize.Share(p.Id);
 		foreach (int s in AlchemyCursorArt.Sizes)
 		{
-			(int hx, int hy) = AlchemyCursorArt.Hotspot(role, s, p);
-			frames.Add(new CurFrame(s, hx, hy, AlchemyCursorArt.RenderBgra(role, p, s, frame)));
+			int drawn = share < 1.0 ? (int)Math.Round(s * share) : s;
+			(int hx, int hy) = AlchemyCursorArt.Hotspot(role, drawn, p);
+			frames.Add(PointerSets.InCorner(new CurFrame(drawn, hx, hy, AlchemyCursorArt.RenderBgra(role, p, drawn, frame)), s));
 		}
 		return CursorFileFormat.WriteCur(frames, png);
 	}
@@ -161,6 +171,13 @@ internal static class AlchemyCursorSet
 			{
 				return new AlchemyPaletteFiles { Paths = ready, Generated = false };
 			}
+			string? source = SourceOf(p.Id);
+			if (source == null)
+			{
+				LastError = "the folder of " + p.Id + " is not there";
+				Logger.Log("Alchemy pointers: " + LastError + ".");
+				return null;
+			}
 			Stopwatch sw = Stopwatch.StartNew();
 			string parent = VersionFolder(rootOverride);
 			string tmp = Path.Combine(parent, $"{p.Id}.tmp-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}");
@@ -174,6 +191,7 @@ internal static class AlchemyCursorSet
 				{
 					GeneratorVersion = GeneratorVersion,
 					Palette = p.Id,
+					Source = source,
 					CreatedUtc = DateTime.UtcNow
 				};
 				for (int i = 0; i < Files.Length; i++)
@@ -257,6 +275,10 @@ internal static class AlchemyCursorSet
 			{
 				return null;
 			}
+			if (SourceOf(paletteId) is string now && now != m.Source)
+			{
+				return null;   // the user put other files into the folder, or wants another size
+			}
 			foreach ((CursorRole role, string name) in Files)
 			{
 				AlchemyCursorManifestFile? e = m.Files.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal) && string.Equals(f.Role, role.ToString(), StringComparison.Ordinal));
@@ -278,6 +300,9 @@ internal static class AlchemyCursorSet
 			return null;
 		}
 	}
+
+	private static string? SourceOf(string id) => PointerSets.IsSet(id) ? PointerSets.Stamp(id)
+		: PointerSize.Share(id) is < 1.0 and double share ? share.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
 
 	private static Dictionary<CursorRole, string> PathsIn(string folder)
 	{

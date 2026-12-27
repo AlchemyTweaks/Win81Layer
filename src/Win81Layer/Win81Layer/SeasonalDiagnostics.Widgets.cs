@@ -250,8 +250,8 @@ internal static partial class SeasonalDiagnostics
 		SavePng(pointerSheet, Path.Combine(outDir, "pointers.png"));
 		Check("pointers-mac", off.Count == 0, string.Join(" | ", off));
 		AppSettings chosen = new AppSettings { SeasonalActive = "rest" };
-		PointerScheme.SetChoice(chosen, 5);
-		Check("pointers-choice", PointerScheme.ChoiceIndex(chosen) == 5 && PointerScheme.Effective(chosen, true) == new PointerTarget(PointerKind.Alchemy, "mac", "mac") && AlchemyPalettes.OtherTone("mac") == "" && PointerScheme.ChoiceLabels.Length == 6);
+		PointerScheme.SetChoice(chosen, "mac");
+		Check("pointers-choice", PointerScheme.Choice(chosen) == "mac" && PointerScheme.Effective(chosen, true) == new PointerTarget(PointerKind.Alchemy, "mac", "mac") && AlchemyPalettes.OtherTone("mac") == "" && PointerScheme.Choices().Take(6).Select(c => c.Id).SequenceEqual(new[] { "windows", "win81", "dark", "light", "auto", "mac" }));
 
 		// the sign on the Start button: the shapes, a file of the user's own, and files that are no use
 		string logos = Path.Combine(outDir, "mods", "logos");

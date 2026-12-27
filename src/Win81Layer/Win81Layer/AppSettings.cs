@@ -165,8 +165,12 @@ public sealed class AppSettings
 	// describes; the user's own values live in seasonal-state.json until Normal puts them back. Not profile-owned.
 	public string SeasonalActive { get; set; } = "";
 
-	// Seasonal preferences (kept across Normal): also set a matching desktop wallpaper, and show the Start effect.
-	public bool SeasonalWallpaper { get; set; } = true;
+	// Seasonal preferences (kept across Normal): also set a matching desktop wallpaper, and show the Start effect. The
+	// wallpaper is the user's: no look, preset or profile touches it unless the user turns this (or RestWallpaper) on.
+	public bool SeasonalWallpaper { get; set; }
+
+	// The two were turned off once for everybody (SettingsStore.MigrateWallpaperStays).
+	public bool WallpaperStaysV1 { get; set; }
 
 	public bool SeasonalAmbient { get; set; }
 
@@ -177,7 +181,7 @@ public sealed class AppSettings
 	// Dark rest options (SeasonalActive = "rest"): a calm drawn desktop wallpaper, calmer animations (Motion plays as
 	// Reduced, the Motion setting itself is not changed) and slightly dimmed Start tiles. Not profile-owned; kept
 	// across Normal.
-	public bool RestWallpaper { get; set; } = true;
+	public bool RestWallpaper { get; set; }
 
 	public bool RestCalmMotion { get; set; } = true;
 
@@ -300,6 +304,15 @@ public sealed class AppSettings
 	public bool MenuBar { get; set; }
 
 	public bool TaskbarMagnify { get; set; }
+
+	// The menu bar and the dock step aside for a maximized window, until the mouse rests on their edge of the screen.
+	public bool BarsMakeRoom { get; set; } = true;
+
+	// How large the launcher's pointers are (PointerSize): "" by the screen. And the base size it has set in Windows for
+	// that, 0 when Windows' own is in use.
+	public string PointerSize { get; set; } = "";
+
+	public int PointerBase { get; set; }
 
 	// The cards on the desktop (Widgets); which ones and where is kept in widgets.json.
 	public bool DesktopWidgets { get; set; } = true;

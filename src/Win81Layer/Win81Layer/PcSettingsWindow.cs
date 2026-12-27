@@ -2050,7 +2050,14 @@ public sealed partial class PcSettingsWindow : Window
 		base.OnClosed(e);
 	}
 
-	// A borderless window maximizes onto the work area (the launcher's taskbar stays visible).
+	protected override void OnStateChanged(EventArgs e)
+	{
+		base.OnStateChanged(e);
+		FrontWatch.Look();   // (only the windows of others are followed)
+	}
+
+	// A borderless window maximizes onto the work area (the launcher's taskbar stays visible), or over the whole screen when
+	// the bars step aside for it.
 	private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
 	{
 		if (msg == 0x0024)
@@ -2058,8 +2065,8 @@ public sealed partial class PcSettingsWindow : Window
 			try
 			{
 				System.Windows.Forms.Screen screen = System.Windows.Forms.Screen.FromHandle(hwnd);
-				System.Drawing.Rectangle wa = TaskbarWorkArea.Current(screen);
 				System.Drawing.Rectangle mon = screen.Bounds;
+				System.Drawing.Rectangle wa = ScreenRoom.On(SettingsStore.Current) ? mon : TaskbarWorkArea.Current(screen);
 				MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
 				mmi.ptMaxPosition.X = wa.Left - mon.Left;
 				mmi.ptMaxPosition.Y = wa.Top - mon.Top;

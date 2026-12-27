@@ -77,7 +77,7 @@ internal sealed class WidgetGallery : SnapSurface
 	private void Come()
 	{
 		double k = MonitorDpi.ScaleFor(_screen.Bounds);
-		Rectangle a = _screen.WorkingArea;
+		Rectangle a = TaskbarWorkArea.Current(_screen) is { IsEmpty: false } free ? free : _screen.WorkingArea;
 		int w = (int)Math.Round(WideDip * k), h = Math.Min(a.Height, (int)Math.Round(HighDip * k));
 		// cards go to the right first: a little to the left of the middle leaves them in sight
 		int x = a.X + Math.Max(0, (int)((a.Width - w) * 0.32)), y = a.Y + (a.Height - h) / 2;

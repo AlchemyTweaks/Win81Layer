@@ -1,0 +1,343 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+
+namespace Win81Layer;
+
+// When a bar gets out of the way: under a fullscreen window, and with the two bars of the macOS style also for a maximized
+// one (ScreenRoom).
+public partial class TaskbarWindow
+{
+	// One window as the bars see it, for the question whether something fills the screen.
+	internal readonly record struct Seen(Rectangle Place, bool Plain, bool Passes);
+
+	// Windows from the top down. The first one that takes a good part of the screen answers for it: hints, menus, panels and
+	// a window of the next screen that reaches over by its frame are too small to say anything.
+	internal static bool Filled(IEnumerable<Seen> windows, Rectangle screen)
+	{
+		foreach (Seen w in windows)
+		{
+			Rectangle on = Rectangle.Intersect(w.Place, screen);
+			if (!w.Passes && 4L * on.Width * on.Height >= (long)screen.Width * screen.Height)
+			{
+				return !w.Plain && on == screen;
+			}
+		}
+		return false;
+	}
+
+	// The windows on a screen that are big enough to answer, from the top down.
+	private List<Seen> BigWindows(Rectangle screen)
+	{
+		List<Seen> list = new List<Seen>();
+		StringBuilder cls = new StringBuilder(64);
+		EachWindow(delegate(nint window, nint _)
+		{
+			if (!WindowShows(window) || IsIconic(window) || !GetWindowRect(window, out RECT r))
+			{
+				return true;
+			}
+			Rectangle place = Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom), on = Rectangle.Intersect(place, screen);
+			if (4L * on.Width * on.Height < (long)screen.Width * screen.Height || Cloaked(window))
+			{
+				return true;
+			}
+			cls.Clear();
+			GetClassName(window, cls, cls.Capacity);
+			string kind = cls.ToString();   // (the last one: Windows' keyboard, emoji and clipboard panels stand in a window as large as the screen)
+			bool passes = NeverFullscreenClass(kind) || kind == "Windows.UI.Core.CoreWindow" || IsClickThrough(GetWindowLong(window, -20));
+			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || (_makesRoom && ScreenRoom.IsMaximized(window)), passes));
+			return passes;   // the first one that counts is enough
+		}, IntPtr.Zero);
+		return list;
+	}
+
+	private static bool Cloaked(nint window) => DwmAttribute(window, 14, out int cloaked, 4) == 0 && cloaked != 0;
+
+	private bool MonitorIs(nint window) => MonitorOf(window, 2u) is var monitor && monitor != IntPtr.Zero && ScreenRect(monitor) == _screen.Bounds;
+
+	private static Rectangle ScreenRect(nint monitor)
+	{
+		MonitorFacts m = new MonitorFacts { Size = Marshal.SizeOf<MonitorFacts>() };
+		return MonitorInfo(monitor, ref m) ? Rectangle.FromLTRB(m.Whole.left, m.Whole.top, m.Whole.right, m.Whole.bottom) : Rectangle.Empty;
+	}
+
+	private void OnFrontChanged()
+	{
+		if (!_stopped)
+		{
+			_lastFullscreenCheckMs = Environment.TickCount64;
+			UpdateFullscreenVisibility();
+			RoomTick(fresh: true);
+		}
+	}
+
+	// ----- the bars of the macOS style make room for a maximized window
+
+	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s);
+
+	// Whether this bar does; and whether the mouse is watched closely now: while it rests on the edge of a hidden bar, or a
+	// bar that has come back lies over a window.
+	private bool _makesRoom, _quick;
+
+	private int QuickMs => _hidden && _edgeSince is > 0L and < long.MaxValue ? 30 : 150;   // (30 only for the moment the mouse rests on the edge)
+
+	private long _edgeSince, _awaySince;
+
+	private void ReadHiding()
+	{
+		AppSettings s = SettingsStore.Load();
+		_autoHide = s.TaskbarAutoHide && _role != BarRole.Menu;
+		_makesRoom = MakesRoom(_role, s) && !_autoHide;   // (a dock that always hides goes by its own rule)
+		if (_role == BarRole.Menu)
+		{
+			HotCorners.WatchEdges(_makesRoom ? s.TaskbarPosition : null);
+		}
+	}
+
+	// How long the mouse has to rest on the very edge. At the top it is longer than it takes to hit a tab there, and longer
+	// still over the window's own buttons in the corner.
+	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 600L : 240L) : pressed ? 500L : 50L;
+
+	private void RoomTick(bool fresh = false)
+	{
+		if (!_makesRoom || _stopped || base.Visibility != Visibility.Visible)
+		{
+			Quicken(false);
+			return;
+		}
+		bool taken = ScreenRoom.IsTaken(_screen.Bounds, fresh), wasHidden = _hidden;
+		bool used = AnyTaskbarFlyoutOpen() || _pinDragging || System.Windows.Input.Mouse.Captured != null || ActionCenter.IsOpenOn(_screen.DeviceName);
+		bool at = MouseAt(_hidden ? 2 : (int)Math.Round(HeightPx * DpiScale()), out int fromRight);
+		long now = Environment.TickCount64;
+		if (_hidden)
+		{
+			bool pressed = System.Windows.Forms.Control.MouseButtons != System.Windows.Forms.MouseButtons.None;
+			long rest = RestFor(_role, fromRight, pressed);
+			_edgeSince = !at ? 0L : rest == long.MaxValue ? rest : _edgeSince == 0L ? now : _edgeSince;   // (a press there means the window: not before the mouse has left)
+			if (!taken || used || (_edgeSince > 0L && _edgeSince <= now - rest))
+			{
+				SetHiddenState(hide: false);
+			}
+		}
+		else if (taken && !used && !at)
+		{
+			// The mouse may leave a bar it has called for a moment. For a window that has just been maximized the bar goes at once.
+			_awaySince = _awaySince == 0L ? (_quick ? now : 1L) : _awaySince;
+			if (now - _awaySince >= 300L)
+			{
+				SetHiddenState(hide: true);
+			}
+		}
+		else
+		{
+			_awaySince = 0L;
+		}
+		if (_hidden != wasHidden)
+		{
+			_edgeSince = _awaySince = 0L;
+		}
+		// (A mouse that stays on the edge with a button down is only watched for its leaving.)
+		Quicken(taken && (!_hidden || at));
+	}
+
+	// Whether the mouse is within so many pixels of this bar's edge of the screen, and how far it is from the right.
+	private bool MouseAt(int within, out int fromRight)
+	{
+		Rectangle b = _screen.Bounds;
+		if (!WhereMouse(out System.Drawing.Point p) || !b.Contains(p))   // (it cannot be read while the PC is locked)
+		{
+			fromRight = int.MaxValue;
+			return false;
+		}
+		fromRight = b.Right - 1 - p.X;
+		int far = _position switch { "Top" => p.Y - b.Top, "Left" => p.X - b.Left, "Right" => fromRight, _ => b.Bottom - 1 - p.Y };
+		return far < within;
+	}
+
+	private void Quicken(bool on)
+	{
+		TimeSpan every = TimeSpan.FromMilliseconds(on ? QuickMs : _autoHide || _hiddenForFullscreen ? 150 : 1000);
+		if (_quick != on || (on && _fastTimer != null && _fastTimer.Interval != every))
+		{
+			_quick = on;
+			if (_fastTimer != null)
+			{
+				_fastTimer.Interval = every;
+			}
+			UpdateFastTimerRun();
+		}
+	}
+
+	// For the picture shown while the PC starts: a bar that has stepped aside counts as there.
+	internal bool CanBePictured => TryGetBarRect(out _) || SteppedAside;
+
+	private bool SteppedAside => _hidden && _makesRoom && !_stopped && _tbTargetValid && base.Visibility == Visibility.Visible;
+
+	private void OnEdgeTouched()
+	{
+		if (_makesRoom && _hidden)
+		{
+			RoomTick();
+		}
+	}
+
+	// A bar that hides slides out of its window, and the window goes when the bar is out. (A bar that fills its window with
+	// a body of its own has nothing to slide in, and goes at once.)
+	private bool SlideBar(bool hide)
+	{
+		if (!Look.Premium || !Motion.AllowPress || !base.IsVisible || !(HasIslands || _role == BarRole.Menu))
+		{
+			RootLayout.RenderTransform = Transform.Identity;
+			return false;
+		}
+		TranslateTransform t = RootLayout.RenderTransform as TranslateTransform ?? new TranslateTransform();
+		bool side = IsVertical;
+		double far = (side ? base.ActualWidth : HeightPx) * (_position is "Top" or "Left" ? -1.0 : 1.0);
+		DependencyProperty along = side ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+		if (!ReferenceEquals(RootLayout.RenderTransform, t))
+		{
+			t.SetValue(along, hide ? 0.0 : far);
+			RootLayout.RenderTransform = t;
+		}
+		DoubleAnimation a = new DoubleAnimation(hide ? far : 0.0, TimeSpan.FromMilliseconds(hide ? 140.0 : 130.0)) { EasingFunction = Motion.Decelerate };
+		a.Completed += delegate
+		{
+			if (hide && _hidden && !_stopped)
+			{
+				CommitPhysicalRect(hidden: true);
+			}
+		};
+		t.BeginAnimation(along, a);
+		return true;
+	}
+
+	private delegate bool EachProc(nint window, nint state);
+
+	private struct MonitorFacts
+	{
+		public int Size;
+		public RECT Whole;
+		public RECT Work;
+		public uint Flags;
+	}
+
+	[DllImport("user32.dll", EntryPoint = "GetCursorPos")] private static extern bool WhereMouse(out System.Drawing.Point p);
+	[DllImport("user32.dll", EntryPoint = "EnumWindows")] private static extern bool EachWindow(EachProc each, nint state);
+	[DllImport("user32.dll", EntryPoint = "IsWindowVisible")] private static extern bool WindowShows(nint window);
+	[DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] private static extern int DwmAttribute(nint window, int what, out int value, int size);
+	[DllImport("user32.dll", EntryPoint = "MonitorFromWindow")] private static extern nint MonitorOf(nint window, uint flags);
+	[DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool MonitorInfo(nint monitor, ref MonitorFacts info);
+}
+
+// Tells the bars the moment the window in front begins or stops to fill its screen (a video, F11, a game), or is maximized.
+// Windows sends nothing for that but the window's change of place, so its thread is followed, and nobody else's.
+internal static class FrontWatch
+{
+	private delegate void EventProc(nint hook, uint what, nint window, int item, int child, uint thread, uint time);
+
+	private struct Edges
+	{
+		public int Left, Top, Right, Bottom;
+	}
+
+	private struct Monitor
+	{
+		public int Size;
+		public Edges Whole, Work;
+		public uint Flags;
+	}
+
+	internal static event Action? Changed;
+
+	private static readonly EventProc Proc = OnEvent;
+
+	private static nint _hook, _window;
+
+	private static uint _thread;
+
+	private static (bool Fills, bool Maximized, nint Screen) _state;
+
+	// The bars' thread.
+	internal static void Follow(nint window)
+	{
+		window = GetAncestor(window, 2u);
+		if (window == _window || Changed == null)
+		{
+			return;
+		}
+		_window = window;
+		_state = StateOf(window);
+		uint process = 0u, thread = window == IntPtr.Zero ? 0u : GetWindowThreadProcessId(window, out process);
+		if (thread == _thread)
+		{
+			return;
+		}
+		Stop();
+		_thread = thread;
+		_window = window;
+		if (thread != 0u && process != (uint)Environment.ProcessId)
+		{
+			_hook = SetWinEventHook(0x800Bu, 0x800Bu, IntPtr.Zero, Proc, process, thread, 0u);
+		}
+	}
+
+	internal static void Stop()
+	{
+		if (_hook != IntPtr.Zero)
+		{
+			UnhookWinEvent(_hook);
+		}
+		_hook = _window = IntPtr.Zero;
+		_thread = 0u;
+	}
+
+	internal static void Look()
+	{
+		ScreenRoom.Stale();
+		Changed?.Invoke();
+	}
+
+	private static void OnEvent(nint hook, uint what, nint window, int item, int child, uint thread, uint time)
+	{
+		if (window != _window || item != 0 || child != 0)
+		{
+			return;
+		}
+		(bool, bool, nint) now = StateOf(window);
+		if (now != _state)
+		{
+			_state = now;
+			try { Look(); }
+			catch (Exception ex) { Logger.Log("Front window: " + ex.Message); }
+		}
+	}
+
+	private static (bool Fills, bool Maximized, nint Screen) StateOf(nint window)
+	{
+		Monitor m = new Monitor { Size = Marshal.SizeOf<Monitor>() };
+		nint screen = window == IntPtr.Zero ? IntPtr.Zero : MonitorFromWindow(window, 2u);
+		if (screen == IntPtr.Zero || !GetWindowRect(window, out Edges r) || !GetMonitorInfo(screen, ref m))
+		{
+			return default;
+		}
+		Edges b = m.Whole;
+		return (r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom, ScreenRoom.IsMaximized(window), screen);
+	}
+
+	[DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint mod, EventProc cb, uint pid, uint thread, uint flags);
+	[DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
+	[DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
+	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Edges r);
+	[DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint window, uint flags);
+	[DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(nint monitor, ref Monitor info);
+}

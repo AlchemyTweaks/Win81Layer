@@ -116,12 +116,63 @@ public static class TaskbarWorkArea
 		}
 	}
 
+	// The free area of each screen while its bars stand, and the screens a maximized window has all of for now (ScreenRoom).
+	private static readonly Dictionary<string, RECT> Standing = new Dictionary<string, RECT>(StringComparer.OrdinalIgnoreCase);
+
+	private static readonly HashSet<string> Opened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	// Windows cuts a maximized window to the free area, so that is the whole screen while the bars are out of its way. Nobody
+	// is told: the desktop's icons stay where they are, and the launcher's panels go by the standing bars (Current).
+	internal static void Open(Rectangle bounds, bool open)
+	{
+		lock (Gate)
+		{
+			Screen screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds);
+			if (screen == null || !Standing.TryGetValue(screen.DeviceName, out RECT standing) || Opened.Contains(screen.DeviceName) == open)
+			{
+				return;
+			}
+			if (open)
+			{
+				Opened.Add(screen.DeviceName);
+				standing = new RECT { Left = bounds.Left, Top = bounds.Top, Right = bounds.Right, Bottom = bounds.Bottom };
+			}
+			else
+			{
+				Opened.Remove(screen.DeviceName);
+			}
+			if (!SetWorkArea(ref standing, notify: false))
+			{
+				Logger.Log($"Work-area change failed for {screen.DeviceName}: win32={Marshal.GetLastWin32Error()}");
+			}
+		}
+		if (!open)
+		{
+			NudgeWindows();   // a window that came meanwhile may have its title where the bar is now
+		}
+	}
+
+	internal static Rectangle? StandingOf(Rectangle bounds)
+	{
+		lock (Gate)
+		{
+			Screen screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds);
+			return screen != null && Standing.TryGetValue(screen.DeviceName, out RECT r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : null;
+		}
+	}
+
 	public static bool Reserve(Screen screen, string position, int thicknessPx, bool broadcast = true)
 	{
 		lock (Gate)
 		{
 			BeginSession(new[] { screen });
+			Opened.RemoveWhere(name => !Array.Exists(Screen.AllScreens, s => string.Equals(s.DeviceName, name, StringComparison.OrdinalIgnoreCase)));   // unplugged
 			RECT desired = Desired(screen, position, thicknessPx);
+			Standing[screen.DeviceName] = desired;
+			if (Opened.Contains(screen.DeviceName))
+			{
+				desired = new RECT { Left = screen.Bounds.Left, Top = screen.Bounds.Top, Right = screen.Bounds.Right, Bottom = screen.Bounds.Bottom };
+			}
 			if (TryGetWorkArea(screen, out RECT current) && Equal(current, desired))
 			{
 				return true;
@@ -227,12 +278,33 @@ public static class TaskbarWorkArea
 		{
 			return false;
 		}
+		if (Opened.Count == 0)
+		{
+			LayOutDesktop();
+		}
 		if (notify)
 		{
 			NotifyWorkAreaChanged();
 		}
 		return true;
 	}
+
+	// Explorer keeps the desktop's icons inside the free area, but looks at it again only when its own taskbar says so or its
+	// desktop gets a size. It gets the size it has: icons under a bar move clear of it, and back when the bar is gone.
+	private static void LayOutDesktop()
+	{
+		nint desktop = FindWindow("Progman", null);
+		if (desktop != nint.Zero && GetClientRect(desktop, out RECT r) && r.Right > 0 && r.Bottom > 0)
+		{
+			PostMessage(desktop, 0x0005u, nuint.Zero, (nint)((r.Bottom << 16) | (r.Right & 0xFFFF)));
+		}
+	}
+
+	[DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode)]
+	private static extern nint FindWindow(string kind, string title);
+
+	[DllImport("user32.dll")]
+	private static extern bool GetClientRect(nint window, out RECT rect);
 
 	internal static void NotifyWorkAreaChanged()
 	{
@@ -253,8 +325,16 @@ public static class TaskbarWorkArea
 		}, nint.Zero);
 	}
 
+	// The free part of a screen beside its bars, also while they are out of the way.
 	internal static Rectangle Current(Screen screen)
 	{
+		lock (Gate)
+		{
+			if (Opened.Contains(screen.DeviceName) && Standing.TryGetValue(screen.DeviceName, out RECT standing))
+			{
+				return Rectangle.FromLTRB(standing.Left, standing.Top, standing.Right, standing.Bottom);
+			}
+		}
 		return TryGetWorkArea(screen, out RECT work)
 			? Rectangle.FromLTRB(work.Left, work.Top, work.Right, work.Bottom)
 			: Rectangle.Empty;
@@ -264,10 +344,19 @@ public static class TaskbarWorkArea
 	{
 		try
 		{
+			if (!ScreenRoom.On(SettingsStore.Current))
+			{
+				ScreenRoom.GiveBack();
+			}
 			EnumWindows(delegate(nint window, nint _)
 			{
-				if (!IsWindowVisible(window) || !IsZoomed(window))
+				if (!IsWindowVisible(window))
 				{
+					return true;
+				}
+				if (!IsZoomed(window))
+				{
+					KeepClear(window);
 					return true;
 				}
 				// Queue the non-client recalculation on the owner's thread. Calling SetWindowPlacement
@@ -311,6 +400,66 @@ public static class TaskbarWorkArea
 		return null;
 	}
 
+	// Windows moved out from under a bar at the top: where they were and where they were put.
+	private static readonly Dictionary<nint, (RECT Was, RECT Given)> Moved = new Dictionary<nint, (RECT, RECT)>();
+
+	// A window that is not maximized must not have its title under a bar at the top of the screen, where the mouse cannot
+	// reach it: it goes just below. When that bar is gone, a window nobody has moved since goes back. Any thread.
+	internal static void KeepClear(nint window)
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || !IsWindow(window) || IsZoomed(window) || IsIconic(window) || !SnapLayouts.CanPlace(window)
+			|| !GetWindowRect(window, out RECT now) || !TryGetMonitor(window, out RECT area, out RECT bounds))
+		{
+			return;
+		}
+		if (StandingOf(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)) is Rectangle standing)
+		{
+			area = new RECT { Left = standing.Left, Top = standing.Top, Right = standing.Right, Bottom = standing.Bottom };
+		}
+		RECT to;
+		lock (Moved)
+		{
+			if (Below(now, area, bounds) is { } below)
+			{
+				to = below;
+				foreach (nint gone in Moved.Keys.Where(w => !IsWindow(w)).ToArray())
+				{
+					Moved.Remove(gone);
+				}
+				Moved[window] = (now, to);
+			}
+			else if (area.Top <= bounds.Top && Moved.Remove(window, out (RECT Was, RECT Given) m) && Equal(now, m.Given))
+			{
+				to = m.Was;
+			}
+			else
+			{
+				return;
+			}
+		}
+		SetWindowPos(window, nint.Zero, to.Left, to.Top, to.Right - to.Left, to.Bottom - to.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+	}
+
+	// The same window just below the bar at the top, or null when nothing of its title is covered or it fills the screen. One
+	// that reached down to the free area's end, or as a half of the screen to the screen's, gets shorter; another keeps its height.
+	private static RECT? Below(RECT now, RECT area, RECT bounds)
+	{
+		int hidden = area.Top - now.Top;
+		bool full = now.Left <= bounds.Left && now.Top <= bounds.Top && now.Right >= bounds.Right && now.Bottom >= bounds.Bottom;
+		if (full || area.Top <= bounds.Top || hidden <= 0 || now.Top < bounds.Top - 8)
+		{
+			return null;
+		}
+		return new RECT { Left = now.Left, Top = area.Top, Right = now.Right, Bottom = now.Bottom >= bounds.Bottom && now.Top <= bounds.Top ? area.Bottom + now.Bottom - bounds.Bottom : Math.Max(now.Bottom, Math.Min(now.Bottom + hidden, area.Bottom)) };
+	}
+
+	// QA: where a window goes on a 1920x1080 screen with 28 taken at the top and 56 at the bottom (empty = left alone).
+	internal static Rectangle QaBelow(int left, int top, int right, int bottom)
+	{
+		RECT? r = Below(new RECT { Left = left, Top = top, Right = right, Bottom = bottom }, new RECT { Top = 28, Right = 1920, Bottom = 1024 }, new RECT { Right = 1920, Bottom = 1080 });
+		return r is { } b ? Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom) : Rectangle.Empty;
+	}
+
 	private static bool TryGetMonitor(nint window, out RECT area, out RECT bounds)
 	{
 		MONITORINFO info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -348,6 +497,12 @@ public static class TaskbarWorkArea
 
 	[DllImport("user32.dll")]
 	private static extern bool IsZoomed(nint window);
+
+	[DllImport("user32.dll")]
+	private static extern bool IsIconic(nint window);
+
+	[DllImport("user32.dll")]
+	private static extern bool IsWindow(nint window);
 
 	[DllImport("user32.dll", SetLastError = true)]
 	private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
@@ -388,6 +543,8 @@ public static class TaskbarWorkArea
 			finally
 			{
 				Originals.Clear();
+				Standing.Clear();
+				Opened.Clear();
 				ClearPersisted();
 			}
 		}
@@ -430,6 +587,8 @@ public static class TaskbarWorkArea
 			finally
 			{
 				Originals.Clear();
+				Standing.Clear();
+				Opened.Clear();
 				ClearPersisted();
 			}
 		}

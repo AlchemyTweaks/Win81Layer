@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -93,6 +94,24 @@ public static class WallpaperModule
 			if (snap == null)
 			{
 				return false;
+			}
+			// Only a display that still shows the Windows 8.1 picture gets the earlier one back. What the user has chosen
+			// since then stays.
+			DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out _);
+			string[] ours = now.Monitors.Where(m => string.Equals(m.Path, AssetPath, StringComparison.OrdinalIgnoreCase)).Select(m => m.MonitorId).ToArray();
+			if (now.Monitors.Count == 0)
+			{
+				return false;
+			}
+			if (ours.Length < now.Monitors.Count)
+			{
+				if (ours.Length > 0 && !string.IsNullOrEmpty(snap.WallPaper) && !DesktopWallpaperApi.SetOn(ours, snap.WallPaper))
+				{
+					return false;
+				}
+				File.Delete(SnapshotPath);
+				Logger.Log($"Wallpaper: put back on {ours.Length} of {now.Monitors.Count} displays; the user's own choice stays on the others");
+				return true;
 			}
 			using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Control Panel\\Desktop", writable: true))
 			{

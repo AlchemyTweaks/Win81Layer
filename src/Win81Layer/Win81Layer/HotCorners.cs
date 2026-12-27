@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -164,15 +165,26 @@ public sealed class HotCorners : IDisposable
 		}
 		_hook = hook;
 		_armedMode = true;
+		_live = this;
 		Dispatcher ui = _timer.Dispatcher;
 		if (hook != null)
 		{
 			hook.HotZoneChanged = delegate(int mask)
 			{
 				// Hook thread: one post per zone transition (never per mouse move).
+				if ((mask & EdgeBit) != 0)
+				{
+					ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate { EdgeTouched?.Invoke(); });
+				}
+				int corners = mask & ~EdgeBit;
+				if (corners == _corners)
+				{
+					return;
+				}
+				_corners = corners;
 				ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate
 				{
-					OnZoneMask(mask);
+					OnZoneMask(corners);
 				});
 			};
 		}
@@ -454,7 +466,51 @@ public sealed class HotCorners : IDisposable
 
 	private void PublishZones()
 	{
-		_hook?.SetHotZones(_locked ? Array.Empty<int>() : BuildZones());
+		_corners = 0;
+		_hook?.SetHotZones(_locked ? Array.Empty<int>() : _dockEdge == null || !_boundsValid ? BuildZones() : BuildZones().Concat(EdgesFor(_screens, _virtual, _dockEdge)).ToArray());
+	}
+
+	// The edges where the bars of the macOS style wait: the same hook tells when the mouse gets there (UI thread). They are
+	// apart from the corners and work without them.
+	internal static event Action? EdgeTouched;
+
+	private const int EdgeBit = 64;
+
+	private static HotCorners? _live;
+
+	private static string? _dockEdge;
+
+	// The corners the hook reported last (its thread).
+	private volatile int _corners;
+
+	// The dock's edge next to the top one, null for none.
+	internal static void WatchEdges(string? dock)
+	{
+		if (_dockEdge != dock)
+		{
+			_dockEdge = dock;
+			if (_live is { _armedMode: true } live)
+			{
+				live.PublishZones();
+			}
+		}
+	}
+
+	internal static int[] EdgesFor(Rectangle[] screens, Rectangle all, string dock)
+	{
+		System.Collections.Generic.List<int> z = new System.Collections.Generic.List<int>(screens.Length * 10);
+		foreach (Rectangle b in screens)
+		{
+			int left = b.Left == all.Left ? OpenLow : b.Left, right = b.Right == all.Right ? OpenHigh : b.Right, top = b.Top == all.Top ? OpenLow : b.Top, bottom = b.Bottom == all.Bottom ? OpenHigh : b.Bottom;
+			z.AddRange(new[] { left, top, right, b.Top + 2, EdgeBit });
+			z.AddRange(dock switch
+			{
+				"Left" => new[] { left, top, b.Left + 2, bottom, EdgeBit },
+				"Right" => new[] { b.Right - 2, top, right, bottom, EdgeBit },
+				_ => new[] { left, b.Bottom - 2, right, bottom, EdgeBit }
+			});
+		}
+		return z.ToArray();
 	}
 
 	private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)

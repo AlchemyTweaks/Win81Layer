@@ -83,6 +83,10 @@ internal static class AlchemyPalettes
 		{
 			return MacSet;
 		}
+		if (PointerSets.IsSet(t))
+		{
+			return MacSet with { Id = t };
+		}
 		foreach (AlchemyPalette p in All)
 		{
 			if (string.Equals(p.Id, t, StringComparison.OrdinalIgnoreCase))
@@ -93,12 +97,16 @@ internal static class AlchemyPalettes
 		return null;
 	}
 
-	// "", "dark", "light" or "auto"; anything else is "" (off).
+	// "", "dark", "light", "auto", "mac" or a set of the user's own (PointerSets); anything else is "" (off).
 	public static string NormalizeMode(string? mode)
 	{
 		if (string.IsNullOrWhiteSpace(mode))
 		{
 			return "";
+		}
+		if (PointerSets.IsSet(mode.Trim()))
+		{
+			return mode.Trim();
 		}
 		string t = mode.Trim().ToLowerInvariant();
 		return (t == Dark || t == Light || t == Auto || t == Mac) ? t : "";
@@ -120,7 +128,7 @@ internal static class AlchemyPalettes
 	public static string Resolve(string? mode, bool isDark, string? season, bool seasonalOn)
 	{
 		string m = NormalizeMode(mode);
-		if (m.Length == 0 || m == Mac)
+		if (m.Length == 0 || m == Mac || PointerSets.IsSet(m))
 		{
 			return m;
 		}
@@ -138,9 +146,9 @@ internal static class AlchemyPalettes
 	public static string OtherTone(string paletteId)
 	{
 		AlchemyPalette? p = Find(paletteId);
-		if (p == null || p.Season == RestSeason || p.Id == Mac)
+		if (p == null || p.Season == RestSeason || p.Id == Mac || PointerSets.IsSet(p.Id))
 		{
-			// The Dark rest set has only the dark tone, the macOS one only its own.
+			// The Dark rest set has only the dark tone, the macOS one and the user's own only theirs.
 			return "";
 		}
 		string other = p.Tone == Dark ? Light : Dark;

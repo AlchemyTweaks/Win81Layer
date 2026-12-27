@@ -80,7 +80,7 @@ internal static partial class BootCover
 		AppSettings s = SettingsStore.Load();
 		bool enabled = WantCover(s);
 		IReadOnlyList<TaskbarWindow> bars = taskbar?.Bars ?? Array.Empty<TaskbarWindow>();
-		if (enabled && !s.TaskbarAutoHide && bars.Any((TaskbarWindow b) => !b.TryGetBarRect(out _)))
+		if (enabled && !s.TaskbarAutoHide && bars.Any((TaskbarWindow b) => !b.CanBePictured))
 		{
 			return;    // a bar is hidden for a fullscreen app: a later tick
 		}

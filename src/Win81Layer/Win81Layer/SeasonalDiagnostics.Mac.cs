@@ -51,7 +51,7 @@ internal static partial class SeasonalDiagnostics
 		AppSettings real = SettingsStore.Load();
 		ShellProfileOwnedSettings mine = ShellProfileOwnedSettings.Capture(real);
 		AppSettings mac = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, real).ApplyTo(real);
-		Check("profile-on", mac.MenuBar && mac.TaskbarMagnify && mac.DesktopWidgets && mac.AlchemyCursors == AlchemyPalettes.Mac && mac.TaskbarAlignment == "Center" && mac.TaskbarPosition == "Bottom" && mac.TaskbarEnabled && mac.Win7StartMenuEnabled && mac.StartLogo.Length > 0,
+		Check("profile-on", mac.MenuBar && mac.TaskbarMagnify && mac.DesktopWidgets && mac.AlchemyCursors == PointerSets.ForMac() && mac.TaskbarAlignment == "Center" && mac.TaskbarPosition == "Bottom" && mac.TaskbarEnabled && mac.Win7StartMenuEnabled && mac.StartLogo.Length > 0,
 			$"logo {mac.StartLogo}");
 		Check("profile-exact-return", ShellProfileManager.OwnedEqualForTest(ShellProfileOwnedSettings.Capture(mine.ApplyTo(mac)), mine) && !ShellProfileManager.OwnedEqualForTest(ShellProfileOwnedSettings.Capture(mac), mine));
 		Check("profile-others-off", new[] { ShellProfileIds.Windows81, ShellProfileIds.Windows7, ShellProfileIds.Native }.All(id =>
@@ -59,7 +59,9 @@ internal static partial class SeasonalDiagnostics
 			AppSettings a = ShellProfileManager.BuildDefaultsForTest(id, mac).ApplyTo(mac);
 			return !a.MenuBar && !a.TaskbarMagnify && a.StartLogo.Length == 0 && a.AlchemyCursors.Length == 0;
 		}));
-		Check("profile-listed", ShellProfileManager.Profiles.Count(p => p.Id == ShellProfileIds.MacOS) == 1);
+		Check("profile-no-wallpaper", !typeof(ShellProfileOwnedSettings).GetProperties().Any(p => p.Name.Contains("allpaper"))
+			&& ShellProfileManager.Profiles.All(p => p.Id == ShellProfileIds.Custom || SameWallpaperSettings(ShellProfileManager.BuildDefaultsForTest(p.Id, real).ApplyTo(real), real)));
+		Check("profile-listed", ShellProfileManager.Profiles.Count(p => p.Id == ShellProfileIds.MacOS) == 1 && ShellProfileManager.Profiles.All(p => ShellProfileManager.IsApplyTarget(p.Id)) && ShellProfileManager.IsApplyTarget(ShellProfileIds.Custom) && !ShellProfileManager.IsApplyTarget("other"));
 
 		string self = File.ReadAllText(ShellProfileDiagnostics.RunSelfTest());
 		using (System.Text.Json.JsonDocument d = System.Text.Json.JsonDocument.Parse(self))
@@ -83,7 +85,39 @@ internal static partial class SeasonalDiagnostics
 		room &= TaskbarWorkArea.Expected(screen, "Bottom", 60) == System.Drawing.Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom - 60);
 		TaskbarWorkArea.SetTop(screen, had);
 		Check("work-area", room);
-		Check("swell-curve", TaskbarWindow.SwellFor(0.0, 0.55) == 1.55 && TaskbarWindow.SwellFor(200.0, 0.55) == 1.0 && TaskbarWindow.SwellFor(48.0, 0.55) is > 1.2 and < 1.5);
+		// a window under the menu bar: one half of the screen, a small one, one that is too tall to move, one below it already,
+		// one that fills the screen, one pushed out above
+		Check("clear-of-menu-bar", TaskbarWorkArea.QaBelow(-7, 0, 967, 1031) == System.Drawing.Rectangle.FromLTRB(-7, 28, 967, 1031) && TaskbarWorkArea.QaBelow(100, 5, 700, 400) == System.Drawing.Rectangle.FromLTRB(100, 28, 700, 423)
+			&& TaskbarWorkArea.QaBelow(100, 0, 700, 1010) == System.Drawing.Rectangle.FromLTRB(100, 28, 700, 1024) && TaskbarWorkArea.QaBelow(100, 28, 700, 400).IsEmpty && TaskbarWorkArea.QaBelow(0, 0, 1920, 1080).IsEmpty && TaskbarWorkArea.QaBelow(100, -40, 700, 400).IsEmpty);
+		// grown icons stay in their own place: a small one by the most that is allowed, a large one to the edge of it, one with a name beside it a little
+		Check("swell-size", TaskbarWindow.SwellFor(20.0, 48.0, 0.55) == 1.55 && Math.Abs(TaskbarWindow.SwellFor(36.0, 48.0, 0.55) * 36.0 - 46.0) < 0.01 && TaskbarWindow.SwellFor(50.0, 48.0, 0.55) == 1.0
+			&& TaskbarWindow.SwellFor(32.0, 160.0, 0.55) == 1.2 && TaskbarWindow.SwellFor(0.0, 0.0, 0.55) == 1.0);
+		// what fills a screen: a video there (also with a hint or a see-through layer over it), not a maximized window, a window
+		// of the next screen reaching over, one the video lies under, or a panel of the launcher
+		System.Drawing.Rectangle on = new System.Drawing.Rectangle(1920, 0, 1920, 1080), film = on, maxed = System.Drawing.Rectangle.FromLTRB(1912, 20, 3848, 1032), next = System.Drawing.Rectangle.FromLTRB(-8, 20, 1928, 1032);
+		TaskbarWindow.Seen W(System.Drawing.Rectangle r, bool plain = false, bool passes = false) => new TaskbarWindow.Seen(r, plain, passes);
+		bool Fills(params TaskbarWindow.Seen[] all) => TaskbarWindow.Filled(all, on);
+		Check("fills-screen", Fills(W(film)) && Fills(W(new System.Drawing.Rectangle(2000, 500, 300, 40), plain: true), W(next), W(on, passes: true), W(film)) && !Fills(W(maxed)) && !Fills(W(maxed), W(film)) && !Fills(W(next))
+			&& !Fills(W(on, plain: true), W(film)) && !Fills() && !Fills(W(new System.Drawing.Rectangle(2000, 100, 1200, 800)), W(film)));
+		// a maximized window gets the whole screen by its own frame; one that has it, a half and an ordinary one are left alone
+		System.Drawing.Rectangle freeArea = System.Drawing.Rectangle.FromLTRB(1920, 28, 3840, 1024);
+		Check("whole-screen", ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(freeArea, 8, 8), freeArea, on) == System.Drawing.Rectangle.Inflate(on, 8, 8) && ScreenRoom.Whole(freeArea, freeArea, on) == on && ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(on, 8, 8), freeArea, on) == null
+			&& ScreenRoom.Whole(System.Drawing.Rectangle.FromLTRB(1913, 28, 2887, 1031), freeArea, on) == null && ScreenRoom.Whole(new System.Drawing.Rectangle(2100, 100, 900, 700), freeArea, on) == null && ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(on, 8, 8), on, on) == null);
+		Check("half-screen", ScreenRoom.IsTall(System.Drawing.Rectangle.FromLTRB(1913, 28, 2887, 1031), on) && ScreenRoom.IsTall(System.Drawing.Rectangle.FromLTRB(1913, 0, 2887, 1087), on) && !ScreenRoom.IsTall(new System.Drawing.Rectangle(2100, 60, 1200, 860), on)
+			&& TaskbarWorkArea.QaBelow(-7, 0, 967, 1087) == System.Drawing.Rectangle.FromLTRB(-7, 28, 967, 1031));
+		AppSettings two = new AppSettings { MenuBar = true, TaskbarEnabled = true };
+		Check("makes-room", TaskbarWindow.MakesRoom(BarRole.Menu, two) && TaskbarWindow.MakesRoom(BarRole.Dock, two) && !TaskbarWindow.MakesRoom(BarRole.Whole, two) && !TaskbarWindow.MakesRoom(BarRole.Dock, new AppSettings { TaskbarEnabled = true })
+			&& !TaskbarWindow.MakesRoom(BarRole.Menu, new AppSettings { MenuBar = true, TaskbarEnabled = true, BarsMakeRoom = false }));
+		// the edges the mouse is noticed at: the very top and bottom of both screens, also pushed past them, and nowhere else
+		int[] edges = HotCorners.EdgesFor(new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080), on }, new System.Drawing.Rectangle(0, 0, 3840, 1080), "Bottom");
+		bool Edge(int x, int y) => HotCorners.ZoneMask(x, y, edges) != 0;
+		Check("edges", Edge(500, 0) && Edge(2500, 1) && Edge(500, -9) && Edge(3000, 1079) && Edge(-4, 1090) && !Edge(500, 2) && !Edge(2500, 1077) && !Edge(1919, 500)
+			&& TaskbarWindow.RestFor(BarRole.Menu, 40, false) > TaskbarWindow.RestFor(BarRole.Menu, 900, false) && TaskbarWindow.RestFor(BarRole.Menu, 900, true) == long.MaxValue && TaskbarWindow.RestFor(BarRole.Dock, 900, false) < 200);
+		Check("pointer-size", PointerSize.ForScreen(1080, 1.0) == PointerSize.Medium && PointerSize.ForScreen(1440, 1.0) == PointerSize.Large && PointerSize.ForScreen(2160, 1.0) == PointerSize.ExtraLarge && PointerSize.ForScreen(2160, 2.0) == PointerSize.Medium
+			&& PointerSize.ForScreen(2160, 1.5) == PointerSize.Large && PointerSize.Now(new AppSettings { PointerSize = "Small" }) == PointerSize.Small && PointerSize.Ids.Skip(1).Contains(PointerSize.Now(new AppSettings { PointerSize = "odd" })));
+		PointerTarget drawn = new PointerTarget(PointerKind.Alchemy, AlchemyPalettes.Mac, AlchemyPalettes.Mac), ownSet = new PointerTarget(PointerKind.Alchemy, "set-x", "set-x");
+		Check("pointer-base", PointerSize.BaseFor(drawn, PointerSize.Medium) == 32 && PointerSize.BaseFor(drawn, PointerSize.Large) == 48 && PointerSize.BaseFor(ownSet, PointerSize.Large) == 32 && PointerSize.BaseFor(ownSet, PointerSize.ExtraLarge) == 48
+			&& PointerSize.BaseFor(PointerTarget.Windows, PointerSize.ExtraLarge) == 32 && PointerSize.Change(32, 0, 48) == 48 && PointerSize.Change(48, 48, 32) == 32 && PointerSize.Change(64, 0, 32) == 0 && PointerSize.Change(32, 0, 32) == 0 && PointerSize.Change(48, 48, 64) == 64);
 
 		// pictures over a landscape: dark rest, plain dark and light, each at rest and with the mouse over the fourth app
 		string scene = Path.Combine(outDir, "scene.png");
@@ -98,6 +132,7 @@ internal static partial class SeasonalDiagnostics
 			File.Copy(own, Path.Combine(logos, Path.GetFileName(own).Substring(5)), overwrite: true);
 		}
 		Mods.TestFolder = Path.Combine(outDir, "mods");
+		PointerSetChecks(outDir, real, Check);
 		foreach (string look in new[] { "rest", "dark", "light" })
 		{
 			AppSettings s = look == "rest" ? RestSettings(mac) : mac.Clone();
@@ -129,7 +164,7 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource low = dock.QaRedraw(1920.0, out _);
 			(Rect island, _, bool shown) = dock.QaIslands();
 			(int beside, int under, int above) = (Alpha(low, 200, low.PixelHeight / 2), Alpha(low, 960, low.PixelHeight - 1), Alpha(low, 960, 2));
-			BitmapSource big = dock.QaSwell(1920.0, 3, out double most, out double next);
+			BitmapSource big = dock.QaSwell(1920.0, 3, out double most, out double beside2, out string hits, out string label);
 			SavePng(Mac(scene, top, low), Path.Combine(outDir, "desktop-" + look + ".png"));
 			SavePng(Zoom(scene, top, new Int32Rect(0, 0, 640, 28), 0), Path.Combine(outDir, "menu-left-" + look + ".png"));
 			SavePng(Zoom(scene, top, new Int32Rect(1280, 0, 640, 28), 0), Path.Combine(outDir, "menu-right-" + look + ".png"));
@@ -140,7 +175,9 @@ internal static partial class SeasonalDiagnostics
 				Check("menu-size", top.PixelHeight == 28 && start.Left < 12.0 && start.Width is > 30.0 and < 60.0 && tray.Right > 1900.0, $"start {start.Left:0}+{start.Width:0}, tray to {tray.Right:0}");
 				Check("dock-size", low.PixelHeight == (int)Math.Round(TaskbarMetrics.BarHeight) + 10 && shown && Math.Abs(island.Left + island.Right - 1920.0) < 3.0 && island.Width is > 300.0 and < 900.0 && island.Top >= 10.0, $"{island.Left:0}..{island.Right:0}, {island.Top:0}..{island.Bottom:0} of {low.PixelHeight}");
 				Check("dock-mouse-through", beside == 0 && under > 0 && above == 0, $"beside {beside}, under {under}, above {above}");
-				Check("dock-swell", most is > 1.5 and < 1.56 && next is > 1.2 and < 1.5, $"{most:0.00}, next {next:0.00}");
+				Check("dock-swell", most is > 1.2 and < 1.56 && beside2 == 1.0, $"{most:0.00}, next {beside2:0.00}");
+				Check("dock-click-own", hits.Length == 0, hits);
+				Check("dock-name", label.Length == 0, label);
 			}
 			menu.Close();
 			dock.Close();
@@ -151,9 +188,9 @@ internal static partial class SeasonalDiagnostics
 				TaskbarWindow whole = new TaskbarWindow { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = TaskbarMetrics.BarHeight };
 				whole.Show();
 				whole.QaLookStrip(1920.0, exes, out _, out _);
-				BitmapSource one = whole.QaSwell(1920.0, 3, out double grown, out _);
+				BitmapSource one = whole.QaSwell(1920.0, 3, out double grown, out _, out string astray, out _);
 				SavePng(Zoom(scene, one, new Int32Rect(640, 0, 640, one.PixelHeight), 1080 - one.PixelHeight), Path.Combine(outDir, "whole-mouse.png"));
-				Check("whole-swell", grown is > 1.2 and < 1.35 && Enumerable.Range(700, 520).All(x => Alpha(one, x, 0) <= 1), $"{grown:0.00}");
+				Check("whole-swell", astray.Length == 0 && grown is > 1.2 and < 1.35 && Enumerable.Range(700, 520).All(x => Alpha(one, x, 0) <= 1), $"{grown:0.00}");
 				whole.Close();
 			}
 		}
@@ -190,6 +227,147 @@ internal static partial class SeasonalDiagnostics
 		TaskbarTheme.DiagnosticsWallpaperPath = null;
 		SettingsStore.DiagnosticsOverride = null;
 		return bad == 0 ? 0 : 1;
+	}
+
+	private static bool SameWallpaperSettings(AppSettings a, AppSettings b)
+	{
+		return a.SeasonalWallpaper == b.SeasonalWallpaper && a.RestWallpaper == b.RestWallpaper && a.Win81Wallpaper == b.Win81Wallpaper && a.SeasonalActive == b.SeasonalActive;
+	}
+
+	// A pointer set of the user's own: a folder with the names such sets use, one moving pointer in a single size, some
+	// roles missing. The files go into the test's folder and are never put on.
+	private static void PointerSetChecks(string outDir, AppSettings real, Action<string, bool, string> check)
+	{
+		AlchemyPalette drawn = AlchemyPalettes.Find(AlchemyPalettes.Mac)!;
+		AppSettings? had = SettingsStore.DiagnosticsOverride;
+		AppSettings sized = real.Clone();
+		sized.PointerSize = PointerSize.Large;
+		SettingsStore.DiagnosticsOverride = sized;
+		string root = Path.Combine(outDir, "cursors"), sets = PointerSets.FolderPath, id = "set-Apple sample", folder = Path.Combine(sets, "Apple sample");
+		foreach (string old in new[] { root, sets })
+		{
+			if (Directory.Exists(old))
+			{
+				Directory.Delete(old, recursive: true);
+			}
+		}
+		Directory.CreateDirectory(folder);
+		Directory.CreateDirectory(Path.Combine(sets, "Empty"));
+		CurFrame Shot(CursorRole role, int size, int f)
+		{
+			(int x, int y) = AlchemyCursorArt.Hotspot(role, size, drawn);
+			return new CurFrame(size, x, y, AlchemyCursorArt.RenderBgra(role, drawn, size, f));
+		}
+		byte[] Cur(CursorRole role) => CursorFileFormat.WriteCur(new[] { 22, 32, 43, 64 }.Select(s => Shot(role, s, 0)).ToList(), png: true);
+		File.WriteAllBytes(Path.Combine(folder, "Pointer.cur"), Cur(CursorRole.Arrow));
+		File.WriteAllBytes(Path.Combine(folder, "Link.cur"), Cur(CursorRole.Hand));
+		// (the drawing is 65 wide and listed so, in the corner of an empty picture of 96, as such sets have it)
+		byte[] Cornered(CurFrame f)
+		{
+			byte[] wide = new byte[96 * 96 * 4];
+			for (int y = 0; y < f.Size; y++)
+			{
+				Buffer.BlockCopy(f.Bgra, y * f.Size * 4, wide, y * 96 * 4, f.Size * 4);
+			}
+			byte[] c = CursorFileFormat.WriteCur(new[] { new CurFrame(96, f.HotX, f.HotY, wide) }, png: true);
+			c[6] = c[7] = (byte)f.Size;
+			return c;
+		}
+		byte[] ani = CursorFileFormat.WriteAni(Enumerable.Range(0, 5).Select(f => Cornered(Shot(CursorRole.Wait, 65, f * 4))).ToList(), 1, "");
+		using (MemoryStream ms = new MemoryStream())
+		{
+			ms.Write(ani);
+			ms.Write(System.Text.Encoding.ASCII.GetBytes("rate"));
+			ms.Write(BitConverter.GetBytes(20));
+			for (int i = 0; i < 5; i++)
+			{
+				ms.Write(BitConverter.GetBytes(3));
+			}
+			byte[] all = ms.ToArray();
+			BitConverter.GetBytes(all.Length - 8).CopyTo(all, 4);
+			File.WriteAllBytes(Path.Combine(folder, "Busy.ani"), all);
+		}
+		AppSettings s = new AppSettings { SeasonalActive = "rest" };
+		PointerScheme.SetChoice(s, id);
+		check("set-choice", PointerSets.Ids().SequenceEqual(new[] { id }) && PointerSets.ForMac() == id && PointerScheme.Choices().Last() == (id, "Apple sample") && PointerScheme.Choice(s) == id && !s.UseWin81Cursors
+			&& PointerScheme.Effective(s, true) == new PointerTarget(PointerKind.Alchemy, id, id) && AlchemyPalettes.OtherTone(id).Length == 0 && AlchemyPalettes.NormalizeMode("set-..\\x").Length == 0 && AlchemyPalettes.NormalizeMode("set-").Length == 0
+			&& ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, real).AlchemyCursors == id, string.Join(",", PointerSets.Ids()));
+
+		AlchemyPaletteFiles? made = AlchemyCursorSet.Ensure(id, root, AlchemyCursorSet.ValidateWithLoadImage);
+		string At(string name) => Path.Combine(AlchemyCursorSet.FolderFor(id, root), name);
+		bool same = made != null && made.Generated && made.Paths.Count == 17 && File.ReadAllBytes(At("arrow.cur")).SequenceEqual(File.ReadAllBytes(Path.Combine(folder, "Pointer.cur")))
+			&& File.ReadAllBytes(At("help.cur")).SequenceEqual(AlchemyCursorSet.BuildFile(CursorRole.Help, drawn));
+		check("set-files", same, made == null ? AlchemyCursorSet.LastError : made.Milliseconds + " ms");
+		ParsedAni busy = CursorFileFormat.ReadAni(File.ReadAllBytes(At("busy.ani")));
+		CurFrame small = PointerSets.Pictures(busy.Icons[0])[0], want = Shot(CursorRole.Wait, 32, 0);
+		double off = small.Bgra.Zip(want.Bgra, (a, b) => Math.Abs(a - b)).Average();
+		check("set-moving", busy.Icons.Count == 5 && busy.JifRate == 3 && PointerSets.Pictures(busy.Icons[4]).Select(p => p.Size).SequenceEqual(new[] { 32, 48, 64 }) && Math.Abs(small.HotX - 16) <= 1 && off < 12.0, $"{busy.Icons.Count} at {busy.JifRate}, difference {off:0.0}");
+
+		// smaller: the files are made again, the arrow is that much lower in a picture of the same size, and its point stays on it
+		int Tall(string file, int size)
+		{
+			CurFrame f = PointerSets.Pictures(file.EndsWith(".ani", StringComparison.Ordinal) ? CursorFileFormat.ReadAni(File.ReadAllBytes(At(file))).Icons[0] : File.ReadAllBytes(At(file))).First(p => p.Size == size);
+			int[] rows = Enumerable.Range(0, size).Where(y => Enumerable.Range(0, size).Any(x => f.Bgra[(y * size + x) * 4 + 3] > 60)).ToArray();
+			return rows.Length == 0 || f.HotX >= size || f.HotY > rows[^1] ? 0 : rows[^1] - rows[0] + 1;
+		}
+		(int arrow, int wheel) = (Tall("arrow.cur", 32), Tall("busy.ani", 32));
+		sized.PointerSize = PointerSize.Medium;
+		bool again = !AlchemyCursorSet.IsReady(id, root) && AlchemyCursorSet.Ensure(id, root, AlchemyCursorSet.ValidateWithLoadImage) is { Generated: true } && AlchemyCursorSet.IsReady(id, root);
+		(int arrow2, int wheel2) = (Tall("arrow.cur", 32), Tall("busy.ani", 32));
+		check("set-size", again && Math.Abs(arrow2 - arrow * 0.78) <= 1.6 && Math.Abs(wheel2 - wheel * 0.78) <= 1.6 && Tall("arrow.cur", 48) > arrow2, $"arrow {arrow} -> {arrow2}, wheel {wheel} -> {wheel2}, again={again}");
+		// and a set the launcher draws itself
+		sized.PointerSize = PointerSize.Small;
+		AlchemyPaletteFiles? little = AlchemyCursorSet.Ensure(AlchemyPalettes.Mac, root, AlchemyCursorSet.ValidateWithLoadImage);
+		int Lines(byte[] cur) => PointerSets.Pictures(cur).First(p => p.Size == 32) is CurFrame f ? Enumerable.Range(0, 32).Count(y => Enumerable.Range(0, 32).Any(x => f.Bgra[(y * 32 + x) * 4 + 3] > 60)) : 0;
+		int low = little == null ? 0 : Lines(File.ReadAllBytes(little.Paths[CursorRole.Arrow]));
+		sized.PointerSize = PointerSize.Medium;
+		int usual = Lines(AlchemyCursorSet.BuildFile(CursorRole.Arrow, drawn));
+		check("drawn-size", low > 0 && Math.Abs(low - usual * 0.8) <= 1.6 && !AlchemyCursorSet.IsReady(AlchemyPalettes.Mac, root), $"{usual} -> {low}");
+		sized.PointerSize = PointerSize.Large;
+		AlchemyCursorSet.Ensure(id, root, null);
+
+		bool ready = AlchemyCursorSet.IsReady(id, root);
+		File.WriteAllBytes(Path.Combine(folder, "Move.cur"), Cur(CursorRole.SizeAll));
+		bool noticed = !AlchemyCursorSet.IsReady(id, root) && AlchemyCursorSet.Ensure(id, root, null)!.Generated && AlchemyCursorSet.IsReady(id, root);
+		Directory.Delete(folder, recursive: true);
+		bool kept = AlchemyCursorSet.IsReady(id, root) && !AlchemyCursorSet.Ensure(id, root, null)!.Generated;
+		check("set-follows-folder", ready && noticed && kept && AlchemyCursorSet.Ensure("set-None", root, null) == null && PointerSets.ForMac() == AlchemyPalettes.Mac, $"ready={ready} noticed={noticed} kept={kept}");
+
+		// a real set, when one lies beside the test's folder: every file loads, and the settings page shows it
+		string mine = Path.Combine(outDir, "..", "..", "pointers");
+		if (!Directory.Exists(mine))
+		{
+			return;
+		}
+		foreach (string f in Directory.EnumerateFiles(mine, "*", SearchOption.AllDirectories))
+		{
+			string to = Path.Combine(sets, Path.GetRelativePath(mine, f));
+			Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+			File.Copy(f, to, overwrite: true);
+		}
+		foreach (string own in PointerSets.Ids())
+		{
+			AlchemyPaletteFiles? files = AlchemyCursorSet.Ensure(own, root, AlchemyCursorSet.ValidateWithLoadImage);
+			check("set-real " + own, files != null && files.Paths.Count == 17, files == null ? AlchemyCursorSet.LastError : files.Milliseconds + " ms, " + files.Paths.Values.Sum(p => new FileInfo(p).Length) / 1024 + " KB");
+			AppSettings page = RestSettings(real);
+			PointerScheme.SetChoice(page, own);
+			SettingsStore.DiagnosticsOverride = page;
+			PointerScheme.StatusOverrideForTest = new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = own, Mode = own };
+			ShellTheme.ForceForTest(true);
+			ShellTheme.SyncRest();
+			DarkRest.Sync();
+			PcSettingsWindow pc = new PcSettingsWindow(null!) { Left = -6000.0, Top = -6000.0 };
+			try
+			{
+				pc.QaRenderPointers(Path.Combine(outDir, "page-" + PointerSets.NameOf(own) + ".png"));
+			}
+			finally
+			{
+				pc.Close();
+				PointerScheme.StatusOverrideForTest = null;
+				SettingsStore.DiagnosticsOverride = null;
+			}
+		}
 	}
 
 	private static int Alpha(BitmapSource p, int x, int y)
@@ -233,28 +411,43 @@ public partial class TaskbarWindow
 	// The name the menu bar shows, and how many apps this bar has.
 	internal (string Front, int Apps) QaLive() => (FrontApp.Content as string ?? "", _visiblePinItems.Count + _visibleTasks.Count);
 
-	// The dock with the mouse on one of its icons; how much that one and its neighbour grew.
-	internal BitmapSource QaSwell(double width, int index, out double most, out double next)
+	// The dock with the mouse on one of its icons; how much that one and its neighbour grew, where a click would not go to the
+	// place it is made in, and what is wrong with where the app's name stands.
+	internal BitmapSource QaSwell(double width, int index, out double most, out double next, out string astray, out string label)
 	{
 		FrameworkElement root = (FrameworkElement)base.Content;
-		FindSwelling();
+		List<FrameworkElement> places = Enumerable.Range(0, PinnedHost.Items.Count).Select(i => PinnedHost.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement).Where(p => p != null).ToList()!;
 		most = next = 0.0;
-		if (_swelling.Count > index + 1)
+		astray = label = "";
+		if (places.Count > index + 1)
 		{
-			FrameworkElement slot = _swelling[index].Slot;
-			_swellAt = slot.TranslatePoint(new Point(slot.ActualWidth * 0.5, 0.0), RootLayout).X;
-			_swellOn = true;
-			SetValue(SwellProperty, 1.0);
-			Magnify();
-			most = ((ScaleTransform)_swelling[index].Icon.RenderTransform).ScaleX;
-			next = ((ScaleTransform)_swelling[index + 1].Icon.RenderTransform).ScaleX;
+			Swell(places[index], now: true);
+			most = ((ScaleTransform)FindIcon(places[index])!.RenderTransform).ScaleX;
+			next = FindIcon(places[index + 1])!.RenderTransform is ScaleTransform s ? s.ScaleX : 1.0;
+			root.UpdateLayout();
+			for (int p = index - 1; p <= index + 1; p++)
+			{
+				for (double x = 0.5; x < places[p].ActualWidth; x += 1.0)
+				{
+					Point at = places[p].TranslatePoint(new Point(x, places[p].ActualHeight * 0.6), root);
+					DependencyObject? hit = VisualTreeHelper.HitTest(root, at)?.VisualHit;
+					if (hit == null || !(ReferenceEquals(hit, places[p]) || places[p].IsAncestorOf(hit)))
+					{
+						astray += $"{p}@{x:0} ";
+					}
+				}
+			}
+			FrameworkElement button = (FrameworkElement)VisualTreeHelper.GetChild(places[index], 0);
+			Size size = PlaceName(button, "Lightshot");
+			double left = System.Windows.Controls.ToolTipService.GetHorizontalOffset(button);
+			if (size.Width < 40.0 || Math.Abs(left * 2.0 + size.Width - button.ActualWidth) > 2.0 || System.Windows.Controls.ToolTipService.GetPlacement(button) != System.Windows.Controls.Primitives.PlacementMode.Top)
+			{
+				label = $"{size.Width:0}x{size.Height:0} at {left:0} of {button.ActualWidth:0}";
+			}
 		}
-		root.UpdateLayout();
 		RenderTargetBitmap rtb = new RenderTargetBitmap((int)width, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
 		rtb.Render(root);
-		_swellOn = false;
-		SetValue(SwellProperty, 0.0);
-		Magnify();
+		Swell(null, now: true);
 		return rtb;
 	}
 }

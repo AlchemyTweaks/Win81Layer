@@ -422,6 +422,7 @@ internal sealed class SnapLayouts : IDisposable
 				Logger.Log($"Snap layouts: let go at the edge, stands at {now.Left},{now.Top} {now.Width}x{now.Height} in {ours.Width}x{ours.Height}");
 			}
 			GiveSizeBack(hwnd, now, at);
+			TaskbarWorkArea.KeepClear(hwnd);
 		});
 	}
 

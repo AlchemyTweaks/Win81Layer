@@ -548,6 +548,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	public static void RaiseClassicStartOpen(string deviceName)
 	{
 		_classicStartDevice = deviceName;
+		FrontWatch.Look();   // bars that have stepped aside come for it, and go with it
 	}
 
 	public static void RaiseCharmsOpen(bool open)
@@ -644,6 +645,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		SeasonalTrayChanged += OnSeasonalTrayChanged;
 		PerfModeChanged += ApplyPerfMode;
 		AutoHideChanged += ApplyAutoHide;
+		FrontWatch.Changed += OnFrontChanged;
+		HotCorners.EdgeTouched += OnEdgeTouched;
 		TaskbarColorChanged += ApplyTaskbarColor;
 		DesktopComposition.ModeChanged += ApplyTaskbarColor;   // re-skin (glass↔flat) when the composition profile changes
 		TrayHostService.Changed += OnTrayHostChanged;          // Win11 real tray host pushed a new icon table → re-scan
@@ -713,7 +716,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			QueueReflow();
 		};
-		_autoHide = _role != BarRole.Menu && SettingsStore.Load().TaskbarAutoHide;
+		ReadHiding();
 		// Shared menu caches are warmed once by App (TaskbarContextMenu.Warm); only this bar's own menu is primed here.
 		Dispatcher.BeginInvoke((Action)PrimeTaskbarContextMenu, DispatcherPriority.ApplicationIdle);
 		BootTimeline.Mark("bar ctor exit");
@@ -2311,6 +2314,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		UpdateStartButtonSurfaceState();
 		UpdateStartGlyphColor();
+		RoomTick();
 	}
 
 	public void StartOn(Screen screen)
@@ -2615,7 +2619,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		Widgets.Fullscreen(_screen.DeviceName, hidden);
 		if (_fastTimer != null)
 		{
-			_fastTimer.Interval = TimeSpan.FromMilliseconds((hidden || _autoHide) ? 150L : 1000L);
+			_fastTimer.Interval = TimeSpan.FromMilliseconds((hidden || _autoHide || _quick) ? 150L : 1000L);
 		}
 		UpdateFastTimerRun();
 	}
@@ -2628,7 +2632,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return;
 		}
-		if (_hiddenForFullscreen || _autoHide)
+		if (_hiddenForFullscreen || _autoHide || _quick)
 		{
 			if (!_fastTimer.IsEnabled)
 			{
@@ -2714,9 +2718,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void FastTick()
 	{
 		nint fg = GetForegroundWindow();
-		if (fg != _lastFgTick)
+		bool newFront = fg != _lastFgTick;
+		if (newFront)
 		{
 			_lastFgTick = fg;
+			FrontWatch.Follow(fg);
 			UpdateForegroundOnly();
 		}
 		// Throttle the fullscreen check (6 P/Invokes per monitor) to ~400ms wall-clock so the fast auto-hide cadence
@@ -2729,6 +2735,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			UpdateFullscreenVisibility();
 		}
 		AutoHideTick();
+		RoomTick(newFront);
 	}
 
 	private void UpdateForegroundOnly()
@@ -2857,6 +2864,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		PerfModeChanged -= ApplyPerfMode;
 		AutoHideChanged -= ApplyAutoHide;
+		FrontWatch.Changed -= OnFrontChanged;
+		HotCorners.EdgeTouched -= OnEdgeTouched;
 		TaskbarColorChanged -= ApplyTaskbarColor;
 		DesktopComposition.ModeChanged -= ApplyTaskbarColor;
 		System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetChanged;
@@ -2915,7 +2924,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// TASKBAR SIZE GUARD: with auto-hide off, the bar must always fill its monitor edge. A fullscreen app closing (or
 		// a screen-capture tool) can fire a foreign SetWindowPos that shrinks us to content size (~160x28) and re-centers
 		// us. Catch that WM_WINDOWPOSCHANGING and rewrite the proposed rect back to our cached edge rect before it applies.
-		if (msg == 0x0046 && lParam != IntPtr.Zero && !_autoHide && !_placingPhysicalRect && _tbTargetValid && _tbTargetW > 0)   // WM_WINDOWPOSCHANGING
+		if (msg == 0x0046 && lParam != IntPtr.Zero && !_autoHide && !_hidden && !_placingPhysicalRect && _tbTargetValid && _tbTargetW > 0)   // WM_WINDOWPOSCHANGING
 		{
 			try
 			{
@@ -2947,7 +2956,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// be left shrunk by a foreign SetWindowPos while hidden, then re-shown at that shrunk size. WPF never pushes its
 		// size back to the HWND, so force it directly here. Self-terminating: the forced rect == target, so the resulting
 		// WM_WINDOWPOSCHANGED reports the target and we stop.
-		if (msg == 0x0047 && !_autoHide && !_placingPhysicalRect && _tbTargetValid && !_stopped && base.Visibility == Visibility.Visible && _tbTargetW > 0)   // WM_WINDOWPOSCHANGED
+		if (msg == 0x0047 && !_autoHide && !_hidden && !_placingPhysicalRect && _tbTargetValid && !_stopped && base.Visibility == Visibility.Visible && _tbTargetW > 0)   // WM_WINDOWPOSCHANGED
 		{
 			try
 			{
@@ -3036,7 +3045,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				break;
 			case 4:
 			case 32772:
+				FrontWatch.Follow(GetForegroundWindow());
 				UpdateFullscreenVisibility();
+				RoomTick(fresh: true);
 				UpdateForegroundOnly();
 				QueueRefresh();
 				if (_isPrimary)
@@ -3107,6 +3118,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void OnPositionChanged()
 	{
 		TracePositionDiagnostics($"{_screen.DeviceName} handler begin");
+		ReadHiding();
 		PlaceOnScreen();
 		TracePositionDiagnostics($"{_screen.DeviceName} placement completed");
 		if (_isPrimary)
@@ -3264,7 +3276,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				ReserveArea(thickPx);
 			}
 			TracePositionDiagnostics($"{_screen.DeviceName} work area reserved");
-			CommitPhysicalRect(hidden: false);
+			CommitPhysicalRect(_hidden);
 			TracePositionDiagnostics($"{_screen.DeviceName} physical rect committed");
 			ApplyStartGlyph();
 			if (_autoHide)
@@ -3295,7 +3307,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			switch (_position)
 			{
 			case "Top":
-				y -= height - sliver;
+				y -= _role == BarRole.Menu ? height : height - sliver;   // tabs and close buttons are up there: nothing of it stays
 				break;
 			case "Left":
 				x -= width - sliver;
@@ -3393,25 +3405,26 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void ApplyAutoHide()
 	{
-		_autoHide = _role != BarRole.Menu && SettingsStore.Load().TaskbarAutoHide;
+		ReadHiding();
 		if (_fastTimer != null)
 		{
 			// Auto-hide needs 150ms responsiveness; with it off the fast timer is only a low-cost fullscreen/recovery
 			// poll (foreground is event-driven via the shell hook), so 1s halves the idle wakeups.
-			_fastTimer.Interval = TimeSpan.FromMilliseconds(_autoHide ? 150L : 1000L);
+			_fastTimer.Interval = TimeSpan.FromMilliseconds(_autoHide || _quick ? 150L : 1000L);
 		}
 		UpdateFastTimerRun();
-		if (!_autoHide)
+		if (!_autoHide && !_makesRoom)
 		{
 			SetHiddenState(hide: false);
 		}
+		RoomTick(fresh: true);
 	}
 
 	private bool AnyTaskbarFlyoutOpen()
 	{
 		try
 		{
-			if (base.IsMouseOver || _preview != null)
+			if (base.IsMouseOver || _preview is { IsVisible: true })
 			{
 				return true;
 			}
@@ -3437,7 +3450,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void AutoHideTick()
 	{
-		if (!_autoHide || base.Visibility != Visibility.Visible)
+		if (!_autoHide || _makesRoom || base.Visibility != Visibility.Visible)
 		{
 			return;
 		}
@@ -3577,7 +3590,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		_hidden = hide;
-		CommitPhysicalRect(hide);
+		if (!hide)
+		{
+			CommitPhysicalRect(hidden: false);
+		}
+		if (!SlideBar(hide) && hide)
+		{
+			CommitPhysicalRect(hidden: true);
+		}
 	}
 
 	private void ApplyOrientation(bool vertical)
@@ -12310,29 +12330,26 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// Fullscreen = a window covers the ENTIRE monitor (browser/video fullscreen, games). A normal MAXIMIZED
 		// window is naturally excluded because it respects the reserved taskbar strip, so its rect bottom stays above
 		// the monitor bottom (we no longer release the work area, which is what previously broke this).
-		if (CoversMonitor(fg, m))
+		if (CoversMonitor(fg, m) && !(_makesRoom && ScreenRoom.IsMaximized(fg)))
 		{
 			return true;
 		}
-		// Also test the TOP window sitting at THIS monitor's centre — regardless of where focus is. This catches a
-		// fullscreen window on this monitor even when focus is on another screen (a video playing fullscreen here while
-		// you work on a second monitor): GetForegroundWindow alone reports the other screen's window and wrongly shows
-		// the bar, and a rect-based "is the foreground on this monitor" test is fooled by a maximized window's ~8px
-		// frame overhang poking across the monitor edge. A maximized (non-fullscreen) window is returned here too but
-		// fails CoversMonitor (it respects the taskbar strip), and the desktop/tray are excluded — so only a genuine
-		// fullscreen window on this monitor hides the bar. WindowFromPoint returns the TOP window at the point, so a
-		// covered/background window can never cause a false hide.
-		nint onThis = IntPtr.Zero;
-		bool covers = false;
-		if (!_positionDiagnosticsActive)
+		if (_positionDiagnosticsActive)
 		{
-			POINT c = default(POINT);
-			c.X = m.Left + m.Width / 2;
-			c.Y = m.Top + m.Height / 2;
-			onThis = GetAncestor(WindowFromPoint(c), 2u);
-			covers = onThis != fg && CoversMonitor(onThis, m);
+			return false;
 		}
-		return covers;
+		// The user is in an ordinary window of this screen, or has Start open here: the bars belong to that.
+		if (fg != nint.Zero && TrayReader.ProcessIdOf(fg) != _ownPid && SnapLayouts.CanPlace(fg) && MonitorIs(fg))
+		{
+			return false;
+		}
+		if (_classicStartDevice != null && string.Equals(_classicStartDevice, _screen.DeviceName, StringComparison.OrdinalIgnoreCase))
+		{
+			return false;
+		}
+		// Otherwise the uppermost window here that is big enough answers, wherever the focus is: a video goes on filling this
+		// screen while the user works on the next one, and a hint, a menu or a card over it changes nothing.
+		return Filled(BigWindows(m), m);
 	}
 
 	// True when root window w fully covers monitor m and is not our own bar, the desktop, or a tray host.

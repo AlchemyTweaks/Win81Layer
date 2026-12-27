@@ -96,8 +96,8 @@ public sealed partial class PcSettingsWindow
 	{
 		try
 		{
-			int i = PointerScheme.ChoiceIndex(s);
-			return i >= 0 && i < PointerScheme.ChoiceLabels.Length ? PointerScheme.ChoiceLabels[i] : string.Empty;
+			string id = PointerScheme.Choice(s);
+			return PointerSets.IsSet(id) ? PointerSets.NameOf(id) : PointerScheme.Choices().First(c => c.Id == id).Label;
 		}
 		catch
 		{
@@ -1081,11 +1081,17 @@ public sealed partial class PcSettingsWindow
 	{
 		pg.Header("Pointers");
 		ComboBox? combo = null;
-		FrameworkElement row = ChoiceRow("pointers.scheme", PointerScheme.ChoiceLabels, PointerScheme.ChoiceIndex(s), async delegate(int i)
+		(string Id, string Label)[] choices = PointerScheme.Choices();
+		string chosen = PointerScheme.Choice(s);
+		if (choices.All(c => c.Id != chosen))
+		{
+			choices = choices.Append((chosen, PointerSets.NameOf(chosen))).ToArray();   // its folder is gone, its pointers are still in use
+		}
+		FrameworkElement row = ChoiceRow("pointers.scheme", choices.Select(c => c.Label).ToArray(), Array.FindIndex(choices, c => c.Id == chosen), async delegate(int i)
 		{
 			try
 			{
-				SettingsStore.Update(delegate(AppSettings x) { PointerScheme.SetChoice(x, i); });
+				SettingsStore.Update(delegate(AppSettings x) { PointerScheme.SetChoice(x, choices[i].Id); });
 				if (_pointerStatus != null)
 				{
 					_pointerStatus.Text = i >= 2 ? "Preparing the pointers…" : "Changing pointers…";
@@ -1110,9 +1116,26 @@ public sealed partial class PcSettingsWindow
 					combo.IsEnabled = true;
 				}
 			}
-		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Halloween or Christmas is on they can take the season's colours, and while Dark rest is on they use the dark style. The macOS style set is black with a white edge, in every mode. Windows default puts back exactly the pointers you had before.", width: 240.0);
+		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Halloween or Christmas is on they can take the season's colours, and while Dark rest is on they use the dark style. The macOS style set is black with a white edge, in every mode. A set of your own is offered here too: put its folder, with the .cur and .ani files, into the pointers folder. Windows default puts back exactly the pointers you had before.", width: 240.0);
 		combo = Descendants<ComboBox>(row).FirstOrDefault();
 		pg.Add(row);
+		string[] sizeLabels = { "Automatic, by the screen", "Small", "Medium", "Large", "Extra large" };
+		pg.Add(ChoiceRow("pointers.size", sizeLabels, Math.Max(0, Array.IndexOf(PointerSize.Ids, s.PointerSize)), async delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.PointerSize = PointerSize.Ids[i]; });
+			_pointerPreviewCache.Clear();
+			RefreshPointerPreview();
+			try
+			{
+				RefreshPointerStatus(await PointerScheme.ApplyAsync("size"));
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Pointers: size change failed: " + ex.Message);
+				RefreshPointerStatus(null);
+			}
+		}, "Automatic goes by the resolution and scaling of the main screen and follows when they change. Windows default keeps the size set in Windows, and so does every style when a size was chosen there.", width: 200.0));
+		pg.Add(ButtonRow("pointers.folder", "Open folder", PointerSets.OpenFolder, "Put the folder of a pointer set here to choose it above"));
 		StackPanel body = new StackPanel();
 		// Two even rows of nine and eight tiles.
 		_pointerPreview = new WrapPanel { MaxWidth = 9 * 50.0, HorizontalAlignment = HorizontalAlignment.Left };
@@ -1247,6 +1270,8 @@ public sealed partial class PcSettingsWindow
 		return AlchemyCursorArt.Sizes.OrderBy((int v) => Math.Abs(v - want)).First();
 	}
 
+	private const int PointerStill = 6;   // the picture a moving pointer rests on
+
 	private BitmapSource PointerFrame(CursorRole role, AlchemyPalette palette, int px, int frame)
 	{
 		string key = palette.Id + "|" + role + "|" + px + "|" + frame;
@@ -1254,20 +1279,34 @@ public sealed partial class PcSettingsWindow
 		{
 			return hit;
 		}
-		byte[] bgra = AlchemyCursorArt.RenderBgra(role, palette, px, frame);
-		BitmapSource bmp = BitmapSource.Create(px, px, 96.0, 96.0, PixelFormats.Bgra32, null, bgra, px * 4);
-		bmp.Freeze();
 		if (_pointerPreviewCache.Count > 200)
 		{
 			_pointerPreviewCache.Clear();
 		}
-		_pointerPreviewCache[key] = bmp;
-		return bmp;
+		BitmapSource Keep(int n, byte[] bgra)
+		{
+			BitmapSource bmp = BitmapSource.Create(px, px, 96.0, 96.0, PixelFormats.Bgra32, null, bgra, px * 4);
+			bmp.Freeze();
+			_pointerPreviewCache[palette.Id + "|" + role + "|" + px + "|" + n] = bmp;
+			return bmp;
+		}
+		if (PointerSets.IsSet(palette.Id))
+		{
+			// The still picture alone is quick; a moving pointer's other pictures are read together when the mouse comes.
+			List<CurFrame> read = PointerSets.Preview(palette.Id, role, px, frame == PointerStill ? 1 : AlchemyCursorArt.AnimFrames);
+			for (int i = 0; i < read.Count; i++)
+			{
+				Keep(read.Count == 1 ? frame : i, read[i].Bgra);
+			}
+			return _pointerPreviewCache[key];
+		}
+		int drawn = (int)Math.Round(px * PointerSize.Share(palette.Id));
+		return Keep(frame, PointerSets.InCorner(new CurFrame(drawn, 0, 0, AlchemyCursorArt.RenderBgra(role, palette, drawn, frame)), px).Bgra);
 	}
 
 	private FrameworkElement PointerTile(CursorRole role, string name, AlchemyPalette palette, int px)
 	{
-		const int still = 6;
+		const int still = PointerStill;
 		Image img = new Image
 		{
 			Width = 32.0,
@@ -1275,7 +1314,7 @@ public sealed partial class PcSettingsWindow
 			Stretch = Stretch.Uniform,
 			HorizontalAlignment = HorizontalAlignment.Center,
 			VerticalAlignment = VerticalAlignment.Center,
-			Source = PointerFrame(role, palette, px, AlchemyCursorArt.IsAnimated(role) ? still : 0)
+			Source = PointerFrame(role, palette, px, still)
 		};
 		RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
 		Border tile = new Border

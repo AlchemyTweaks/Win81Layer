@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -145,6 +146,7 @@ public partial class TaskbarWindow
 		{
 			string name = "";
 			try { name = FrontName(window); } catch { }
+			TaskbarWorkArea.KeepClear(window);   // a window that has just opened may stand where the menu bar is
 			Dispatcher.BeginInvoke((Action)(() =>
 			{
 				if (_stopped || window != _frontAsked)
@@ -208,73 +210,78 @@ public partial class TaskbarWindow
 		}
 	}
 
-	// ----- the icons grow under the mouse
+	// ----- the icon under the mouse grows
 
-	private static readonly DependencyProperty SwellProperty = DependencyProperty.Register("Swell", typeof(double), typeof(TaskbarWindow), new PropertyMetadata(0.0, (d, _) => ((TaskbarWindow)d).Magnify()));
-
-	private readonly List<(FrameworkElement Slot, FrameworkElement Icon)> _swelling = new List<(FrameworkElement, FrameworkElement)>();
-
-	private double _swellAt;
-
-	private bool _swellOn;
+	private (FrameworkElement? Slot, FrameworkElement? Icon) _swollen;
 
 	private bool Magnifies => Look.Premium && HasIslands && _role != BarRole.Menu && SettingsStore.Current.TaskbarMagnify;
 
-	// How far out of its place the icon right under the mouse grows, and how far to the sides that is felt (DIP).
 	private double SwellMost => _role == BarRole.Dock ? 0.55 : 0.28;
 
-	private const double SwellReach = 112.0;
-
-	internal static double SwellFor(double distance, double most) => Math.Abs(distance) >= SwellReach ? 1.0 : 1.0 + most * 0.5 * (1.0 + Math.Cos(Math.PI * distance / SwellReach));
+	// How large the icon under the mouse gets. It stays inside its own place on the bar, and it is the only one that grows:
+	// the icon that stands out is the one a click opens, and none lies over the next one.
+	internal static double SwellFor(double icon, double place, double most) => icon <= 0.0 || place <= 0.0 ? 1.0
+		: Math.Clamp((place - 2.0) / icon, 1.0, 1.0 + (place > 72.0 ? Math.Min(most, 0.2) : most));   // (a wide place has a name beside the icon)
 
 	private void SetUpMagnify()
 	{
-		RootLayout.MouseMove += (_, e) => MagnifyAt(e.GetPosition(RootLayout).X, PinnedHost.IsMouseOver || TaskHost.IsMouseOver);
-		RootLayout.MouseLeave += (_, _) => MagnifyAt(_swellAt, false);
+		RootLayout.MouseMove += (_, _) => Swell(PlaceUnderMouse());
+		RootLayout.MouseLeave += (_, _) => Swell(null);
 	}
 
-	private void MagnifyAt(double x, bool over)
+	private FrameworkElement? PlaceUnderMouse()
 	{
-		bool on = over && !_pinDragging && Magnifies && Motion.AllowPress;
-		if (!on && !_swellOn)
+		if (_pinDragging || !Magnifies || !Motion.AllowPress)
 		{
-			return;
+			return null;
 		}
-		_swellAt = on ? x : _swellAt;
-		if (on != _swellOn)
-		{
-			_swellOn = on;
-			if (on)
-			{
-				FindSwelling();
-			}
-			BeginAnimation(SwellProperty, new DoubleAnimation(on ? 1.0 : 0.0, TimeSpan.FromMilliseconds(on ? 110.0 : 170.0)) { EasingFunction = Motion.Decelerate });
-		}
-		else
-		{
-			Magnify();
-		}
-	}
-
-	private void FindSwelling()
-	{
-		foreach ((_, FrameworkElement icon) in _swelling)
-		{
-			icon.RenderTransform = Transform.Identity;
-		}
-		_swelling.Clear();
 		foreach (ItemsControl host in new ItemsControl[] { PinnedHost, TaskHost })
 		{
-			for (int i = 0; i < host.Items.Count; i++)
+			for (int i = 0; host.IsMouseOver && i < host.Items.Count; i++)
 			{
-				if (host.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement slot && FindIcon(slot) is FrameworkElement icon)
+				if (host.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement { IsMouseOver: true } place)
 				{
-					icon.RenderTransformOrigin = new Point(0.5, 1.0);
-					icon.RenderTransform = new ScaleTransform(1.0, 1.0);
-					_swelling.Add((slot, icon));
+					return place;
 				}
 			}
 		}
+		return null;
+	}
+
+	private void Swell(FrameworkElement? place, bool now = false)
+	{
+		if (ReferenceEquals(place, _swollen.Slot) && (place == null || _swollen.Icon is { IsLoaded: true }))
+		{
+			return;
+		}
+		if (_swollen.Icon != null)
+		{
+			Grow(_swollen.Icon, 1.0, now);
+		}
+		_swollen = (place, place == null ? null : FindIcon(place));
+		if (_swollen.Icon != null)
+		{
+			Grow(_swollen.Icon, SwellFor(_swollen.Icon.ActualWidth, place!.ActualWidth, SwellMost), now);
+		}
+	}
+
+	private static void Grow(FrameworkElement icon, double to, bool now)
+	{
+		if (icon.RenderTransform is not ScaleTransform { IsFrozen: false } scale)
+		{
+			icon.RenderTransformOrigin = new Point(0.5, 1.0);
+			icon.RenderTransform = scale = new ScaleTransform(1.0, 1.0);
+		}
+		if (now)
+		{
+			scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+			scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+			scale.ScaleX = scale.ScaleY = to;
+			return;
+		}
+		DoubleAnimation grow = new DoubleAnimation(to, TimeSpan.FromMilliseconds(to > 1.0 ? 110.0 : 150.0)) { EasingFunction = Motion.Decelerate };
+		scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+		scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
 	}
 
 	private static FrameworkElement? FindIcon(DependencyObject at)
@@ -294,27 +301,37 @@ public partial class TaskbarWindow
 		return null;
 	}
 
-	private void Magnify()
+	// ----- the name of an app
+
+	// It stands clear of the bar over the middle of the app's button. At the mouse, where hints usually are, it would lie on
+	// the next icons. An open app shows the pictures of its windows there, with their names.
+	private void OnNameOpening(object sender, ToolTipEventArgs e)
 	{
-		double amount = (double)GetValue(SwellProperty);
-		if (amount <= 0.0 && !_swellOn)
+		if (sender is FrameworkElement { ToolTip: string { Length: > 0 } name } button && (PinnedHost.IsAncestorOf(button) || TaskHost.IsAncestorOf(button)))
 		{
-			foreach ((_, FrameworkElement icon) in _swelling)
+			if (HwndsFor(button.DataContext).Item1.Count > 0)
 			{
-				icon.RenderTransform = Transform.Identity;
+				e.Handled = true;
+				return;
 			}
-			_swelling.Clear();
-			return;
+			PlaceName(button, name);
 		}
-		foreach ((FrameworkElement slot, FrameworkElement icon) in _swelling)
-		{
-			// (a button that went away while the mouse was over the bar has no place any more)
-			if (!slot.IsVisible || icon.RenderTransform is not ScaleTransform scale || !RootLayout.IsAncestorOf(slot))
-			{
-				continue;
-			}
-			double middle = slot.TranslatePoint(new Point(slot.ActualWidth * 0.5, 0.0), RootLayout).X;
-			scale.ScaleX = scale.ScaleY = 1.0 + (SwellFor(_swellAt - middle, SwellMost) - 1.0) * amount;
-		}
+	}
+
+	private Size PlaceName(FrameworkElement button, string name)
+	{
+		ToolTip hint = new ToolTip();
+		hint.BeginInit();
+		hint.Content = name;
+		hint.EndInit();
+		hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		Size size = hint.DesiredSize;
+		const double gap = 4.0;
+		PlacementMode mode = FlyoutMode();
+		bool side = mode is PlacementMode.Left or PlacementMode.Right;
+		ToolTipService.SetPlacement(button, mode);
+		ToolTipService.SetHorizontalOffset(button, side ? (mode == PlacementMode.Left ? -gap : gap) : Math.Round((button.ActualWidth - size.Width) * 0.5));
+		ToolTipService.SetVerticalOffset(button, side ? Math.Round((button.ActualHeight - size.Height) * 0.5) : mode == PlacementMode.Top ? -gap : gap);
+		return size;
 	}
 }

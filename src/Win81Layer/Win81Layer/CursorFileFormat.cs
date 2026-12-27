@@ -91,6 +91,12 @@ internal sealed class ParsedAni
 
 	public List<byte[]> Icons { get; } = new List<byte[]>();
 
+	// How long each step shows, when the file says so step by step (it then goes before JifRate).
+	public List<int> Rates { get; } = new List<int>();
+
+	// True when the file lists the order its frames play in.
+	public bool HasOrder { get; set; }
+
 	public bool ChunksPadded { get; set; } = true;
 }
 
@@ -514,6 +520,17 @@ internal static class CursorFileFormat
 				ani.Planes = I32(b, data + 24);
 				ani.JifRate = I32(b, data + 28);
 				ani.Flags = I32(b, data + 32);
+			}
+			else if (id == "rate")
+			{
+				for (int q = data; q + 4 <= Math.Min(end, data + size); q += 4)
+				{
+					ani.Rates.Add(I32(b, q));
+				}
+			}
+			else if (id == "seq ")
+			{
+				ani.HasOrder = true;
 			}
 			else if (id == "LIST")
 			{

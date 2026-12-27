@@ -85,12 +85,24 @@ press the cross on it to close it.
 
 "Start logo" in PC settings changes the sign on the Start button. For one of your
 own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
-also has a set in the macOS style, drawn by the launcher.
+also has a set in the macOS style, drawn by the launcher. For a pointer set of your
+own, put its folder with the .cur and .ani files into `mods\pointers`; it is then
+offered by its name. "Pointer size" goes by the resolution and scaling of the main
+screen, or stays at the size you choose.
+
+Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
+"desktop wallpaper" for the seasonal looks or for Dark rest.
 
 The "macOS style" profile puts these together: a slim bar at the top with Start, the
-name of the app in front, the tray and the clock, and a dock below whose icons grow
-under the mouse. Choosing your earlier profile brings everything back as it was. The
-two bars and the growing icons are also switches of their own on the taskbar page.
+name of the app in front, the tray and the clock, and a dock below whose icon grows
+under the mouse. It follows light and dark mode. Choosing your earlier profile brings
+everything back as it was. The two bars and the growing icon are also switches of their
+own on the taskbar page.
+
+A maximized window gets the whole screen: the two bars step aside for it, so its own
+title bar is the only one left. They come back when the mouse rests on the top or the
+bottom edge, when Start opens, and when no window is maximized on that screen any more.
+"Maximized windows get the whole screen" there turns this off.
 
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:

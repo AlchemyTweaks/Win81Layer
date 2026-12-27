@@ -300,7 +300,16 @@ internal static partial class BootCoverDiagnostics
 			// The supervisor's stand-down ends the cover because no shell is coming: the count stays.
 			BootCover.QaResetSignal();
 			own.Reset();
-			File.WriteAllText(timeouts, "1");
+			// (The signals above clear on threads of their own, on a busy PC maybe only now: not before the last one is through.)
+			for (int i = 0; i < 10; i++)
+			{
+				File.WriteAllText(timeouts, "1");
+				Thread.Sleep(300);
+				if (File.Exists(timeouts))
+				{
+					break;
+				}
+			}
 			BootCover.SignalReady("test stand-down", shellUp: false);
 			bool standDownSet = own.WaitOne(0);
 			Thread.Sleep(300);

@@ -59,6 +59,7 @@ public sealed class TaskbarManager
 			SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 			_displayHooked = true;
 		}
+		PointerSize.ScreensChanged();
 		Logger.Log($"Taskbar activated on {allScreens.Length} monitor(s){(_menuBar ? " with a menu bar" : "")}");
 		BootTimeline.Mark("Activate exit");
 	}
@@ -173,6 +174,7 @@ public sealed class TaskbarManager
 		{
 			displayDebounce.Stop();
 		}
+		PointerSize.ScreensChanged();
 		if (_active && !_rebuilding)
 		{
 			RebuildForDisplays();
@@ -256,6 +258,7 @@ public sealed class TaskbarManager
 		_bars.Clear();
 		Volatile.Write(ref _wheelRouteBars, Array.Empty<TaskbarWindow>());
 		AppBar.ShowNativeTaskbar();
+		ScreenRoom.GiveBack();
 	}
 
 	// Shell clock consumers (UI thread). Each bar has its own guard: a bar that keeps failing never stops the other.
