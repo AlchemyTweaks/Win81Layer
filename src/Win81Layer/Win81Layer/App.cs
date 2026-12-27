@@ -943,6 +943,14 @@ public partial class App : System.Windows.Application
 		return false;
 	}
 
+	private static readonly int OwnSession = ReadOwnSession();
+
+	private static int ReadOwnSession()
+	{
+		using Process self = Process.GetCurrentProcess();
+		return self.SessionId;
+	}
+
 	private static int SupervisorShellCount()
 	{
 		int n = 0;
@@ -956,7 +964,7 @@ public partial class App : System.Windows.Application
 			Process[] all = Process.GetProcessesByName("Win81Layer");
 			foreach (Process p in all)
 			{
-				try { if (p.Id != me) { c++; } } catch { }
+				try { if (p.Id != me && p.SessionId == OwnSession) { c++; } } catch { }   // not WarmStart, nor another user's shell
 				try { p.Dispose(); } catch { }
 			}
 			n = c;
@@ -976,7 +984,7 @@ public partial class App : System.Windows.Application
 			Process[] all = Process.GetProcessesByName("Win81Layer");
 			foreach (Process p in all)
 			{
-				try { if (p.Id != me) { p.Kill(); } } catch { }
+				try { if (p.Id != me && p.SessionId == OwnSession) { p.Kill(); } } catch { }
 				try { p.Dispose(); } catch { }
 			}
 		}, 5000);

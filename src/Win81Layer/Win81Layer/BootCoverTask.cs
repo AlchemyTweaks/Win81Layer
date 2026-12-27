@@ -32,6 +32,14 @@ internal static class BootCoverTask
 			return false;
 		}
 		AppSettings s = SettingsStore.Load();
+		try
+		{
+			WarmTask.Sync(s.RunFirstTask && s.TaskbarEnabled);
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Warm task: " + ex.Message);
+		}
 		bool stubThere = File.Exists(StubExe);
 		if (s.BootCover && s.RunFirstTask && s.TaskbarEnabled && stubThere)
 		{
@@ -69,7 +77,7 @@ internal static class BootCoverTask
 
 	internal static bool IsCanonical()
 	{
-		string? xml = CurrentDefinition();
+		string? xml = CurrentDefinition(TaskName);
 		return xml != null && IsCanonicalXml(xml, StubExe);
 	}
 
@@ -91,7 +99,7 @@ internal static class BootCoverTask
 		}
 	}
 
-	private static string CurrentUser()
+	internal static string CurrentUser()
 	{
 		try
 		{
@@ -114,7 +122,7 @@ internal static class BootCoverTask
 		return $"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <RegistrationInfo><Description>{TaskSchemaMarker}: boot cover and preload, ends by itself</Description></RegistrationInfo>\n  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{escapedUser}</UserId></LogonTrigger></Triggers>\n  <Principals><Principal id=\"Author\"><UserId>{escapedUser}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n  <Settings>\n    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>true</AllowHardTerminate>\n    <StartWhenAvailable>false</StartWhenAvailable>\n    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun>\n    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit><Priority>2</Priority>\n  </Settings>\n  <Actions Context=\"Author\"><Exec><Command>{escapedExe}</Command><WorkingDirectory>{escapedDir}</WorkingDirectory></Exec></Actions>\n</Task>";
 	}
 
-	private static string? CurrentDefinition()
+	internal static string? CurrentDefinition(string taskName)
 	{
 		SettingsGuard.ThrowIfReadOnly("boot task");
 		try
@@ -126,7 +134,7 @@ internal static class BootCoverTask
 				RedirectStandardOutput = true,
 				RedirectStandardError = true
 			};
-			foreach (string a in new[] { "/Query", "/TN", TaskName, "/XML" })
+			foreach (string a in new[] { "/Query", "/TN", taskName, "/XML" })
 			{
 				psi.ArgumentList.Add(a);
 			}
@@ -146,7 +154,7 @@ internal static class BootCoverTask
 		}
 	}
 
-	private static string? ElementValue(string xml, string localName)
+	internal static string? ElementValue(string xml, string localName)
 	{
 		XDocument document = XDocument.Parse(xml, LoadOptions.None);
 		foreach (XElement element in document.Descendants())
@@ -159,7 +167,7 @@ internal static class BootCoverTask
 		return null;
 	}
 
-	private static int Run(params string[] args)
+	internal static int Run(params string[] args)
 	{
 		SettingsGuard.ThrowIfReadOnly("boot task");
 		ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe")

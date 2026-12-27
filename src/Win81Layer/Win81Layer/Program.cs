@@ -10,6 +10,11 @@ internal static class Program
 	[STAThread]
 	public static void Main(string[] args)
 	{
+		if (Array.IndexOf(args, WarmStart.Switch) >= 0)
+		{
+			Environment.ExitCode = WarmStart.Run(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"));
+			return;
+		}
 		BootTimeline.Mark("main");
 		if (Array.IndexOf(args, "--supervisor") >= 0)
 		{

@@ -31,6 +31,8 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Multi monitor support
 - Optional sign-in cover: a small native program shows the desktop and the bar
   until the shell is ready, then fades away
+- Ready sooner after a restart: a task reads the shell's files into memory while
+  Windows is still starting, then ends
 - Reversible by design. It changes per user settings and its own files only.
 
 ## Requirements

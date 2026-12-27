@@ -64,6 +64,7 @@ internal static partial class BootCover
 			Logger.Log("[boot-cover] ready signalled: " + reason);
 			if (shellUp)
 			{
+				TrayHostService.BarsUp();
 				ThreadPool.QueueUserWorkItem(delegate { CaptureReadyModules(); ClearTimeouts(); });
 			}
 		}

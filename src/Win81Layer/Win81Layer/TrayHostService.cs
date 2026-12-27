@@ -97,6 +97,12 @@ public static class TrayHostService
 
 	private static int _broadcastRound;
 
+	// The first request for the icons goes out this long after the bars have drawn, or FirstRoundMs after the host is up when
+	// nobody says that they have.
+	private const uint BarsUpRoundMs = 200u, FirstRoundMs = 3000u;
+
+	private static volatile bool _barsUp;
+
 	private const int WM_COPYDATA = 0x004A;
 	private const int WM_COMMAND = 0x0111;
 	private const int WM_CLOSE = 0x0010;
@@ -104,6 +110,7 @@ public static class TrayHostService
 	private const int WM_TIMER = 0x0113;
 	private const uint WM_APP_NUDGE = 0x8000u + 0x2A1u;   // posted to the host window: wParam = owner window, lParam = reason
 	private const uint WM_APP_BALLOON_MIRROR = 0x8000u + 0x2A2u;   // posted to the host window: drain the balloon mirror queue
+	private const uint WM_APP_BARS_UP = 0x8000u + 0x2A3u;   // posted to the host window: the bars have drawn, ask for the icons now
 	private const uint REASSERT_TIMER = 1u;
 	private const uint BROADCAST_TIMER = 2u;
 	private const uint COLLAPSE_TIMER = 3u;
@@ -346,6 +353,18 @@ public static class TrayHostService
 		return found();
 	}
 
+	// Any thread: the bars have drawn, so the icons need not wait out the fixed delay. The host may not be up yet (it waits for
+	// Explorer's taskbar): it looks at the flag when it is.
+	internal static void BarsUp()
+	{
+		_barsUp = true;
+		nint host = _hwndTray;
+		if (host != IntPtr.Zero)
+		{
+			PostMessage(host, WM_APP_BARS_UP, IntPtr.Zero, IntPtr.Zero);
+		}
+	}
+
 	private static void ThreadMain()
 	{
 		try
@@ -407,7 +426,7 @@ public static class TrayHostService
 			// Delay the reclaim broadcast: the launcher's OWN taskbar also listens for TaskbarCreated (to re-hide the
 			// native bar / re-place itself), and firing it during the taskbar's initial layout can race and collapse the
 			// bar. Wait until the taskbar has settled, then broadcast so apps re-register their tray icons to us.
-			_broadcastRound = 0; SetTimer(_hwndTray, BROADCAST_TIMER, 3000u, IntPtr.Zero);
+			_broadcastRound = 0; SetTimer(_hwndTray, BROADCAST_TIMER, _barsUp ? BarsUpRoundMs : FirstRoundMs, IntPtr.Zero);
 
 			while (GetMessageW(out MSG msg, IntPtr.Zero, 0u, 0u) > 0)
 			{
@@ -507,9 +526,9 @@ public static class TrayHostService
 						// A SINGLE broadcast misses apps that start slightly later, ignore the first TaskbarCreated, or lose the
 						// FindWindow/z-order race at that instant — they then never register their tray icon for the whole session
 						// (= "some apps don't show"). Re-broadcast a few more times at widening intervals, then stop. Rounds after
-						// the first land well after the taskbar has settled, avoiding the initial-layout race the 3s delay guards.
+						// the first land well after the taskbar has settled. The first waits for the bars' first picture (BarsUp).
 						if (_broadcastRound >= 3) { KillTimer(_hwndTray, BROADCAST_TIMER); }
-						else { SetTimer(_hwndTray, BROADCAST_TIMER, (_broadcastRound == 1) ? 4000u : 7000u, IntPtr.Zero); }
+						else { SetTimer(_hwndTray, BROADCAST_TIMER, (_broadcastRound == 1) ? 4000u : 10000u, IntPtr.Zero); }
 					Logger.Log($"TrayHost: broadcasting TaskbarCreated (round {_broadcastRound}) to reclaim tray icons");
 					SendNotifyMessageW(HWND_BROADCAST, _wmTaskbarCreated, IntPtr.Zero, IntPtr.Zero);
 				}
@@ -527,6 +546,12 @@ public static class TrayHostService
 				return IntPtr.Zero;
 			case WM_APP_NUDGE:
 				NudgeNow(wParam, (NudgeReason)(int)lParam);
+				return IntPtr.Zero;
+			case WM_APP_BARS_UP:
+				if (_broadcastRound == 0)
+				{
+					SetTimer(_hwndTray, BROADCAST_TIMER, BarsUpRoundMs, IntPtr.Zero);
+				}
 				return IntPtr.Zero;
 			case WM_APP_BALLOON_MIRROR:
 				SignalMirror();   // never drain on the host thread

@@ -102,7 +102,7 @@ internal static partial class BootCover
 				WritePinIcons();
 				try
 				{
-					if (enabled)
+					if (enabled || (s.RunFirstTask && s.TaskbarEnabled))
 					{
 						WritePreloadList();
 					}
@@ -515,6 +515,8 @@ internal static partial class BootCover
 		string system = Environment.GetFolderPath(Environment.SpecialFolder.System).TrimEnd('\\') + "\\";
 		List<string> ours = new List<string>();
 		List<string> windows = new List<string>();
+		List<string> elsewhere = new List<string>();
+		string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
 		using (Process self = Process.GetCurrentProcess())
 		{
 			foreach (string? file in _readyModules ?? self.Modules.Cast<ProcessModule>().Select(m => m.FileName ?? string.Empty).ToArray())
@@ -531,9 +533,13 @@ internal static partial class BootCover
 				{
 					windows.Add(file);
 				}
+				else if (file.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase))
+				{
+					elsewhere.Add(file);
+				}
 			}
 		}
-		File.WriteAllText(target + ".tmp", BuildPreloadText(header, launcher, ours, windows), new UTF8Encoding(false));
+		File.WriteAllText(target + ".tmp", BuildPreloadText(header, launcher, ours, windows) + WarmLines(windowsDir, elsewhere), new UTF8Encoding(false));
 		File.Move(target + ".tmp", target, overwrite: true);
 		Logger.Log($"[boot-cover] preload list written: {ours.Count} + {windows.Count} modules");
 	}
@@ -565,6 +571,35 @@ internal static partial class BootCover
 		}
 		return list.ToString();
 	}
+
+	// What only WarmStart reads, on lines the stub passes over: there is time for it before a sign-in and none after. The parts of
+	// Windows outside System32 that the shell had loaded, and the data its first bar needs: the fonts, the tables behind dates,
+	// sorting and names, and the pictures of the common icons.
+	internal static string WarmLines(string windowsDir, IEnumerable<string> programs)
+	{
+		StringBuilder list = new StringBuilder(4096);
+		foreach (string file in programs)
+		{
+			list.Append("wi|").Append(file).Append('\n');
+		}
+		foreach (string name in WarmData)
+		{
+			if (File.Exists(windowsDir + name))
+			{
+				list.Append("wf|").Append(windowsDir).Append(name).Append('\n');
+			}
+		}
+		return list.ToString();
+	}
+
+	private static readonly string[] WarmData =
+	{
+		"Fonts\\segoeui.ttf", "Fonts\\seguisb.ttf", "Fonts\\segoeuib.ttf", "Fonts\\segoeuisl.ttf", "Fonts\\segoeuil.ttf", "Fonts\\SegUIVar.ttf",
+		"Fonts\\SegoeIcons.ttf", "Fonts\\segmdl2.ttf", "Fonts\\seguisym.ttf", "Fonts\\StaticCache.dat",
+		"Globalization\\Sorting\\SortDefault.nls", "Globalization\\ICU\\icudtl.dat", "Globalization\\ICU\\zoneinfo64.res",
+		"Globalization\\ICU\\timezoneTypes.res", "Globalization\\ICU\\windowsZones.res",
+		"Resources\\Themes\\aero\\aero.msstyles", "SystemResources\\imageres.dll.mun", "SystemResources\\shell32.dll.mun"
+	};
 
 	private static bool IsLarge(string file)
 	{

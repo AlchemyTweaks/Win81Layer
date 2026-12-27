@@ -128,12 +128,17 @@ internal static unsafe class EarlyShell
 		return CreateWellKnownSid(WinBuiltinAdministratorsSid, 0, sid, &size) != 0 && CheckTokenMembership(0, sid, &member) != 0 && member != 0;
 	}
 
+	// In this session only: WarmStart may still be reading in the services' session, and another user's shell is not ours.
 	private static int CountOthers(string name, uint me)
 	{
 		int n = 0;
+		uint mine = 0u;
+		ProcessIdToSessionId(me, &mine);
+		uint session = mine;
 		Walk(name, pid =>
 		{
-			if (pid != me)
+			uint its = 0u;
+			if (pid != me && (ProcessIdToSessionId(pid, &its) == 0 || its == session))
 			{
 				n++;
 			}

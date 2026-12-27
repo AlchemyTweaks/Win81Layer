@@ -166,6 +166,7 @@ internal static partial class BootCoverDiagnostics
 		Check("click-through-layer-is-not-fullscreen", TaskbarWindow.IsClickThrough(0x08280028) && !TaskbarWindow.IsClickThrough(0x00080008) && !TaskbarWindow.IsClickThrough(0x00000028) && !TaskbarWindow.IsClickThrough(0));
 		Check("fullscreen-class", TaskbarWindow.NeverFullscreenClass(BootCover.CoverWindowClass) && TaskbarWindow.NeverFullscreenClass("Progman") && !TaskbarWindow.NeverFullscreenClass("Chrome_WidgetWin_1"), "the bar's class filter holds the cover class and not an ordinary app");
 		PreloadTextCheck();
+		WarmChecks();
 		if (stubPresent)
 		{
 			StubChecks();
@@ -639,6 +640,66 @@ internal static partial class BootCoverDiagnostics
 		string[] lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 		bool order = lines[0] == "# 1-2" && Array.IndexOf(lines, "i|C:\\missing folder\\a.dll") > 0 && Array.IndexOf(lines, "i|C:\\missing folder\\a.dll") < Array.IndexOf(lines, "i|C:\\Windows\\System32\\b.dll");
 		Check("preload-text", order, $"{lines.Length} lines; header first, launcher folder before System32");
+	}
+
+	// ---- The files read while Windows starts ---------------------------------------------------------------------------
+
+	private static void WarmChecks()
+	{
+		string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+		string[] extra = BootCover.WarmLines(windows, new[] { windows + "WinSxS\\x\\c.dll" }).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+		bool own = extra[0] == "wi|" + windows + "WinSxS\\x\\c.dll" && extra.Skip(1).All(l => l.StartsWith("wf|", StringComparison.Ordinal) && File.Exists(l.Substring(3)));
+		Check("warm-lines", own && extra.Length > 10, $"{extra.Length} lines only the early reader takes (the stub knows i| and f| alone); every data file exists");
+
+		string dir = Path.Combine(_outDir, "warm", "boot");
+		Directory.CreateDirectory(dir);
+		string log = Path.Combine(dir, WarmStart.LogName);
+		File.Delete(log);
+		string list = Path.Combine(dir, "preload.txt");
+		File.Delete(list);
+		int none = WarmStart.Run(dir);
+		string here = AppContext.BaseDirectory;
+		File.WriteAllText(list, "# 1\ni|" + here + "Win81Layer.dll\nf|" + here + "Win81Layer.deps.json\nwi|" + here + "Win81Layer.dll\nwf|" + windows + "Fonts\\segoeui.ttf\nwi|" + here + "no such file.dll\nx|" + here + "hostfxr.dll\n", new UTF8Encoding(false));
+		File.WriteAllText(Path.Combine(dir, "cover-0.bmp"), "picture");
+		Stopwatch sw = Stopwatch.StartNew();
+		int done = WarmStart.Run(dir);
+		string[] said = File.Exists(log) ? File.ReadAllLines(log) : Array.Empty<string>();
+		// Win81Layer.dll once, deps.json, the font, the missing one, preload.txt and the picture; the unknown kind of line is not taken.
+		bool counted = said.Length > 1 && said[1].StartsWith("5 of 6 files", StringComparison.Ordinal);
+		Check("warm-reads", none == WarmStart.NoList && done == WarmStart.Done && counted, $"no list gives {none}; with one: exit {done} in {sw.ElapsedMilliseconds} ms, \"{(said.Length > 1 ? said[1] : "no log")}\"");
+		bool unlocked = true;
+		try
+		{
+			using FileStream f = new FileStream(list, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		}
+		catch (IOException)
+		{
+			unlocked = false;
+		}
+		Check("warm-lets-go", unlocked, "nothing stays open behind it");
+
+		string xml = WarmTask.BuildXml("PC\\A&B", "C:\\Launcher Folder\\Win81Layer.exe");
+		XDocument doc = XDocument.Parse(xml);
+		string? V(string local) => doc.Descendants().FirstOrDefault(e => e.Name.LocalName == local)?.Value;
+		bool has(string local) => doc.Descendants().Any(e => e.Name.LocalName == local);
+		bool shape = has("BootTrigger") && !has("LogonTrigger") && V("LogonType") == "S4U" && V("RunLevel") == "LeastPrivilege" && V("ExecutionTimeLimit") == "PT1M" && V("Priority") == "4"
+			&& V("Command") == "C:\\Launcher Folder\\Win81Layer.exe" && V("Arguments") == "--warm --bootcovertest" && V("UserId") == "PC\\A&B";
+		bool canonical = WarmTask.IsCanonicalXml(xml, "C:\\Launcher Folder\\Win81Layer.exe");
+		bool elevated = WarmTask.IsCanonicalXml(xml.Replace("LeastPrivilege", "HighestAvailable", StringComparison.Ordinal), "C:\\Launcher Folder\\Win81Layer.exe");
+		bool elsewhere = WarmTask.IsCanonicalXml(xml, "C:\\Other\\Win81Layer.exe");
+		Check("warm-task-xml", shape && canonical && !elevated && !elsewhere, $"boot trigger, S4U, least rights, one minute; canonical={canonical}, elevated={elevated}, another folder={elsewhere}");
+		// What an older build makes of the task's arguments: its test switch with no folder, which exits with 2 before anything else.
+		bool harmless = ArgAfter(WarmTask.Arguments.Split(' '), "--bootcovertest") == null;
+		bool refused = false;
+		try
+		{
+			WarmTask.Sync(true);
+		}
+		catch (InvalidOperationException)
+		{
+			refused = true;
+		}
+		Check("warm-task-guard", harmless && refused, $"an older build exits at once={harmless}; registering refused in a test={refused}");
 	}
 
 	// ---- The real stub, off-screen only -------------------------------------------------------------------------------
