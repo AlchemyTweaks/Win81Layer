@@ -324,6 +324,29 @@ internal static partial class SeasonalDiagnostics
 			Dictionary<string, string> bins = new() { [bin81 + "empty"] = dll + "-55", [bin81 + "full"] = dll + "-54" }, oursThere = new() { [bin81 + "full"] = "C:\\x\\Win81Layer\\icons\\recyclebin-full81a.ico" };
 			check("icons-bin-back", SystemIcons81.OriginalBin(bins, true) == dll + "-55" && SystemIcons81.OriginalBin(bins, false) == dll + "-54" && SystemIcons81.OriginalBin(oursThere, false) == null && SystemIcons81.OriginalBin(null, false) == null, "");
 
+			// folders on the desktop: the icon comes and goes, and what they had, their dates and the user's own files stay
+			string desk = Path.Combine(mods, "desk"), notes = Path.Combine(mods, "desk.snap"), blue = "C:\\x\\Win81Layer\\icons\\sets\\folder-1.ico", green = "C:\\x\\Win81Layer\\icons\\sets\\folder-2.ico";
+			foreach (string d in new[] { "plain", "locked", "own", "git\\.git", "gone" })
+			{
+				Directory.CreateDirectory(Path.Combine(desk, d));
+			}
+			string Ini(string d) => Path.Combine(desk, d, "desktop.ini");
+			File.WriteAllText(Ini("own"), "[.ShellClassInfo]\r\nIconResource=mine.ico,0\r\n");
+			File.SetAttributes(Path.Combine(desk, "locked"), FileAttributes.Directory | FileAttributes.ReadOnly);
+			DateTime old = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old);
+			int nothing = DesktopFolders.Show(null, desk, notes), put = DesktopFolders.Show(blue, desk, notes), twice = DesktopFolders.Show(blue, desk, notes);
+			bool worn = File.ReadAllText(Ini("plain")).Contains("IconResource=" + blue + ",0") && File.GetAttributes(Ini("plain")).HasFlag(FileAttributes.Hidden | FileAttributes.System) && File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && !File.Exists(Ini("git")) && File.ReadAllText(Ini("own")).Contains("mine.ico") && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old.AddMilliseconds(1);
+			File.WriteAllText(Path.Combine(desk, "plain", "still-writable.txt"), "x");
+			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old.AddMilliseconds(1));
+			File.SetAttributes(Path.Combine(desk, "gone"), FileAttributes.Directory);
+			File.SetAttributes(Ini("gone"), FileAttributes.Normal);
+			Directory.Delete(Path.Combine(desk, "gone"), true);
+			int another = DesktopFolders.Show(green, desk, notes), ended = DesktopFolders.Show(null, desk, notes);
+			bool clean = !File.Exists(Ini("plain")) && !File.Exists(Ini("locked")) && !File.Exists(notes) && !File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && File.GetAttributes(Path.Combine(desk, "locked")).HasFlag(FileAttributes.ReadOnly) && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old && File.ReadAllText(Ini("own")).Contains("mine.ico");
+			check("icons-desktop-folders", $"{nothing}{put}{twice}{another}{ended}" == "03022" && worn && clean, $"{nothing} {put} {twice} {another} {ended}, worn={worn}, clean={clean}");
+			File.SetAttributes(Path.Combine(desk, "locked"), FileAttributes.Directory);
+
 			// a library folder gets exactly its own file back, though it is hidden
 			string ini = Path.Combine(mods, "desktop.ini");
 			byte[] first = System.Text.Encoding.Unicode.GetPreamble().Concat(System.Text.Encoding.Unicode.GetBytes("[.ShellClassInfo]\r\nIconResource=a.dll,-1\r\n")).ToArray();

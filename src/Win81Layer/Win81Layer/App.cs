@@ -1890,7 +1890,7 @@ public partial class App : System.Windows.Application
 				else if (iconSet)
 				{
 					// original, 81 or the name of a set in mods\icons; the running shell puts it on, as after a click.
-					IconSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--icon-set").Skip(1).FirstOrDefault());
+					IconSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--icon-set").Skip(1).FirstOrDefault(), e.Args.SkipWhile(a => a != "--desktop-folders").Skip(1).FirstOrDefault());
 				}
 				else if (restoreNativeShell)
 				{
@@ -4619,14 +4619,14 @@ public partial class App : System.Windows.Application
 		try
 		{
 			AppSettings before = SettingsStore.FastSnapshot;
-			(string Set, bool Shell, bool Apps) had = (before.IconSet, before.ReplaceSystemIcons, before.Replace81AppIcons);
+			(string Set, bool Shell, bool Apps, bool Desk) had = (before.IconSet, before.ReplaceSystemIcons, before.Replace81AppIcons, before.IconDesktopFolders);
 			AppSettings refreshed = SettingsStore.LoadForced();   // external profile change must bypass the Load() TTL
 			SeasonalTheme.InvalidateCache();   // a maintenance command may also have changed the seasonal restore point
 			DesktopComposition.ApplyPersistedModeTransition(refreshed.DesktopCompositionMode);
 			ApplyShellProfileLive(refreshed);
 			// A maintenance command (for example --seasonal-restore) may have changed the seasonal look.
 			ApplySeasonalLive();
-			if (had != (refreshed.IconSet, refreshed.ReplaceSystemIcons, refreshed.Replace81AppIcons))
+			if (had != (refreshed.IconSet, refreshed.ReplaceSystemIcons, refreshed.Replace81AppIcons, refreshed.IconDesktopFolders))
 			{
 				IconSets.Show();
 			}

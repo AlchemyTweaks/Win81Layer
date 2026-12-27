@@ -580,6 +580,7 @@ internal static class HubCatalog
 			R("appearance.accountpicture", "Pictures", "Account picture", "Εικόνα λογαριασμού", "avatar user picture|άβαταρ", Ln, P("ms-settings:yourinfo", "control.exe", "userpasswords")),
 			R("appearance.pointers", "Pointers", "Pointers", "Δείκτες", "cursor scheme alchemy|σχήμα δείκτη κέρσορας", Dr),
 			R("appearance.icons", "Icons & sounds", "Icons", "Εικονίδια", "icon set mac macos apple finder folder original windows 8.1|σετ εικονιδίων φάκελοι αρχικά", Sg),
+			R("appearance.deskfolders", "Icons & sounds", "Icons on desktop folders", "Εικονίδια στους φακέλους της επιφάνειας", "desktop folder preview yellow blue|φάκελοι επιφάνεια εργασίας προεπισκόπηση κίτρινοι", Tg),
 			R("appearance.iconfolder", "Icons & sounds", "Your own icon sets", "Δικά σας σετ εικονιδίων", "icons folder png ico|φάκελος εικονίδια", Bt),
 			R("appearance.shellicons", "Icons & sounds", "Windows 8.1 shell icons", "Εικονίδια κελύφους Windows 8.1", "this pc recycle bin icons|εικονίδια κάδος", Tg),
 			R("appearance.appicons", "Icons & sounds", "Windows 8.1 app icons", "Εικονίδια εφαρμογών Windows 8.1", "office 2013 tile icons|εικονίδια πλακιδίων", Tg),

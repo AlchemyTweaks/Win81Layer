@@ -126,10 +126,14 @@ internal static class IconSets
 	internal static string? IdOf(string? name) => string.Equals(name, "original", StringComparison.OrdinalIgnoreCase) ? "" : name == Win81 ? Win81
 		: Names().FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) is string set ? Own + set : null;
 
-	// --icon-set <name>: from another process; the running shell is told and shows it.
-	internal static void ChooseFromOutside(string? name)
+	// --icon-set <name> [--desktop-folders on|off]: from another process; the running shell is told and shows it.
+	internal static void ChooseFromOutside(string? name, string? desktopFolders = null)
 	{
 		Save(IdOf(name) ?? throw new ArgumentException("--icon-set requires original, 81 or one of: " + string.Join(", ", Names())));
+		if (desktopFolders is "on" or "off")
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.IconDesktopFolders = desktopFolders == "on"; });
+		}
 		ShellProfileChangeSignal.Set();
 		Logger.Log("Icons: " + name + ", chosen by command.");
 	}

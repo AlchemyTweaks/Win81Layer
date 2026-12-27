@@ -110,6 +110,9 @@ the whole PC, so with a set these change for every account on it. That needs the
 to run as administrator; without it plain folders keep their icon.
 The desktop shows it from the next sign-in on. Where Windows draws a preview of the contents into
 a folder (the desktop, medium icons and larger), that picture is its own and stays yellow.
+For the folders on the desktop, "Icons on desktop folders" shows the set's icon instead: each gets a small
+hidden desktop.ini, which goes away again with the switch or with "Original" (`--desktop-folders on` after
+`--icon-set <name>` does it from a command).
 
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for the seasonal looks or for Dark rest.

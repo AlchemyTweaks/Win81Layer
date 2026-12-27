@@ -217,6 +217,7 @@ internal static class SystemIcons81
 			{
 				changed = true;
 			}
+			DesktopFolders.Show(SettingsStore.FastSnapshot.IconDesktopFolders ? IconPath(ShellIconOverrides[0].File) : null);
 			// CRITICAL: only clear the shell icon cache when a value ACTUALLY changed. Apply() runs on EVERY boot, and
 			// RefreshIcons() calls ie4uinit -ClearIconCache — doing that unconditionally nukes the cache each boot and
 			// makes This PC / Recycle Bin fail to load until a later refresh (the reported "icons don't load" bug).
@@ -303,6 +304,7 @@ internal static class SystemIcons81
 			RestoreShellIcons();
 			// Revert the native library-folder desktop.ini icons (own snapshot; byte-exact original restored).
 			bool mended = RestoreKnownFolderIcons() | RestoreMachineFolders();
+			DesktopFolders.Show(null);
 			if (!IsApplied)
 			{
 				foreach ((string clsid, string value, _) in Overrides.Where(o => IsOurs(ReadValue(o.Clsid, o.Value))).ToArray())
@@ -378,7 +380,7 @@ internal static class SystemIcons81
 		}
 	}
 
-	private static bool IsOurs(string? path)
+	internal static bool IsOurs(string? path)
 	{
 		if (string.IsNullOrWhiteSpace(path))
 		{
@@ -834,7 +836,7 @@ internal static class SystemIcons81
 	}
 
 	// Reads the IconResource= value from a desktop.ini's [.ShellClassInfo] section (null if absent/unreadable).
-	private static string ReadIniIconResource(string ini)
+	internal static string ReadIniIconResource(string ini)
 	{
 		try
 		{
@@ -862,7 +864,7 @@ internal static class SystemIcons81
 	// LocalizedResourceName that gives Documents its localised name). Legacy IconFile/IconIndex are dropped so they can't win.
 	// iconResource == null removes our IconResource line (used by restore when the true original was unrecoverable). Written
 	// UTF-16 (shell-safe); exact original bytes live in the snapshot for byte-perfect restore.
-	private static void WriteMergedIni(string ini, string iconResource)
+	internal static void WriteMergedIni(string ini, string iconResource)
 	{
 		List<string> lines = new List<string>();
 		if (File.Exists(ini))

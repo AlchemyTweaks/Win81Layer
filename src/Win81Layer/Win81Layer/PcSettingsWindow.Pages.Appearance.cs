@@ -72,6 +72,11 @@ public sealed partial class PcSettingsWindow
 			IconSets.Choose(sets[i].Id);
 			RebuildCurrentPage();
 		}, "Folders, This PC, the Recycle Bin and Windows' own apps, everywhere at once. Every other app keeps its icon, and \"Original\" brings all of them back. Plain folders change for every account on this PC; those that show a preview of their contents stay yellow."));
+		pg.Add(ToggleRow("appearance.deskfolders", s.IconDesktopFolders, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.IconDesktopFolders = on; });
+			SettingsWorld.Current.ApplyShellIcons();
+		}, "For the icons chosen above: folders on the desktop show them too, instead of a preview of what is inside. Each gets a small hidden file, which goes away with this switch or with \"Original\"."));
 		pg.Add(ButtonRow("appearance.iconfolder", "Open folder", IconSets.OpenFolder, "Put a folder with .png or .ico files here to choose it above"));
 		pg.Add(ToggleRow("appearance.shellicons", s.ReplaceSystemIcons && IconSets.Active(s) == null, delegate(bool on)
 		{
