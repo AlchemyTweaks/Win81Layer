@@ -580,7 +580,7 @@ internal static class FileShell
 	}
 
 	// Two programs that open the clipboard without a window do not keep each other out, so it is always opened with one.
-	private sealed class ClipboardWindow : System.Windows.Forms.NativeWindow, IDisposable
+	internal sealed class ClipboardWindow : System.Windows.Forms.NativeWindow, IDisposable
 	{
 		internal ClipboardWindow()
 		{

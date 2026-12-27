@@ -109,8 +109,8 @@ public partial class TaskbarWindow
 	}
 
 	// How long the mouse has to rest on the very edge: the dock comes at once. The menu bar only lets a mouse pass that
-	// brushes the top, and leaves a moment for the window's own buttons in the corner.
-	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 180L : 40L) : pressed ? 250L : 0L;
+	// brushes the top, and leaves a moment for the window's close button in the corner.
+	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 50 ? 180L : 15L) : pressed ? 250L : 0L;
 
 	// Wakes this bar the moment the rest is over, ahead of the work in the background.
 	private DispatcherTimer? _restTimer;
@@ -134,7 +134,7 @@ public partial class TaskbarWindow
 	private static int _backNotes;
 
 	// How long the user has waited for a bar, from the edge to its first picture (the first few of a run).
-	private void NoteBack(double asked)
+	private void NoteBack(double asked, int fromRight)
 	{
 		if (SettingsStore.ReadOnlyDiagnostics || HotCorners.EdgeStamp == 0L || _backNotes >= 40)
 		{
@@ -151,20 +151,21 @@ public partial class TaskbarWindow
 			if (++frames == 2)   // (the second one is drawn after the first has been handed over)
 			{
 				CompositionTarget.Rendering -= next;
-				Logger.Log($"[bars] {_role} back on {_screen.DeviceName}: asked {asked:F0}, placed {placed:F0}, drawn {Now():F0} ms after the mouse reached the edge");
+				Logger.Log($"[bars] {_role} back on {_screen.DeviceName}, {fromRight} px from the right: asked {asked:F0}, placed {placed:F0}, drawn {Now():F0} ms after the mouse reached the edge");
 			}
 		};
 		CompositionTarget.Rendering += next;
 	}
 
-	private void RoomTick(bool fresh = false)
+	// touched: the place on the edge the mouse has just got to, known before Windows itself says so.
+	private void RoomTick(bool fresh = false, System.Drawing.Point? touched = null)
 	{
 		if (!_makesRoom || _stopped || base.Visibility != Visibility.Visible)
 		{
 			Quicken(false);
 			return;
 		}
-		bool wasHidden = _hidden, at = MouseAt(_hidden ? 2 : (int)Math.Round(HeightPx * DpiScale()), out int fromRight);
+		bool wasHidden = _hidden, at = MouseAt(_hidden ? 2 : (int)Math.Round(HeightPx * DpiScale()), out int fromRight, touched);
 		long now = (long)System.Diagnostics.Stopwatch.GetElapsedTime(0L).TotalMilliseconds, left = 0L;   // (Windows' own count of ticks moves in steps of 16)
 		if (_hidden)
 		{
@@ -177,7 +178,7 @@ public partial class TaskbarWindow
 			{
 				double asked = System.Diagnostics.Stopwatch.GetElapsedTime(HotCorners.EdgeStamp).TotalMilliseconds;
 				SetHiddenState(hide: false);
-				NoteBack(asked);
+				NoteBack(asked, fromRight);
 			}
 		}
 		bool taken = ScreenRoom.IsTaken(_screen.Bounds, fresh);
@@ -223,17 +224,20 @@ public partial class TaskbarWindow
 	}
 
 	// Whether the mouse is within so many pixels of this bar's edge of the screen, and how far it is from the right.
-	private bool MouseAt(int within, out int fromRight)
+	private bool MouseAt(int within, out int fromRight, System.Drawing.Point? known = null)
 	{
-		Rectangle b = _screen.Bounds;
-		if (!WhereMouse(out System.Drawing.Point p) || !b.Contains(p))   // (it cannot be read while the PC is locked)
+		if (known is not System.Drawing.Point p && !WhereMouse(out p))   // (it cannot be read while the PC is locked)
 		{
 			fromRight = int.MaxValue;
 			return false;
 		}
-		fromRight = b.Right - 1 - p.X;
-		int far = _position switch { "Top" => p.Y - b.Top, "Left" => p.X - b.Left, "Right" => fromRight, _ => b.Bottom - 1 - p.Y };
-		return far < within;
+		return IsAt(p, _screen.Bounds, _position, within, out fromRight);
+	}
+
+	internal static bool IsAt(System.Drawing.Point p, Rectangle b, string position, int within, out int fromRight)
+	{
+		fromRight = b.Contains(p) ? b.Right - 1 - p.X : int.MaxValue;
+		return b.Contains(p) && within > position switch { "Top" => p.Y - b.Top, "Left" => p.X - b.Left, "Right" => fromRight, _ => b.Bottom - 1 - p.Y };
 	}
 
 	private void Quicken(bool on)
@@ -255,11 +259,11 @@ public partial class TaskbarWindow
 
 	private bool SteppedAside => _hidden && _makesRoom && !_stopped && _tbTargetValid && base.Visibility == Visibility.Visible;
 
-	private void OnEdgeTouched()
+	private void OnEdgeTouched(System.Drawing.Point there)
 	{
-		if (_makesRoom && _hidden)
+		if (_makesRoom && _hidden && IsAt(there, _screen.Bounds, _position, 2, out _))
 		{
-			RoomTick();
+			RoomTick(touched: there);
 		}
 	}
 

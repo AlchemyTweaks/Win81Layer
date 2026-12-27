@@ -175,7 +175,8 @@ public sealed class HotCorners : IDisposable
 				if ((mask & EdgeBit) != 0)
 				{
 					EdgeStamp = System.Diagnostics.Stopwatch.GetTimestamp();
-					ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate { EdgeTouched?.Invoke(); });
+					Point there = hook.HotAt;
+					ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate { EdgeTouched?.Invoke(OnScreen(there, _screens)); });
 				}
 				int corners = mask & ~EdgeBit;
 				if (corners == _corners)
@@ -473,7 +474,24 @@ public sealed class HotCorners : IDisposable
 
 	// The edges where the bars of the macOS style wait: the same hook tells when the mouse gets there (UI thread). They are
 	// apart from the corners and work without them.
-	internal static event Action? EdgeTouched;
+	internal static event Action<Point>? EdgeTouched;
+
+	// The place on a screen that a mouse pushed past the edge ends up at.
+	internal static Point OnScreen(Point p, Rectangle[] screens)
+	{
+		Point best = p;
+		long nearest = long.MaxValue;
+		foreach (Rectangle b in screens)
+		{
+			Point on = new Point(Math.Clamp(p.X, b.Left, b.Right - 1), Math.Clamp(p.Y, b.Top, b.Bottom - 1));
+			long dx = on.X - p.X, dy = on.Y - p.Y, far = dx * dx + dy * dy;
+			if (far < nearest)
+			{
+				(best, nearest) = (on, far);
+			}
+		}
+		return best;
+	}
 
 	private const int EdgeBit = 64;
 

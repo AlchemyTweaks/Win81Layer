@@ -122,7 +122,26 @@ internal static partial class SeasonalDiagnostics
 		bool Edge(int x, int y) => HotCorners.ZoneMask(x, y, edges) != 0;
 		Check("edges", Edge(500, 0) && Edge(2500, 1) && Edge(500, -9) && Edge(3000, 1079) && Edge(-4, 1090) && !Edge(500, 2) && !Edge(2500, 1077) && !Edge(1919, 500)
 			&& TaskbarWindow.RestFor(BarRole.Menu, 40, false) > TaskbarWindow.RestFor(BarRole.Menu, 900, false) && TaskbarWindow.RestFor(BarRole.Menu, 900, true) == long.MaxValue && TaskbarWindow.RestFor(BarRole.Dock, 900, false) == 0L
-			&& TaskbarWindow.RestFor(BarRole.Menu, 900, false) is > 20L and <= 50L && TaskbarWindow.RestFor(BarRole.Menu, 40, false) <= 200L);
+			&& TaskbarWindow.RestFor(BarRole.Menu, 900, false) <= 20L && TaskbarWindow.RestFor(BarRole.Menu, 60, false) <= 20L && TaskbarWindow.RestFor(BarRole.Menu, 40, false) <= 200L);
+		// every point of all four edges calls exactly the bar that waits there, also from a mouse pushed past the screen
+		System.Drawing.Rectangle[] both = new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080), on };
+		int deaf = 0, wrong = 0;
+		for (int x = 0; x < 3840; x++)
+		{
+			foreach (int y in new[] { -40, -1, 0, 1, 1078, 1079, 1080, 1130 })
+			{
+				System.Drawing.Point there = HotCorners.OnScreen(new System.Drawing.Point(x, y), both);
+				deaf += (HotCorners.ZoneMask(x, y, edges) & 64) != 0 ? 0 : 1;
+				int calls = 0;
+				foreach (System.Drawing.Rectangle its in both)
+				{
+					calls += TaskbarWindow.IsAt(there, its, "Top", 2, out _) ? (its.Left == x / 1920 * 1920 && y < 2 ? 1 : 9) : 0;
+					calls += TaskbarWindow.IsAt(there, its, "Bottom", 2, out _) ? (its.Left == x / 1920 * 1920 && y > 2 ? 1 : 9) : 0;
+				}
+				wrong += calls == 1 ? 0 : 1;
+			}
+		}
+		Check("every-point", deaf == 0 && wrong == 0, $"unheard {deaf}, wrong bar {wrong} of {3840 * 8}");
 		Check("pointer-size", PointerSize.ForScreen(1080, 1.0) == PointerSize.Medium && PointerSize.ForScreen(1440, 1.0) == PointerSize.Large && PointerSize.ForScreen(2160, 1.0) == PointerSize.ExtraLarge && PointerSize.ForScreen(2160, 2.0) == PointerSize.Medium
 			&& PointerSize.ForScreen(2160, 1.5) == PointerSize.Large && PointerSize.Now(new AppSettings { PointerSize = "Small" }) == PointerSize.Small && PointerSize.Ids.Skip(1).Contains(PointerSize.Now(new AppSettings { PointerSize = "odd" })));
 		PointerTarget drawn = new PointerTarget(PointerKind.Alchemy, AlchemyPalettes.Mac, AlchemyPalettes.Mac), ownSet = new PointerTarget(PointerKind.Alchemy, "set-x", "set-x");

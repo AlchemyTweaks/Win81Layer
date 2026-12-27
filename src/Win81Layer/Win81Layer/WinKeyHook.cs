@@ -210,6 +210,10 @@ public sealed class WinKeyHook : IDisposable
 	// Raised on the hook thread when the set of zones under the pointer changes (never per move).
 	internal volatile Action<int>? HotZoneChanged;
 
+	// Where the mouse is going with that change (hook thread). Windows moves the pointer only after the hook has answered, so
+	// whoever asks Windows at this moment may still be told the place before.
+	internal System.Drawing.Point HotAt;
+
 	// Events each hook has seen (written by the hook thread only). The shell clock's liveness check compares them with
 	// what the system saw (cursor movement, GetLastInputInfo) to tell a hook that Windows removed (see InputHookLiveness).
 	private int _mouseEvents;
@@ -862,6 +866,7 @@ public sealed class WinKeyHook : IDisposable
 				if (mask != _hotMask)
 				{
 					_hotMask = mask;
+					HotAt = new System.Drawing.Point(mx, my);
 					Action<int>? changed = HotZoneChanged;
 					if (changed != null)
 					{

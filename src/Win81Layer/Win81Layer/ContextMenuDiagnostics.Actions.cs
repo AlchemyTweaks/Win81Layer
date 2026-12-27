@@ -118,7 +118,8 @@ internal static partial class ContextMenuDiagnostics
 			bool holding = false;
 			System.Threading.Thread hold = new System.Threading.Thread((System.Threading.ThreadStart)delegate
 			{
-				while (!OpenClipboard(IntPtr.Zero)) { System.Threading.Thread.Sleep(1); }
+				using FileShell.ClipboardWindow window = new FileShell.ClipboardWindow();   // (without one, any other program may take it over)
+				while (!OpenClipboard(window.Handle)) { System.Threading.Thread.Sleep(1); }
 				holding = true;
 				System.Threading.Thread.Sleep(3600);
 				CloseClipboard();
