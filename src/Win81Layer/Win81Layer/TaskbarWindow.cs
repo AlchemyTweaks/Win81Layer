@@ -1840,7 +1840,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return;
 		}
-		bool replace81 = SettingsStore.Current.Replace81AppIcons;
+		bool replace81 = AppIconOverrides.On;
 		List<(PinnedApp Pin, ImageSource Icon)> resolved = new List<(PinnedApp, ImageSource)>(pins.Length);
 		foreach (PinnedApp p in pins)
 		{
@@ -1934,7 +1934,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			return fromFile;
 		}
-		ImageSource real = AppInventory.EnsureVisibleOnDark((SettingsStore.Current.Replace81AppIcons ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
+		ImageSource real = AppInventory.EnsureVisibleOnDark((AppIconOverrides.On ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
 		// Guarantee a real, non-blank icon: EnsureVisibleOnDark for dark-glyph contrast, then EnsureNonBlank so a
 		// pin whose IconPath/ExePath/LaunchPath all fail (or resolve to a blank/white handle) shows a letter tile
 		// instead of a white circle. Never null now, so cache unconditionally.
@@ -4676,7 +4676,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				try
 				{
-					if (SettingsStore.Current.Replace81AppIcons && !string.IsNullOrEmpty(windowAppId))
+					if (AppIconOverrides.On && !string.IsNullOrEmpty(windowAppId))
 					{
 						icon = AppIconOverrides.ResolveByAumid(windowAppId);
 					}
@@ -4688,7 +4688,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				{
 					// Desktop apps (Firefox/devenv/Code) tag no window AUMID, so resolve the 8.1 override by exe name BEFORE the
 					// native LoadIcon fallback — otherwise a running window keeps its native taskbar icon.
-					if (icon == null && SettingsStore.Current.Replace81AppIcons)
+					if (icon == null && AppIconOverrides.On)
 					{
 						icon = AppIconOverrides.ResolveByExe(exePath);
 					}
@@ -4709,7 +4709,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 						{
 							icon = AppInventory.LoadIcon("shell:AppsFolder\\" + windowAppId);
 						}
-						else if (SettingsStore.Current.Replace81AppIcons)
+						else if (AppIconOverrides.On)
 						{
 							// A genuine File Explorer window (Explorer AUMID, or none) — apply the 8.1 File Explorer override
 							// so explorer.exe windows get the icon too (Win+E / folders opened outside the pin).

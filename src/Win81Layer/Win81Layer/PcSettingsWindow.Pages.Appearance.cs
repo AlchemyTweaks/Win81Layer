@@ -66,14 +66,23 @@ public sealed partial class PcSettingsWindow
 		pg.Header("Pointers");
 		pg.Add(DrillRow("appearance.pointers", PointerChoiceLabel(s), delegate { Navigate("appearance/pointers", null, push: true); }));
 		pg.Header("Icons & sounds");
-		pg.Add(ToggleRow("appearance.shellicons", s.ReplaceSystemIcons, delegate(bool on)
+		(string Id, string Label)[] sets = IconSets.Choices();
+		pg.Add(SegmentedRow("appearance.icons", sets.Select(c => c.Label).ToArray(), Array.FindIndex(sets, c => c.Id == IconSets.Choice(s)), delegate(int i)
 		{
-			SettingsStore.Update(delegate(AppSettings x) { x.ReplaceSystemIcons = on; });
-			SettingsWorld.Current.SetWin81ShellIcons(on);
+			IconSets.Choose(sets[i].Id);
+			RebuildCurrentPage();
+		}, "Folders, This PC, the Recycle Bin and Windows' own apps, everywhere at once. Every other app keeps its icon, and \"Original\" brings all of them back."));
+		pg.Add(ButtonRow("appearance.iconfolder", "Open folder", IconSets.OpenFolder, "Put a folder with .png or .ico files here to choose it above"));
+		pg.Add(ToggleRow("appearance.shellicons", s.ReplaceSystemIcons && IconSets.Active(s) == null, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.ReplaceSystemIcons = on; x.IconSet = ""; });
+			SettingsWorld.Current.ApplyShellIcons();
+			AppIconOverrides.RefreshAllSurfaces();
 		}, "Authentic Win8.1 icons for This PC, Recycle Bin, Network, Control Panel and your user folder. Turn off to restore the original Windows icons."));
-		pg.Add(ToggleRow("appearance.appicons", s.Replace81AppIcons, delegate(bool on)
+		pg.Add(ToggleRow("appearance.appicons", s.Replace81AppIcons && IconSets.Active(s) == null, delegate(bool on)
 		{
-			SettingsStore.Update(delegate(AppSettings x) { x.Replace81AppIcons = on; });
+			SettingsStore.Update(delegate(AppSettings x) { x.Replace81AppIcons = on; x.IconSet = ""; });
+			SettingsWorld.Current.ApplyShellIcons();
 			AppIconOverrides.RefreshAllSurfaces();
 		}, "Authentic Win8.1 / Office 2013 icons on Start tiles, the all-apps list and taskbar pins. Swaps live."));
 		pg.Add(ToggleRow("appearance.sounds81", s.UseWin81Sounds, SetWin81Sounds, "The authentic Windows 8.1 system sounds. Turn off to get your own sound scheme back."));
@@ -1368,6 +1377,12 @@ public sealed partial class PcSettingsWindow
 		Pg pg = new Pg(this, "appearance/pointers");
 		BuildPointerSection(pg, SettingsStore.FastSnapshot);
 		QaRenderDetached(pg.Done(), outPath, w);
+	}
+
+	internal void QaRenderAppearance(string outPath, double w = 900.0)
+	{
+		SyncRestSkin();
+		QaRenderDetached(AppearancePage(), outPath, w);
 	}
 
 	internal void QaRenderSeasonalPointers(string outPath, double w = 900.0)

@@ -1526,6 +1526,10 @@ internal sealed partial class FileBrowserBody : UserControl, IDisposable
 			"Shell.ThisPC" => "Computer_81",
 			_ => null
 		};
+		if (IconSets.Active(SettingsStore.Current) is string set)
+		{
+			return IconSets.PictureFor(set, asset ?? sem switch { "Shell.Downloads" => "downloads81.ico", "Shell.Music" => "music81.ico", "Shell.Network" => "network81.ico", _ => "" }, small: false);
+		}
 		if (asset == null)
 		{
 			return null;
@@ -1555,7 +1559,7 @@ internal sealed partial class FileBrowserBody : UserControl, IDisposable
 
 	private static ImageSource Asset(string name)
 	{
-		if (SettingsStore.Current.Replace81AppIcons)
+		if (AppIconOverrides.On)
 		{
 			ImageSource ov = FolderIconOverride(name);
 			if (ov != null)

@@ -3998,7 +3998,7 @@ public partial class App : System.Windows.Application
 		// wipes the icon cache on a normal boot. RE-ENABLED 2026-09-04 with AUTHENTIC imageres icons (This PC / Recycle Bin),
 		// honoring the ReplaceSystemIcons setting. Apply is change-detected: it does a ONE-TIME icon-cache refresh when the
 		// authentic icons first apply, then no-ops on later boots (so it won't re-nuke the cache every boot).
-		Task.Run((Action)(() => { try { if (SettingsStore.Load().ReplaceSystemIcons) { SystemIcons81.Apply(); RecycleBinWatcher.Start(); } else { SystemIcons81.Restore(); } } catch (Exception ex) { Logger.Log("[sysicons] boot: " + ex.Message); } }));
+		Task.Run((Action)(() => { try { SystemIcons81.Sync(SettingsStore.Load()); } catch (Exception ex) { Logger.Log("[sysicons] boot: " + ex.Message); } }));
 		// Our own tray flag: the first use of GDI+ and a synchronous send to whichever Shell_TrayWnd wins, so a Background op,
 		// queued before the tray menu that attaches to it. Every use of _trayIcon is guarded for null.
 		// Fault isolation: an icon-factory fault must not take anything else with it; the tray is non-core.
@@ -5674,7 +5674,7 @@ public partial class App : System.Windows.Application
 		_snapWatcher?.Dispose();
 		try
 		{
-			if (!_sessionEnding && SettingsStore.Load().ReplaceSystemIcons)
+			if (!_sessionEnding && SystemIcons81.Wanted(SettingsStore.Load()))
 			{
 				SystemIcons81.Restore();
 			}

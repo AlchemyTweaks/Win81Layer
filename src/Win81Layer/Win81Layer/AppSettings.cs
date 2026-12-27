@@ -67,6 +67,9 @@ public sealed class AppSettings
 
 	public bool Replace81AppIcons { get; set; } = true;
 
+	// A set of the user's own in mods\icons (IconSets) that takes the place of both; "" = none.
+	public string IconSet { get; set; } = "";
+
 	// Declarative profile-owned state. Older builds inferred these from the presence of a registry snapshot,
 	// which made the effective experience impossible to reproduce or switch transactionally.
 	public bool UseWin81Sounds { get; set; }

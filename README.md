@@ -96,6 +96,15 @@ own, put its folder with the .cur and .ani files into `mods\pointers`; it is the
 offered by its name. "Pointer size" goes by the resolution and scaling of the main
 screen, or stays at the size you choose.
 
+"Icons" in PC settings, under Appearance, goes with one click between the original icons,
+the Windows 8.1 ones and sets of your own, and back. For a set, put a folder with .png
+(square, 256 or larger) or .ico files into `mods\icons`. Names it knows are folder,
+folder-open, documents, downloads, music, pictures, videos, this-pc, bin-empty, bin-full,
+network, user-folder, control-panel, explorer, settings, store, photos, calculator, mail,
+calendar, weather, clock, notepad, terminal, task-manager, remote-desktop and paint. What
+a set does not have keeps its original icon, and so does every other app. With a set there,
+the desktop's right-click menu has "Icons" too.
+
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for the seasonal looks or for Dark rest.
 

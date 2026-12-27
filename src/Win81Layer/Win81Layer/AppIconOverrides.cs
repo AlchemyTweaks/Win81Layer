@@ -115,6 +115,15 @@ internal static class AppIconOverrides
 
 	private static string BundledDir => Path.Combine(AppContext.BaseDirectory, "Assets", "Win81Icons", "uwp");
 
+	// Whether some icons of Windows' own apps are replaced: by the Windows 8.1 ones or by a set of the user's own.
+	internal static bool On => SettingsStore.Current.Replace81AppIcons || Set != null;
+
+	private static string? Set => IconSets.Active(SettingsStore.Current);
+
+	// Which picture stands for an app. File Explorer keeps its own icon beside the Windows 8.1 ones; a set may have one.
+	private static string? AssetOf(string? key) => string.IsNullOrWhiteSpace(key) ? null : Table.TryGetValue(key.Trim(), out string? asset) ? asset
+		: key.Trim().Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase) && Set != null ? "Explorer_81" : null;
+
 	internal static ImageSource? TryGet(AppEntry e)
 	{
 		return FromKey((!string.IsNullOrEmpty(e.AppId)) ? e.AppId : StripAppsFolder(e.LaunchPath), small: false);
@@ -127,15 +136,14 @@ internal static class AppIconOverrides
 
 	private static string? AssetFor(AppEntry e)
 	{
-		string key = ((!string.IsNullOrEmpty(e.AppId)) ? e.AppId : StripAppsFolder(e.LaunchPath))?.Trim();
-		string a;
-		return (!string.IsNullOrEmpty(key) && Table.TryGetValue(key, out a)) ? a : null;
+		string? a = AssetOf((!string.IsNullOrEmpty(e.AppId)) ? e.AppId : StripAppsFolder(e.LaunchPath));
+		return a != null && Set is string set && IconSets.PictureFor(set, a, small: false) == null ? null : a;
 	}
 
 	internal static Brush? BrandBrush(AppEntry e)
 	{
 		string asset = AssetFor(e);
-		if (asset == null || !BrandHex.TryGetValue(asset, out string hex))
+		if (asset == null || Set != null || !BrandHex.TryGetValue(asset, out string hex))
 		{
 			return null;
 		}
@@ -208,12 +216,7 @@ internal static class AppIconOverrides
 
 	private static ImageSource? FromKey(string? key, bool small)
 	{
-		if (string.IsNullOrWhiteSpace(key))
-		{
-			return null;
-		}
-		string asset;
-		return Table.TryGetValue(key.Trim(), out asset) ? Load(asset, small) : null;
+		return AssetOf(key) is string asset ? Load(asset, small) : null;
 	}
 
 	private static string? StripAppsFolder(string? launchPath)
@@ -237,6 +240,10 @@ internal static class AppIconOverrides
 
 	private static ImageSource? Load(string asset, bool small)
 	{
+		if (Set is string set)
+		{
+			return IconSets.PictureFor(set, asset, small);
+		}
 		lock (_gate)
 		{
 			string cacheKey = (small ? (asset + "#tb") : asset);

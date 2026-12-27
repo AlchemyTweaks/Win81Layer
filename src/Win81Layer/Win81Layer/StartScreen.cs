@@ -3066,7 +3066,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 						priorityIconPaths.Add(pin.LaunchPath);
 					}
 				}
-				bool replace81AppIcons = SettingsStore.Current.Replace81AppIcons;
+				bool replace81AppIcons = AppIconOverrides.On;
 				List<(AppEntry Entry, ImageSource Icon, bool Over)> batch = new List<(AppEntry, ImageSource, bool)>(16);
 				List<AppEntry> deferred = new List<AppEntry>();
 				List<AppEntry> tileDeferred = new List<AppEntry>();
@@ -3433,7 +3433,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			List<(AppEntry Entry, ImageSource Icon, bool Over)> batch = new List<(AppEntry, ImageSource, bool)>(16);
 			try
 			{
-				bool replace81AppIcons = SettingsStore.Current.Replace81AppIcons;
+				bool replace81AppIcons = AppIconOverrides.On;
 				foreach (AppEntry entry in apps)
 				{
 					if (entry.Icon != null)
@@ -3503,7 +3503,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			List<(AppEntry Entry, ImageSource Icon, bool Over)> batch = new List<(AppEntry, ImageSource, bool)>(16);
 			try
 			{
-				bool replace81AppIcons = SettingsStore.Current.Replace81AppIcons;
+				bool replace81AppIcons = AppIconOverrides.On;
 				foreach (AppEntry entry in apps)
 				{
 					if (entry.Icon != null)
@@ -3647,7 +3647,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	private void RefreshAppIconsInstance()
 	{
-		bool useOverrides = SettingsStore.Current.Replace81AppIcons;
+		bool useOverrides = AppIconOverrides.On;
 		foreach (AppEntry e in _apps)
 		{
 			// An entry showing a seasonal icon keeps it; the 8.1 choice is made on what it shows underneath, so Normal

@@ -207,7 +207,7 @@ internal static class PinIconCache
 		catch
 		{
 		}
-		return build + "|" + SettingsStore.FastSnapshot.Replace81AppIcons;
+		return build + "|" + SettingsStore.FastSnapshot.Replace81AppIcons + IconSets.Stamp(SettingsStore.FastSnapshot);
 	}
 
 	// The file the picture came from, by time and size. Empty for a pin with no such file (an AppsFolder app): name and paths

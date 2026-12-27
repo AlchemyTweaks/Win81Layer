@@ -98,7 +98,7 @@ internal interface ISettingsWorld
 	// The launcher's own Windows-touching options (sound scheme, shell icons, lock screen, autostart).
 	void SetWin81Sounds(bool on);
 
-	void SetWin81ShellIcons(bool on);
+	void ApplyShellIcons();
 
 	Task SetLockScreenAsync(string path);
 
@@ -683,20 +683,13 @@ internal sealed partial class RealSettingsWorld : ISettingsWorld
 		}
 	});
 
-	public void SetWin81ShellIcons(bool on) => Mutate("appearance.shellicons", delegate
+	public void ApplyShellIcons() => Mutate("appearance.shellicons", delegate
 	{
 		Task.Run(delegate
 		{
 			try
 			{
-				if (on)
-				{
-					SystemIcons81.Apply();
-				}
-				else
-				{
-					SystemIcons81.Restore();
-				}
+				SystemIcons81.Sync(SettingsStore.Load());
 			}
 			catch (Exception ex)
 			{

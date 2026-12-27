@@ -142,6 +142,7 @@ internal static partial class SeasonalDiagnostics
 		}
 		Mods.TestFolder = Path.Combine(outDir, "mods");
 		PointerSetChecks(outDir, real, Check);
+		IconSetChecks(outDir, real, Check);
 		foreach (string look in new[] { "rest", "dark", "light" })
 		{
 			AppSettings s = look == "rest" ? RestSettings(mac) : mac.Clone();
@@ -241,6 +242,91 @@ internal static partial class SeasonalDiagnostics
 	private static bool SameWallpaperSettings(AppSettings a, AppSettings b)
 	{
 		return a.SeasonalWallpaper == b.SeasonalWallpaper && a.RestWallpaper == b.RestWallpaper && a.Win81Wallpaper == b.Win81Wallpaper && a.SeasonalActive == b.SeasonalActive;
+	}
+
+	// A set of icons of the user's own: what it has is used, what it lacks stays original, and nothing of the shell is touched.
+	private static void IconSetChecks(string outDir, AppSettings real, Action<string, bool, string> check)
+	{
+		string mods = Path.Combine(outDir, "iconmods"), folder = Path.Combine(mods, "icons", "Mac sample"), before = Mods.TestFolder;
+		Directory.CreateDirectory(folder);
+		Directory.CreateDirectory(Path.Combine(mods, "icons", "Empty"));
+		byte[] Png(int px, Color c)
+		{
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext dc = v.RenderOpen())
+			{
+				dc.DrawEllipse(WidgetTone.B(c), null, new Point(px / 2.0, px / 2.0), px * 0.45, px * 0.45);
+			}
+			RenderTargetBitmap r = new RenderTargetBitmap(px, px, 96.0, 96.0, PixelFormats.Pbgra32);
+			r.Render(v);
+			PngBitmapEncoder e = new PngBitmapEncoder();
+			e.Frames.Add(BitmapFrame.Create(r));
+			using MemoryStream o = new MemoryStream();
+			e.Save(o);
+			return o.ToArray();
+		}
+		AppSettings? kept = SettingsStore.DiagnosticsOverride;
+		try
+		{
+			Mods.TestFolder = mods;
+			File.WriteAllBytes(Path.Combine(folder, "folder.png"), Png(512, Color.FromRgb(0x30, 0x90, 0xF0)));
+			File.WriteAllBytes(Path.Combine(folder, "user-trash.png"), Png(300, Colors.Silver));
+			File.WriteAllBytes(Path.Combine(folder, "finder.png"), Png(256, Colors.White));
+			File.WriteAllText(Path.Combine(folder, "music.png"), "no picture");
+			const string set = "Mac sample";
+			check("icons-choices", string.Join("|", IconSets.Choices().Select(c => c.Id)) == "|81|set-Mac sample" && IconSets.ForMac() == set && ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, real).IconSet == set
+				&& ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.Native, real).IconSet == "", string.Join("|", IconSets.Choices().Select(c => c.Id)));
+			check("icons-choice", IconSets.Choice(new AppSettings { IconSet = set }) == "set-Mac sample" && IconSets.Choice(new AppSettings { IconSet = "gone" }) == "81" && IconSets.Choice(new AppSettings { IconSet = "..", ReplaceSystemIcons = false }) == null
+				&& IconSets.Choice(new AppSettings { ReplaceSystemIcons = false, Replace81AppIcons = false }) == "" && SystemIcons81.Wanted(new AppSettings { ReplaceSystemIcons = false, IconSet = set }) && !SystemIcons81.Wanted(new AppSettings { ReplaceSystemIcons = false }), "");
+			string? ico = IconSets.IcoFor(set, "folder81b.ico"), open = IconSets.IcoFor(set, "folder-open81b.ico"), bin = IconSets.IcoFor(set, "recyclebin-empty81a.ico");
+			BitmapFrame[] frames = ico == null ? Array.Empty<BitmapFrame>() : BitmapDecoder.Create(new MemoryStream(File.ReadAllBytes(ico)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.ToArray();
+			byte[] px = new byte[4], corner = new byte[4];
+			if (frames.Length > 0)
+			{
+				frames[0].CopyPixels(new Int32Rect(frames[0].PixelWidth / 2, frames[0].PixelHeight / 2, 1, 1), px, 4, 0);
+				frames[0].CopyPixels(new Int32Rect(0, 0, 1, 1), corner, 4, 0);
+			}
+			check("icons-file", string.Join(",", frames.Select(f => f.PixelWidth).OrderBy(w => w)) == "16,20,24,32,40,48,64,96,128,256" && Math.Abs(px[0] - 0xF0) < 3 && Math.Abs(px[2] - 0x30) < 3 && px[3] == 255 && corner[3] == 0,
+				string.Join(",", frames.Select(f => f.PixelWidth)) + " " + string.Join(",", px));
+			check("icons-uneven-size", bin != null && open != null && Path.GetFileName(open).StartsWith("folder-open-") && IconSets.IcoFor(set, "folder81b.ico") == ico, bin ?? "none");
+			check("icons-lacking", IconSets.IcoFor(set, "music81.ico") == null && IconSets.IcoFor(set, "documents81.ico") == null && IconSets.IcoFor(set, "thispc81b.ico") == null, "");
+			File.WriteAllBytes(Path.Combine(folder, "folder.png"), Png(512, Colors.Orange));
+			check("icons-new-path", IconSets.IcoFor(set, "folder81b.ico") is string other && other != ico, "");   // (Windows shows an old picture under an old path)
+			PinnedApp explorer = new PinnedApp { Name = "File Explorer", Aumid = "Microsoft.Windows.Explorer", LaunchPath = "explorer.exe" }, calc = new PinnedApp { Name = "Calculator", Aumid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" };
+			SettingsStore.DiagnosticsOverride = new AppSettings { IconSet = set, ReplaceSystemIcons = false, Replace81AppIcons = false };
+			bool on = AppIconOverrides.On && AppIconOverrides.Resolve(explorer) is BitmapSource { PixelWidth: 96 } && AppIconOverrides.Resolve(calc) == null;
+			SettingsStore.DiagnosticsOverride = new AppSettings { ReplaceSystemIcons = false, Replace81AppIcons = false };
+			bool off = !AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null;
+			SettingsStore.DiagnosticsOverride = new AppSettings();
+			AppSettings page = RestSettings(real);
+			(page.IconSet, page.ReplaceSystemIcons, page.Replace81AppIcons) = (set, false, false);
+			SettingsStore.DiagnosticsOverride = page;
+			ShellTheme.ForceForTest(true);
+			ShellTheme.SyncRest();
+			DarkRest.Sync();
+			PcSettingsWindow pc = new PcSettingsWindow(null!) { Left = -6000.0, Top = -6000.0 };
+			pc.QaRenderAppearance(Path.Combine(outDir, "page-appearance.png"));
+			pc.Close();
+			SettingsStore.DiagnosticsOverride = new AppSettings();
+			check("icons-apps", on && off && AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null && AppIconOverrides.Resolve(calc) != null, $"{on} {off}");
+
+			// a library folder gets exactly its own file back, though it is hidden
+			string ini = Path.Combine(mods, "desktop.ini");
+			byte[] first = System.Text.Encoding.Unicode.GetPreamble().Concat(System.Text.Encoding.Unicode.GetBytes("[.ShellClassInfo]\r\nIconResource=a.dll,-1\r\n")).ToArray();
+			File.WriteAllText(ini, "[.ShellClassInfo]\r\nLocalizedResourceName=@x\r\nIconResource=C:\\ours.ico,0\r\n");
+			File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System);
+			SystemIcons81.PutIniBack(ini, Convert.ToBase64String(first), "documents81.ico");
+			bool exact = File.ReadAllBytes(ini).SequenceEqual(first) && File.GetAttributes(ini).HasFlag(FileAttributes.Hidden | FileAttributes.System);
+			SystemIcons81.PutIniBack(ini, "\0OURS", "documents81.ico");
+			string mended = File.ReadAllText(ini);
+			SystemIcons81.PutIniBack(ini, "\0ABSENT", "documents81.ico");
+			check("icons-folder-back", exact && mended.Contains("IconResource=%SystemRoot%\\system32\\imageres.dll,-112") && !mended.Contains("a.dll") && !File.Exists(ini), mended.Replace("\r\n", " "));
+		}
+		finally
+		{
+			Mods.TestFolder = before;
+			SettingsStore.DiagnosticsOverride = kept;
+		}
 	}
 
 	// A pointer set of the user's own: a folder with the names such sets use, one moving pointer in a single size, some

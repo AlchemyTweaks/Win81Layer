@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -59,13 +61,18 @@ internal static class DesktopContextMenu
 		TaskbarContextMenu.PrepareForInstantOpen(menu);
 	}
 
+	// The user's own icon sets when the menu was made, and the rows to choose one.
+	private static string[] _sets = Array.Empty<string>();
+
+	private static (string Id, MenuItem Row)[] _iconChoices = Array.Empty<(string, MenuItem)>();
+
 	// showNative: opens Windows' own menu at the same place (null where there is no such place, as in the tests).
 	internal static ContextMenu Build(System.Action? showNative = null)
 	{
 		_showNative = showNative;
 		bool rest = DarkRest.Visuals;
 		Mods.Menus();
-		if (_cachedMenu != null && (_cachedRest != rest || _cachedMods != Mods.Version))
+		if (_cachedMenu != null && (_cachedRest != rest || _cachedMods != Mods.Version || !_sets.SequenceEqual(IconSets.Names())))
 		{
 			_cachedMenu = null;
 		}
@@ -162,6 +169,12 @@ internal static class DesktopContextMenu
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:personalization");
 		}));
+		_sets = IconSets.Names();
+		if (_sets.Length > 0)
+		{
+			_iconChoices = IconSets.Choices().Select(c => (c.Id, TaskbarContextMenu.Choice(c.Label, false, () => IconSets.Choose(c.Id)))).ToArray();
+			ctx.Items.Add(TaskbarContextMenu.Sub("Icons", 0xE8B7, _iconChoices.Select(c => (object)c.Row).ToArray()));
+		}
 		ctx.Items.Add(TaskbarContextMenu.Leaf("Widgets", 0xE71D, () => WidgetGallery.Open(System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position))));
 		ctx.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, () => _showNative?.Invoke()));
 		Mods.ApplyTo(ctx, "desktop");
@@ -188,5 +201,10 @@ internal static class DesktopContextMenu
 		if (_grid != null) _grid.IsChecked = (flags & DesktopView.FlagSnapToGrid) != 0;
 		if (_icons != null) _icons.IsChecked = (flags & DesktopView.FlagNoIcons) == 0;
 		if (_paste != null) _paste.IsEnabled = DesktopShell.CanPaste();
+		string? icons = _sets.Length > 0 ? IconSets.Choice(SettingsStore.Current) : null;
+		foreach ((string id, MenuItem row) in _sets.Length > 0 ? _iconChoices : Array.Empty<(string, MenuItem)>())
+		{
+			row.IsChecked = id == icons;
+		}
 	}
 }

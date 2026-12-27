@@ -89,18 +89,54 @@ internal static class SystemIcons81
 
 	internal static bool IsApplied => File.Exists(SnapPath);
 
+	// The set of the user's own whose icons are used in place of the Windows 8.1 ones, or null.
+	private static string? _set;
+
+	private static readonly object _sync = new object();
+
+	internal static bool Wanted(AppSettings s) => s.ReplaceSystemIcons || IconSets.Active(s) != null;
+
+	// The shell's icons as the settings say: the Windows 8.1 ones, a set of the user's own, or the original ones.
+	internal static void Sync(AppSettings s)
+	{
+		lock (_sync)
+		{
+			if (Wanted(s))
+			{
+				_set = IconSets.Active(s);
+				Apply();
+				RecycleBinWatcher.Start();
+			}
+			else
+			{
+				Restore();   // (stops the watcher)
+			}
+		}
+	}
+
+	// The file that is to be shown in place of a Windows 8.1 one. Null: the original icon stays.
+	private static string? IconPath(string file)
+	{
+		if (_set != null)
+		{
+			return IconSets.IcoFor(_set, file);
+		}
+		string icon = Path.Combine(StableDir, file);
+		return File.Exists(icon) ? icon : null;
+	}
+
 	private static string KeyPath(string clsid)
 	{
 		return "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID\\" + clsid + "\\DefaultIcon";
 	}
 
-	internal static void Apply()
+	private static void Apply()
 	{
 		SettingsGuard.ThrowIfReadOnly("shell icons");
 		try
 		{
 			Directory.CreateDirectory(StableDir);
-			string[] ownFiles = OwnFiles;
+			string[] ownFiles = _set == null ? OwnFiles : Array.Empty<string>();
 			foreach (string f in ownFiles)
 			{
 				string src = Path.Combine(BundledDir, f);
@@ -145,11 +181,16 @@ internal static class SystemIcons81
 				string clsid2 = tuple2.Item1;
 				string value2 = tuple2.Item2;
 				string file = tuple2.Item3;
-				string icon = Path.Combine(StableDir, file);
+				string? icon = IconPath(file), now = ReadValue(clsid2, value2);
 				// Only write (and thus flag a change) when the value is not already correct.
-				if (File.Exists(icon) && !string.Equals(ReadValue(clsid2, value2), icon, StringComparison.OrdinalIgnoreCase))
+				if (icon != null && !string.Equals(now, icon, StringComparison.OrdinalIgnoreCase))
 				{
 					WriteValue(clsid2, value2, icon);
+					changed = true;
+				}
+				else if (icon == null && _set != null && IsOurs(now))
+				{
+					PutBack(clsid2, value2, snap);   // from the choice before; this set has none
 					changed = true;
 				}
 			}
@@ -179,7 +220,7 @@ internal static class SystemIcons81
 			{
 				SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);   // light nudge, no cache wipe
 			}
-			Logger.Log($"[sysicons] applied Win8.1 This PC / Recycle Bin / native folder + library icons (changed={changed})");
+			Logger.Log($"[sysicons] applied {(_set == null ? "Win8.1" : "the set '" + _set + "' for")} This PC / Recycle Bin / native folder + library icons (changed={changed})");
 		}
 		catch (Exception ex)
 		{
@@ -198,8 +239,13 @@ internal static class SystemIcons81
 			{
 				return false;
 			}
-			string icon = Path.Combine(StableDir, empty ? "recyclebin-empty81a.ico" : "recyclebin-full81a.ico");
-			if (!File.Exists(icon) || string.Equals(ReadValue(Recycle, ""), icon, StringComparison.OrdinalIgnoreCase))
+			string? icon = IconPath(empty ? "recyclebin-empty81a.ico" : "recyclebin-full81a.ico"), now = ReadValue(Recycle, "");
+			if (icon == null && _set != null && IsOurs(now))
+			{
+				DeleteValue(Recycle, "");
+				return true;
+			}
+			if (icon == null || string.Equals(now, icon, StringComparison.OrdinalIgnoreCase))
 			{
 				return false;
 			}
@@ -248,9 +294,14 @@ internal static class SystemIcons81
 			// so folders return to native even if the CLSID snapshot is gone; the RefreshIcons at the end repaints them.
 			RestoreShellIcons();
 			// Revert the native library-folder desktop.ini icons (own snapshot; byte-exact original restored).
-			RestoreKnownFolderIcons();
+			bool mended = RestoreKnownFolderIcons();
 			if (!IsApplied)
 			{
+				if (mended)
+				{
+					RefreshIcons();
+					Logger.Log("[sysicons] the library folders have Windows' own icons again");
+				}
 				return;   // already native — do NOT run RefreshIcons/ClearIconCache every boot (that blanks the icons)
 			}
 			Dictionary<string, string> snap = (File.Exists(SnapPath) ? (JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SnapPath)) ?? new Dictionary<string, string>()) : new Dictionary<string, string>());
@@ -264,17 +315,7 @@ internal static class SystemIcons81
 			for (int i = 0; i < overrides.Length; i++)
 			{
 				(string, string, string) tuple = overrides[i];
-				string clsid = tuple.Item1;
-				string value = tuple.Item2;
-				string orig = snap.GetValueOrDefault(clsid + "|" + value);
-				if (orig == null || IsOurs(orig) || !OriginalFileResolves(orig))
-				{
-					DeleteValue(clsid, value);
-				}
-				else
-				{
-					WriteValue(clsid, value, orig);
-				}
+				PutBack(tuple.Item1, tuple.Item2, snap);
 			}
 			foreach (string clsid2 in Overrides.Select(((string Clsid, string Value, string File) o) => o.Clsid).Distinct())
 			{
@@ -296,6 +337,19 @@ internal static class SystemIcons81
 		catch (Exception ex)
 		{
 			Logger.Log("[sysicons] restore failed: " + ex.Message);
+		}
+	}
+
+	private static void PutBack(string clsid, string value, Dictionary<string, string> snap)
+	{
+		string? orig = snap.GetValueOrDefault(clsid + "|" + value);
+		if (orig == null || IsOurs(orig) || !OriginalFileResolves(orig))
+		{
+			DeleteValue(clsid, value);
+		}
+		else
+		{
+			WriteValue(clsid, value, orig);
 		}
 	}
 
@@ -427,10 +481,15 @@ internal static class SystemIcons81
 			for (int j = 0; j < shellIcons.Length; j++)
 			{
 				string index2 = shellIcons[j].Item1;
-				string icon = Path.Combine(StableDir, shellIcons[j].Item2);
-				if (File.Exists(icon) && !string.Equals(ReadShellIcon(index2), icon, StringComparison.OrdinalIgnoreCase))
+				string? icon = IconPath(shellIcons[j].Item2), now = ReadShellIcon(index2);
+				if (icon != null && !string.Equals(now, icon, StringComparison.OrdinalIgnoreCase))
 				{
 					WriteShellIcon(index2, icon);
+					changed = true;
+				}
+				else if (icon == null && _set != null && IsOurs(now))
+				{
+					PutShellIconBack(index2, snap);
 					changed = true;
 				}
 			}
@@ -440,6 +499,19 @@ internal static class SystemIcons81
 			Logger.Log("[sysicons] shell-icons apply: " + ex.Message);
 		}
 		return changed;
+	}
+
+	private static void PutShellIconBack(string index, Dictionary<string, string> snap)
+	{
+		string? orig = snap.GetValueOrDefault(index);
+		if (orig == null || IsOurs(orig) || !OriginalFileResolves(orig))
+		{
+			DeleteShellIcon(index);
+		}
+		else
+		{
+			WriteShellIcon(index, orig);
+		}
 	}
 
 	private static void RestoreShellIcons()
@@ -454,16 +526,7 @@ internal static class SystemIcons81
 			(string, string)[] shellIcons = ShellIconOverrides;
 			for (int i = 0; i < shellIcons.Length; i++)
 			{
-				string index = shellIcons[i].Item1;
-				string orig = snap.GetValueOrDefault(index);
-				if (orig == null || IsOurs(orig) || !OriginalFileResolves(orig))
-				{
-					DeleteShellIcon(index);
-				}
-				else
-				{
-					WriteShellIcon(index, orig);
-				}
+				PutShellIconBack(shellIcons[i].Item1, snap);
 			}
 			try
 			{
@@ -499,13 +562,19 @@ internal static class SystemIcons81
 				{
 					continue;
 				}
-				string icon = Path.Combine(StableDir, file);
-				if (!File.Exists(icon))
-				{
-					continue;
-				}
+				string? icon = IconPath(file);
 				string ini = Path.Combine(path, "desktop.ini");
 				string key = path.ToLowerInvariant();
+				if (icon == null)
+				{
+					if (_set != null && snap.TryGetValue(key, out string? first) && IsOurs(ReadIniIconResource(ini)))
+					{
+						PutIniBack(ini, first, file);   // from the choice before; it is noted anew when a set has one again
+						snap.Remove(key);
+						snapChanged = changed = true;
+					}
+					continue;
+				}
 				if (!snap.ContainsKey(key))
 				{
 					// Snapshot the true original once. Guard: if it already carries OUR icon (a prior apply whose snapshot
@@ -518,7 +587,7 @@ internal static class SystemIcons81
 					{
 						snap[key] = (File.Exists(ini) ? Convert.ToBase64String(File.ReadAllBytes(ini)) : "\0ABSENT");
 					}
-					snapChanged = true;
+					SaveKnownFolders(snap);   // before the file is touched
 				}
 				string want = icon + ",0";
 				if (!string.Equals(ReadIniIconResource(ini), want, StringComparison.OrdinalIgnoreCase))
@@ -529,8 +598,7 @@ internal static class SystemIcons81
 			}
 			if (snapChanged)
 			{
-				Directory.CreateDirectory(Path.GetDirectoryName(KnownFoldersSnapPath));
-				File.WriteAllText(KnownFoldersSnapPath, JsonSerializer.Serialize(snap));
+				SaveKnownFolders(snap);
 			}
 		}
 		catch (Exception ex)
@@ -540,56 +608,79 @@ internal static class SystemIcons81
 		return changed;
 	}
 
-	private static void RestoreKnownFolderIcons()
+	private static void SaveKnownFolders(Dictionary<string, string> snap)
 	{
+		Directory.CreateDirectory(Path.GetDirectoryName(KnownFoldersSnapPath)!);
+		File.WriteAllText(KnownFoldersSnapPath, JsonSerializer.Serialize(snap));
+	}
+
+	// Also mends what is left without a note of the original. True when something changed.
+	private static bool RestoreKnownFolderIcons()
+	{
+		bool changed = false;
 		try
 		{
-			if (!File.Exists(KnownFoldersSnapPath))
+			Dictionary<string, string> snap = File.Exists(KnownFoldersSnapPath) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(KnownFoldersSnapPath)) ?? new Dictionary<string, string>() : new Dictionary<string, string>();
+			foreach ((string path, string file) in KnownFolderTargets())
 			{
-				return;
-			}
-			Dictionary<string, string> snap = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(KnownFoldersSnapPath)) ?? new Dictionary<string, string>();
-			(string, string)[] targets = KnownFolderTargets();
-			for (int i = 0; i < targets.Length; i++)
-			{
-				string path = targets[i].Item1;
 				if (string.IsNullOrEmpty(path))
 				{
 					continue;
 				}
-				string key = path.ToLowerInvariant();
-				if (!snap.ContainsKey(key))
-				{
-					continue;
-				}
 				string ini = Path.Combine(path, "desktop.ini");
-				string original = snap[key];
-				try
+				if (snap.TryGetValue(path.ToLowerInvariant(), out string? original) || IsOurs(ReadIniIconResource(ini)))
 				{
-					if (original == "\0ABSENT")
-					{
-						if (File.Exists(ini)) { File.SetAttributes(ini, FileAttributes.Normal); File.Delete(ini); }
-					}
-					else if (original == "\0OURS")
-					{
-						// We can't recover the true original — just strip our IconResource so the shell falls back to native.
-						WriteMergedIni(ini, null);
-					}
-					else
-					{
-						File.WriteAllBytes(ini, Convert.FromBase64String(original));
-						try { File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System); } catch { }
-					}
-				}
-				catch
-				{
+					PutIniBack(ini, original ?? "\0OURS", file);
+					changed = true;
 				}
 			}
-			try { File.Delete(KnownFoldersSnapPath); } catch { }
+			File.Delete(KnownFoldersSnapPath);
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("[sysicons] known-folder restore: " + ex.Message);
+		}
+		return changed;
+	}
+
+	// The icon Windows itself describes for a library folder.
+	private static string? NativeIcon(string file)
+	{
+		string? id = file switch
+		{
+			"documents81.ico" => "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+			"music81.ico" => "{4BD8D571-6D19-48D3-BE97-422220080E43}",
+			"pictures81.ico" => "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+			"videos81.ico" => "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+			"downloads81.ico" => "{374DE290-123F-4565-9164-39C4925E467B}",
+			_ => null
+		};
+		using RegistryKey? k = id == null ? null : Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\" + id);
+		return k?.GetValue("Icon", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+	}
+
+	internal static void PutIniBack(string ini, string original, string file)
+	{
+		try
+		{
+			if (original == "\0ABSENT")
+			{
+				if (File.Exists(ini)) { File.SetAttributes(ini, FileAttributes.Normal); File.Delete(ini); }
+			}
+			else if (original == "\0OURS")
+			{
+				WriteMergedIni(ini, NativeIcon(file));   // the original is not known: Windows' own for this folder
+			}
+			else
+			{
+				if (File.Exists(ini)) { File.SetAttributes(ini, FileAttributes.Normal); }   // (a hidden file cannot be written over)
+				File.WriteAllBytes(ini, Convert.FromBase64String(original));
+				File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[sysicons] " + ini + ": " + ex.Message);
 		}
 	}
 

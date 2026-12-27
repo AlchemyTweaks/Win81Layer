@@ -42,6 +42,7 @@ internal sealed class ShellProfileOwnedSettings
 	public bool UseWin81Sounds { get; set; }
 	public bool UseWin81Cursors { get; set; }
 	public string AlchemyCursors { get; set; } = "";
+	public string IconSet { get; set; } = "";
 	public bool SuspendNativeStart { get; set; }
 	public bool TaskbarEnabled { get; set; }
 	public bool DominantMode { get; set; }
@@ -91,6 +92,7 @@ internal sealed class ShellProfileOwnedSettings
 			UseWin81Sounds = source.UseWin81Sounds,
 			UseWin81Cursors = source.UseWin81Cursors,
 			AlchemyCursors = source.AlchemyCursors ?? "",
+			IconSet = source.IconSet ?? "",
 			SuspendNativeStart = source.SuspendNativeStart,
 			TaskbarEnabled = source.TaskbarEnabled,
 			DominantMode = source.DominantMode,
@@ -137,6 +139,7 @@ internal sealed class ShellProfileOwnedSettings
 		target.UseWin81Sounds = UseWin81Sounds;
 		target.UseWin81Cursors = UseWin81Cursors;
 		target.AlchemyCursors = AlchemyCursors ?? "";
+		target.IconSet = IconSet ?? "";
 		target.SuspendNativeStart = SuspendNativeStart;
 		target.TaskbarEnabled = TaskbarEnabled;
 		target.DominantMode = DominantMode;
@@ -620,8 +623,8 @@ internal static class ShellProfileManager
 
 		try
 		{
-			if (after.ReplaceSystemIcons) { SystemIcons81.Apply(); RecycleBinWatcher.Start(); } else { SystemIcons81.Restore(); }   // Restore() stops the watcher
-			if (SystemIcons81.IsApplied != after.ReplaceSystemIcons)
+			SystemIcons81.Sync(after);
+			if (SystemIcons81.IsApplied != SystemIcons81.Wanted(after))
 			{
 				errors.Add("System icon state did not verify.");
 			}
@@ -728,6 +731,7 @@ internal static class ShellProfileManager
 		ShellProfileOwnedSettings value = ShellProfileOwnedSettings.Capture(current);
 		// one bar with the launcher's own sign, unless the profile below asks for more
 		value.StartLogo = "";
+		value.IconSet = "";
 		value.MenuBar = false;
 		value.TaskbarMagnify = false;
 		switch (profileId)
@@ -761,6 +765,7 @@ internal static class ShellProfileManager
 				value.CharmTransparent = false;
 				value.CharmBlur = false;
 				value.StartLogo = Win81Layer.StartLogo.ForMac();
+				value.IconSet = IconSets.ForMac();
 				value.MenuBar = true;
 				value.TaskbarMagnify = true;
 				value.DesktopWidgets = true;

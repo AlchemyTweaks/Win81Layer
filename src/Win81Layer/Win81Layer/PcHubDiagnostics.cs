@@ -356,9 +356,9 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 		Log("set soundscheme " + (on ? "win81" : "revert"));
 	}
 
-	public void SetWin81ShellIcons(bool on)
+	public void ApplyShellIcons()
 	{
-		Log("set shellicons " + (on ? "win81" : "restore"));
+		Log("set shellicons");
 	}
 
 	public Task SetLockScreenAsync(string path)
