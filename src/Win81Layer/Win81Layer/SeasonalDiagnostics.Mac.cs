@@ -331,20 +331,25 @@ internal static partial class SeasonalDiagnostics
 				Directory.CreateDirectory(Path.Combine(desk, d));
 			}
 			string Ini(string d) => Path.Combine(desk, d, "desktop.ini");
+			string far = Path.Combine(mods, "far \u03b1");   // elsewhere, with a shortcut to it on the desktop
+			Directory.CreateDirectory(far);
+			ShellLinkFile.Create(Path.Combine(desk, "far.lnk"), far);
+			File.SetLastWriteTimeUtc(Path.Combine(desk, "far.lnk"), new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+			ShellLinkFile.Create(Path.Combine(desk, "windows.lnk"), Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 			File.WriteAllText(Ini("own"), "[.ShellClassInfo]\r\nIconResource=mine.ico,0\r\n");
 			File.SetAttributes(Path.Combine(desk, "locked"), FileAttributes.Directory | FileAttributes.ReadOnly);
 			DateTime old = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old);
-			int nothing = DesktopFolders.Show(null, desk, notes), put = DesktopFolders.Show(blue, desk, notes), twice = DesktopFolders.Show(blue, desk, notes);
-			bool worn = File.ReadAllText(Ini("plain")).Contains("IconResource=" + blue + ",0") && File.GetAttributes(Ini("plain")).HasFlag(FileAttributes.Hidden | FileAttributes.System) && File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && !File.Exists(Ini("git")) && File.ReadAllText(Ini("own")).Contains("mine.ico") && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old.AddMilliseconds(1);
+			int nothing = DesktopFolders.Show(null, desk, notes), put = System.Threading.Tasks.Task.Run(() => DesktopFolders.Show(blue, desk, notes)).GetAwaiter().GetResult(), twice = DesktopFolders.Show(blue, desk, notes);
+			bool worn = File.GetLastWriteTimeUtc(Path.Combine(desk, "far.lnk")) == old.AddMilliseconds(1) && File.ReadAllText(Path.Combine(far, "desktop.ini")).Contains(blue) && !DesktopFolders.MayCarry("C:\\") && !DesktopFolders.MayCarry(Environment.SystemDirectory) && !DesktopFolders.MayCarry("\\\\pc\\share\\x") && !DesktopFolders.MayCarry("") && File.ReadAllText(Ini("plain")).Contains("IconResource=" + blue + ",0") && File.GetAttributes(Ini("plain")).HasFlag(FileAttributes.Hidden | FileAttributes.System) && File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && !File.Exists(Ini("git")) && File.ReadAllText(Ini("own")).Contains("mine.ico") && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old.AddMilliseconds(1);
 			File.WriteAllText(Path.Combine(desk, "plain", "still-writable.txt"), "x");
 			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old.AddMilliseconds(1));
 			File.SetAttributes(Path.Combine(desk, "gone"), FileAttributes.Directory);
 			File.SetAttributes(Ini("gone"), FileAttributes.Normal);
 			Directory.Delete(Path.Combine(desk, "gone"), true);
 			int another = DesktopFolders.Show(green, desk, notes), ended = DesktopFolders.Show(null, desk, notes);
-			bool clean = !File.Exists(Ini("plain")) && !File.Exists(Ini("locked")) && !File.Exists(notes) && !File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && File.GetAttributes(Path.Combine(desk, "locked")).HasFlag(FileAttributes.ReadOnly) && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old && File.ReadAllText(Ini("own")).Contains("mine.ico");
-			check("icons-desktop-folders", $"{nothing}{put}{twice}{another}{ended}" == "03022" && worn && clean, $"{nothing} {put} {twice} {another} {ended}, worn={worn}, clean={clean}");
+			bool clean = File.GetLastWriteTimeUtc(Path.Combine(desk, "far.lnk")) == old && !File.Exists(Path.Combine(far, "desktop.ini")) && !File.Exists(Ini("plain")) && !File.Exists(Ini("locked")) && !File.Exists(notes) && !File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && File.GetAttributes(Path.Combine(desk, "locked")).HasFlag(FileAttributes.ReadOnly) && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old && File.ReadAllText(Ini("own")).Contains("mine.ico");
+			check("icons-desktop-folders", $"{nothing}{put}{twice}{another}{ended}" == "04033" && worn && clean, $"{nothing} {put} {twice} {another} {ended}, worn={worn}, clean={clean}");
 			File.SetAttributes(Path.Combine(desk, "locked"), FileAttributes.Directory);
 
 			// a library folder gets exactly its own file back, though it is hidden
