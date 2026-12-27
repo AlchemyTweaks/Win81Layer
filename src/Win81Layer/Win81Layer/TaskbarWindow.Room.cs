@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -54,7 +55,7 @@ public partial class TaskbarWindow
 			GetClassName(window, cls, cls.Capacity);
 			string kind = cls.ToString();   // (the last one: Windows' keyboard, emoji and clipboard panels stand in a window as large as the screen)
 			bool passes = NeverFullscreenClass(kind) || kind == "Windows.UI.Core.CoreWindow" || IsClickThrough(GetWindowLong(window, -20));
-			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || (_makesRoom && ScreenRoom.IsMaximized(window)), passes));
+			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || (_roomGiven && ScreenRoom.IsMaximized(window)), passes));
 			return passes;   // the first one that counts is enough
 		}, IntPtr.Zero);
 		return list;
@@ -88,7 +89,10 @@ public partial class TaskbarWindow
 	// bar that has come back lies over a window.
 	private bool _makesRoom, _quick;
 
-	private int QuickMs => _hidden && _edgeSince is > 0L and < long.MaxValue ? 30 : 150;   // (30 only for the moment the mouse rests on the edge)
+	// Whether maximized windows have the whole screen here, also beside a dock that hides by its own rule.
+	private bool _roomGiven;
+
+	private int QuickMs => !_hidden ? 60 : _edgeSince is > 0L and < long.MaxValue ? 30 : 150;   // (30 only for the moment the mouse rests on the edge)
 
 	private long _edgeSince, _awaySince;
 
@@ -96,7 +100,8 @@ public partial class TaskbarWindow
 	{
 		AppSettings s = SettingsStore.Load();
 		_autoHide = s.TaskbarAutoHide && _role != BarRole.Menu;
-		_makesRoom = MakesRoom(_role, s) && !_autoHide;   // (a dock that always hides goes by its own rule)
+		_roomGiven = MakesRoom(_role, s);
+		_makesRoom = _roomGiven && !_autoHide;   // (a dock that always hides goes by its own rule)
 		if (_role == BarRole.Menu)
 		{
 			HotCorners.WatchEdges(_makesRoom ? s.TaskbarPosition : null);
@@ -105,7 +110,7 @@ public partial class TaskbarWindow
 
 	// How long the mouse has to rest on the very edge. At the top it is longer than it takes to hit a tab there, and longer
 	// still over the window's own buttons in the corner.
-	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 600L : 240L) : pressed ? 500L : 50L;
+	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 500L : 170L) : pressed ? 500L : 50L;
 
 	private void RoomTick(bool fresh = false)
 	{
@@ -130,9 +135,13 @@ public partial class TaskbarWindow
 		}
 		else if (taken && !used && !at)
 		{
-			// The mouse may leave a bar it has called for a moment. For a window that has just been maximized the bar goes at once.
-			_awaySince = _awaySince == 0L ? (_quick ? now : 1L) : _awaySince;
-			if (now - _awaySince >= 300L)
+			// For a window that has just been maximized the bar goes at once. One that was called goes when the mouse has left
+			// it for good: not while a button is down, and later while the mouse is just under the menu bar, because the
+			// window fills its place again and what the user is about to click there moves.
+			bool pressed = System.Windows.Forms.Control.MouseButtons != System.Windows.Forms.MouseButtons.None;
+			bool near = _role == BarRole.Menu && MouseAt((int)Math.Round((HeightPx + 44.0) * DpiScale()), out _);
+			_awaySince = _awaySince == 0L || (_quick && pressed) ? (_quick ? now : 1L) : _awaySince;
+			if (now - _awaySince >= (near ? 700L : 160L))
 			{
 				SetHiddenState(hide: true);
 			}
@@ -146,6 +155,10 @@ public partial class TaskbarWindow
 			_edgeSince = _awaySince = 0L;
 		}
 		// (A mouse that stays on the edge with a button down is only watched for its leaving.)
+		if (_role == BarRole.Menu)
+		{
+			ScreenRoom.Call(_screen.Bounds, taken && !_hidden && _quick ? _tbTargetH : 0);
+		}
 		Quicken(taken && (!_hidden || at));
 	}
 
@@ -190,6 +203,13 @@ public partial class TaskbarWindow
 		}
 	}
 
+	// Where a bar waits that is moved off its screen. One that would land on the screen beside it waits under all of them.
+	internal static Rectangle Aside(Rectangle moved, Rectangle own, IEnumerable<Rectangle> screens)
+	{
+		Rectangle[] all = screens.ToArray();
+		return all.Any(s => s != own && s.IntersectsWith(moved)) ? new Rectangle(own.X, all.Max(s => s.Bottom) + 8, moved.Width, moved.Height) : moved;
+	}
+
 	// A bar that hides slides out of its window, and the window goes when the bar is out. (A bar that fills its window with
 	// a body of its own has nothing to slide in, and goes at once.)
 	private bool SlideBar(bool hide)
@@ -208,7 +228,7 @@ public partial class TaskbarWindow
 			t.SetValue(along, hide ? 0.0 : far);
 			RootLayout.RenderTransform = t;
 		}
-		DoubleAnimation a = new DoubleAnimation(hide ? far : 0.0, TimeSpan.FromMilliseconds(hide ? 140.0 : 130.0)) { EasingFunction = Motion.Decelerate };
+		DoubleAnimation a = new DoubleAnimation(hide ? far : 0.0, TimeSpan.FromMilliseconds(hide ? 110.0 : 100.0)) { EasingFunction = Motion.Decelerate };
 		a.Completed += delegate
 		{
 			if (hide && _hidden && !_stopped)

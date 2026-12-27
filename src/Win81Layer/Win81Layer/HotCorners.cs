@@ -536,13 +536,20 @@ public sealed class HotCorners : IDisposable
 			_locked = false;
 			_timer.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 			{
-				if (_locked || !_enabled)
+				if (_locked)
 				{
 					return;
 				}
 				if (_armedMode)
 				{
-					PublishZones();
+					PublishZones();   // (the bars' edges are watched without the corners too)
+				}
+				if (!_enabled)
+				{
+					return;
+				}
+				if (_armedMode)
+				{
 					CheckNow();
 				}
 				else

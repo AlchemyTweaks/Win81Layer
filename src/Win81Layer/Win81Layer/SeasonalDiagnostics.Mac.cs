@@ -101,10 +101,19 @@ internal static partial class SeasonalDiagnostics
 			&& !Fills(W(on, plain: true), W(film)) && !Fills() && !Fills(W(new System.Drawing.Rectangle(2000, 100, 1200, 800)), W(film)));
 		// a maximized window gets the whole screen by its own frame; one that has it, a half and an ordinary one are left alone
 		System.Drawing.Rectangle freeArea = System.Drawing.Rectangle.FromLTRB(1920, 28, 3840, 1024);
-		Check("whole-screen", ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(freeArea, 8, 8), freeArea, on) == System.Drawing.Rectangle.Inflate(on, 8, 8) && ScreenRoom.Whole(freeArea, freeArea, on) == on && ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(on, 8, 8), freeArea, on) == null
-			&& ScreenRoom.Whole(System.Drawing.Rectangle.FromLTRB(1913, 28, 2887, 1031), freeArea, on) == null && ScreenRoom.Whole(new System.Drawing.Rectangle(2100, 100, 900, 700), freeArea, on) == null && ScreenRoom.Whole(System.Drawing.Rectangle.Inflate(on, 8, 8), on, on) == null);
+		System.Drawing.Rectangle Out(System.Drawing.Rectangle r) => System.Drawing.Rectangle.Inflate(r, 8, 8);
+		Check("whole-screen", ScreenRoom.Fit(Out(freeArea), freeArea, on) == Out(on) && ScreenRoom.Fit(freeArea, freeArea, on) == on && ScreenRoom.Fit(Out(on), freeArea, on) == null
+			&& ScreenRoom.Fit(System.Drawing.Rectangle.FromLTRB(1913, 28, 2887, 1031), freeArea, on) == null && ScreenRoom.Fit(new System.Drawing.Rectangle(2100, 100, 900, 700), freeArea, on) == null);
+		// the menu bar that is called takes its strip from that window, and gives it back
+		System.Drawing.Rectangle below = System.Drawing.Rectangle.FromLTRB(1920, 28, 3840, 1080);
+		Check("under-the-bar", ScreenRoom.Fit(Out(on), on, below) == Out(below) && ScreenRoom.Fit(Out(below), on, on) == Out(on) && ScreenRoom.Fit(Out(below), freeArea, below) == null && ScreenRoom.Fit(Out(freeArea), freeArea, below) == Out(below));
 		Check("half-screen", ScreenRoom.IsTall(System.Drawing.Rectangle.FromLTRB(1913, 28, 2887, 1031), on) && ScreenRoom.IsTall(System.Drawing.Rectangle.FromLTRB(1913, 0, 2887, 1087), on) && !ScreenRoom.IsTall(new System.Drawing.Rectangle(2100, 60, 1200, 860), on)
 			&& TaskbarWorkArea.QaBelow(-7, 0, 967, 1087) == System.Drawing.Rectangle.FromLTRB(-7, 28, 967, 1031));
+		// a dock at the side that steps aside never lands on the screen next to it
+		System.Drawing.Rectangle first = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+		Check("aside", TaskbarWindow.Aside(new System.Drawing.Rectangle(1858, 0, 64, 1080), on, new[] { first, on }) == new System.Drawing.Rectangle(1920, 1088, 64, 1080)
+			&& TaskbarWindow.Aside(new System.Drawing.Rectangle(-62, 0, 64, 1080), first, new[] { first, on }) == new System.Drawing.Rectangle(-62, 0, 64, 1080)
+			&& TaskbarWindow.Aside(new System.Drawing.Rectangle(1920, 1078, 1920, 66), on, new[] { first, on }) == new System.Drawing.Rectangle(1920, 1078, 1920, 66));
 		AppSettings two = new AppSettings { MenuBar = true, TaskbarEnabled = true };
 		Check("makes-room", TaskbarWindow.MakesRoom(BarRole.Menu, two) && TaskbarWindow.MakesRoom(BarRole.Dock, two) && !TaskbarWindow.MakesRoom(BarRole.Whole, two) && !TaskbarWindow.MakesRoom(BarRole.Dock, new AppSettings { TaskbarEnabled = true })
 			&& !TaskbarWindow.MakesRoom(BarRole.Menu, new AppSettings { MenuBar = true, TaskbarEnabled = true, BarsMakeRoom = false }));

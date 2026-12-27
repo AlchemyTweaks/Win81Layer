@@ -119,23 +119,26 @@ public static class TaskbarWorkArea
 	// The free area of each screen while its bars stand, and the screens a maximized window has all of for now (ScreenRoom).
 	private static readonly Dictionary<string, RECT> Standing = new Dictionary<string, RECT>(StringComparer.OrdinalIgnoreCase);
 
-	private static readonly HashSet<string> Opened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+	// With the strip at the top that a menu bar takes from the window while it is called.
+	private static readonly Dictionary<string, int> Opened = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+	private static RECT OpenArea(Rectangle bounds, int top) => new RECT { Left = bounds.Left, Top = bounds.Top + top, Right = bounds.Right, Bottom = bounds.Bottom };
 
 	// Windows cuts a maximized window to the free area, so that is the whole screen while the bars are out of its way. Nobody
 	// is told: the desktop's icons stay where they are, and the launcher's panels go by the standing bars (Current).
-	internal static void Open(Rectangle bounds, bool open)
+	internal static void Open(Rectangle bounds, int? top)
 	{
 		lock (Gate)
 		{
 			Screen screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds);
-			if (screen == null || !Standing.TryGetValue(screen.DeviceName, out RECT standing) || Opened.Contains(screen.DeviceName) == open)
+			if (screen == null || !Standing.TryGetValue(screen.DeviceName, out RECT standing) || (Opened.TryGetValue(screen.DeviceName, out int now) ? now : (int?)null) == top)
 			{
 				return;
 			}
-			if (open)
+			if (top is int strip)
 			{
-				Opened.Add(screen.DeviceName);
-				standing = new RECT { Left = bounds.Left, Top = bounds.Top, Right = bounds.Right, Bottom = bounds.Bottom };
+				Opened[screen.DeviceName] = strip;
+				standing = OpenArea(bounds, strip);
 			}
 			else
 			{
@@ -146,7 +149,7 @@ public static class TaskbarWorkArea
 				Logger.Log($"Work-area change failed for {screen.DeviceName}: win32={Marshal.GetLastWin32Error()}");
 			}
 		}
-		if (!open)
+		if (top == null)
 		{
 			NudgeWindows();   // a window that came meanwhile may have its title where the bar is now
 		}
@@ -166,12 +169,15 @@ public static class TaskbarWorkArea
 		lock (Gate)
 		{
 			BeginSession(new[] { screen });
-			Opened.RemoveWhere(name => !Array.Exists(Screen.AllScreens, s => string.Equals(s.DeviceName, name, StringComparison.OrdinalIgnoreCase)));   // unplugged
+			foreach (string gone in Opened.Keys.Where(name => !Array.Exists(Screen.AllScreens, s => string.Equals(s.DeviceName, name, StringComparison.OrdinalIgnoreCase))).ToArray())
+			{
+				Opened.Remove(gone);   // unplugged
+			}
 			RECT desired = Desired(screen, position, thicknessPx);
 			Standing[screen.DeviceName] = desired;
-			if (Opened.Contains(screen.DeviceName))
+			if (Opened.TryGetValue(screen.DeviceName, out int strip))
 			{
-				desired = new RECT { Left = screen.Bounds.Left, Top = screen.Bounds.Top, Right = screen.Bounds.Right, Bottom = screen.Bounds.Bottom };
+				desired = OpenArea(screen.Bounds, strip);
 			}
 			if (TryGetWorkArea(screen, out RECT current) && Equal(current, desired))
 			{
@@ -330,7 +336,7 @@ public static class TaskbarWorkArea
 	{
 		lock (Gate)
 		{
-			if (Opened.Contains(screen.DeviceName) && Standing.TryGetValue(screen.DeviceName, out RECT standing))
+			if (Opened.ContainsKey(screen.DeviceName) && Standing.TryGetValue(screen.DeviceName, out RECT standing))
 			{
 				return Rectangle.FromLTRB(standing.Left, standing.Top, standing.Right, standing.Bottom);
 			}

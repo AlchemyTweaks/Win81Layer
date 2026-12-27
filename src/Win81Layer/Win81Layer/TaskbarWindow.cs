@@ -3319,6 +3319,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				y += height - sliver;
 				break;
 			}
+			System.Drawing.Rectangle aside = Aside(new System.Drawing.Rectangle(x, y, width, height), _screen.Bounds, Screen.AllScreens.Select(s => s.Bounds));
+			(x, y) = (aside.X, aside.Y);
 		}
 		try
 		{
@@ -12330,7 +12332,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// Fullscreen = a window covers the ENTIRE monitor (browser/video fullscreen, games). A normal MAXIMIZED
 		// window is naturally excluded because it respects the reserved taskbar strip, so its rect bottom stays above
 		// the monitor bottom (we no longer release the work area, which is what previously broke this).
-		if (CoversMonitor(fg, m) && !(_makesRoom && ScreenRoom.IsMaximized(fg)))
+		if (CoversMonitor(fg, m) && !(_roomGiven && ScreenRoom.IsMaximized(fg)))
 		{
 			return true;
 		}
@@ -12424,6 +12426,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			case "WorkerW":
 			case "Shell_TrayWnd":
 			case "Shell_SecondaryTrayWnd":
+				return false;
+			}
+			if (ScreenRoom.On(SettingsStore.FastSnapshot) && ScreenRoom.IsMaximized(fg))
+			{
 				return false;
 			}
 			return r.left <= m.Left && r.top <= m.Top && r.right >= m.Right && r.bottom >= m.Bottom && !IsClickThrough(GetWindowLong(fg, -20));

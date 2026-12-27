@@ -57,31 +57,46 @@ internal static class PointerSize
 	// What to do about Windows' base size: 0 = leave it. One the user has chosen in Windows is never touched.
 	internal static int Change(int now, int ours, int want) => now == want || (now != Normal && now != ours) ? 0 : want;
 
-	// Worker thread, inside the pointer change.
-	internal static void FitBase(PointerTarget target, AppSettings s)
+	// Worker thread, inside the pointer change. What comes back undoes it, for a change of pointers that fails.
+	internal static Action? FitBase(PointerTarget target, AppSettings s)
 	{
 		try
 		{
 			using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors", writable: true);
 			if (key == null)
 			{
-				return;
+				return null;
 			}
 			int now = key.GetValue("CursorBaseSize") is int n && n >= Normal ? n : Normal;
 			int to = Change(now, s.PointerBase, BaseFor(target, Now(s)));
 			if (to == 0)
 			{
-				return;
+				return null;
 			}
-			SettingsStore.Update(delegate(AppSettings x) { x.PointerBase = to == Normal ? 0 : to; });
-			key.SetValue("CursorBaseSize", to, RegistryValueKind.DWord);
-			bool told = SystemParametersInfo(0x2029u, 0u, to, 0u);   // the message Windows' own size slider sends
-			Logger.Log($"Pointers: base size {now} -> {to}{(told ? "" : ", shown after the next sign-in")}");
+			int ours = s.PointerBase;
+			Set(key, now, to, to == Normal ? 0 : to);
+			return delegate
+			{
+				using RegistryKey? again = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors", writable: true);
+				if (again != null)
+				{
+					Set(again, to, now, ours);
+				}
+			};
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("Pointers: the size could not be set: " + ex.Message);
+			return null;
 		}
+	}
+
+	private static void Set(RegistryKey key, int now, int to, int ours)
+	{
+		SettingsStore.Update(delegate(AppSettings x) { x.PointerBase = ours; });
+		key.SetValue("CursorBaseSize", to, RegistryValueKind.DWord);
+		bool told = SystemParametersInfo(0x2029u, 0u, to, 0u);   // the message Windows' own size slider sends
+		Logger.Log($"Pointers: base size {now} -> {to}{(told ? "" : ", shown after the next sign-in")}");
 	}
 
 	private static string _shown = "";

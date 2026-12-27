@@ -105,7 +105,7 @@ public static class WallpaperModule
 			}
 			if (ours.Length < now.Monitors.Count)
 			{
-				if (ours.Length > 0 && !string.IsNullOrEmpty(snap.WallPaper) && !DesktopWallpaperApi.SetOn(ours, snap.WallPaper))
+				if (ours.Length > 0 && (string.IsNullOrEmpty(snap.WallPaper) || !DesktopWallpaperApi.SetOn(ours, snap.WallPaper)))
 				{
 					return false;
 				}

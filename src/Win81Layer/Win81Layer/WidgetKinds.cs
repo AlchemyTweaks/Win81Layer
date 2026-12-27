@@ -30,7 +30,12 @@ internal sealed record WidgetKind(string Id, string Name, string About, int Glyp
 		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView()),
 		new WidgetKind("drives", "Drives", "How full each drive is. Click one to open it.", 0xEDA2, "SML", () => new DrivesView()),
 		new WidgetKind("notes", "Notes", "A sheet to write on. It is saved as you type.", 0xE70B, "SML", () => new NotesView()),
-		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView())
+		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView()),
+		new WidgetKind("github", "GitHub", "Reviews you are asked for, your issues and pull requests. Uses GitHub's own program (gh) if it is signed in, or a key of yours.", 0xE943, "SML", () => new GitHubView()),
+		new WidgetKind("linear", "Linear", "The issues assigned to you, with a key of yours.", 0xE9D5, "SML", () => new LinearView()),
+		new WidgetKind("slack", "Slack", "The latest messages Slack has told Windows about. No sign-in is needed.", 0xE8BD, "SML", () => new NewsView("slack")),
+		new WidgetKind("news", "Notifications", "The latest from every app, or only from those you choose: chats, mail, reminders.", 0xEA8F, "SML", () => new NewsView()),
+		new WidgetKind("map", "Map", "A place of your choice. The wheel brings it closer, a click opens the way there. The map comes from OpenStreetMap.", 0xE707, "SML", () => new MapView())
 	};
 
 	internal static WidgetKind? Find(string? id) => Array.Find(All, k => k.Id == id);

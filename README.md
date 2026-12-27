@@ -79,9 +79,15 @@ Each app's tray icon can stay on the taskbar or wait behind the arrow: drag it
 there, right-click the arrow for a list, or use the switches in PC settings.
 
 Right-click the desktop and choose "Widgets" to put cards on it: clock, calendar,
-weather, music, your usual apps, system, drives, notes, a photo. Each card comes
-in up to three sizes. Drag a card to move it, right-click it for its choices, and
-press the cross on it to close it.
+weather, music, your usual apps, system, drives, notes, a photo, GitHub, Linear,
+Slack, notifications, a map. Each card comes in up to three sizes. Drag a card to
+move it, right-click it for its choices, and press the cross on it to close it.
+
+The GitHub card uses GitHub's own command line program if you are signed in there, or
+a key of yours. The Linear card needs a key of yours. Keys are kept encrypted for your
+Windows account and go only to their own service. The Slack and notifications cards
+show what apps have told Windows; that is read on your PC and never leaves it. The map
+comes from OpenStreetMap and is asked for only while there is a map card.
 
 "Start logo" in PC settings changes the sign on the Start button. For one of your
 own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
@@ -102,6 +108,8 @@ own on the taskbar page.
 A maximized window gets the whole screen: the two bars step aside for it, so its own
 title bar is the only one left. They come back when the mouse rests on the top or the
 bottom edge, when Start opens, and when no window is maximized on that screen any more.
+While the top bar is there the window under it gets smaller by its height, so that
+nothing of it is covered, and fills the screen again when the bar goes.
 "Maximized windows get the whole screen" there turns this off.
 
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".

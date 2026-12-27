@@ -976,8 +976,12 @@ internal static class PointerScheme
 			PointerTarget target = Effective(settings!, ShellTheme.IsDark);
 			_busyAlchemy = target.Kind == PointerKind.Alchemy;
 			Logger.Log($"Pointers: apply {PointerEngine.Describe(target)} ({reason})");
-			PointerSize.FitBase(target, settings!);
+			Action? sizeBack = PointerSize.FitBase(target, settings!);
 			PointerResult r = new PointerEngine(new RealPointerWorld()).Apply(target);
+			if (!r.Success)
+			{
+				sizeBack?.Invoke();
+			}
 			// A change Windows shows only after the next sign-in keeps its note in the status until then.
 			_lastFailure = r.Success && !r.ShowsAfterSignIn ? "" : r.Message;
 			RefreshCache();

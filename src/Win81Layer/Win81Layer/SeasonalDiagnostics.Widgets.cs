@@ -100,6 +100,23 @@ internal static partial class SeasonalDiagnostics
 		DateTime feb = new DateTime(2027, 2, 1), aug = new DateTime(2026, 8, 1);
 		Check("month-weeks", WidgetMonth.Weeks(feb, DayOfWeek.Monday) == 4 && WidgetMonth.Weeks(aug, DayOfWeek.Monday) == 6 && WidgetMonth.FirstShown(aug, DayOfWeek.Monday) == new DateTime(2026, 7, 27) && WidgetMonth.FirstShown(aug, DayOfWeek.Sunday) == new DateTime(2026, 7, 26));
 
+		// what comes from outside: read as it is, and nothing of it is ever run
+		WidgetLines hub = GitHubView.Parse("""{"data":{"asked":{"issueCount":12,"nodes":[{"title":"A \"quoted\" one","url":"https://github.com/a/b/pull/7","number":7,"updatedAt":"2026-12-27T10:00:00Z","repository":{"name":"b"}},{}]},"mine":{"issueCount":0,"nodes":[]},"given":{"issueCount":1,"nodes":[{"title":"Two","url":"https://github.com/a/c/issues/2","number":2,"updatedAt":"2026-12-26T10:00:00Z","repository":{"name":"c"}}]}}}""");
+		Check("github-lines", hub.Count == 13 && hub.Lines.Length == 2 && hub.Lines[0].Under == "Your review · b #7" && hub.Lines[1].Link == "https://github.com/a/c/issues/2");
+		Check("github-none", GitHubView.Parse("""{"data":{"asked":{"issueCount":0,"nodes":[]},"mine":null,"given":{"issueCount":0,"nodes":[]}}}""") is { Lines.Length: 0, Says: not null });
+		WidgetLines linear = LinearView.Parse("""{"data":{"viewer":{"assignedIssues":{"nodes":[{"identifier":"A-1","title":"Later","url":"https://linear.app/x/issue/A-1","priority":0,"updatedAt":"2026-12-27T10:00:00Z","state":{"name":"Todo","type":"unstarted","color":"#e2e2e2"}},{"identifier":"A-2","title":"Soon","url":"https://linear.app/x/issue/A-2","priority":1,"updatedAt":"2026-12-27T10:00:00Z","state":{"name":"Todo","type":"unstarted","color":"#e2e2e2"}},{"identifier":"A-3","title":"Now","url":"https://linear.app/x/issue/A-3","priority":3,"updatedAt":"2026-12-27T10:00:00Z","state":{"name":"In Progress","type":"started","color":"#f2c94c"}}]}}}}""");
+		Check("linear-order", string.Join(" ", linear.Lines.Select(l => l.Title)) == "Now Soon Later" && linear.Lines[1].Under == "A-2 · Todo · Urgent");
+		WidgetNotes.Note? note = WidgetNotes.Read("Chrome", "<toast launch=\"x\"><visual><binding template=\"ToastGeneric\"><text>Maria</text><text>Lunch &amp; a\n walk?</text><text placement=\"attribution\">app.slack.com</text></binding></visual></toast>\0", DateTime.Now);
+		Check("notification-texts", note is { Title: "Maria", Text: "Lunch & a walk?", From: "app.slack.com" } && WidgetNotes.Read("x", "<toast><visual/></toast>", DateTime.Now) == null && WidgetNotes.Read("x", "<toast", DateTime.Now) == null);
+		Check("app-names", WidgetNotes.Plain("com.squirrel.slack.slack") == "Slack" && WidgetNotes.Plain("Vendor.Mail_8wekyb3d8bbwe!App") == "Mail" && WidgetNotes.Plain("Chrome") == "Chrome");
+		(double mx, double my) = MapView.Pixel(0.0, 0.0, 1);
+		(double ax, double ay) = MapView.Pixel(37.9838, 23.7275, 12);   // (Athens lies in tile 2317, 1580 of step 12)
+		Check("map-place", mx == 256.0 && Math.Abs(my - 256.0) < 0.001 && (int)(ax / 256.0) == 2317 && (int)(ay / 256.0) == 1580, $"{ax / 256.0:0.00} {ay / 256.0:0.00}");
+		Check("map-found", MapView.Found("""[{"lat":"37.97","lon":"23.72","name":"Acropolis","place_rank":30}]""", "acropolis") is { Name: "Acropolis", Zoom: 15 } && MapView.Found("[]", "x") == null);
+		byte[] night = { 255, 255, 255, 0, 221, 211, 170, 0 };   // white, and the blue of the sea there
+		MapView.Darken(night);
+		Check("map-at-night", night[0] < 40 && night[2] < 40 && night[4] > night[6] + 8 && night[4] < 130, string.Join(",", night));
+
 		// pictures: every card in every size over a landscape, dark and light
 		string scene = Path.Combine(outDir, "scene.png");
 		SavePng(Scene(window: false), scene);
@@ -112,7 +129,7 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
 			double glassMs = sw.Elapsed.TotalMilliseconds;
 			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
-			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }) })
+			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map" }) })
 			{
 				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
 				double left = 60.0;

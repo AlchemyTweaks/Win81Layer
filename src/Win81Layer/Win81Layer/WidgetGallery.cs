@@ -19,7 +19,7 @@ namespace Win81Layer;
 // desktop. While this is open the cards come in front of the windows, so they can be moved and closed at once.
 internal sealed class WidgetGallery : SnapSurface
 {
-	internal const double WideDip = 716.0, HighDip = 560.0;
+	internal const double WideDip = 716.0, HighDip = 580.0;
 
 	private const double Shrink = 0.8;
 
@@ -163,7 +163,7 @@ internal sealed class WidgetGallery : SnapSurface
 		StackPanel row = new StackPanel { Orientation = Orientation.Horizontal };
 		row.Children.Add(new TextBlock { Text = ((char)k.Glyph).ToString(), FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16.0, Foreground = DarkRestPalette.AccentInk, Width = 30.0, VerticalAlignment = VerticalAlignment.Center });
 		row.Children.Add(new TextBlock { Text = k.Name, FontSize = 14.0, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center });
-		RadioButton b = new RadioButton { Template = new ControlTemplate(typeof(RadioButton)) { VisualTree = null }, Content = row, Height = 38.0, Padding = new Thickness(10.0, 0.0, 10.0, 0.0), HorizontalContentAlignment = HorizontalAlignment.Left, GroupName = "kind", FocusVisualStyle = null, Tag = k };
+		RadioButton b = new RadioButton { Template = new ControlTemplate(typeof(RadioButton)) { VisualTree = null }, Content = row, Height = 34.0, Padding = new Thickness(10.0, 0.0, 10.0, 0.0), HorizontalContentAlignment = HorizontalAlignment.Left, GroupName = "kind", FocusVisualStyle = null, Tag = k };
 		b.Template = Plate(9.0, Brushes.Transparent);
 		AutomationProperties.SetName(b, k.Name);
 		b.Checked += delegate { Pick(k); };

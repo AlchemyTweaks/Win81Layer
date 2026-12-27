@@ -10,6 +10,7 @@ namespace Win81Layer;
 
 // A maximized window gets the whole screen while the two bars of the macOS style step aside for it: one bar is left, its
 // own. The uppermost large window of a screen decides: over a maximized one the bars go, beside halves of the screen they stay.
+// A menu bar that is called back takes its strip from that window for as long as it is there, so that it covers nothing.
 internal static class ScreenRoom
 {
 	private struct Edges
@@ -27,7 +28,6 @@ internal static class ScreenRoom
 
 	private sealed class Stretched
 	{
-		public Rectangle To;
 		public long At;
 		public int Tries;
 	}
@@ -35,6 +35,11 @@ internal static class ScreenRoom
 	private static readonly Dictionary<nint, Stretched> Windows = new Dictionary<nint, Stretched>();
 
 	private static readonly HashSet<Rectangle> Taken = new HashSet<Rectangle>();
+
+	// How high the menu bar is that has been called over a screen's window, and that window.
+	private static readonly Dictionary<Rectangle, int> Strips = new Dictionary<Rectangle, int>();
+
+	private static readonly Dictionary<Rectangle, nint> Uppermost = new Dictionary<Rectangle, nint>();
 
 	private static long _looked = -10000L;
 
@@ -51,6 +56,38 @@ internal static class ScreenRoom
 		}
 		return Taken.Contains(screen);
 	}
+
+	// The menu bar of a screen is there (its height in device pixels) or has gone (0).
+	internal static void Call(Rectangle screen, int px)
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || Strips.GetValueOrDefault(screen) == px)
+		{
+			return;
+		}
+		if (px > 0)
+		{
+			Strips[screen] = px;
+		}
+		else
+		{
+			Strips.Remove(screen);
+		}
+		if (!Taken.Contains(screen))
+		{
+			return;
+		}
+		TaskbarWorkArea.Open(screen, px);   // Windows keeps a maximized window inside it, so this comes first
+		if (Uppermost.TryGetValue(screen, out nint window) && Windows.TryGetValue(window, out Stretched? s) && s.Tries < 4 && IsMaximized(window) && GetWindowRect(window, out Edges r)
+			&& ScreenOf(window, out Rectangle on, out _) && on == screen && Fit(r.Box, screen, Under(screen, px)) is Rectangle to)
+		{
+			s.At = Environment.TickCount64;
+			Move(window, to);
+		}
+	}
+
+	private static Rectangle Under(Rectangle screen, int strip) => Rectangle.FromLTRB(screen.Left, screen.Top + strip, screen.Right, screen.Bottom);
+
+	private static void Move(nint window, Rectangle to) => SetWindowPos(window, IntPtr.Zero, to.Left, to.Top, to.Width, to.Height, 0x4034u);   // no z-order, no activation, frame changed, not waited for
 
 	// Something has changed: the next question looks again.
 	internal static void Stale() => _looked = -10000L;
@@ -93,13 +130,19 @@ internal static class ScreenRoom
 			{
 				Taken.Add(screen.Bounds);
 			}
-			TaskbarWorkArea.Open(screen.Bounds, taken);
+			else
+			{
+				Strips.Remove(screen.Bounds);
+			}
+			TaskbarWorkArea.Open(screen.Bounds, taken ? Strips.GetValueOrDefault(screen.Bounds) : null);
 		}
+		Uppermost.Clear();
 		foreach ((nint window, Rectangle at, Rectangle bounds) in maximized)
 		{
-			if (Taken.Contains(bounds))
+			// (the ones behind are left as they are while the menu bar has been called: it goes in a moment)
+			if (Taken.Contains(bounds) && (Uppermost.TryAdd(bounds, window) || !Strips.ContainsKey(bounds)))
 			{
-				Stretch(window, at, TaskbarWorkArea.StandingOf(bounds) ?? bounds, bounds, now);
+				Stretch(window, at, TaskbarWorkArea.StandingOf(bounds) ?? bounds, Under(bounds, Strips.GetValueOrDefault(bounds)), now);
 			}
 		}
 		foreach (nint gone in Windows.Keys.Where(w => !IsZoomed(w)).ToArray())
@@ -117,23 +160,23 @@ internal static class ScreenRoom
 
 	// One that was maximized beside the bars takes the rest. After four times in a row it is left alone: it keeps its place on
 	// its own, and the bars stay for it.
-	private static void Stretch(nint window, Rectangle at, Rectangle area, Rectangle bounds, long now)
+	private static void Stretch(nint window, Rectangle at, Rectangle area, Rectangle room, long now)
 	{
 		if (!Windows.TryGetValue(window, out Stretched? s))
 		{
-			s = Windows[window] = new Stretched { To = at };
+			s = Windows[window] = new Stretched();
 		}
-		if (Whole(at, area, bounds) is Rectangle to && now - s.At >= 250L)
+		if (Fit(at, area, room) is Rectangle to && now - s.At >= 250L)
 		{
 			s.Tries = now - s.At < 3000L ? s.Tries + 1 : 1;
-			s.To = to;
 			s.At = now;
-			SetWindowPos(window, IntPtr.Zero, to.Left, to.Top, to.Width, to.Height, 0x4034u);   // no z-order, no activation, frame changed, not waited for
+			Move(window, to);
 		}
 	}
 
-	// The whole screen for a window that is maximized over its free area; null when it is not that.
-	internal static Rectangle? Whole(Rectangle at, Rectangle area, Rectangle bounds) => area != bounds && Frame(at, area) is int f ? Rectangle.Inflate(bounds, f, f) : null;
+	// Where a window belongs that is maximized over some free area, to fill this room instead: by the same frame around it.
+	// Null when it does already, or is not maximized over that area.
+	internal static Rectangle? Fit(Rectangle at, Rectangle area, Rectangle room) => (Frame(at, area) ?? Frame(at, room)) is int f && Rectangle.Inflate(room, f, f) is Rectangle to && to != at ? to : null;
 
 	// By how much a maximized window reaches past an area: the same on three of its sides at least.
 	private static int? Frame(Rectangle at, Rectangle area)
@@ -159,17 +202,18 @@ internal static class ScreenRoom
 		nint[] all = Windows.Keys.ToArray();
 		Windows.Clear();
 		Taken.Clear();
+		Strips.Clear();
+		Uppermost.Clear();
 		foreach (System.Windows.Forms.Screen screen in System.Windows.Forms.Screen.AllScreens)
 		{
-			TaskbarWorkArea.Open(screen.Bounds, open: false);
+			TaskbarWorkArea.Open(screen.Bounds, null);
 		}
 		foreach (nint window in all)
 		{
 			// (when the launcher goes the free area is the one beside Windows' own taskbar)
 			if (IsMaximized(window) && GetWindowRect(window, out Edges r) && ScreenOf(window, out Rectangle bounds, out Rectangle free) && Frame(r.Box, bounds) is int f)
 			{
-				Rectangle to = Rectangle.Inflate(free, f, f);
-				SetWindowPos(window, IntPtr.Zero, to.Left, to.Top, to.Width, to.Height, 0x4034u);
+				Move(window, Rectangle.Inflate(free, f, f));
 			}
 		}
 	}

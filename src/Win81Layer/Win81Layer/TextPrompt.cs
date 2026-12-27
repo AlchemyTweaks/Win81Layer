@@ -9,7 +9,7 @@ namespace Win81Layer;
 internal static class TextPrompt
 {
 	// select: how many characters are selected at first (a file name without its ending); -1 = all.
-	internal static string? Show(string title, string initial, string? caption = null, int select = -1)
+	internal static string? Show(string title, string initial, string? caption = null, int select = -1, bool secret = false)
 	{
 		try
 		{
@@ -85,25 +85,27 @@ internal static class TextPrompt
 				Height = 32.0,
 				IsCancel = true
 			};
+			PasswordBox hidden = new PasswordBox { FontSize = 14.0, Padding = new Thickness(5.0), MinHeight = 32.0, MaxLength = 400 };
 			// Windows 8 Patterns: primary = accent button, secondary = the gray pattern button, field = pattern text box.
 			ok.SetResourceReference(FrameworkElement.StyleProperty, "Metro81.AccentButton");
 			cancel.SetResourceReference(FrameworkElement.StyleProperty, "Metro81.Button");
 			box.SetResourceReference(FrameworkElement.StyleProperty, "Metro81.TextBox");
 			ok.Click += delegate
 			{
-				result = box.Text;
+				result = secret ? hidden.Password : box.Text;
 				win.DialogResult = true;
 			};
 			buttons.Children.Add(ok);
 			buttons.Children.Add(cancel);
 			Grid.SetRow(label, 0);
 			Grid.SetRow(box, 1);
+			Grid.SetRow(hidden, 1);
 			Grid.SetRow(buttons, 2);
 			if (showLabel)
 			{
 				grid.Children.Add(label);
 			}
-			grid.Children.Add(box);
+			grid.Children.Add(secret ? hidden : box);
 			grid.Children.Add(buttons);
 			win.Content = grid;
 			// Install the Metro 8.1 control theme on this window (implicit styles + theme tokens) so the buttons and the
@@ -118,6 +120,11 @@ internal static class TextPrompt
 			{
 				Logger.Log("TextPrompt theme: " + ex.Message);
 			}
+			hidden.Loaded += delegate
+			{
+				win.Activate();
+				hidden.Focus();
+			};
 			box.Loaded += delegate
 			{
 				win.Activate();
