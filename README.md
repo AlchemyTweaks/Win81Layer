@@ -80,14 +80,15 @@ there, right-click the arrow for a list, or use the switches in PC settings.
 
 Right-click the desktop and choose "Widgets" to put cards on it: clock, calendar,
 weather, music, your usual apps, system, drives, notes, a photo, GitHub, Linear,
-Slack, notifications, a map. Each card comes in up to three sizes. Drag a card to
+Slack, notifications, a map, web search. Each card comes in up to three sizes. Drag a card to
 move it, right-click it for its choices, and press the cross on it to close it.
 
 The GitHub card uses GitHub's own command line program if you are signed in there, or
 a key of yours. The Linear card needs a key of yours. Keys are kept encrypted for your
 Windows account and go only to their own service. The Slack and notifications cards
 show what apps have told Windows; that is read on your PC and never leaves it. The map
-comes from OpenStreetMap and is asked for only while there is a map card.
+comes from OpenStreetMap and is asked for only while there is a map card. The search
+card opens what you type in the browser you choose on it; nothing is sent while you type.
 
 "Start logo" in PC settings changes the sign on the Start button. For one of your
 own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
@@ -104,8 +105,11 @@ network, user-folder, control-panel, explorer, settings, store, photos, calculat
 calendar, weather, clock, notepad, terminal, task-manager, remote-desktop and paint. What
 a set does not have keeps its original icon, and so does every other app. With a set there,
 the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
-from a command, with "original" and "81" for the other two. Plain folders in Windows'
-own File Explorer stay as they are: Windows 11 takes their icon for the whole PC only.
+from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
+the whole PC, so with a set these change for every account on it. That needs the launcher
+to run as administrator; without it plain folders keep their icon.
+The desktop shows it from the next sign-in on. Where Windows draws a preview of the contents into
+a folder (the desktop, medium icons and larger), that picture is its own and stays yellow.
 
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for the seasonal looks or for Dark rest.

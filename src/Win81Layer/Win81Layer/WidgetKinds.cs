@@ -18,13 +18,15 @@ using System.Windows.Threading;
 namespace Win81Layer;
 
 // What there is to choose from.
-internal sealed record WidgetKind(string Id, string Name, string About, int Glyph, string Sizes, Func<WidgetView> Make)
+// Bar: its small size is one line, as wide as a medium card.
+internal sealed record WidgetKind(string Id, string Name, string About, int Glyph, string Sizes, Func<WidgetView> Make, bool Bar = false)
 {
 	internal static readonly WidgetKind[] All =
 	{
 		new WidgetKind("clock", "Clock", "The time, as a round clock or in large figures.", 0xE823, "SML", () => new ClockView()),
 		new WidgetKind("calendar", "Calendar", "Today and the month. Turn the wheel over it for other months.", 0xE787, "SML", () => new CalendarView()),
 		new WidgetKind("weather", "Weather", "Now and the days ahead, for your city or another one.", 0xE706, "SML", () => new WeatherView()),
+		new WidgetKind("search", "Search", "Searches the web, or opens the address you type, in the browser you choose.", 0xE721, "SM", () => new SearchView(), Bar: true),
 		new WidgetKind("music", "Now playing", "What is playing in any app, with its buttons.", 0xE8D6, "SML", () => new MusicView()),
 		new WidgetKind("apps", "Apps", "The apps you use at this hour, or the ones you choose. Drop an app on it to add it.", 0xE71D, "SML", () => new AppsView()),
 		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView()),
@@ -60,6 +62,11 @@ internal abstract class WidgetView
 	protected string Size => Item.Size;
 
 	internal virtual bool OnlyWhenSeen => false;
+
+	// How far from the right edge the cross that closes the card stands, in the middle of its height; null: in the corner.
+	internal virtual double? CrossAt => null;
+
+	internal virtual bool Closable => true;
 
 	internal abstract FrameworkElement Build();
 
@@ -1330,7 +1337,7 @@ internal sealed class AppsView : WidgetView
 		}));
 	}
 
-	private static void IconLater(PinnedApp a, Image into, int px)
+	internal static void IconLater(PinnedApp a, Image into, int px)
 	{
 		if (SettingsStore.ReadOnlyDiagnostics)
 		{

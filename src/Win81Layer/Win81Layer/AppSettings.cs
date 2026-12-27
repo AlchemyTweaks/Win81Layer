@@ -115,12 +115,6 @@ public sealed class AppSettings
 
 	public string ScreenshotApp { get; set; } = "";
 
-	// Which browser web links / web searches open in: "MetroBrowser" (default) or "System". MetroBrowserDir
-	// overrides where MetroBrowser lives (empty = <Desktop>\MetroBrowser). See WebOpen.
-	public string PreferredBrowser { get; set; } = "MetroBrowser";
-
-	public string MetroBrowserDir { get; set; } = "";
-
 	public string StartBgMode { get; set; } = "default";
 
 	public string StartBgCustomPath { get; set; } = "";

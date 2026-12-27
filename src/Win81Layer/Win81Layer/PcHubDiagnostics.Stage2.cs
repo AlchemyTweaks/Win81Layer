@@ -517,7 +517,7 @@ internal sealed partial class FakeSettingsWorld
 	public (string Kind, string App)[] ReadDefaultApps()
 	{
 		Log("get default apps");
-		return new (string, string)[] { ("Web browser", "MetroBrowser"), ("Email", "Mail"), ("PDF", "Microsoft Edge"), ("Photos", "Photos"), ("Music", "Media Player"), ("Video", "Media Player") };
+		return new (string, string)[] { ("Web browser", "Google Chrome"), ("Email", "Mail"), ("PDF", "Microsoft Edge"), ("Photos", "Photos"), ("Music", "Media Player"), ("Video", "Media Player") };
 	}
 
 	public StartupAppInfo[] ReadStartupApps()

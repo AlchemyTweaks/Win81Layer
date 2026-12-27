@@ -12164,7 +12164,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			int added = 0;
 			foreach (PinnedApp pin in resolved)
 			{
-				// Identity is exe + ARGUMENTS (+ AUMID), never the exe alone: a shortcut like "Metro Browser" runs the same
+				// Identity is exe + ARGUMENTS (+ AUMID), never the exe alone: a shortcut to a web app runs the same
 				// chrome.exe as the plain Chrome pin but with different --app arguments, so it is a DIFFERENT app. Keying on
 				// ExePath alone made every such shortcut collide with an existing pin and silently refuse to pin it.
 				bool already = _pins.Any((PinnedApp p) => SamePinIdentity(p, pin));

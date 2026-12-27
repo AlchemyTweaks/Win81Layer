@@ -311,6 +311,14 @@ internal static partial class SeasonalDiagnostics
 			SettingsStore.DiagnosticsOverride = new AppSettings();
 			check("icons-apps", on && off && AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null && AppIconOverrides.Resolve(calc) != null, $"{on} {off}");
 
+			// the plain folder's picture for every account: a copy of its own, and nothing left of it afterwards
+			string now81 = IconSets.IcoFor(set, "folder81b.ico")!, sharedOne = SystemIcons81.Shared(ico!), sharedTwo = SystemIcons81.Shared(now81);
+			bool copies = sharedOne != sharedTwo && File.ReadAllBytes(sharedTwo).SequenceEqual(File.ReadAllBytes(now81)) && !sharedTwo.StartsWith(Path.Combine(mods, "made"), StringComparison.OrdinalIgnoreCase);
+			SystemIcons81.ClearShared(sharedTwo);
+			bool kept1 = !File.Exists(sharedOne) && File.Exists(sharedTwo);
+			SystemIcons81.ClearShared();
+			check("icons-shared", copies && kept1 && !Directory.Exists(Path.Combine(mods, "shared")) && File.Exists(Path.Combine(folder, "folder.png")), sharedTwo);
+
 			// back to the original icons a full bin looks full at once
 			const string bin81 = "{645FF040-5081-101B-9F08-00AA002F954E}|", dll = "%SystemRoot%\\System32\\imageres.dll,";
 			Dictionary<string, string> bins = new() { [bin81 + "empty"] = dll + "-55", [bin81 + "full"] = dll + "-54" }, oursThere = new() { [bin81 + "full"] = "C:\\x\\Win81Layer\\icons\\recyclebin-full81a.ico" };

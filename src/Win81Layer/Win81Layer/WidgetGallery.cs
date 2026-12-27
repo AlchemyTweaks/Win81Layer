@@ -19,7 +19,7 @@ namespace Win81Layer;
 // desktop. While this is open the cards come in front of the windows, so they can be moved and closed at once.
 internal sealed class WidgetGallery : SnapSurface
 {
-	internal const double WideDip = 716.0, HighDip = 580.0;
+	internal const double WideDip = 716.0, HighDip = 616.0;
 
 	private const double Shrink = 0.8;
 
@@ -192,7 +192,8 @@ internal sealed class WidgetGallery : SnapSurface
 		_about.Text = k.About;
 		_show.Children.Clear();
 		// small and medium above, large below
-		foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 2.0 * Widgets.Unit, 0.0), ("L", 0.0, 2.0 * Widgets.Unit) })
+		(double across, double down) = k.Bar ? (0.0, Widgets.SizeOf("S", k).H + 2.0 * Widgets.Gap) : (2.0 * Widgets.Unit, 0.0);
+		foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", across, down), ("L", 0.0, 2.0 * Widgets.Unit) })
 		{
 			if (k.Sizes.Contains(size, StringComparison.Ordinal))
 			{
@@ -203,7 +204,7 @@ internal sealed class WidgetGallery : SnapSurface
 
 	private Button Offer(WidgetKind k, string size, double x, double y)
 	{
-		(double w, double h) = Widgets.SizeOf(size);
+		(double w, double h) = Widgets.SizeOf(size, k);
 		WidgetTone tone = WidgetTone.Now();
 		WidgetView v = k.Make();
 		v.Item = new WidgetItem { Kind = k.Id, Size = size };
@@ -214,7 +215,7 @@ internal sealed class WidgetGallery : SnapSurface
 		WidgetCard card = new WidgetCard(tone) { Width = w + 2.0 * WidgetCard.Shade, Height = h + 2.0 * WidgetCard.Shade, Child = body, LayoutTransform = new ScaleTransform(Shrink, Shrink), IsHitTestVisible = false };
 		string says = "Add " + k.Name.ToLowerInvariant() + ", " + (size switch { "S" => "small", "M" => "medium", _ => "large" });
 		Button b = new Button { Content = card, ToolTip = says, Cursor = Cursors.Hand, FocusVisualStyle = null, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(x - WidgetCard.Shade * Shrink, y - WidgetCard.Shade * Shrink, 0.0, 0.0), Background = Look.HitOnly };
-		b.Template = Plate(WidgetCard.Radius, Look.HitOnly);
+		b.Template = Plate(WidgetCard.RadiusFor(h), Look.HitOnly);
 		AutomationProperties.SetName(b, says);
 		b.Click += delegate
 		{

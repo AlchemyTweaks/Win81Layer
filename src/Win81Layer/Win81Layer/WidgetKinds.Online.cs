@@ -746,7 +746,8 @@ internal sealed class NewsView : ListCard
 
 	protected override int Sign => _service == null ? 0xEA8F : 0xE8BD;
 
-	protected override string? Home => _service == null ? null : WidgetNotes.Now()?.FirstOrDefault(n => Matches(n) && n.App.Contains(_service, StringComparison.OrdinalIgnoreCase)) is { } n ? "app:" + n.App : "https://app.slack.com/client";
+	protected override string? Home => _service == null ? null : WidgetNotes.Now()?.FirstOrDefault(n => Matches(n) && n.App.Contains(_service, StringComparison.OrdinalIgnoreCase)) is { } n ? "app:" + n.App
+		: AppLauncher.PackagedApp(Title) is string app ? "app:" + app : "https://app.slack.com/client";
 
 	internal override bool OnlyWhenSeen => true;
 

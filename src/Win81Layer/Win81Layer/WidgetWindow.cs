@@ -26,6 +26,9 @@ internal sealed class WidgetCard : Decorator
 
 	internal static double Radius => Look.Premium ? 22.0 : 0.0;
 
+	// A bar has fully round ends.
+	internal static double RadiusFor(double high) => Look.Premium && high < 60.0 ? high / 2.0 : Radius;
+
 	private WidgetTone _tone;
 
 	private ImageSource? _glass;
@@ -67,7 +70,7 @@ internal sealed class WidgetCard : Decorator
 		{
 			Rect body = new Rect(Shade, Shade, Math.Max(0.0, size.Width - 2.0 * Shade), Math.Max(0.0, size.Height - 2.0 * Shade));
 			c.Arrange(body);
-			RectangleGeometry clip = new RectangleGeometry(new Rect(-c.Margin.Left, -c.Margin.Top, body.Width, body.Height), Radius, Radius);   // counted from inside its margin
+			RectangleGeometry clip = new RectangleGeometry(new Rect(-c.Margin.Left, -c.Margin.Top, body.Width, body.Height), RadiusFor(body.Height), RadiusFor(body.Height));   // counted from inside its margin
 			clip.Freeze();
 			c.Clip = clip;
 		}
@@ -82,13 +85,13 @@ internal sealed class WidgetCard : Decorator
 			return;
 		}
 		Rect body = new Rect(Shade, Shade, w, h);
-		double r = Radius;
+		double r = RadiusFor(h);
 		if (Look.Premium)
 		{
 			// a few faint rounded shapes, each a little larger: a soft shade without an effect
 			for (int i = 8; i >= 1; i--)
 			{
-				double by = i * 1.05;
+				double by = 8.0 * Math.Pow(i / 8.0, 1.7);   // close together at the body, further apart outwards: it fades out instead of ending
 				dc.DrawRoundedRectangle(Shadow, null, new Rect(body.X - by, body.Y - by + 2.0, w + 2.0 * by, h + 2.0 * by), r + by, r + by);
 			}
 		}
@@ -196,6 +199,8 @@ internal sealed class WidgetWindow : Window
 		}
 		g.Children.Add(body);
 		(_close.Parent as Panel)?.Children.Remove(_close);
+		_close.VerticalAlignment = v.CrossAt == null ? VerticalAlignment.Top : VerticalAlignment.Center;
+		_close.Margin = v.CrossAt is double right ? new Thickness(0.0, 0.0, right, 0.0) : new Thickness(0.0, 8.0, 8.0, 0.0);
 		g.Children.Add(_close);
 		Card.Child = g;
 		Due = v.Next(Environment.TickCount64);
@@ -459,7 +464,8 @@ internal sealed class WidgetWindow : Window
 				}
 				if (_dragging)
 				{
-					Move(_from.X + now.X - down.X, _from.Y + now.Y - down.Y);
+					System.Drawing.Point to = Widgets.Pull(new Rectangle(_from.X + now.X - down.X, _from.Y + now.Y - down.Y, _at.Width, _at.Height));
+					Move(to.X, to.Y);
 					e.Handled = true;
 				}
 			}
@@ -577,9 +583,11 @@ internal sealed class WidgetWindow : Window
 		b.Template = t;
 	}
 
+	internal void CrossAgain() => ShowClose(IsMouseOver && !Widgets.Locked);
+
 	private void ShowClose(bool on)
 	{
-		if (_dragging)
+		if (_dragging || !View.Closable)
 		{
 			on = false;
 		}

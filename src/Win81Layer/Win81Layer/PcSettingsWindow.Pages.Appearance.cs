@@ -71,7 +71,7 @@ public sealed partial class PcSettingsWindow
 		{
 			IconSets.Choose(sets[i].Id);
 			RebuildCurrentPage();
-		}, "Folders, This PC, the Recycle Bin and Windows' own apps, everywhere at once. Every other app keeps its icon, and \"Original\" brings all of them back."));
+		}, "Folders, This PC, the Recycle Bin and Windows' own apps, everywhere at once. Every other app keeps its icon, and \"Original\" brings all of them back. Plain folders change for every account on this PC; those that show a preview of their contents stay yellow."));
 		pg.Add(ButtonRow("appearance.iconfolder", "Open folder", IconSets.OpenFolder, "Put a folder with .png or .ico files here to choose it above"));
 		pg.Add(ToggleRow("appearance.shellicons", s.ReplaceSystemIcons && IconSets.Active(s) == null, delegate(bool on)
 		{

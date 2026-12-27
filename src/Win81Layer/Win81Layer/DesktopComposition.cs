@@ -1413,7 +1413,7 @@ public static class DesktopComposition
 	private static extern bool GetMonitorInfo(nint h, ref MINFO mi);
 
 	// A window that covers its monitor's WORK AREA is effectively maximized/immersive even if it isn't in the OS
-	// "maximized" state (e.g. a frameless app that sizes itself to the work area, like Metro Browser). Such a window
+	// "maximized" state (e.g. a frameless app that sizes itself to the work area). Such a window
 	// should be flush with no 8.1 border line, exactly like a real maximized window.
 	private static bool FillsWorkArea(nint h)
 	{

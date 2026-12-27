@@ -94,6 +94,9 @@ internal static partial class SeasonalDiagnostics
 		Check("drop-on-another", taken.All(r => !r.IntersectsWith(new Rect(nx, ny, 164.0, 164.0))), $"{nx:0},{ny:0}");
 		(double fx, double fy) = Widgets.Nearest(area, 340.0, 340.0, -900.0, 5000.0, new List<Rect>());
 		Check("drop-outside", area.Contains(new Rect(fx, fy, 340.0, 340.0)) && fx < 80.0 && fy > 600.0, $"{fx:0},{fy:0}");
+		Rect screenArea = new Rect(16.0, 16.0, 1888.0, 984.0), other = new Rect(790.0, 896.0, 340.0, 52.0);
+		(double X, double Y) mid = Widgets.Nearest(screenArea, 340.0, 52.0, 772.0, 900.0, new List<Rect>()), both = Widgets.Nearest(screenArea, 340.0, 52.0, 800.0, 470.0, new List<Rect>()), beside = Widgets.Nearest(screenArea, 340.0, 164.0, 1560.0, 414.0, new List<Rect>()), full = Widgets.Nearest(screenArea, 340.0, 52.0, 790.0, 896.0, new List<Rect> { other });
+		Check("drop-in-the-middle", mid == (790.0, 896.0) && both == (790.0, 482.0) && beside == (1564.0, 412.0) && !other.IntersectsWith(new Rect(full.X, full.Y, 340.0, 52.0)), $"{mid} {both} {beside} {full}");
 		Check("full-screen-no-place", Widgets.First(area, 340.0, 340.0, new List<Rect> { area }) == null);
 
 		// months
@@ -117,6 +120,15 @@ internal static partial class SeasonalDiagnostics
 		MapView.Darken(night);
 		Check("map-at-night", night[0] < 40 && night[2] < 40 && night[4] > night[6] + 8 && night[4] < 130, string.Join(",", night));
 
+		// the search card: words are looked for, addresses are opened, and nothing but a web address ever leaves it
+		Check("search-words", SearchView.Target("  καφές & τσάι ", 0) == "https://www.google.com/search?q=%CE%BA%CE%B1%CF%86%CE%AD%CF%82%20%26%20%CF%84%CF%83%CE%AC%CE%B9" && SearchView.Target("a\" --x=1", 1) == "https://www.bing.com/search?q=a%22%20--x%3D1" && SearchView.Target("  ", 0) == null);
+		string[] sites = { "github.com", "www.google.gr/maps", "https://a.b/c d".Replace(" ", "%20"), "localhost:3000/x", "παράδειγμα.ελ" }, words = { "node.js", "readme.txt", "3.14", "file:///c:/x.exe", "javascript:alert(1)", "C:\\Windows\\notepad.exe", "e.g.", "--incognito", "a.b c.com", "shell:startup" };
+		string[] gone = sites.Where(t => SearchView.Target(t, 0)!.Contains("google.com/search")).Concat(words.Where(t => !SearchView.Target(t, 0)!.StartsWith("https://www.google.com/search?q=", StringComparison.Ordinal))).ToArray();
+		Check("search-addresses", gone.Length == 0 && SearchView.Target("github.com", 0) == "https://github.com/", string.Join(" | ", gone));
+		Check("search-places", SearchView.Place("maps", "Πάτρα", 0).StartsWith("https://www.google.com/maps/search/?api=1&query=%CE", StringComparison.Ordinal) && SearchView.Place("images", "", 2) == "https://duckduckgo.com/" && SearchView.Place("youtube", "x y", 0).EndsWith("=x%20y", StringComparison.Ordinal));
+		Check("browser-command", Browsers.Split("\"C:\\a b\\c.exe\" \"D:\\x\"") == ("C:\\a b\\c.exe", "\"D:\\x\"") && Browsers.Split("C:\\p q\\ie.exe") == ("C:\\p q\\ie.exe", "") && Browsers.Split(null) == ("", "") && Browsers.Short("Google Chrome") == "Chrome");
+		Check("browsers", Browsers.All().Length > 0 && Browsers.All().All(b => File.Exists(b.Exe)), string.Join(", ", Browsers.All().Select(b => b.Name)) + "; Windows uses " + (Browsers.Default()?.Name ?? "another"));
+
 		// pictures: every card in every size over a landscape, dark and light
 		string scene = Path.Combine(outDir, "scene.png");
 		SavePng(Scene(window: false), scene);
@@ -129,16 +141,16 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
 			double glassMs = sw.Elapsed.TotalMilliseconds;
 			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
-			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map" }) })
+			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }) })
 			{
 				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
 				double left = 60.0;
 				foreach (string kind in kinds)
 				{
 					WidgetKind k = WidgetKind.Find(kind)!;
-					foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 0.0, 176.0), ("L", 0.0, 352.0) })
+					foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 0.0, 176.0), ("L", 0.0, 352.0) }.Where(z => k.Sizes.Contains(z.Item1)))
 					{
-						(double w, double h) = Widgets.SizeOf(size);
+						(double w, double h) = Widgets.SizeOf(size, k);
 						sw.Restart();
 						WidgetView v = k.Make();
 						v.Item = new WidgetItem { Kind = kind, Size = size };
@@ -208,6 +220,48 @@ internal static partial class SeasonalDiagnostics
 			}
 		}
 		Check("focus-untouched", GetForegroundWindow() == front);
+		// words, Enter, and they go once to the chosen browser; the field is empty again. A browser that is gone: the usual one
+		List<string> opened = new List<string>();
+		SearchView.OpenForTest = (b, link) => opened.Add((b?.Name ?? "-") + " " + link);
+		try
+		{
+			Browsers.Browser one = Browsers.All()[^1];
+			foreach (string id in new[] { one.Id, "gone" })
+			{
+				bool bar = id == "gone";
+				WidgetItem item = new WidgetItem { Kind = "search", Size = bar ? "S" : "M", Screen = "none" };
+				(item.Set["browser"], item.Set["engine"]) = (id, "duckduckgo");
+				WidgetWindow w = new WidgetWindow(item, WidgetTone.Dark);
+				w.Put(new Rectangle(-9000, -9000, 340, bar ? 52 : 164));
+				w.Appear(false);
+				w.Dispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+				System.Windows.Controls.TextBox field = Parts(w.Card).OfType<System.Windows.Controls.TextBox>().Single();
+				bool still = w.View.Closable;
+				field.Text = "github.com/dotnet";
+				w.Card.UpdateLayout();
+				if (bar)
+				{
+					Check("search-bar", still && !w.View.Closable && field.ActualWidth > 150.0 && field.ActualHeight < 40.0, $"{field.ActualWidth:0}x{field.ActualHeight:0}");
+				}
+				w.Card.BeginAnimation(UIElement.OpacityProperty, null);
+				RenderTargetBitmap typedShot = new RenderTargetBitmap((int)w.Card.ActualWidth * 2, (int)w.Card.ActualHeight * 2, 192.0, 192.0, PixelFormats.Pbgra32);
+				typedShot.Render(w.Card);
+				SavePng(typedShot, Path.Combine(outDir, bar ? "search-bar.png" : "search-medium.png"));
+				foreach (string typed in new[] { "", "two words" })
+				{
+					field.Text = typed;
+					field.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(field)!, 0, System.Windows.Input.Key.Return) { RoutedEvent = UIElement.KeyDownEvent });
+				}
+				opened.Add(field.Text.Length == 0 ? "empty" : "left");
+				w.Leave(false);
+			}
+			const string to = " https://duckduckgo.com/?q=two%20words";
+			Check("search-typed", opened.SequenceEqual(new[] { one.Name + to, "empty", (Browsers.Default()?.Name ?? "-") + to, "empty" }), string.Join(" | ", opened));
+		}
+		finally
+		{
+			SearchView.OpenForTest = null;
+		}
 		// once more, now that the code is warm: what one more card costs in the lighter drawing mode of the launcher
 		RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 		List<string> parts = new List<string>();
@@ -307,7 +361,7 @@ internal static partial class SeasonalDiagnostics
 		Mods.TestFolder = null;
 
 		// the gallery
-		foreach (string kind in new[] { "clock", "weather" })
+		foreach (string kind in new[] { "clock", "search" })
 		{
 			WidgetGallery g = new WidgetGallery(System.Windows.Forms.Screen.PrimaryScreen!);
 			g.Pick(WidgetKind.Find(kind)!);
@@ -323,6 +377,8 @@ internal static partial class SeasonalDiagnostics
 	}
 
 	// The first text or part that does not lie inside the card's body.
+	private static IEnumerable<DependencyObject> Parts(DependencyObject of) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(of)).Select(i => VisualTreeHelper.GetChild(of, i)).SelectMany(c => Parts(c).Prepend(c));
+
 	private static string? Overflow(WidgetCard card, double w, double h)
 	{
 		string? found = null;

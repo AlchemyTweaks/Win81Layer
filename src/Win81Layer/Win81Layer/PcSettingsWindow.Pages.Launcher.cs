@@ -781,10 +781,6 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.PlaceSearchEngine = i == 1 ? "Google" : "Bing"; });
 		}));
-		pg.Add(ChoiceRow("start.browser", new[] { "MetroBrowser", "System default" }, string.Equals(s.PreferredBrowser, "System", StringComparison.OrdinalIgnoreCase) ? 1 : 0, delegate(int i)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.PreferredBrowser = i == 1 ? "System" : "MetroBrowser"; });
-		}));
 		pg.Add(ButtonRow("start.explore", "Explore", delegate { MetroPlaceSearchWindow.ShowFor(""); }, "Maps and facts about a place"));
 		pg.Header("More");
 		pg.Add(LinkRow("start.windows"));

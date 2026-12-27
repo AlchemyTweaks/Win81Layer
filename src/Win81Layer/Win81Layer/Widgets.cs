@@ -62,12 +62,15 @@ internal static class Widgets
 	// counted from the right edge of the screen, where the desktop has no icons.
 	internal const double Unit = 88.0, Gap = 12.0, Margin = 16.0, Half = Unit / 2.0;
 
-	internal static (double W, double H) SizeOf(string size) => size switch
+	internal static (double W, double H) SizeOf(string size, WidgetKind? kind = null) => size switch
 	{
+		"S" when kind is { Bar: true } => (4.0 * Unit - Gap, 52.0),
 		"L" => (4.0 * Unit - Gap, 4.0 * Unit - Gap),
 		"M" => (4.0 * Unit - Gap, 2.0 * Unit - Gap),
 		_ => (2.0 * Unit - Gap, 2.0 * Unit - Gap)
 	};
+
+	private static (double W, double H) SizeOf(WidgetItem i) => SizeOf(i.Size, WidgetKind.Find(i.Kind));
 
 	private const string StateName = "widgets";
 
@@ -164,6 +167,13 @@ internal static class Widgets
 					{
 						book = brought;
 						DurableStateStore.CommitSoon(StateName, FilePath, Write(brought), j => Read(j) != null);
+					}
+					else
+					{
+						// the user's cards stay as they are; what comes is a kind not there yet, or the same card by its id
+						book.Items.RemoveAll(i => brought.Items.Any(b => b.Id == i.Id));
+						book.Items.AddRange(brought.Items.Where(b => book.Items.All(i => i.Kind != b.Kind)));
+						DurableStateStore.CommitSoon(StateName, FilePath, Write(book), j => Read(j) != null);
 					}
 				}
 			}
@@ -308,8 +318,13 @@ internal static class Widgets
 
 	internal static void Resize(WidgetWindow w, string size)
 	{
+		Screen s = ScreenOf(w.Item);
+		Rect area = AreaOf(s, MonitorDpi.ScaleFor(s.Bounds));
+		double middle = area.Left + area.Width / 2.0, old = SizeOf(w.Item).W;
 		w.Item.Size = w.Kind.Fit(size);
-		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, ScreenOf(w.Item), w.Item.X, w.Item.Y);
+		// what stood in the middle of the screen stays in the middle
+		double x = Math.Abs(w.Item.X + old / 2.0 - middle) < 2.0 ? middle - SizeOf(w.Item).W / 2.0 : w.Item.X;
+		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, s, x, w.Item.Y);
 		w.Rebuild(Tone);
 		w.Put(PixelsOf(w.Item));
 		Save();
@@ -348,7 +363,7 @@ internal static class Widgets
 	{
 		Screen s = ScreenOf(i);
 		double k = MonitorDpi.ScaleFor(s.Bounds);
-		(double w, double h) = SizeOf(i.Size);
+		(double w, double h) = SizeOf(i);
 		Rect area = AreaOf(s, k);
 		double x = Math.Clamp(i.X, area.Left, Math.Max(area.Left, area.Right - w)), y = Math.Clamp(i.Y, area.Top, Math.Max(area.Top, area.Bottom - h));
 		return new Rectangle(Origin(s).X + (int)Math.Round(x * k), Origin(s).Y + (int)Math.Round(y * k), (int)Math.Round(w * k), (int)Math.Round(h * k));
@@ -373,23 +388,52 @@ internal static class Widgets
 
 	internal static (double X, double Y) NearestPlace(WidgetItem i, Screen s, double x, double y)
 	{
-		(double w, double h) = SizeOf(i.Size);
+		(double w, double h) = SizeOf(i);
 		return Nearest(AreaOf(s, MonitorDpi.ScaleFor(s.Bounds)), w, h, x, y, Taken(i, s));
 	}
 
 	private static List<Rect> Taken(WidgetItem but, Screen s) => _book.Items.Where(o => o != but && o.X >= 0.0 && ScreenOf(o).DeviceName == s.DeviceName).Select(o =>
 	{
-		(double w, double h) = SizeOf(o.Size);
+		(double w, double h) = SizeOf(o);
 		return new Rect(o.X, o.Y, w, h);
 	}).ToList();
+
+	// While it is dragged, a card holds on to the middle of the screen when it comes near; there also to half the height.
+	internal static System.Drawing.Point Pull(Rectangle at)
+	{
+		Screen s = Screen.FromRectangle(at);
+		Rectangle free = FreeOf(s);
+		double near = 14.0 * MonitorDpi.ScaleFor(s.Bounds);
+		int x = free.X + (free.Width - at.Width) / 2, y = free.Y + (free.Height - at.Height) / 2;
+		return Math.Abs(at.X - x) > near ? at.Location : new System.Drawing.Point(x, Math.Abs(at.Y - y) > near ? at.Y : y);
+	}
 
 	internal static (double X, double Y) Nearest(Rect area, double w, double h, double x, double y, List<Rect> taken)
 	{
 		(double X, double Y) best = (area.Right - w, area.Top);
 		double least = double.MaxValue;
+		List<double> across = new List<double>(), down = new List<double>();
+		// the middle of the screen is a place too, though the grid rarely meets it
+		double middle = area.Left + (area.Width - w) / 2.0, half = area.Top + (area.Height - h) / 2.0;
+		if (middle >= area.Left && Math.Abs(x - middle) <= 24.0)
+		{
+			across.Add(x = middle);
+			if (half >= area.Top && Math.Abs(y - half) <= 24.0)
+			{
+				down.Add(y = half);
+			}
+		}
 		for (double px = area.Right - w; px >= area.Left - 0.5; px -= Half)
 		{
-			for (double py = area.Top; py + h <= area.Bottom + 0.5; py += Half)
+			across.Add(px);
+		}
+		for (double py = area.Top; py + h <= area.Bottom + 0.5; py += Half)
+		{
+			down.Add(py);
+		}
+		foreach (double px in across)
+		{
+			foreach (double py in down)
 			{
 				double far = (px - x) * (px - x) + (py - y) * (py - y);
 				if (far < least && Free(new Rect(px, py, w, h), taken))
@@ -406,7 +450,7 @@ internal static class Widgets
 	internal static (double X, double Y) FreePlace(WidgetItem i, Screen s, IReadOnlyList<Rectangle> icons)
 	{
 		double k = MonitorDpi.ScaleFor(s.Bounds);
-		(double w, double h) = SizeOf(i.Size);
+		(double w, double h) = SizeOf(i);
 		List<Rect> cards = Taken(i, s);
 		List<Rect> all = cards.Concat(icons.Select(r => new Rect((r.X - Origin(s).X) / k, (r.Y - Origin(s).Y) / k, r.Width / k, r.Height / k))).ToList();
 		return First(AreaOf(s, k), w, h, all) ?? First(AreaOf(s, k), w, h, cards) ?? NearestPlace(i, s, double.MaxValue / 4.0, 0.0);

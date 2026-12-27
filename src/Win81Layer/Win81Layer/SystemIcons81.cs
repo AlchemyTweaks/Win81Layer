@@ -302,7 +302,7 @@ internal static class SystemIcons81
 			// so folders return to native even if the CLSID snapshot is gone; the RefreshIcons at the end repaints them.
 			RestoreShellIcons();
 			// Revert the native library-folder desktop.ini icons (own snapshot; byte-exact original restored).
-			bool mended = RestoreKnownFolderIcons();
+			bool mended = RestoreKnownFolderIcons() | RestoreMachineFolders();
 			if (!IsApplied)
 			{
 				foreach ((string clsid, string value, _) in Overrides.Where(o => IsOurs(ReadValue(o.Clsid, o.Value))).ToArray())
@@ -314,7 +314,7 @@ internal static class SystemIcons81
 				if (mended)
 				{
 					RefreshIcons();
-					Logger.Log("[sysicons] icons of an earlier version were left; Windows' own are back");
+					Logger.Log("[sysicons] icons were left from before; Windows' own are back");
 				}
 				return;   // already native — do NOT run RefreshIcons/ClearIconCache every boot (that blanks the icons)
 			}
@@ -453,21 +453,21 @@ internal static class SystemIcons81
 		}
 	}
 
-	private static string ReadShellIcon(string index)
+	private static string ReadShellIcon(string index, bool machine = false)
 	{
-		using RegistryKey k = Registry.CurrentUser.OpenSubKey(ShellIconsPath);
+		using RegistryKey k = (machine ? Registry.LocalMachine : Registry.CurrentUser).OpenSubKey(ShellIconsPath);
 		return k?.GetValue(index) as string;
 	}
 
-	private static void WriteShellIcon(string index, string data)
+	private static void WriteShellIcon(string index, string data, bool machine = false)
 	{
-		using RegistryKey k = Registry.CurrentUser.CreateSubKey(ShellIconsPath);
+		using RegistryKey k = (machine ? Registry.LocalMachine : Registry.CurrentUser).CreateSubKey(ShellIconsPath);
 		k?.SetValue(index, data, RegistryValueKind.ExpandString);
 	}
 
-	private static void DeleteShellIcon(string index)
+	private static void DeleteShellIcon(string index, bool machine = false)
 	{
-		using RegistryKey k = Registry.CurrentUser.OpenSubKey(ShellIconsPath, writable: true);
+		using RegistryKey k = (machine ? Registry.LocalMachine : Registry.CurrentUser).OpenSubKey(ShellIconsPath, writable: true);
 		try
 		{
 			k?.DeleteValue(index, throwOnMissingValue: false);
@@ -482,7 +482,7 @@ internal static class SystemIcons81
 	// value is already ours, so Restore deletes back to native). Returns true if a registry value actually changed.
 	private static bool ApplyShellIcons()
 	{
-		bool changed = false;
+		bool changed = ApplyMachineFolders();
 		try
 		{
 			Dictionary<string, string> snap = (File.Exists(ShellIconsSnapPath) ? (JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ShellIconsSnapPath)) ?? new Dictionary<string, string>()) : new Dictionary<string, string>());
@@ -537,6 +537,130 @@ internal static class SystemIcons81
 		{
 			WriteShellIcon(index, orig);
 		}
+	}
+
+	// Windows 11 no longer looks at the user's values above: it takes the plain folder's icon for the whole PC only. So
+	// these two are written there too, which needs an administrator; without one, plain folders keep their icon. The
+	// pictures lie where every account can read them.
+	private static string SharedDir => Mods.TestFolder is string test ? Path.Combine(test, "shared", "icons") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Win81Layer", "icons");
+
+	private static string MachineSnapPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "machine-icons.snap");
+
+	internal static string Shared(string icon)
+	{
+		string shared = Path.Combine(SharedDir, Path.GetFileName(icon));
+		if (!File.Exists(shared) || new FileInfo(shared).Length != new FileInfo(icon).Length)
+		{
+			Directory.CreateDirectory(SharedDir);
+			File.Copy(icon, shared, overwrite: true);
+		}
+		return shared;
+	}
+
+	// What is in the shared folder and not in use any more; the folders go with the last picture.
+	internal static void ClearShared(params string?[] keep)
+	{
+		if (!Directory.Exists(SharedDir))
+		{
+			return;
+		}
+		foreach (string f in Directory.GetFiles(SharedDir, "folder*.ico").Where(f => !keep.Contains(f, StringComparer.OrdinalIgnoreCase)))
+		{
+			try { File.Delete(f); } catch (Exception ex) { Logger.Log("[sysicons] shared icon: " + ex.Message); }
+		}
+		foreach (string d in new[] { SharedDir, Path.GetDirectoryName(SharedDir)! })
+		{
+			if (!Directory.EnumerateFileSystemEntries(d).Any())
+			{
+				Directory.Delete(d);
+			}
+		}
+	}
+
+	private static bool ApplyMachineFolders()
+	{
+		bool changed = false;
+		try
+		{
+			Dictionary<string, string?> snap = File.Exists(MachineSnapPath) ? JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(MachineSnapPath)) ?? new() : new();
+			if (ShellIconOverrides.All(o => IconPath(o.File) == null))
+			{
+				return RestoreMachineFolders();   // this set has no folders
+			}
+			foreach ((string index, _) in ShellIconOverrides.Where(o => !snap.ContainsKey(o.Index)))
+			{
+				string? now = ReadShellIcon(index, machine: true);
+				snap[index] = IsOurs(now) ? null : now;
+			}
+			File.WriteAllText(MachineSnapPath, JsonSerializer.Serialize(snap));   // before anything is written
+			List<string?> used = new();
+			foreach ((string index, string file) in ShellIconOverrides)
+			{
+				// a set with one of the two uses it for both: an open folder must not turn yellow
+				string want = Shared((IconPath(file) ?? ShellIconOverrides.Select(o => IconPath(o.File)).First(i => i != null))!);
+				used.Add(want);
+				if (!string.Equals(ReadShellIcon(index, machine: true), want, StringComparison.OrdinalIgnoreCase))
+				{
+					WriteShellIcon(index, want, machine: true);
+					changed = true;
+				}
+			}
+			ClearShared(used.ToArray());
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[sysicons] plain folders keep their icon: " + ex.Message);
+			if (!ShellIconOverrides.Any(o => IsOurs(ReadShellIcon(o.Index, machine: true))))
+			{
+				try { File.Delete(MachineSnapPath); ClearShared(); } catch { }   // nothing was written, nothing to put back
+			}
+		}
+		return changed;
+	}
+
+	private static bool RestoreMachineFolders()
+	{
+		bool changed = false;
+		try
+		{
+			Dictionary<string, string?> snap = File.Exists(MachineSnapPath) ? JsonSerializer.Deserialize<Dictionary<string, string?>>(File.ReadAllText(MachineSnapPath)) ?? new() : new();
+			foreach ((string index, _) in ShellIconOverrides)
+			{
+				if (!IsOurs(ReadShellIcon(index, machine: true)))
+				{
+					continue;   // not there, or changed by something else since: left alone
+				}
+				if (snap.GetValueOrDefault(index) is string orig && OriginalFileResolves(orig))
+				{
+					WriteShellIcon(index, orig, machine: true);
+				}
+				else
+				{
+					DeleteShellIcon(index, machine: true);
+				}
+				changed = true;
+			}
+			if (ShellIconOverrides.Any(o => IsOurs(ReadShellIcon(o.Index, machine: true))))
+			{
+				Logger.Log("[sysicons] the plain folders' icon could not be put back; tried again at the next start");
+				return false;   // (the note and the pictures stay)
+			}
+			if (changed)
+			{
+				using RegistryKey? k = Registry.LocalMachine.OpenSubKey(ShellIconsPath);
+				if (k is { ValueCount: 0, SubKeyCount: 0 })
+				{
+					Registry.LocalMachine.DeleteSubKey(ShellIconsPath, throwOnMissingSubKey: false);
+				}
+			}
+			File.Delete(MachineSnapPath);
+			ClearShared();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[sysicons] plain folders restore: " + ex.Message);
+		}
+		return changed;
 	}
 
 	private static void RestoreShellIcons()

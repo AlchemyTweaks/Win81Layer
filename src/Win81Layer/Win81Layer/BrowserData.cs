@@ -9,9 +9,8 @@ using System.Text.RegularExpressions;
 
 namespace Win81Layer;
 
-// Two-way link with MetroBrowser: reads the browser's own data (user bookmarks + history) and the Chrome bookmarks
-// MetroBrowser mirrors/shows, so the launcher's Smart Search can surface them. Read-only local files, no network.
-// Results open through WebOpen (i.e. in MetroBrowser). Briefly cached so typing stays snappy.
+// Chrome's bookmarks for the launcher's search. Local files, only read, no network. Kept for a moment so typing stays
+// quick; what is chosen opens through WebOpen.
 public static class BrowserData
 {
 	public readonly record struct Entry(string Title, string Url, bool Bookmark);
@@ -19,9 +18,6 @@ public static class BrowserData
 	private static readonly object Gate = new object();
 	private static List<Entry>? _cache;
 	private static DateTime _cacheAtUtc;
-
-	private static string MetroDataDir()
-		=> Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "metro-browser");
 
 	public static IReadOnlyList<Entry> All()
 	{
@@ -40,15 +36,10 @@ public static class BrowserData
 				if (!seen.Add(url)) return;
 				list.Add(new Entry(string.IsNullOrWhiteSpace(title) ? url : title!.Trim(), url, bm));
 			}
-			// 1) MetroBrowser's own user bookmarks
-			ReadArray(Path.Combine(MetroDataDir(), "bookmarks.json"), el => Add(Str(el, "title"), Str(el, "url"), bm: true));
-			// 2) Chrome bookmarks (the set MetroBrowser mirrors & shows)
 			foreach ((string t, string u) in ChromeBookmarks())
 			{
 				Add(t, u, bm: true);
 			}
-			// 3) MetroBrowser history (newest first)
-			ReadArray(Path.Combine(MetroDataDir(), "history.json"), el => Add(Str(el, "title"), Str(el, "url"), bm: false));
 			_cache = list;
 			_cacheAtUtc = DateTime.UtcNow;
 			return list;
@@ -77,23 +68,6 @@ public static class BrowserData
 	public static string Host(string url)
 	{
 		try { return new Uri(url).Host.Replace("www.", ""); } catch { return url; }
-	}
-
-	private static void ReadArray(string path, Action<JsonElement> onItem)
-	{
-		try
-		{
-			if (!File.Exists(path)) return;
-			using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-			if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
-			foreach (JsonElement el in doc.RootElement.EnumerateArray())
-			{
-				onItem(el);
-			}
-		}
-		catch
-		{
-		}
 	}
 
 	private static IEnumerable<(string, string)> ChromeBookmarks()

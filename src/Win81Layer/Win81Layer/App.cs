@@ -1749,7 +1749,7 @@ public partial class App : System.Windows.Application
 				List<PinnedApp> current = TaskbarPins.Load();
 				// Must mirror TaskbarWindow.SamePinIdentity exactly: exe + arguments + AUMID. Comparing the exe alone
 				// would report a false "already pinned" for shortcuts that share an exe but differ in arguments
-				// (e.g. Metro Browser vs plain Chrome) — the very bug this hook exists to catch.
+				// (e.g. a web app vs plain Chrome): the very bug this hook exists to catch.
 				bool already = resolved != null && current.Any((PinnedApp p) =>
 					string.Equals(p.ExePath ?? p.LaunchPath, resolved.ExePath ?? resolved.LaunchPath, StringComparison.OrdinalIgnoreCase)
 					&& string.Equals(p.Args ?? "", resolved.Args ?? "", StringComparison.OrdinalIgnoreCase)

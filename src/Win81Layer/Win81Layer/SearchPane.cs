@@ -2173,7 +2173,7 @@ public sealed class SearchPane : Window
 		{
 			if (WebOpen.IsWeb(cmd))
 			{
-				WebOpen.Url(cmd);   // web search / web result -> preferred browser (MetroBrowser)
+				WebOpen.Url(cmd);
 				return;
 			}
 			ShellLaunch.Run(delegate

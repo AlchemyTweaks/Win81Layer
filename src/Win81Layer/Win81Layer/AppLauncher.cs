@@ -220,8 +220,7 @@ public static class AppLauncher
 				return false;
 			}
 			RefreshEnvironment();
-			// Web links / tiles / place-search cards all funnel through here; route http(s) to the preferred
-			// browser (MetroBrowser by default) instead of the system default browser. See WebOpen.
+			// Web links, tiles and place cards all come through here: they open in the browser Windows uses.
 			if (WebOpen.IsWeb(launchPath))
 			{
 				WebOpen.Url(launchPath);
@@ -406,6 +405,13 @@ public static class AppLauncher
 			}
 		}
 		return null;
+	}
+
+	// The Windows name of an installed Store app, by the name it shows; null when there is none.
+	internal static string? PackagedApp(string name)
+	{
+		string aumid = PackagedIdentities().FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.CurrentCultureIgnoreCase)).Aumid;
+		return string.IsNullOrWhiteSpace(aumid) ? null : aumid;
 	}
 
 	public static bool IsWindowsAppsPath(string? path)

@@ -630,7 +630,7 @@ internal static class HubCatalog
 			R("taskbar.windows", "More", "Windows taskbar settings", "Ρυθμίσεις γραμμής εργασιών των Windows", "native taskbar|εγγενής γραμμή εργασιών", Ln, P("ms-settings:taskbar")),
 
 			R("taskbar.icons", "Clock & icons", "App icons beside the clock", "Εικονίδια εφαρμογών δίπλα στο ρολόι", "tray icons choose show hide arrow|εικονίδια επιλογή εμφάνιση απόκρυψη", Dr),
-			R("taskbar.widgets", "Widgets", "Show widgets on the desktop", "Widgets στην επιφάνεια εργασίας", "widgets desktop cards gadgets clock calendar weather music notes photo macos|γραφικά στοιχεία κάρτες ρολόι ημερολόγιο καιρός μουσική σημειώσεις φωτογραφία", Tg),
+			R("taskbar.widgets", "Widgets", "Show widgets on the desktop", "Widgets στην επιφάνεια εργασίας", "widgets desktop cards gadgets clock calendar weather music notes photo web search bar macos|γραφικά στοιχεία κάρτες ρολόι ημερολόγιο καιρός μουσική σημειώσεις φωτογραφία", Tg),
 			R("taskbar.widgetadd", "Widgets", "Add widgets", "Προσθήκη widgets", "widget gallery choose add size|επιλογή προσθήκη μέγεθος", Bt),
 			R("taskbar.snap", "Windows", "Help me arrange windows", "Βοήθεια στη στοίχιση παραθύρων", "snap layouts assist halves thirds quarters edges side by side win z|στοίχιση παράθυρα μισά τέταρτα άκρες δίπλα δίπλα", Tg),
 
@@ -654,7 +654,6 @@ internal static class HubCatalog
 			R("start.newsapp", "Live tiles", "News app", "Εφαρμογή ειδήσεων", "open news pin tile|άνοιγμα ειδήσεων καρφίτσωμα", Bt),
 			R("start.google", "Live tiles", "Google (Mail & Agenda)", "Google (Αλληλογραφία και Ημερολόγιο)", "gmail calendar sign in|ημερολόγιο σύνδεση", Bt),
 			R("start.searchengine", "Search", "Web search engine", "Μηχανή αναζήτησης", "bing google|αναζήτηση", Ch),
-			R("start.browser", "Search", "Open web results in", "Άνοιγμα αποτελεσμάτων web σε", "browser metrobrowser default|πρόγραμμα περιήγησης", Ch),
 			R("start.explore", "Search", "Explore a place", "Εξερεύνηση τοποθεσίας", "maps places|χάρτες τοποθεσίες", Bt),
 			R("start.windows", "More", "Windows Start settings", "Ρυθμίσεις Έναρξης των Windows", "start menu native|εγγενές μενού", Ln, P("ms-settings:personalization-start")),
 
