@@ -90,6 +90,48 @@ internal static partial class ContextMenuDiagnostics
 				}
 			}
 			Check("cut-and-paste-25-times", lost == 0, lost + " lost" + lostWhy);
+
+			// the same while another program keeps opening the clipboard (a clipboard manager, a remote desktop, the virus scanner)
+			(int copied, int none, string how) = await Contended(sub, New, wait: true);
+			Check("cut-stays-a-cut-on-a-busy-clipboard", copied == 0 && none == 0, copied + " copied, " + none + " not pasted" + how);
+			(copied, none, how) = await Contended(sub, New, wait: false);
+			Check("paste-right-after-the-cut", copied == 0 && none == 0, copied + " copied, " + none + " not pasted" + how);
+
+			// cut in another program: its files come when asked for (as Explorer's do), and the clipboard is empty after the move
+			string foreign = New("from another program.txt"), arrived = Path.Combine(sub, "from another program.txt");
+			DataObject theirs = new DataObject();
+			theirs.SetFileDropList(new System.Collections.Specialized.StringCollection { foreign });
+			theirs.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(2)));
+			await Until(() => { Clipboard.SetDataObject(theirs, copy: false); return true; }, 1000);
+			FileShell.PasteInto(sub);
+			bool moved = await Until(() => File.Exists(arrived) && !File.Exists(foreign), 2500);
+			Check("cut-in-another-program", moved && await Until(() => !Clipboard.ContainsFileDropList(), 1000), "moved=" + moved + " " + FileShell.LastPaste);
+			File.Delete(arrived);
+			// what we cut is a cut for other programs too: they read it their own way
+			string[] pair = new string[] { New("ένα.txt"), New("δύο.txt") };
+			FileShell.Cut(pair);
+			Check("cut-read-by-another-program", await Until(() => Clipboard.GetFileDropList().Cast<string>().SequenceEqual(pair) && Clipboard.GetData("Preferred DropEffect") is MemoryStream m && m.ReadByte() == 2, 1000));
+			// held for longer than anyone waits: said, and nothing moved or copied
+			string said = "";
+			Action<string, string> tell = FileShell.Tell;
+			FileShell.Tell = (title, text) => said = title + ": " + text;
+			System.Threading.Thread hold = new System.Threading.Thread((System.Threading.ThreadStart)delegate
+			{
+				while (!OpenClipboard(IntPtr.Zero)) { System.Threading.Thread.Sleep(1); }
+				System.Threading.Thread.Sleep(3600);
+				CloseClipboard();
+			}) { IsBackground = true };
+			hold.Start();
+			await Task.Delay(60);
+			FileShell.PasteInto(sub);
+			bool told = await Until(() => said.StartsWith("Paste: "), 3500);
+			await Until(() => !hold.IsAlive, 1500);
+			FileShell.Tell = tell;
+			Check("busy-clipboard-is-said", told && pair.All(File.Exists) && !File.Exists(Path.Combine(sub, "ένα.txt")), said + " / " + FileShell.LastPaste);
+			File.Delete(Path.Combine(sub, "ένα.txt"));
+			File.Delete(Path.Combine(sub, "δύο.txt"));
+			File.Delete(pair[0]);
+			File.Delete(pair[1]);
 			await Act("copy-path", Menu(note), "Copy path", () => Clipboard.GetText() == "\"" + note + "\"", 1000);
 
 			// delete
@@ -356,6 +398,58 @@ internal static partial class ContextMenuDiagnostics
 		return zip.Entries.Count(e => e.Name.Length > 0);
 	}
 
+	// 12 cuts, each pasted (after a moment, or at once), with a second user of the clipboard: how many became copies, how many did nothing.
+	private static async Task<(int Copied, int None, string How)> Contended(string sub, Func<string, string, string> make, bool wait)
+	{
+		bool stop = false;
+		System.Threading.Thread other = new System.Threading.Thread((System.Threading.ThreadStart)delegate
+		{
+			Random r = new Random(7);
+			while (!System.Threading.Volatile.Read(ref stop))
+			{
+				if (OpenClipboard(IntPtr.Zero))
+				{
+					System.Threading.Thread.Sleep(r.Next(5, 45));
+					CloseClipboard();
+				}
+				System.Threading.Thread.Sleep(r.Next(1, 12));
+			}
+		}) { IsBackground = true };
+		other.Start();
+		int copied = 0, none = 0;
+		string how = "";
+		try
+		{
+			for (int i = 1; i <= 12; i++)
+			{
+				string file = make((wait ? "busy " : "at once ") + i + ".txt", "test"), there = Path.Combine(sub, Path.GetFileName(file));
+				FileShell.Cut(file);
+				if (wait)
+				{
+					await Task.Delay(250);
+				}
+				FileShell.PasteInto(sub);
+				if (!await Until(() => !File.Exists(file) && File.Exists(there), 2500))
+				{
+					_ = File.Exists(there) ? copied++ : none++;
+					how += "; #" + i + " " + FileShell.LastPaste;
+				}
+				File.Delete(file);
+				File.Delete(there);
+			}
+		}
+		finally
+		{
+			System.Threading.Volatile.Write(ref stop, true);
+			other.Join(500);
+		}
+		return (copied, none, how);
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool OpenClipboard(nint owner);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool CloseClipboard();
+
 	private static IDataObject? SaveClipboard()
 	{
 		try
@@ -364,7 +458,12 @@ internal static partial class ContextMenuDiagnostics
 			bool any = false;
 			if (Clipboard.ContainsText()) { copy.SetText(Clipboard.GetText()); any = true; }
 			if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image) { copy.SetImage(image); any = true; }
-			if (Clipboard.ContainsFileDropList()) { copy.SetFileDropList(Clipboard.GetFileDropList()); any = true; }
+			if (Clipboard.ContainsFileDropList())
+			{
+				copy.SetFileDropList(Clipboard.GetFileDropList());
+				if (Clipboard.GetData("Preferred DropEffect") is MemoryStream effect) { copy.SetData("Preferred DropEffect", new MemoryStream(effect.ToArray())); }   // cut stays cut
+				any = true;
+			}
 			return any ? copy : null;
 		}
 		catch

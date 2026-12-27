@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -394,17 +393,28 @@ internal static class FileShell
 	// Off the UI thread: another program can hold the clipboard, and waiting for it would freeze the bar.
 	private static void SetClipboardFiles(System.Collections.Generic.IReadOnlyList<string> paths, bool move)
 	{
+		if (paths.Count == 0)
+		{
+			return;
+		}
+		int turn = System.Threading.Interlocked.Increment(ref _clipboardTurn);
+		System.Threading.Interlocked.Increment(ref _clipboardWrites);   // counted here already, so a paste right after it waits
 		Work("clipboard", delegate
 		{
-			StringCollection files = new StringCollection();
-			foreach (string path in paths)
+			bool done;
+			try
 			{
-				files.Add(path);
+				done = WriteClipboardFiles(paths, move, turn);
 			}
-			DataObject data = new DataObject();
-			data.SetFileDropList(files);
-			data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(move ? 2 : 5)));   // move, or copy + link as Explorer says it
-			Clipboard.SetDataObject(data, copy: true);
+			finally
+			{
+				System.Threading.Interlocked.Decrement(ref _clipboardWrites);
+			}
+			if (!done)
+			{
+				Logger.Log("clipboard: busy, nothing was " + (move ? "cut" : "copied"));
+				Tell(move ? "Cut" : "Copy", "Another program is using the clipboard, so nothing was " + (move ? "cut" : "copied") + ". Try again in a moment.");
+			}
 		});
 	}
 
@@ -528,47 +538,162 @@ internal static class FileShell
 		}
 	}
 
-	// The files on the clipboard and whether they were cut. Whoever put them there may still be writing (Windows completes the
-	// clipboard in two steps) or another program may hold it for a moment: read again until two looks agree, half a second at most.
-	private static bool ReadClipboardFiles(out string[] files, out bool move, out uint stamp)
+	// The files on the clipboard and whether they were cut, read in one go while nobody else can touch it. A cut mark that is
+	// announced but cannot be read is no answer: taking the files without it would turn the cut into a copy.
+	private static bool ReadClipboardFiles(out string[] files, out bool move, out uint stamp, out bool busy)
 	{
 		files = Array.Empty<string>();
-		move = false;
+		move = busy = false;
 		stamp = 0u;
-		for (int attempt = 0; attempt < 20; attempt++)
+		Stopwatch watch = Stopwatch.StartNew();
+		while (System.Threading.Volatile.Read(ref _clipboardWrites) > 0 && watch.ElapsedMilliseconds < ClipboardPatienceMs)
 		{
-			stamp = GetClipboardSequenceNumber();
+			System.Threading.Thread.Sleep(5);   // our own cut or copy is still on its way there
+		}
+		using ClipboardWindow window = new ClipboardWindow();
+		while (OpenPatiently(window.Handle, watch))
+		{
 			try
 			{
-				IDataObject? data = Clipboard.GetDataObject();
-				files = data?.GetData(DataFormats.FileDrop) as string[] ?? Array.Empty<string>();
-				move = false;
-				bool marked = false;
-				if (data?.GetData("Preferred DropEffect") is MemoryStream effect && effect.Length >= 4)
+				if (!IsClipboardFormatAvailable(CF_HDROP))
 				{
-					marked = true;
-					byte[] value = new byte[4];
-					effect.Position = 0L;
-					effect.ReadExactly(value, 0, 4);
-					move = (BitConverter.ToInt32(value, 0) & 2) != 0;
+					return false;
 				}
-				// Another program holding the clipboard makes a read come back empty with no error. When files, or the
-				// cut mark, are announced but did not arrive, the read is not an answer yet.
-				bool missing = (files.Length == 0 && IsClipboardFormatAvailable(CF_HDROP)) || (!marked && IsClipboardFormatAvailable(DropEffectFormat));
-				if (stamp == GetClipboardSequenceNumber() && !missing)
+				bool marked = IsClipboardFormatAvailable(DropEffectFormat);
+				files = PathsIn(GetClipboardData(CF_HDROP));
+				byte[] effect = marked ? BytesIn(GetClipboardData(DropEffectFormat)) : Array.Empty<byte>();
+				if (files.Length > 0 && (!marked || effect.Length >= 4))
 				{
-					return files.Length > 0;
+					move = marked && (BitConverter.ToInt32(effect, 0) & 2) != 0;
+					stamp = GetClipboardSequenceNumber();
+					return true;
 				}
 			}
-			catch (Exception ex) when (ex is COMException || ex is IOException)
+			finally
 			{
+				CloseClipboard();
 			}
 			System.Threading.Thread.Sleep(25);
 		}
-		LastPaste = "the clipboard stayed busy";
-		Logger.Log("paste: " + LastPaste);
-		return files.Length > 0;
+		busy = true;
+		return false;
 	}
+
+	// Two programs that open the clipboard without a window do not keep each other out, so it is always opened with one.
+	private sealed class ClipboardWindow : System.Windows.Forms.NativeWindow, IDisposable
+	{
+		internal ClipboardWindow()
+		{
+			CreateHandle(new System.Windows.Forms.CreateParams { Caption = "Win81Layer clipboard", Parent = -3 });   // never shown
+		}
+
+		public void Dispose()
+		{
+			DestroyHandle();
+		}
+	}
+
+	// Another program may hold the clipboard, mostly for some milliseconds.
+	private static bool OpenPatiently(nint owner, Stopwatch watch)
+	{
+		do
+		{
+			if (OpenClipboard(owner))
+			{
+				return true;
+			}
+			System.Threading.Thread.Sleep(5);
+		}
+		while (watch.ElapsedMilliseconds < ClipboardPatienceMs);
+		return false;
+	}
+
+	private const int ClipboardPatienceMs = 3000;
+
+	private static int _clipboardWrites, _clipboardTurn;
+
+	// Files and cut mark in one step: nobody can find the one without the other.
+	private static bool WriteClipboardFiles(System.Collections.Generic.IReadOnlyList<string> paths, bool move, int turn)
+	{
+		using ClipboardWindow window = new ClipboardWindow();
+		if (!OpenPatiently(window.Handle, Stopwatch.StartNew()))
+		{
+			return false;
+		}
+		try
+		{
+			if (turn != System.Threading.Volatile.Read(ref _clipboardTurn))
+			{
+				return true;   // something newer was cut or copied meanwhile
+			}
+			byte[] list = Encoding.Unicode.GetBytes(string.Join('\0', paths) + "\0\0");
+			byte[] drop = new byte[20 + list.Length];   // DROPFILES: where the list starts, and that it is Unicode
+			drop[0] = 20;
+			drop[16] = 1;
+			list.CopyTo(drop, 20);
+			EmptyClipboard();
+			if (Put(DropEffectFormat, BitConverter.GetBytes(move ? 2 : 5)) && Put(CF_HDROP, drop))   // move, or copy + link as Explorer says it
+			{
+				Put(RegisterClipboardFormat("FileNameW"), Encoding.Unicode.GetBytes(paths[0] + "\0"));
+				return true;
+			}
+			EmptyClipboard();
+			return false;
+		}
+		finally
+		{
+			CloseClipboard();
+		}
+	}
+
+	private static bool Put(uint format, byte[] bytes)
+	{
+		nint memory = GlobalAlloc(2u, (nuint)bytes.Length);   // GMEM_MOVEABLE
+		nint at = memory == 0 ? 0 : GlobalLock(memory);
+		if (at == 0)
+		{
+			return false;
+		}
+		Marshal.Copy(bytes, 0, at, bytes.Length);
+		GlobalUnlock(memory);
+		if (SetClipboardData(format, memory) != 0)
+		{
+			return true;   // Windows owns the memory now
+		}
+		GlobalFree(memory);
+		return false;
+	}
+
+	private static byte[] BytesIn(nint memory)
+	{
+		nint at = memory == 0 ? 0 : GlobalLock(memory);
+		if (at == 0)
+		{
+			return Array.Empty<byte>();
+		}
+		byte[] bytes = new byte[(int)GlobalSize(memory)];
+		Marshal.Copy(at, bytes, 0, bytes.Length);
+		GlobalUnlock(memory);
+		return bytes;
+	}
+
+	private static string[] PathsIn(nint drop)
+	{
+		if (drop == 0)
+		{
+			return Array.Empty<string>();
+		}
+		string[] paths = new string[DragQueryFile(drop, uint.MaxValue, null, 0u)];
+		for (uint i = 0u; i < paths.Length; i++)
+		{
+			char[] name = new char[DragQueryFile(drop, i, null, 0u) + 1];
+			paths[i] = new string(name, 0, (int)DragQueryFile(drop, i, name, (uint)name.Length));
+		}
+		return paths;
+	}
+
+	// Said, not only logged: a paste that does nothing without a word looks like a lost file. The tests listen instead.
+	internal static Action<string, string> Tell = (title, text) => MessageBox.Show(text, title, MessageBoxButton.OK, MessageBoxImage.Information);
 
 	// What the last paste did (the log line; the tests read it).
 	internal static volatile string LastPaste = "";
@@ -577,8 +702,14 @@ internal static class FileShell
 	{
 		Work("paste into " + destDir, delegate
 		{
-			if (!ReadClipboardFiles(out string[] from, out bool move, out uint clipboard))
+			if (!ReadClipboardFiles(out string[] from, out bool move, out uint clipboard, out bool busy))
 			{
+				LastPaste = busy ? "the clipboard stayed busy" : "no files on the clipboard";
+				Logger.Log("paste: " + LastPaste);
+				if (busy)
+				{
+					Tell("Paste", "Another program is using the clipboard, so nothing was pasted. Your files are where they were. Try again in a moment.");
+				}
 				return;
 			}
 			bool samePlace = Array.TrueForAll(from, f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), destDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
@@ -608,24 +739,21 @@ internal static class FileShell
 	// Looks and clears while holding the clipboard, so nothing new can land between the two.
 	private static void ClearClipboardIfStill(uint stamp)
 	{
-		for (int attempt = 0; attempt < 20 && GetClipboardSequenceNumber() == stamp; attempt++)
+		using ClipboardWindow window = new ClipboardWindow();
+		if (GetClipboardSequenceNumber() != stamp || !OpenPatiently(window.Handle, Stopwatch.StartNew()))
 		{
-			if (OpenClipboard(nint.Zero))
+			return;
+		}
+		try
+		{
+			if (GetClipboardSequenceNumber() == stamp)
 			{
-				try
-				{
-					if (GetClipboardSequenceNumber() == stamp)
-					{
-						EmptyClipboard();
-					}
-				}
-				finally
-				{
-					CloseClipboard();
-				}
-				return;
+				EmptyClipboard();
 			}
-			System.Threading.Thread.Sleep(25);
+		}
+		finally
+		{
+			CloseClipboard();
 		}
 	}
 
@@ -830,6 +958,30 @@ internal static class FileShell
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 	private static extern uint RegisterClipboardFormat(string name);
+
+	[DllImport("user32.dll")]
+	private static extern nint GetClipboardData(uint format);
+
+	[DllImport("user32.dll")]
+	private static extern nint SetClipboardData(uint format, nint memory);
+
+	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+	private static extern uint DragQueryFile(nint drop, uint index, [Out] char[]? name, uint size);
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GlobalAlloc(uint flags, nuint size);
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GlobalLock(nint memory);
+
+	[DllImport("kernel32.dll")]
+	private static extern bool GlobalUnlock(nint memory);
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GlobalFree(nint memory);
+
+	[DllImport("kernel32.dll")]
+	private static extern nuint GlobalSize(nint memory);
 
 	[DllImport("user32.dll")]
 	private static extern bool IsClipboardFormatAvailable(uint format);
