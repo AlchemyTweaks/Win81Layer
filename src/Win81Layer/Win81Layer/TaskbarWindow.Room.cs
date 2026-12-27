@@ -92,7 +92,7 @@ public partial class TaskbarWindow
 	// Whether maximized windows have the whole screen here, also beside a dock that hides by its own rule.
 	private bool _roomGiven;
 
-	private int QuickMs => !_hidden ? 60 : _edgeSince is > 0L and < long.MaxValue ? 30 : 150;   // (30 only for the moment the mouse rests on the edge)
+	private int QuickMs => _hidden ? 150 : 60;
 
 	private long _edgeSince, _awaySince;
 
@@ -108,9 +108,54 @@ public partial class TaskbarWindow
 		}
 	}
 
-	// How long the mouse has to rest on the very edge. At the top it is longer than it takes to hit a tab there, and longer
-	// still over the window's own buttons in the corner.
-	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 500L : 170L) : pressed ? 500L : 50L;
+	// How long the mouse has to rest on the very edge: the dock comes at once. The menu bar only lets a mouse pass that
+	// brushes the top, and leaves a moment for the window's own buttons in the corner.
+	internal static long RestFor(BarRole role, int fromRight, bool pressed) => role == BarRole.Menu ? (pressed ? long.MaxValue : fromRight < 150 ? 180L : 40L) : pressed ? 250L : 0L;
+
+	// Wakes this bar the moment the rest is over, ahead of the work in the background.
+	private DispatcherTimer? _restTimer;
+
+	private void WakeIn(long ms)
+	{
+		if (_restTimer == null)
+		{
+			_restTimer = new DispatcherTimer(DispatcherPriority.Input);
+			_restTimer.Tick += delegate
+			{
+				_restTimer.Stop();
+				RoomTick();
+			};
+		}
+		_restTimer.Stop();
+		_restTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1L, ms));
+		_restTimer.Start();
+	}
+
+	private static int _backNotes;
+
+	// How long the user has waited for a bar, from the edge to its first picture (the first few of a run).
+	private void NoteBack(double asked)
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || HotCorners.EdgeStamp == 0L || _backNotes >= 40)
+		{
+			return;
+		}
+		_backNotes++;
+		long since = HotCorners.EdgeStamp;
+		double Now() => System.Diagnostics.Stopwatch.GetElapsedTime(since).TotalMilliseconds;
+		double placed = Now();
+		int frames = 0;
+		EventHandler? next = null;
+		next = delegate
+		{
+			if (++frames == 2)   // (the second one is drawn after the first has been handed over)
+			{
+				CompositionTarget.Rendering -= next;
+				Logger.Log($"[bars] {_role} back on {_screen.DeviceName}: asked {asked:F0}, placed {placed:F0}, drawn {Now():F0} ms after the mouse reached the edge");
+			}
+		};
+		CompositionTarget.Rendering += next;
+	}
 
 	private void RoomTick(bool fresh = false)
 	{
@@ -119,18 +164,33 @@ public partial class TaskbarWindow
 			Quicken(false);
 			return;
 		}
-		bool taken = ScreenRoom.IsTaken(_screen.Bounds, fresh), wasHidden = _hidden;
-		bool used = AnyTaskbarFlyoutOpen() || _pinDragging || System.Windows.Input.Mouse.Captured != null || ActionCenter.IsOpenOn(_screen.DeviceName);
-		bool at = MouseAt(_hidden ? 2 : (int)Math.Round(HeightPx * DpiScale()), out int fromRight);
-		long now = Environment.TickCount64;
+		bool wasHidden = _hidden, at = MouseAt(_hidden ? 2 : (int)Math.Round(HeightPx * DpiScale()), out int fromRight);
+		long now = (long)System.Diagnostics.Stopwatch.GetElapsedTime(0L).TotalMilliseconds, left = 0L;   // (Windows' own count of ticks moves in steps of 16)
 		if (_hidden)
 		{
+			// first of all, before anything is looked up: somebody waits for it
 			bool pressed = System.Windows.Forms.Control.MouseButtons != System.Windows.Forms.MouseButtons.None;
 			long rest = RestFor(_role, fromRight, pressed);
 			_edgeSince = !at ? 0L : rest == long.MaxValue ? rest : _edgeSince == 0L ? now : _edgeSince;   // (a press there means the window: not before the mouse has left)
-			if (!taken || used || (_edgeSince > 0L && _edgeSince <= now - rest))
+			left = _edgeSince is > 0L and < long.MaxValue ? _edgeSince + rest - now : long.MaxValue;
+			if (left <= 0L)
+			{
+				double asked = System.Diagnostics.Stopwatch.GetElapsedTime(HotCorners.EdgeStamp).TotalMilliseconds;
+				SetHiddenState(hide: false);
+				NoteBack(asked);
+			}
+		}
+		bool taken = ScreenRoom.IsTaken(_screen.Bounds, fresh);
+		bool used = AnyTaskbarFlyoutOpen() || _pinDragging || System.Windows.Input.Mouse.Captured != null || ActionCenter.IsOpenOn(_screen.DeviceName);
+		if (_hidden)
+		{
+			if (!taken || used)
 			{
 				SetHiddenState(hide: false);
+			}
+			else if (left < long.MaxValue)
+			{
+				WakeIn(left);
 			}
 		}
 		else if (taken && !used && !at)
@@ -228,7 +288,7 @@ public partial class TaskbarWindow
 			t.SetValue(along, hide ? 0.0 : far);
 			RootLayout.RenderTransform = t;
 		}
-		DoubleAnimation a = new DoubleAnimation(hide ? far : 0.0, TimeSpan.FromMilliseconds(hide ? 110.0 : 100.0)) { EasingFunction = Motion.Decelerate };
+		DoubleAnimation a = new DoubleAnimation(hide ? far : 0.0, TimeSpan.FromMilliseconds(hide ? 110.0 : 70.0)) { EasingFunction = Motion.Decelerate };
 		a.Completed += delegate
 		{
 			if (hide && _hidden && !_stopped)

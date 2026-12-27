@@ -177,6 +177,9 @@ internal static partial class PerfProbeDiagnostics
 				case "open":
 					await RunOpen();
 					break;
+				case "listeners":
+					await RunListeners();
+					break;
 				case "idle":
 					await RunIdle();
 					break;

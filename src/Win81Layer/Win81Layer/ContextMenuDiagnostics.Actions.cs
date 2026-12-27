@@ -115,14 +115,16 @@ internal static partial class ContextMenuDiagnostics
 			string said = "";
 			Action<string, string> tell = FileShell.Tell;
 			FileShell.Tell = (title, text) => said = title + ": " + text;
+			bool holding = false;
 			System.Threading.Thread hold = new System.Threading.Thread((System.Threading.ThreadStart)delegate
 			{
 				while (!OpenClipboard(IntPtr.Zero)) { System.Threading.Thread.Sleep(1); }
+				holding = true;
 				System.Threading.Thread.Sleep(3600);
 				CloseClipboard();
 			}) { IsBackground = true };
 			hold.Start();
-			await Task.Delay(60);
+			await Until(() => holding, 3000);   // (a program that watches the clipboard may have it for a moment first)
 			FileShell.PasteInto(sub);
 			bool told = await Until(() => said.StartsWith("Paste: "), 3500);
 			await Until(() => !hold.IsAlive, 1500);

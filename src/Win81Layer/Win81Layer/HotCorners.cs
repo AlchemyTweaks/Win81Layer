@@ -174,6 +174,7 @@ public sealed class HotCorners : IDisposable
 				// Hook thread: one post per zone transition (never per mouse move).
 				if ((mask & EdgeBit) != 0)
 				{
+					EdgeStamp = System.Diagnostics.Stopwatch.GetTimestamp();
 					ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate { EdgeTouched?.Invoke(); });
 				}
 				int corners = mask & ~EdgeBit;
@@ -475,6 +476,9 @@ public sealed class HotCorners : IDisposable
 	internal static event Action? EdgeTouched;
 
 	private const int EdgeBit = 64;
+
+	// When the mouse last got to such an edge.
+	internal static long EdgeStamp;
 
 	private static HotCorners? _live;
 
