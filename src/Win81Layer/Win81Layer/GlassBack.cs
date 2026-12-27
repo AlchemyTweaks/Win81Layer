@@ -383,7 +383,7 @@ internal static class GlassBack
 		{
 		}
 		string key = $"{monitor}|{strip}|{path}|{stamp}|{position}|{body}|{kind}";
-		string bar = monitor.ToString();
+		string bar = $"{monitor}|{strip.Y == monitor.Y}";   // a menu bar and a dock lie on the same monitor
 		lock (Bars)
 		{
 			if (Bars.TryGetValue(bar, out BarGlass? have) && have.Key == key)

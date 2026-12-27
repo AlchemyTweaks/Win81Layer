@@ -73,6 +73,14 @@ internal static class ShellProfileDiagnostics
 			Require(!alchemy.ExternalAeroGlass, "Alchemy cannot activate the global Win7 DWM bridge");
 			checks.Add("windows7-owned-aero-frame-contract");
 
+			AppSettings appliedMac = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, applied7).ApplyTo(applied7);
+			Require(appliedMac.MenuBar && appliedMac.TaskbarMagnify && appliedMac.TaskbarEnabled && appliedMac.DominantMode, "macOS style bars");
+			Require(appliedMac.AlchemyCursors == AlchemyPalettes.Mac && !appliedMac.UseWin81Cursors && !appliedMac.UseWin81Sounds, "macOS style pointers");
+			Require(CommonSettingsPreserved(common, appliedMac), "macOS style common settings preservation");
+			AppSettings from = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.Windows7, appliedMac).ApplyTo(appliedMac);
+			Require(!from.MenuBar && !from.TaskbarMagnify && from.StartLogo.Length == 0, "leaving the macOS style takes its bars along");
+			checks.Add("macos-invariants");
+
 			ShellProfileOwnedSettings native = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.Native, applied7);
 			AppSettings appliedNative = native.ApplyTo(applied7);
 			Require(!appliedNative.ReplaceStartMenu && !appliedNative.TaskbarEnabled && !appliedNative.SuspendNativeStart && !appliedNative.DominantMode, "native takeover disabled");

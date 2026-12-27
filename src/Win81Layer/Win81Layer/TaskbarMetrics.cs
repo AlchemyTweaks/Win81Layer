@@ -71,9 +71,11 @@ public static class TaskbarMetrics
 	// (16/20/24/32) and their exact pixel doubles (40/48/64); ties keep the smaller one (so 32 = native, never 16x2). The
 	// frame is always drawn 1:1 (a double is baked as a 2x pixel copy), so the tray art is never resampled.
 	// 100%: 16/20/24, 125%: 20/24/32, 150%: 24/32/32, 175%: 24/32/40, 200%: 32/40/48 (Small/Medium/Large).
-	public static int TrayIconPx(double dpiScale)
+	public static int TrayIconPx(double dpiScale) => TrayIconPx(dpiScale, TrayIconSize);
+
+	public static int TrayIconPx(double dpiScale, double size)
 	{
-		int ideal = (int)System.Math.Round(TrayIconSize * System.Math.Max(0.5, dpiScale));
+		int ideal = (int)System.Math.Round(size * System.Math.Max(0.5, dpiScale));
 		int best = 16;
 		int bestD = int.MaxValue;
 		foreach (int c in new int[7] { 16, 20, 24, 32, 40, 48, 64 })

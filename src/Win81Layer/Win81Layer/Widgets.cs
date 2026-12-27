@@ -329,7 +329,7 @@ internal static class Widgets
 		double k = MonitorDpi.ScaleFor(s.Bounds);
 		bool other = s.DeviceName != ScreenOf(w.Item).DeviceName;
 		w.Item.Screen = s.DeviceName;
-		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, s, (at.X - s.Bounds.X) / k, (at.Y - s.Bounds.Y) / k);
+		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, s, (at.X - Origin(s).X) / k, (at.Y - Origin(s).Y) / k);
 		Save();
 		w.Slide(PixelsOf(w.Item));
 		if (other)
@@ -351,14 +351,24 @@ internal static class Widgets
 		(double w, double h) = SizeOf(i.Size);
 		Rect area = AreaOf(s, k);
 		double x = Math.Clamp(i.X, area.Left, Math.Max(area.Left, area.Right - w)), y = Math.Clamp(i.Y, area.Top, Math.Max(area.Top, area.Bottom - h));
-		return new Rectangle(s.Bounds.X + (int)Math.Round(x * k), s.Bounds.Y + (int)Math.Round(y * k), (int)Math.Round(w * k), (int)Math.Round(h * k));
+		return new Rectangle(Origin(s).X + (int)Math.Round(x * k), Origin(s).Y + (int)Math.Round(y * k), (int)Math.Round(w * k), (int)Math.Round(h * k));
 	}
 
-	// Where cards may lie on a screen, from its top left, at 100%.
+	// The free part of a screen, without the bars. Places are kept from its top left corner, so the cards step aside for a
+	// bar at the top or the left and come back when it is gone.
+	private static Rectangle FreeOf(Screen s)
+	{
+		Rectangle now = TaskbarWorkArea.Current(s);
+		return now.IsEmpty ? s.WorkingArea : now;
+	}
+
+	private static System.Drawing.Point Origin(Screen s) => FreeOf(s).Location;
+
+	// Where cards may lie on a screen, at 100%.
 	private static Rect AreaOf(Screen s, double k)
 	{
-		Rectangle b = s.Bounds, a = s.WorkingArea;
-		return new Rect((a.Left - b.Left) / k + Margin, (a.Top - b.Top) / k + Margin, Math.Max(1.0, a.Width / k - 2.0 * Margin), Math.Max(1.0, a.Height / k - 2.0 * Margin));
+		Rectangle a = FreeOf(s);
+		return new Rect(Margin, Margin, Math.Max(1.0, a.Width / k - 2.0 * Margin), Math.Max(1.0, a.Height / k - 2.0 * Margin));
 	}
 
 	internal static (double X, double Y) NearestPlace(WidgetItem i, Screen s, double x, double y)
@@ -398,7 +408,7 @@ internal static class Widgets
 		double k = MonitorDpi.ScaleFor(s.Bounds);
 		(double w, double h) = SizeOf(i.Size);
 		List<Rect> cards = Taken(i, s);
-		List<Rect> all = cards.Concat(icons.Select(r => new Rect((r.X - s.Bounds.X) / k, (r.Y - s.Bounds.Y) / k, r.Width / k, r.Height / k))).ToList();
+		List<Rect> all = cards.Concat(icons.Select(r => new Rect((r.X - Origin(s).X) / k, (r.Y - Origin(s).Y) / k, r.Width / k, r.Height / k))).ToList();
 		return First(AreaOf(s, k), w, h, all) ?? First(AreaOf(s, k), w, h, cards) ?? NearestPlace(i, s, double.MaxValue / 4.0, 0.0);
 	}
 

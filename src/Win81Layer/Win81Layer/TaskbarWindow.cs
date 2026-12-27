@@ -463,8 +463,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private const uint SWP_NOACTIVATE = 16u;
 
-	public static double HeightPx => TaskbarMetrics.BarHeight;
-
 	public bool IsVertical
 	{
 		get
@@ -557,8 +555,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_charmsOpen = open;
 	}
 
-	public TaskbarWindow()
+	public TaskbarWindow(BarRole role = BarRole.Whole)
 	{
+		_role = role;
 		//IL_02f5: Unknown result type (might be due to invalid IL or missing references)
 		//IL_02fa: Unknown result type (might be due to invalid IL or missing references)
 		//IL_030d: Expected O, but got Unknown
@@ -603,6 +602,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_clsSb = new StringBuilder(64);
 		InitializeComponent();
 		BootTimeline.Mark("bar after InitializeComponent");
+		SetUpRole();
+		SetUpMagnify();
 		// The clock and volume flyouts open where the Action Center does (the tray end of this bar's monitor); the right-click
 		// command popups and the network flyout stay anchored to their buttons.
 		ClockPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) => PlaceTrayFlyout(ClockPanel, popupSize, targetSize);
@@ -712,7 +713,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			QueueReflow();
 		};
-		_autoHide = SettingsStore.Load().TaskbarAutoHide;
+		_autoHide = _role != BarRole.Menu && SettingsStore.Load().TaskbarAutoHide;
 		// Shared menu caches are warmed once by App (TaskbarContextMenu.Warm); only this bar's own menu is primed here.
 		Dispatcher.BeginInvoke((Action)PrimeTaskbarContextMenu, DispatcherPriority.ApplicationIdle);
 		BootTimeline.Mark("bar ctor exit");
@@ -801,6 +802,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		SearchBtn.Visibility = ((!s.ShowSearch) ? Visibility.Collapsed : Visibility.Visible);
 		TaskViewBtn.Visibility = ((!s.ShowTaskView) ? Visibility.Collapsed : Visibility.Visible);
 		ActionCenterBtn.Visibility = ((!s.ShowActionCenter) ? Visibility.Collapsed : Visibility.Visible);
+		ApplyRoleButtons();
 		ApplyActionCenterPosition(s.ActionCenterPosition);
 		// The 8.1 notification icon is gated by the "Win8.1 app icons" toggle (reverts to the native MDL2 glyph when off),
 		// so the whole custom-icon set toggles together.
@@ -917,10 +919,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void ApplyTaskbarSize()
 	{
-		base.Resources["TB.BarHeight"] = TaskbarMetrics.BarHeight;
-		base.Resources["TB.IconSize"] = TaskbarMetrics.IconSize;
-		base.Resources["TB.GlyphSize"] = TaskbarMetrics.GlyphSize;
-		base.Resources["TB.StartGlyphSize"] = TaskbarMetrics.StartGlyphSize;
+		base.Resources["TB.BarHeight"] = HeightPx;
+		base.Resources["TB.IconSize"] = BarIcon;
+		base.Resources["TB.GlyphSize"] = _role == BarRole.Menu ? 13.0 : TaskbarMetrics.GlyphSize;
+		base.Resources["TB.StartGlyphSize"] = StartGlyphDip;
 		ApplyBarShape();
 		if (PresentationSource.FromVisual(this) != null)
 		{
@@ -960,8 +962,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		catch
 		{
 		}
-		int px = TaskbarMetrics.TrayIconPx(s);
-		int appPx = TaskbarMetrics.TrayAppIconPx(px);
+		int px = _role == BarRole.Menu ? TaskbarMetrics.TrayIconPx(s, 16.0) : TaskbarMetrics.TrayIconPx(s);
+		int appPx = _role == BarRole.Menu ? px : TaskbarMetrics.TrayAppIconPx(px);
 		base.Resources["TB.Win81TrayIconSize"] = px / s;
 		base.Resources["TB.TrayAppIconSize"] = appPx / s;
 		base.Resources["TB.TraySlotWidth"] = TaskbarMetrics.TraySlotPx(px) / s;
@@ -1617,6 +1619,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		try
 		{
 			_pins = TaskbarPins.Load();
+			if (_role == BarRole.Menu)
+			{
+				return;   // the dock below shows them
+			}
 			_pinItems.Clear();
 			_allTiles.Clear();
 			_groups.Clear();
@@ -2183,7 +2189,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				scale = 1.0;
 			}
-			int targetPx = (int)Math.Round(TaskbarMetrics.StartGlyphSize * scale);
+			int targetPx = (int)Math.Round(StartGlyphDip * scale);
 			mask.ImageSource = StartLogo.Mask(targetPx);
 			if (_startGlyphBrush == null)
 			{
@@ -2320,8 +2326,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		//IL_01e1: Unknown result type (might be due to invalid IL or missing references)
 		//IL_01f8: Expected O, but got Unknown
 		_screen = screen;
-		_isPrimary = screen.Primary;
-		_softwareRender = !_isPrimary && SettingsStore.Current.SecondaryMonitorSoftwareRender;
+		// the dock beside a menu bar is never the bar with the tray, so it does none of the work that is done once for all
+		_isPrimary = screen.Primary && _role != BarRole.Dock;
+		_softwareRender = !screen.Primary && SettingsStore.Current.SecondaryMonitorSoftwareRender;
 		TrayPanel.Visibility = ((!_isPrimary) ? Visibility.Collapsed : Visibility.Visible);
 		if (_isPrimary)
 		{
@@ -2701,7 +2708,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		DateTime now = DateTime.Now;
 		ClockTime.Text = now.ToString("HH:mm");
-		ClockDate.Text = now.ToString((_orientedVertical == true) ? "d/M" : "ddd, d MMM");
+		ClockDate.Text = now.ToString(ClockDateFormat);
 	}
 
 	private void FastTick()
@@ -2727,6 +2734,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void UpdateForegroundOnly()
 	{
 		nint fg = GetEffectiveForegroundWindow();
+		if (_role == BarRole.Menu)
+		{
+			ShowFrontApp(fg);
+			return;
+		}
 		foreach (TaskWindow t in _tasks)
 		{
 			t.IsForeground = ((t.Members.Count > 0) ? t.Members.Contains(fg) : (t.Hwnd == fg));
@@ -2865,6 +2877,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarPositionChanged -= InvalidateTaskbarContextMenu;
 		DesktopComposition.ModeChanged -= InvalidateTaskbarContextMenu;
 		StartOpenChanged -= OnStartOpenChanged;
+		StartLogo.Changed -= ApplyStartGlyph;
+		ToolbarsChanged -= RebuildToolbars;
+		TrayHostService.Changed -= OnTrayHostChanged;
+		if (_role == BarRole.Menu)
+		{
+			TaskbarWorkArea.SetTop(_screen, 0);
+		}
 		try
 		{
 			nint handle = new WindowInteropHelper(this).Handle;
@@ -3188,12 +3207,18 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			sy = 1.0;
 		}
-		_position = _positionDiagnosticsOverride ?? SettingsStore.Load().TaskbarPosition;
+		_position = _positionDiagnosticsOverride ?? EdgeFor(SettingsStore.Load());
 		bool vertical = IsVertical;
 		double thickDiu = HeightPx;
 		int thickPx = (int)Math.Round(HeightPx * (vertical ? sx : sy));
 		double monW = (double)(b.Right - b.Left) / sx;
 		double monH = (double)(b.Bottom - b.Top) / sy;
+		if (_role == BarRole.Dock && vertical)
+		{
+			// a dock at the side begins under the menu bar
+			b = System.Drawing.Rectangle.FromLTRB(b.Left, b.Top + TaskbarWorkArea.TopOf(_screen), b.Right, b.Bottom);
+			monH = (double)(b.Bottom - b.Top) / sy;
+		}
 		// Publish the next target before WPF changes Width/Height. The framework emits intermediate
 		// WINDOWPOS messages for each dependency-property change; those are ignored inside this
 		// transaction and one exact physical rectangle is committed at the end.
@@ -3236,7 +3261,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			TracePositionDiagnostics($"{_screen.DeviceName} flyouts placed");
 			if (!testBar)
 			{
-				TaskbarWorkArea.Reserve(_screen, _position, thickPx);
+				ReserveArea(thickPx);
 			}
 			TracePositionDiagnostics($"{_screen.DeviceName} work area reserved");
 			CommitPhysicalRect(hidden: false);
@@ -3368,7 +3393,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void ApplyAutoHide()
 	{
-		_autoHide = SettingsStore.Load().TaskbarAutoHide;
+		_autoHide = _role != BarRole.Menu && SettingsStore.Load().TaskbarAutoHide;
 		if (_fastTimer != null)
 		{
 			// Auto-hide needs 150ms responsiveness; with it off the fast timer is only a low-cost fullscreen/recovery
@@ -3639,7 +3664,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		DateTime now = DateTime.Now;
 		ClockTime.Text = now.ToString("HH:mm");
-		ClockDate.Text = now.ToString((_orientedVertical == true) ? "d/M" : "ddd, d MMM");
+		ClockDate.Text = now.ToString(ClockDateFormat);
 		ReflowAppStrip();
 	}
 
@@ -3682,7 +3707,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				ColumnDefinitionCollection cols = RootLayout.ColumnDefinitions;
 				if (cols.Count >= 7)
 				{
-					bool center = SettingsStore.Current.TaskbarAlignment == "Center";
+					bool center = _role == BarRole.Dock || SettingsStore.Current.TaskbarAlignment == "Center";
 					GridLength star = new GridLength(1.0, GridUnitType.Star);
 					GridLength zero = new GridLength(0.0);
 					// Centering uses a dynamic left offset (cols[0], computed in ReflowAppStrip with the FRESH tray width)
@@ -3801,7 +3826,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// which guarantees the tray can never be pushed off the right edge.
 			if (!vertical && RootLayout.ColumnDefinitions.Count >= 7)
 			{
-				if (SettingsStore.Current.TaskbarAlignment == "Center")
+				if (_role == BarRole.Dock || (_role == BarRole.Whole && SettingsStore.Current.TaskbarAlignment == "Center"))
 				{
 					// Measure the ACTUAL rendered cluster: AnimatedBar (pins) and ShrinkStrip (tasks) arrange children
 					// edge-to-edge by their real DesiredSize, so a per-count slot estimate (48/40) drifts the cluster
@@ -4326,8 +4351,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		if (_refreshCount % 6 == 0)
 		{
 			UiStallWatch.Mark("bar refresh: work area");
-			int thicknessPx = IsVertical ? _tbTargetW : _tbTargetH;
-			TaskbarWorkArea.EnsureReserved(_screen, _position, thicknessPx);
+			ReserveArea(IsVertical ? _tbTargetW : _tbTargetH, again: true);
+		}
+		if (_role == BarRole.Menu)
+		{
+			ShowFrontApp(GetEffectiveForegroundWindow());
+			return;   // the dock follows the windows
 		}
 		UiStallWatch.Mark("bar refresh: windows");
 		if (_gatherBusy)
@@ -5034,7 +5063,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				try { name = new System.IO.DirectoryInfo(path).Name; if (string.IsNullOrEmpty(name)) { name = path; } } catch { name = path; }
 				_toolbars.Add(new ToolbarVm { Name = name, Path = path });
 			}
-			AddressBox.Visibility = (s.TaskbarAddressBar ? Visibility.Visible : Visibility.Collapsed);
+			AddressBox.Visibility = (s.TaskbarAddressBar && _role != BarRole.Menu ? Visibility.Visible : Visibility.Collapsed);
 			if (_isPrimary)
 			{
 				Logger.Log($"Toolbars rebuilt: {_toolbars.Count} folder toolbar(s), address={s.TaskbarAddressBar}");
@@ -8956,7 +8985,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ApplyStartGlyph();
 		DateTime now = DateTime.Now;
 		ClockTime.Text = now.ToString("HH:mm");
-		ClockDate.Text = now.ToString((_orientedVertical == true) ? "d/M" : "ddd, d MMM");
+		ClockDate.Text = now.ToString(ClockDateFormat);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		root.Measure(new System.Windows.Size(2400.0, HeightPx));
 		root.Arrange(new Rect(0.0, 0.0, 2400.0, HeightPx));

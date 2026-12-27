@@ -87,6 +87,11 @@ press the cross on it to close it.
 own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
 also has a set in the macOS style, drawn by the launcher.
 
+The "macOS style" profile puts these together: a slim bar at the top with Start, the
+name of the app in front, the tray and the clock, and a dock below whose icons grow
+under the mouse. Choosing your earlier profile brings everything back as it was. The
+two bars and the growing icons are also switches of their own on the taskbar page.
+
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
 

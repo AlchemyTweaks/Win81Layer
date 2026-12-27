@@ -295,6 +295,12 @@ public sealed class AppSettings
 	// The sign on the Start button (StartLogo): "" the launcher's own, a built-in shape, or a file of mods\logos.
 	public string StartLogo { get; set; } = "";
 
+	// Two bars instead of one: Start, the app in front, the tray and the clock in a slim line at the top, the apps in a
+	// dock below (TaskbarWindow.Mac.cs). And whether the bar's icons grow under the mouse.
+	public bool MenuBar { get; set; }
+
+	public bool TaskbarMagnify { get; set; }
+
 	// The cards on the desktop (Widgets); which ones and where is kept in widgets.json.
 	public bool DesktopWidgets { get; set; } = true;
 

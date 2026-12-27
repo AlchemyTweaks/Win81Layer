@@ -524,13 +524,13 @@ public sealed partial class Win7StartMenu : Window
         // this monitor (its Start button rect is known). Otherwise (native taskbar, a bar that failed to start, a monitor
         // without a launcher bar) the edge is read from the work area.
         string edge = (fs.TaskbarEnabled && btn.HasValue)
-            ? (string.IsNullOrEmpty(fs.TaskbarPosition) ? "Bottom" : fs.TaskbarPosition)
+            ? TaskbarWindow.StartPlace(fs).Edge
             : Win7Placement.InferEdge(scr.Bounds, work);
         var (x, y, _, _) = Win7Placement.Compute(new Win7Placement.Input(scr.Bounds, work, edge, btn, scale, _layout.W, _layout.H, Overhang, ShadowBand));
         if (Look.Premium)
         {
             _placedEdge = edge;
-            bool centered = string.Equals(fs.TaskbarAlignment, "Center", StringComparison.OrdinalIgnoreCase);
+            bool centered = TaskbarWindow.StartPlace(fs).Centered;
             (x, y) = PremiumPlace(work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
         }
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();

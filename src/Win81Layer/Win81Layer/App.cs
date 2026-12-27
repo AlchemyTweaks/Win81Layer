@@ -591,6 +591,9 @@ public partial class App : System.Windows.Application
 			{
 				AppBar.ShowNativeTaskbar();
 			}
+			_taskbar?.SyncRoles();
+			StartLogo.Apply();
+			Widgets.Apply(settings.DesktopWidgets);
 			TileMetrics.Scale = settings.TileScale;
 			_startScreen?.SetTileDensity(settings.TileScale);
 			_startScreen?.RefreshBackground();
@@ -614,6 +617,16 @@ public partial class App : System.Windows.Application
 			Logger.Log("Live shell profile refresh failed: " + ex.Message);
 			throw;
 		}
+	}
+
+	// One bar or a menu bar with a dock.
+	internal void ApplyMenuBar()
+	{
+		if (_win7Start != null && _win7Start.IsVisible)
+		{
+			_win7Start.Dismiss("bars", instant: true);
+		}
+		_taskbar?.SyncRoles();
 	}
 
 	// Repaints everything that follows the seasonal look right away. Other surfaces (Action Center, Charms,
@@ -1540,6 +1553,14 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginWidgets(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--mactest"))
+		{
+			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginMac(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--seasonaltest"))
 		{
 			// Offscreen QA of the seasonal presets. Read-only: settings/state writes throw and the desktop wallpaper
@@ -1832,7 +1853,7 @@ public partial class App : System.Windows.Application
 					int profileIndex = Array.IndexOf(e.Args, "--shell-profile-apply");
 					if (profileIndex < 0 || profileIndex + 1 >= e.Args.Length)
 					{
-						throw new ArgumentException("--shell-profile-apply requires windows81, windows7, or native.");
+						throw new ArgumentException("--shell-profile-apply requires windows81, windows7, macos, or native.");
 					}
 					ShellProfileApplyResult applied = ShellProfileManager.Apply(e.Args[profileIndex + 1]);
 					if (!applied.Success)
@@ -4701,7 +4722,7 @@ public partial class App : System.Windows.Application
 		System.Drawing.Rectangle? bar;
 		if (_taskbar == null || !_taskbar.TryGetBarPlacement(screen, out edge, out bar))
 		{
-			edge = SettingsStore.FastSnapshot.TaskbarPosition ?? "Bottom";
+			edge = TaskbarWindow.StartPlace(SettingsStore.FastSnapshot).Edge;
 			bar = null;
 		}
 		ActionCenter.Toggle(screen, edge, bar, fromKeyboard: true);

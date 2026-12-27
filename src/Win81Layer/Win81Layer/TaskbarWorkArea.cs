@@ -90,12 +90,38 @@ public static class TaskbarWorkArea
 		}
 	}
 
+	// A menu bar's strip at the top of a screen (device pixels), next to whatever edge the taskbar or dock there takes.
+	private static readonly Dictionary<string, int> Tops = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+	internal static void SetTop(Screen screen, int px)
+	{
+		lock (Gate)
+		{
+			if (px > 0)
+			{
+				Tops[screen.DeviceName] = px;
+			}
+			else
+			{
+				Tops.Remove(screen.DeviceName);
+			}
+		}
+	}
+
+	internal static int TopOf(Screen screen)
+	{
+		lock (Gate)
+		{
+			return Tops.TryGetValue(screen.DeviceName, out int px) ? px : 0;
+		}
+	}
+
 	public static bool Reserve(Screen screen, string position, int thicknessPx, bool broadcast = true)
 	{
 		lock (Gate)
 		{
 			BeginSession(new[] { screen });
-			RECT desired = Desired(screen.Bounds, position, thicknessPx);
+			RECT desired = Desired(screen, position, thicknessPx);
 			if (TryGetWorkArea(screen, out RECT current) && Equal(current, desired))
 			{
 				return true;
@@ -121,14 +147,21 @@ public static class TaskbarWorkArea
 
 	public static Rectangle Expected(Screen screen, string position, int thicknessPx)
 	{
-		RECT rect = Desired(screen.Bounds, position, thicknessPx);
+		RECT rect = Desired(screen, position, thicknessPx);
 		return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
 	}
 
 	public static bool Matches(Screen screen, string position, int thicknessPx)
 	{
-		RECT desired = Desired(screen.Bounds, position, thicknessPx);
+		RECT desired = Desired(screen, position, thicknessPx);
 		return TryGetWorkArea(screen, out RECT current) && Equal(current, desired);
+	}
+
+	private static RECT Desired(Screen screen, string position, int thicknessPx)
+	{
+		RECT r = Desired(screen.Bounds, position, thicknessPx);
+		r.Top = Math.Min(r.Bottom, Math.Max(r.Top, screen.Bounds.Top + TopOf(screen)));
+		return r;
 	}
 
 	private static RECT Desired(Rectangle bounds, string position, int thicknessPx)

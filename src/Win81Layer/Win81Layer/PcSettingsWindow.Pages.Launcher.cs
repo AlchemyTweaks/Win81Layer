@@ -501,6 +501,19 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarSize = v; });
 			TaskbarWindow.RaiseTaskbarSizeChanged();
 		}));
+		pg.Add(ToggleRow("taskbar.menubar", s.MenuBar, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.MenuBar = on; });
+			HostApp?.ApplyMenuBar();
+		}, "Two bars instead of one, as on a Mac: a slim line at the top with Start, the name of the app in front, the icons and the clock, and a dock below with your apps. The choices on this page then go for the dock.", secondary: "Start and the clock at the top, the apps below"));
+		if (Look.Premium)
+		{
+			pg.Add(ToggleRow("taskbar.magnify", s.TaskbarMagnify, delegate(bool on)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.TaskbarMagnify = on; });
+				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
+			}));
+		}
 		(string Id, string Label)[] logos = StartLogo.Choices();
 		pg.Add(ChoiceRow("taskbar.logo", logos.Select(l => l.Label).ToArray(), Math.Max(0, Array.FindIndex(logos, l => l.Id == s.StartLogo)), delegate(int i)
 		{

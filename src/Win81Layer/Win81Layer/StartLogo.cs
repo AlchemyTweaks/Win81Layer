@@ -50,6 +50,9 @@ internal static class StartLogo
 		return list.ToArray();
 	}
 
+	// For the macOS style profile: the apple the user has put into the folder, otherwise the grid of apps.
+	internal static string ForMac() => Choices().Where(c => c.Label.StartsWith("Apple", StringComparison.OrdinalIgnoreCase)).Select(c => c.Id).FirstOrDefault() ?? Dots;
+
 	// The user chose another one, or a profile brought its own: everything that shows it follows at once.
 	internal static void Apply()
 	{

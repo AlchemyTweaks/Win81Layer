@@ -80,7 +80,7 @@ public class RimBorder : Border
 		double w = ActualWidth;
 		double h = ActualHeight;
 		bool even = t.Left == t.Top && t.Top == t.Right && t.Right == t.Bottom && c.TopLeft == c.TopRight && c.TopRight == c.BottomRight && c.BottomRight == c.BottomLeft;
-		if (!Look.Premium || !even || c.TopLeft <= 0.0 || w <= 2.0 * t.Left || h <= 2.0 * t.Left)
+		if (!Look.Premium || !even || (c.TopLeft <= 0.0 && _glass == null) || w <= 2.0 * t.Left || h <= 2.0 * t.Left)
 		{
 			base.OnRender(dc);
 			return;

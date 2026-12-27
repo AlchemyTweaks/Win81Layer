@@ -59,7 +59,7 @@ public sealed class TaskbarManager
 			SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 			_displayHooked = true;
 		}
-		Logger.Log($"Taskbar activated on {_bars.Count} monitor(s)");
+		Logger.Log($"Taskbar activated on {allScreens.Length} monitor(s){(_menuBar ? " with a menu bar" : "")}");
 		BootTimeline.Mark("Activate exit");
 	}
 
@@ -71,16 +71,33 @@ public sealed class TaskbarManager
 
 	private void CreateBars(IEnumerable<Screen> screens)
 	{
+		_menuBar = TaskbarWindow.WantsMenuBar(SettingsStore.Load());
+		// the menu bar first: it is the one with Start and the tray, and the dock's work area counts its strip
+		BarRole[] roles = _menuBar ? new[] { BarRole.Menu, BarRole.Dock } : new[] { BarRole.Whole };
 		foreach (Screen screen in InBarOrder(screens))
 		{
-			TaskbarWindow bar = new TaskbarWindow();
-			bar.StartRequested += delegate { StartRequested?.Invoke(); };
-			bar.StartPeekRequested += delegate { StartPeekRequested?.Invoke(); };
-			bar.StartPeekEnded += delegate(bool commit) { StartPeekEnded?.Invoke(commit); };
-			bar.StartOn(screen);
-			_bars.Add(bar);
+			foreach (BarRole role in roles)
+			{
+				TaskbarWindow bar = new TaskbarWindow(role);
+				bar.StartRequested += delegate { StartRequested?.Invoke(); };
+				bar.StartPeekRequested += delegate { StartPeekRequested?.Invoke(); };
+				bar.StartPeekEnded += delegate(bool commit) { StartPeekEnded?.Invoke(commit); };
+				bar.StartOn(screen);
+				_bars.Add(bar);
+			}
 		}
 		Volatile.Write(ref _wheelRouteBars, _bars.ToArray());
+	}
+
+	private bool _menuBar;
+
+	// One bar or two (AppSettings.MenuBar) was changed: the bars are made again when they are not what is asked for.
+	internal void SyncRoles()
+	{
+		if (_active && !_rebuilding && _menuBar != TaskbarWindow.WantsMenuBar(SettingsStore.Load()))
+		{
+			RebuildForDisplays("Menu bar " + (_menuBar ? "off" : "on"));
+		}
 	}
 
 	private void StartPinSettle()
@@ -162,13 +179,13 @@ public sealed class TaskbarManager
 		}
 	}
 
-	private void RebuildForDisplays()
+	private void RebuildForDisplays(string why = "Display topology/DPI changed")
 	{
 		_rebuilding = true;
 		try
 		{
 			Screen[] screens = Screen.AllScreens;
-			Logger.Log($"Display topology/DPI changed: rebuilding {_bars.Count} bar(s) for {screens.Length} monitor(s)");
+			Logger.Log($"{why}: rebuilding {_bars.Count} bar(s) for {screens.Length} monitor(s)");
 			TaskbarWorkArea.BeginSession(screens);
 			foreach (TaskbarWindow bar in _bars)
 			{
@@ -178,6 +195,7 @@ public sealed class TaskbarManager
 			AppBar.HideNativeTaskbar();
 			CreateBars(screens);
 			TaskbarWorkArea.NudgeWindows();
+			Widgets.ScreensChanged();
 			StartPinSettle();
 			SchedulePostRebuildRepaint();
 		}

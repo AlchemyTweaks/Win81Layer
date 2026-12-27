@@ -597,6 +597,8 @@ internal static class HubCatalog
 			// ---- Desktop & taskbar
 			R("taskbar.position", "Taskbar", "Taskbar position", "Θέση γραμμής εργασιών", "bottom top left right|κάτω πάνω αριστερά δεξιά", Ch),
 			R("taskbar.size", "Taskbar", "Taskbar size", "Μέγεθος γραμμής εργασιών", "small medium large|μικρό μεσαίο μεγάλο", Ch),
+			R("taskbar.menubar", "Taskbar", "Menu bar and dock", "Γραμμή μενού και dock", "macos mac top bar two bars dock menu|πάνω γραμμή μενού dock δύο γραμμές", Tg),
+			R("taskbar.magnify", "Taskbar", "Icons grow under the mouse", "Τα εικονίδια μεγαλώνουν κάτω από το ποντίκι", "magnification zoom dock macos hover|μεγέθυνση ζουμ", Tg),
 			R("taskbar.logo", "Taskbar", "Start logo", "Λογότυπο Έναρξης", "start button logo icon sign apple macos windows flag orb|κουμπί έναρξης εικονίδιο σήμα μήλο λογότυπο", Ch),
 			R("taskbar.logofolder", "Taskbar", "Your own Start logos", "Δικά σας λογότυπα Έναρξης", "logos folder svg png picture|φάκελος λογότυπα εικόνα", Bt),
 			R("taskbar.alignment", "Taskbar", "Taskbar alignment", "Στοίχιση γραμμής εργασιών", "center left icons|κέντρο αριστερά", Ch),

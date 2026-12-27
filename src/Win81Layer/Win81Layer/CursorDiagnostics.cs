@@ -2651,6 +2651,11 @@ internal static class CursorDiagnostics
 				bad.Add($"{id}: alchemy='{applied.AlchemyCursors}' effective={got} want {want}");
 			}
 		}
+		AppSettings mac = ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, current).ApplyTo(current);
+		if (PointerScheme.Effective(mac, true).Kind != PointerKind.Alchemy || PointerScheme.Effective(mac, true).Palette != AlchemyPalettes.Mac)
+		{
+			bad.Add("macos: the macOS style pointers");
+		}
 		AppSettings slot = new AppSettings { AlchemyCursors = "light" };
 		AppSettings back = ShellProfileOwnedSettings.Capture(slot).ApplyTo(new AppSettings { UseWin81Cursors = true });
 		if (PointerScheme.Effective(back, true).Palette != "light")

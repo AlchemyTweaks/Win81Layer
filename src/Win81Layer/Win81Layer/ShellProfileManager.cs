@@ -11,6 +11,7 @@ internal static class ShellProfileIds
 	public const string Custom = "custom";
 	public const string Windows81 = "windows81";
 	public const string Windows7 = "windows7";
+	public const string MacOS = "macos";
 	public const string Native = "native";
 }
 
@@ -69,6 +70,10 @@ internal sealed class ShellProfileOwnedSettings
 	public bool CharmCompact { get; set; }
 	public bool CharmTransparent { get; set; }
 	public bool CharmBlur { get; set; }
+	public string StartLogo { get; set; } = "";
+	public bool MenuBar { get; set; }
+	public bool TaskbarMagnify { get; set; }
+	public bool DesktopWidgets { get; set; } = true;
 
 	public static ShellProfileOwnedSettings Capture(AppSettings source)
 	{
@@ -109,7 +114,11 @@ internal sealed class ShellProfileOwnedSettings
 			TaskbarSameOnAllDisplays = source.TaskbarSameOnAllDisplays,
 			CharmCompact = source.CharmCompact,
 			CharmTransparent = source.CharmTransparent,
-			CharmBlur = source.CharmBlur
+			CharmBlur = source.CharmBlur,
+			StartLogo = source.StartLogo ?? "",
+			MenuBar = source.MenuBar,
+			TaskbarMagnify = source.TaskbarMagnify,
+			DesktopWidgets = source.DesktopWidgets
 		};
 	}
 
@@ -154,6 +163,10 @@ internal sealed class ShellProfileOwnedSettings
 		target.CharmCompact = CharmCompact;
 		target.CharmTransparent = CharmTransparent;
 		target.CharmBlur = CharmBlur;
+		target.StartLogo = StartLogo ?? "";
+		target.MenuBar = MenuBar;
+		target.TaskbarMagnify = TaskbarMagnify;
+		target.DesktopWidgets = DesktopWidgets;
 		return target;
 	}
 }
@@ -245,6 +258,13 @@ internal static class ShellProfileManager
 			Name = "Windows 7 Enhanced",
 			Summary = "Classic Start, Aero shell skin and the replacement taskbar.",
 			Glyph = 0xE737
+		},
+		new ShellProfileDescriptor
+		{
+			Id = ShellProfileIds.MacOS,
+			Name = "macOS style",
+			Summary = "A dock whose icons grow under the pointer, a slim menu bar at the top, widgets and black arrow pointers.",
+			Glyph = 0xE7F8
 		},
 		new ShellProfileDescriptor
 		{
@@ -705,8 +725,46 @@ internal static class ShellProfileManager
 	private static ShellProfileOwnedSettings BuildDefaults(string profileId, AppSettings current)
 	{
 		ShellProfileOwnedSettings value = ShellProfileOwnedSettings.Capture(current);
+		// one bar with the launcher's own sign, unless the profile below asks for more
+		value.StartLogo = "";
+		value.MenuBar = false;
+		value.TaskbarMagnify = false;
 		switch (profileId)
 		{
+			case ShellProfileIds.MacOS:
+				value.HotCornersEnabled = false;
+				value.BootToStart = false;
+				value.ReplaceStartMenu = true;
+				value.Win7StartMenuEnabled = true;
+				value.ReplaceDesktopMenu = true;
+				value.ReplaceSystemIcons = false;
+				value.Replace81AppIcons = false;
+				value.UseWin81Sounds = false;
+				value.UseWin81Cursors = false;
+				value.AlchemyCursors = AlchemyPalettes.Mac;
+				value.SuspendNativeStart = true;
+				value.TaskbarEnabled = true;
+				value.DominantMode = true;
+				value.DesktopCompositionMode = "native";
+				value.DeskCompTransparency = false;
+				value.TaskbarAutoHide = false;
+				value.TaskbarSize = "Large";
+				value.TaskbarPosition = "Bottom";
+				value.TaskbarAlignment = "Center";
+				value.TaskbarCombine = "Always";
+				value.ShowSearch = true;
+				value.ShowTaskView = false;
+				value.ShowActionCenter = true;
+				value.TaskbarSameOnAllDisplays = true;
+				value.CharmCompact = false;
+				value.CharmTransparent = false;
+				value.CharmBlur = false;
+				value.StartLogo = Win81Layer.StartLogo.ForMac();
+				value.MenuBar = true;
+				value.TaskbarMagnify = true;
+				value.DesktopWidgets = true;
+				break;
+
 			case ShellProfileIds.Windows81:
 				value.HotCornersEnabled = true;
 				value.BootToStart = false;   // boot to desktop by default even under the Windows 8.1 profile
@@ -801,6 +859,7 @@ internal static class ShellProfileManager
 				value.CharmCompact = false;
 				value.CharmTransparent = false;
 				value.CharmBlur = false;
+				value.DesktopWidgets = false;
 				break;
 		}
 		return value;
