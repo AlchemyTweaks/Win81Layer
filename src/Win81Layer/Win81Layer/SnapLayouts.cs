@@ -39,6 +39,11 @@ internal sealed class SnapLayouts : IDisposable
 
 	private Rectangle _before;
 
+	// where the pointer took hold, and whether it went anywhere: a click on a title bar is a "drag" too
+	private Point _from;
+
+	private bool _far;
+
 	private SnapBar? _bar;
 
 	private SnapGhost? _ghost;
@@ -107,13 +112,19 @@ internal sealed class SnapLayouts : IDisposable
 	{
 		EndDrag();
 		_picker?.Leave(giveBack: false);
-		if (!CanPlace(hwnd) || !ButtonDown() || !FrameOf(hwnd, out _before))
+		if (!CanPlace(hwnd) || !(QaArea != null || ButtonDown()) || !FrameOf(hwnd, out _before))
 		{
 			return;
 		}
 		_moving = hwnd;
 		_sizing = false;
-		Point at = Cursor();
+		Point at = _from = Cursor();
+		_far = false;
+		_poll.Start();
+		if (IsZoomed(hwnd))
+		{
+			return;   // a maximized window has no edge to pull; taken by its top it would answer like one once it is smaller
+		}
 		// an edge is being pulled, not the window: asked off this thread, the answer comes long before the pointer is anywhere
 		Task.Run(delegate
 		{
@@ -130,7 +141,6 @@ internal sealed class SnapLayouts : IDisposable
 				});
 			}
 		});
-		_poll.Start();
 	}
 
 	private void EndDrag()
@@ -148,6 +158,10 @@ internal sealed class SnapLayouts : IDisposable
 	internal Rectangle? QaArea;   // the look test works left of all screens
 
 	private Rectangle AreaOf(Screen s) => QaArea ?? TaskbarWorkArea.Current(s);
+
+	internal nint[]? QaWindows;
+
+	internal SnapPicker? QaPicker => _picker;
 
 	internal bool QaBarUp => _bar?.IsUp == true;
 
@@ -187,6 +201,7 @@ internal sealed class SnapLayouts : IDisposable
 	// One step of the drag (also driven by the look test).
 	internal void Track(Point at)
 	{
+		_far |= Math.Abs(at.X - _from.X) + Math.Abs(at.Y - _from.Y) > 40;
 		if (_screen == null || (QaArea == null && !_screen.Bounds.Contains(at)) || _bar?.IsUp != true)
 		{
 			_bar?.Leave();   // on another screen now
@@ -233,7 +248,7 @@ internal sealed class SnapLayouts : IDisposable
 		SnapPlaces.Place[]? chosen = layout >= 0 ? _bar!.Strip.Layouts[layout] : null;
 		Rectangle area = _area;
 		Rectangle before = _before;
-		bool sizing = _sizing;
+		bool sizing = _sizing, far = _far;
 		EndDrag();
 		if (sizing)
 		{
@@ -254,19 +269,26 @@ internal sealed class SnapLayouts : IDisposable
 				return;
 			}
 			Screen screen = Screen.FromRectangle(now);
-			Rectangle ours = TaskbarWorkArea.Current(screen);
-			(SnapPlaces.Place[] Layout, int Index)? begun = SnapPlaces.Begun(now, ours);
+			Rectangle ours = AreaOf(screen);
+			bool atSide = at.X <= screen.Bounds.Left + 24 || at.X >= screen.Bounds.Right - 25;
+			(SnapPlaces.Place[] Layout, int Index)? begun = SnapPlaces.Begun(now, ours, atSide);
 			if (begun == null && screen.WorkingArea != ours)
 			{
-				begun = SnapPlaces.Begun(now, screen.WorkingArea);
+				begun = SnapPlaces.Begun(now, screen.WorkingArea, atSide);
 			}
-			if (begun != null && !Near(now, before))
+			if (begun != null && (far || !Near(now, before)))
 			{
-				if (!NativeChoiceIsUp())
+				bool native = NativeChoiceIsUp();
+				Logger.Log($"Snap layouts: placed by Windows at {now.Left},{now.Top} {now.Width}x{now.Height}, its own choice {(native ? "is up" : "is not up")}");
+				if (!native)
 				{
 					Offer(hwnd, ours, begun.Value.Layout, begun.Value.Index);
 				}
 				return;
+			}
+			if (begun == null && atSide)
+			{
+				Logger.Log($"Snap layouts: let go at the edge, stands at {now.Left},{now.Top} {now.Width}x{now.Height} in {ours.Width}x{ours.Height}");
 			}
 			GiveSizeBack(hwnd, now, at);
 		});
@@ -332,8 +354,8 @@ internal sealed class SnapLayouts : IDisposable
 	private void Offer(nint first, Rectangle area, SnapPlaces.Place[] layout, int place)
 	{
 		_picker?.Leave(giveBack: false);
-		List<(nint Hwnd, string Title)> others = Others(first);
-		if (others.Count == 0 || layout.Length < 2 || QaArea != null)
+		List<(nint Hwnd, string Title)> others = QaArea == null ? Others(first) : (QaWindows ?? Array.Empty<nint>()).Where(h => h != first).Select(h => (h, "Test")).ToList();   // in a test never a window of the user
+		if (others.Count == 0 || layout.Length < 2)
 		{
 			return;
 		}
@@ -392,7 +414,7 @@ internal sealed class SnapLayouts : IDisposable
 		bool resting = IsZoomed(hwnd) || IsIconic(hwnd);
 		if (resting)
 		{
-			ShowWindowAsync(hwnd, IsIconic(hwnd) ? 4 : 9);   // SW_SHOWNOACTIVATE, SW_RESTORE
+			ShowWindowAsync(hwnd, 4);   // SW_SHOWNOACTIVATE: back to its own size, without the focus
 		}
 		(int L, int T, int R, int B) rim = resting ? UsualRim(hwnd) : RimOf(hwnd);
 		bool fixedSize = (GetWindowLong(hwnd, -16) & 0x40000) == 0;
@@ -453,12 +475,14 @@ internal sealed class SnapLayouts : IDisposable
 	}
 
 	// Windows' own chooser of windows, when it does come up: then ours stays away.
+	// The one with the windows (tall) has the keyboard when it is really there; a host left over from the drag does not.
 	private static bool NativeChoiceIsUp(int tall = 200)
 	{
+		nint front = GetForegroundWindow();
 		nint h = IntPtr.Zero;
 		while ((h = FindWindowEx(IntPtr.Zero, h, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero)
 		{
-			if (IsWindowVisible(h) && DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked == 0 && GetWindowRect(h, out RECT r) && r.R - r.L > 200 && r.B - r.T > tall)
+			if (IsWindowVisible(h) && DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked == 0 && GetWindowRect(h, out RECT r) && r.R - r.L > 200 && r.B - r.T > tall && (tall < 200 || h == front))
 			{
 				return true;
 			}
@@ -509,9 +533,9 @@ internal sealed class SnapLayouts : IDisposable
 		return GetDpiForMonitor(m, 0, out uint x, out _) == 0 && x > 0 ? x / 96.0 : 1.0;
 	}
 
-	private static Point Cursor() => WindowUtil.TryGetCursorPos(out int x, out int y) ? new Point(x, y) : System.Windows.Forms.Cursor.Position;
+	internal static Point Cursor() => WindowUtil.TryGetCursorPos(out int x, out int y) ? new Point(x, y) : System.Windows.Forms.Cursor.Position;
 
-	private static bool ButtonDown() => (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(2) & 0x8000) != 0;
+	internal static bool ButtonDown() => (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(2) & 0x8000) != 0;
 
 	private delegate void WinEventProc(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time);
 

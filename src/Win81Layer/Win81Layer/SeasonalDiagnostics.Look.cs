@@ -226,6 +226,13 @@ internal static partial class SeasonalDiagnostics
 		TaskbarTheme.Invalidate();
 		TaskbarContextMenu.InvalidateTheme();
 		DarkRest.Sync();
+		if (Environment.GetEnvironmentVariable("WIN81LAYER_SNAP_FOCUS") != null)
+		{
+			// takes the focus for a few seconds, so on its own and only when asked for
+			(bool chooserOk, string chooser) = SnapDiagnostics.Chooser();
+			File.WriteAllText(Path.Combine(outDir, "look-checks.txt"), (chooserOk ? "PASS " : "FAIL ") + "snap-chooser  " + chooser);
+			return chooserOk ? 0 : 1;
+		}
 
 		string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 		string[] exes = new[] { "explorer.exe", "System32\\notepad.exe", "System32\\mspaint.exe", "System32\\cmd.exe", "regedit.exe", "System32\\Taskmgr.exe", "System32\\mmc.exe", "System32\\SnippingTool.exe", "System32\\charmap.exe" }

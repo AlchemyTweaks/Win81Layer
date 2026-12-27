@@ -50,7 +50,9 @@ internal static class SnapPlaces
 	}
 
 	// The arrangement a window that Windows itself put against an edge or a corner has begun, and which place it holds.
-	internal static (Place[] Layout, int Index)? Begun(Rectangle window, Rectangle area)
+	// atSide: it was let go at the side of the screen, so a corner of another size counts too (a program that cannot be as
+	// small as a quarter).
+	internal static (Place[] Layout, int Index)? Begun(Rectangle window, Rectangle area, bool atSide = false)
 	{
 		const int near = 12;
 		bool At(Place p)
@@ -74,6 +76,25 @@ internal static class SnapPlaces
 				int x = l[i].X, y = l[i].Y;
 				return (new[] { l[i], new Place(x, 6 - y, 6, 6), new Place(6 - x, 0, 6, 12) }, 0);
 			}
+		}
+		// not exactly a half or a quarter: beside a neighbour that is wider, or as narrow as the program can be
+		bool left = Math.Abs(window.Left - area.Left) <= near, right = Math.Abs(window.Right - area.Right) <= near;
+		bool top = Math.Abs(window.Top - area.Top) <= near, bottom = Math.Abs(window.Bottom - area.Bottom) <= near;
+		int w = (int)Math.Round(window.Width * 12.0 / Math.Max(1, area.Width)), h = (int)Math.Round(window.Height * 12.0 / Math.Max(1, area.Height));
+		if (left == right || w < 2 || w > 10)
+		{
+			return null;
+		}
+		Place rest = new Place(left ? w : 0, 0, 12 - w, 12);
+		if (top && bottom)
+		{
+			Place own = new Place(left ? 0 : 12 - w, 0, w, 12);
+			return left ? (new[] { own, rest }, 0) : (new[] { rest, own }, 1);
+		}
+		if (atSide && top != bottom && h is >= 4 and <= 9)
+		{
+			int x = left ? 0 : 12 - w;
+			return (new[] { new Place(x, top ? 0 : 12 - h, w, h), new Place(x, top ? h : 0, w, 12 - h), rest }, 0);
 		}
 		return null;
 	}

@@ -12,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace Win81Layer;
@@ -371,7 +372,13 @@ internal sealed class SnapPicker : SnapSurface
 
 	private readonly List<Button> _cards = new List<Button>();
 
-	private bool _open, _left;
+	private bool _open, _left, _showing;
+
+	private long _since;
+
+	private int _retaken;
+
+	private readonly DispatcherTimer _outside = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(50.0) };
 
 	internal SnapPicker(SnapLayouts owner, Rectangle area, double scale, SnapPlaces.Place[] layout, int place, nint first, List<(nint Hwnd, string Title)> windows)
 		: base("Snap windows", activates: true)
@@ -384,20 +391,78 @@ internal sealed class SnapPicker : SnapSurface
 		_windows = windows;
 		_in[place] = first;
 		AutomationProperties.SetName(this, "Choose a window for the empty part of the screen");
-		Deactivated += delegate { Leave(giveBack: false); };
-		Closed += delegate { DropThumbs(); };
+		Deactivated += delegate { OnDeactivated(); };
+		_outside.Tick += delegate { LookOutside(); };
+		Closed += delegate
+		{
+			_outside.Stop();
+			DropThumbs();
+		};
 	}
 
 	internal void Open()
 	{
-		if (!Next())
+		_showing = true;
+		try
 		{
-			Leave(giveBack: false);
-			return;
+			if (!Next())
+			{
+				Leave(giveBack: false);
+				return;
+			}
+			_open = true;
+			ToFront();
 		}
-		_open = true;
+		finally
+		{
+			_showing = false;
+		}
+		_outside.Start();
+		Logger.Log($"Snap layouts: {_windows.Count} windows offered, active={IsActive}");
+	}
+
+	private void ToFront()
+	{
+		_since = Environment.TickCount64;
 		WindowUtil.ForceForeground(this);
 		_cards.FirstOrDefault()?.Focus();
+	}
+
+	// The window that was just let go, or just placed, takes the focus once more by itself: that is not the user leaving.
+	// Decided a moment later, and for a short time the focus is taken back.
+	private void OnDeactivated()
+	{
+		if (_showing || _left)
+		{
+			return;
+		}
+		Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
+		{
+			if (_left || IsActive)
+			{
+				return;
+			}
+			if (Environment.TickCount64 - _since < 800 && _retaken < 4 && !SnapLayouts.ButtonDown())
+			{
+				_retaken++;
+				long since = _since;
+				_showing = true;
+				ToFront();
+				_showing = false;
+				_since = since;
+				return;
+			}
+			Leave(giveBack: false);
+		});
+	}
+
+	// A press anywhere else ends it, also when the focus never came here.
+	private void LookOutside()
+	{
+		if (!_left && SnapLayouts.ButtonDown() && !At.Contains(SnapLayouts.Cursor()) && Environment.TickCount64 - _since > 250)
+		{
+			Leave(giveBack: false);
+		}
 	}
 
 	internal void Leave(bool giveBack)
@@ -466,12 +531,23 @@ internal sealed class SnapPicker : SnapSurface
 		}
 	}
 
+	internal bool QaChoose(nint hwnd)
+	{
+		bool there = _boxes.Any(b => b.Hwnd == hwnd);
+		Choose(hwnd);
+		return there;
+	}
+
+	internal int QaLive => _thumbs.Count;
+
 	private void Choose(nint hwnd)
 	{
 		if (_left || _place < 0)
 		{
 			return;
 		}
+		_since = Environment.TickCount64;
+		_retaken = 0;
 		_in[_place] = _last = hwnd;
 		_owner.Put(hwnd, SnapPlaces.On(_area, _layout[_place]));
 		Raise(hwnd);
@@ -487,6 +563,8 @@ internal sealed class SnapPicker : SnapSurface
 	private void Rearrange(SnapPlaces.Place[] layout)
 	{
 		nint[] standing = _in.Where(h => h != IntPtr.Zero).Take(layout.Length).ToArray();
+		_since = Environment.TickCount64;
+		_retaken = 0;
 		_layout = layout;
 		Array.Clear(_in);
 		for (int i = 0; i < standing.Length; i++)

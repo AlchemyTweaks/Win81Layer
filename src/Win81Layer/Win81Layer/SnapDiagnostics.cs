@@ -72,6 +72,15 @@ internal static class SnapDiagnostics
 		{
 			bad.Add("edges and corners");
 		}
+		// beside a neighbour of 60 %, and a program that cannot be as small as a quarter
+		(SnapPlaces.Place[] Layout, int Index)? wide = SnapPlaces.Begun(new Rectangle(Area.Left, Area.Top, 1152, 1016), Area), narrow = SnapPlaces.Begun(new Rectangle(Area.Right - 768, Area.Top, 768, 1016), Area);
+		Rectangle big = new Rectangle(Area.Left, Area.Bottom - 600, 1000, 600);
+		(SnapPlaces.Place[] Layout, int Index)? odd = SnapPlaces.Begun(big, Area, atSide: true);
+		if (wide is not { Index: 0, Layout.Length: 2 } || wide.Value.Layout[1] != new SnapPlaces.Place(7, 0, 5, 12) || narrow is not { Index: 1, Layout.Length: 2 } || narrow.Value.Layout[0] != new SnapPlaces.Place(0, 0, 7, 12)
+			|| odd is not { Index: 0, Layout.Length: 3 } || odd.Value.Layout[1] != new SnapPlaces.Place(0, 0, 6, 5) || SnapPlaces.Begun(big, Area) != null)
+		{
+			bad.Add("uneven sides");
+		}
 		foreach (int n in new[] { 1, 2, 5, 12 })
 		{
 			(int c, int r, double w, double h) = SnapPicker.Fit(n, 900.0, 860.0);
@@ -164,6 +173,111 @@ internal static class SnapDiagnostics
 		}
 		return (bad.Count == 0, string.Join(" | ", bad.Count == 0 ? note : bad));
 	}
+
+	// The chooser itself, with the focus: it stays when the placed window takes the focus back, fills one place after the
+	// other, brings a maximized window to its place, and goes away when another window is really chosen. Takes the focus for
+	// about three seconds, so it only runs when asked for.
+	internal static (bool Ok, string Note) Chooser()
+	{
+		List<string> bad = new List<string>();
+		List<string> note = new List<string>();
+		nint user = GetForegroundWindow();
+		SnapLayouts snap = new SnapLayouts { QaArea = Area };
+		Window[] own = Enumerable.Range(0, 4).Select(i => new Window { Title = "Snap test " + i, Left = -5000 + i * 60, Top = 260 + i * 40, Width = 700, Height = 420, ShowInTaskbar = true, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Background = new[] { Brushes.DimGray, Brushes.SteelBlue, Brushes.IndianRed, Brushes.SeaGreen }[i] }).ToArray();
+		try
+		{
+			foreach (Window w in own)
+			{
+				w.Show();
+			}
+			Pump(150);
+			nint[] h = own.Select(w => new WindowInteropHelper(w).Handle).ToArray();
+			snap.QaWindows = h;
+			WindowUtil.ForceForeground(own[0]);
+			Point top = new Point(Area.Left + Area.Width / 2, Area.Top + 60);
+			void DropOn(int layout, int place)
+			{
+				snap.QaBegin(h[0]);
+				snap.Track(top);
+				snap.Track(snap.QaPicture(layout, place));
+				snap.QaDrop();
+			}
+			DropOn(3, 0);   // left half, two quarters right
+			for (int i = 0; i < 3; i++)
+			{
+				Pump(70);
+				WindowUtil.ForceForeground(own[0]);   // the window that was let go takes the focus back
+			}
+			Pump(350);
+			SnapPicker? p = snap.QaPicker;
+			note.Add($"after the focus went back three times: up={p?.IsVisible} active={p?.IsActive} pictures={p?.QaLive}");
+			if (p is not { IsVisible: true, IsActive: true } || p.QaLive != 3)
+			{
+				bad.Add(note[^1]);
+				return (false, string.Join(" | ", bad));
+			}
+			Rectangle up = SnapPlaces.On(Area, new SnapPlaces.Place(6, 0, 6, 6)), low = SnapPlaces.On(Area, new SnapPlaces.Place(6, 6, 6, 6));
+			bool listed = p.QaChoose(h[1]);
+			Pump(450);
+			SnapLayouts.FrameOf(h[1], out Rectangle a);
+			bool second = p.IsVisible;
+			bool listed2 = p.QaChoose(h[2]);
+			Pump(450);
+			SnapLayouts.FrameOf(h[2], out Rectangle b);
+			note.Add($"filled {a} and {b}");
+			if (!listed || !listed2 || !second || a != up || b != low || snap.QaPicker != null)
+			{
+				bad.Add($"filling: listed={listed},{listed2} stays={second} {a} instead of {up}, {b} instead of {low}, closed={snap.QaPicker == null}");
+			}
+			// the way Windows tells it: a drag begins, the window is put against the side, the drag ends
+			snap.Start();
+			NotifyWinEvent(10u, h[0], 0, 0);
+			Pump(120);
+			Rectangle side = SnapPlaces.On(Area, SnapPlaces.LeftHalf);
+			snap.Track(new Point(Area.Left + 700, Area.Top + 600));   // away and back to the side it came from
+			SetWindowPos(h[0], IntPtr.Zero, side.Left - 7, side.Top, side.Width + 14, side.Height + 7, 0x14u);
+			NotifyWinEvent(11u, h[0], 0, 0);
+			WindowUtil.ForceForeground(own[0]);
+			Pump(1200);
+			SnapLayouts.FrameOf(h[0], out Rectangle c);
+			note.Add($"let go at the side at {c}: up={snap.QaPicker?.IsVisible}");
+			p = snap.QaPicker;
+			bool there = p?.IsVisible == true;
+			WindowUtil.ForceForeground(own[3]);
+			Pump(300);
+			bool gone = snap.QaPicker == null;
+			// a mere click on the title bar of a window that stands at the side offers nothing
+			NotifyWinEvent(10u, h[0], 0, 0);
+			Pump(40);
+			NotifyWinEvent(11u, h[0], 0, 0);
+			Pump(500);
+			if (!there || !gone || snap.QaPicker != null)
+			{
+				bad.Add($"let go at the side: up={there}, closed when another window is chosen={gone}, after a click up={snap.QaPicker != null}");
+			}
+		}
+		finally
+		{
+			snap.Dispose();
+			foreach (Window w in own)
+			{
+				w.Close();
+			}
+			if (user != IntPtr.Zero)
+			{
+				SetForegroundWindow(user);
+			}
+		}
+		return (bad.Count == 0, string.Join(" | ", bad.Count == 0 ? note : bad));
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void NotifyWinEvent(uint ev, nint h, int obj, int child);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowPos(nint h, nint after, int x, int y, int cx, int cy, uint flags);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint h);
 
 	internal static void Pictures(string outDir)
 	{
