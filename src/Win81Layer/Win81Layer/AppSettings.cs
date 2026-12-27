@@ -292,6 +292,12 @@ public sealed class AppSettings
 	// Where windows go: the bar of arrangements at the top edge and the choice of the next window beside a snapped one.
 	public bool SnapLayouts { get; set; } = true;
 
+	// The sign on the Start button (StartLogo): "" the launcher's own, a built-in shape, or a file of mods\logos.
+	public string StartLogo { get; set; } = "";
+
+	// The cards on the desktop (Widgets); which ones and where is kept in widgets.json.
+	public bool DesktopWidgets { get; set; } = true;
+
 	public bool ClockShowDate { get; set; } = true;
 
 	public bool TaskbarSameOnAllDisplays { get; set; } = true;

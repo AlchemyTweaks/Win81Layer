@@ -597,6 +597,8 @@ internal static class HubCatalog
 			// ---- Desktop & taskbar
 			R("taskbar.position", "Taskbar", "Taskbar position", "Θέση γραμμής εργασιών", "bottom top left right|κάτω πάνω αριστερά δεξιά", Ch),
 			R("taskbar.size", "Taskbar", "Taskbar size", "Μέγεθος γραμμής εργασιών", "small medium large|μικρό μεσαίο μεγάλο", Ch),
+			R("taskbar.logo", "Taskbar", "Start logo", "Λογότυπο Έναρξης", "start button logo icon sign apple macos windows flag orb|κουμπί έναρξης εικονίδιο σήμα μήλο λογότυπο", Ch),
+			R("taskbar.logofolder", "Taskbar", "Your own Start logos", "Δικά σας λογότυπα Έναρξης", "logos folder svg png picture|φάκελος λογότυπα εικόνα", Bt),
 			R("taskbar.alignment", "Taskbar", "Taskbar alignment", "Στοίχιση γραμμής εργασιών", "center left icons|κέντρο αριστερά", Ch),
 			R("taskbar.combine", "Taskbar", "Group windows of the same app", "Ομαδοποίηση παραθύρων ίδιας εφαρμογής", "combine taskbar buttons group buttons labels|ομαδοποίηση κουμπιών", Ch),
 			R("taskbar.color", "Taskbar", "Taskbar colour", "Χρώμα γραμμής εργασιών", "transparent wallpaper colour|διάφανη χρώμα", Ch),
@@ -621,6 +623,8 @@ internal static class HubCatalog
 			R("taskbar.windows", "More", "Windows taskbar settings", "Ρυθμίσεις γραμμής εργασιών των Windows", "native taskbar|εγγενής γραμμή εργασιών", Ln, P("ms-settings:taskbar")),
 
 			R("taskbar.icons", "Clock & icons", "App icons beside the clock", "Εικονίδια εφαρμογών δίπλα στο ρολόι", "tray icons choose show hide arrow|εικονίδια επιλογή εμφάνιση απόκρυψη", Dr),
+			R("taskbar.widgets", "Widgets", "Show widgets on the desktop", "Widgets στην επιφάνεια εργασίας", "widgets desktop cards gadgets clock calendar weather music notes photo macos|γραφικά στοιχεία κάρτες ρολόι ημερολόγιο καιρός μουσική σημειώσεις φωτογραφία", Tg),
+			R("taskbar.widgetadd", "Widgets", "Add widgets", "Προσθήκη widgets", "widget gallery choose add size|επιλογή προσθήκη μέγεθος", Bt),
 			R("taskbar.snap", "Windows", "Help me arrange windows", "Βοήθεια στη στοίχιση παραθύρων", "snap layouts assist halves thirds quarters edges side by side win z|στοίχιση παράθυρα μισά τέταρτα άκρες δίπλα δίπλα", Tg),
 
 			// ---- Adapts to you

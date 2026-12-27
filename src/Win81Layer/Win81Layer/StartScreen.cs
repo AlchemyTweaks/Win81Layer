@@ -4795,13 +4795,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			};
 			try
 			{
-				BitmapImage bmp = new BitmapImage();
-				bmp.BeginInit();
-				bmp.UriSource = new Uri("pack://application:,,,/Assets/start81_32.png", UriKind.Absolute);
-				bmp.CacheOption = BitmapCacheOption.OnLoad;
-				bmp.EndInit();
-				((Freezable)bmp).Freeze();
-				glyph.OpacityMask = new ImageBrush(bmp) { Stretch = Stretch.Uniform };
+				glyph.OpacityMask = StartLogo.Brush(32);
 			}
 			catch
 			{

@@ -133,7 +133,7 @@ internal static class AlchemyCursorSet
 		List<CurFrame> frames = new List<CurFrame>(AlchemyCursorArt.Sizes.Length);
 		foreach (int s in AlchemyCursorArt.Sizes)
 		{
-			(int hx, int hy) = AlchemyCursorArt.Hotspot(role, s);
+			(int hx, int hy) = AlchemyCursorArt.Hotspot(role, s, p);
 			frames.Add(new CurFrame(s, hx, hy, AlchemyCursorArt.RenderBgra(role, p, s, frame)));
 		}
 		return CursorFileFormat.WriteCur(frames, png);

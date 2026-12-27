@@ -637,6 +637,10 @@ public partial class Win81Window : Window, IComponentConnector
 				}
 			}
 			CaptionIcon.Opacity = rest ? DarkRestPalette.GlyphOpacity : 1.0;
+			if (!StartLogo.IsOwn && TitleText.Foreground is SolidColorBrush ink)
+			{
+				CaptionIcon.Source = StartLogo.Tinted(ink.Color, 32);
+			}
 		}
 		catch
 		{

@@ -294,6 +294,10 @@ public partial class CharmsBar : Window, IComponentConnector
 		{
 			base.Resources["Charm.Ink"] = want;
 		}
+		if (!StartLogo.IsOwn || StartCharm.Tag is not string)
+		{
+			StartCharm.Tag = StartLogo.Mask(64);
+		}
 		StartCharm.Foreground = DarkRest.Visuals ? DarkRestPalette.AccentLine : new SolidColorBrush(StartAccent.Color());
 	}
 

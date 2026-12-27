@@ -431,6 +431,36 @@ internal static class GlassBack
 		return null;
 	}
 
+	// What a screen's desktop glass depends on: as long as this stays the same, the picture made from it is still right.
+	internal static string DesktopKey(Rectangle monitor, Color body, string kind)
+	{
+		string? path = DesktopWallpaperApi.PathAt(monitor) ?? TaskbarTheme.WallpaperPath();
+		long stamp = 0;
+		try
+		{
+			stamp = path != null ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+		}
+		catch
+		{
+		}
+		return $"{monitor}|{path}|{stamp}|{WallpaperPosition()}|{body}|{kind}";
+	}
+
+	// The whole wallpaper of a screen as glass, for the cards that lie on it (Widgets). Worker thread; null: plain bodies.
+	internal static BitmapSource? ForDesktop(Rectangle monitor, Color body, string kind, string? picture = null)
+	{
+		if (kind == SolidId)
+		{
+			return null;
+		}
+		Material m = Of(kind) with { Step = 8, Radius = kind == ClearId ? 1 : 3 };
+		string? path = picture ?? DesktopWallpaperApi.PathAt(monitor) ?? TaskbarTheme.WallpaperPath();
+		Small s = Wallpaper(path, WallpaperPosition(), System.Windows.SystemColors.DesktopColor, monitor, monitor, m.Step);
+		Blur(s, m.Radius);
+		Dress(s, body, m);
+		return Picture(s);
+	}
+
 	// How much of its own colour a see-through bar needs for its text on the lightest parts of this wallpaper: from 30%.
 	private static byte Alpha(Small s, Color body)
 	{

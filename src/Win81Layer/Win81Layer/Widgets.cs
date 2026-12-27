@@ -1,0 +1,775 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Rectangle = System.Drawing.Rectangle;
+using Screen = System.Windows.Forms.Screen;
+
+namespace Win81Layer;
+
+// One card on the desktop, as it is kept in widgets.json. X and Y: from the top left of its screen, at 100%.
+internal sealed class WidgetItem
+{
+	public string Id { get; set; } = Guid.NewGuid().ToString("N").Substring(0, 8);
+
+	public string Kind { get; set; } = "";
+
+	public string Size { get; set; } = "S";
+
+	public string Screen { get; set; } = "";
+
+	public double X { get; set; }
+
+	public double Y { get; set; }
+
+	public bool Front { get; set; }
+
+	// The kind's own choices: a city, a picture, the text of a note.
+	public Dictionary<string, string> Set { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+	internal string? Get(string key) => Set.TryGetValue(key, out string? v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+
+	internal WidgetItem Copy() => new WidgetItem { Id = Id, Kind = Kind, Size = Size, Screen = Screen, X = X, Y = Y, Front = Front, Set = new Dictionary<string, string>(Set, StringComparer.Ordinal) };
+}
+
+internal sealed class WidgetBook
+{
+	public int Version { get; set; } = 1;
+
+	public bool Locked { get; set; }
+
+	public List<WidgetItem> Items { get; set; } = new List<WidgetItem>();
+}
+
+// Cards on the desktop: the user picks which, how large and where, and closes the ones not needed. Each is a small window
+// that stays under every other window. Nothing exists while there are none: no window, no timer, no hook. The glass is one
+// small still picture of the wallpaper for each screen, shared by all its cards. A card that is covered is not redrawn,
+// and nothing is redrawn while the screen is off.
+internal static class Widgets
+{
+	// The grid: a small card is two units, a medium one four by two, a large one four by four. Cards snap to half units,
+	// counted from the right edge of the screen, where the desktop has no icons.
+	internal const double Unit = 88.0, Gap = 12.0, Margin = 16.0, Half = Unit / 2.0;
+
+	internal static (double W, double H) SizeOf(string size) => size switch
+	{
+		"L" => (4.0 * Unit - Gap, 4.0 * Unit - Gap),
+		"M" => (4.0 * Unit - Gap, 2.0 * Unit - Gap),
+		_ => (2.0 * Unit - Gap, 2.0 * Unit - Gap)
+	};
+
+	private const string StateName = "widgets";
+
+	internal static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "widgets.json");
+
+	// A set of cards laid beside the launcher's program files is taken over once, then the file is renamed. A card in it
+	// with a place below zero gets the next free one, past the desktop's icons.
+	private static string ImportPath => Path.Combine(AppContext.BaseDirectory, "golden", "widgets.json");
+
+	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true, PropertyNameCaseInsensitive = true };
+
+	private static WidgetBook _book = new WidgetBook();
+
+	private static bool _loaded;
+
+	private static readonly List<WidgetWindow> Open = new List<WidgetWindow>();
+
+	internal static IReadOnlyList<WidgetWindow> Windows => Open;
+
+	internal static IReadOnlyList<WidgetItem> Items => _book.Items;
+
+	internal static bool Locked => _book.Locked;
+
+	private static Dispatcher? _ui;
+
+	private static bool Shown => SettingsStore.ReadOnlyDiagnostics || SettingsStore.FastSnapshot.DesktopWidgets;
+
+	// ----- the file
+
+	internal static WidgetBook? Read(string json)
+	{
+		try
+		{
+			WidgetBook? b = JsonSerializer.Deserialize<WidgetBook>(json, Json);
+			if (b?.Items == null)
+			{
+				return null;
+			}
+			b.Items.RemoveAll(i => i == null || WidgetKind.Find(i.Kind) == null || !double.IsFinite(i.X) || !double.IsFinite(i.Y));
+			foreach (WidgetItem i in b.Items)
+			{
+				i.Set ??= new Dictionary<string, string>(StringComparer.Ordinal);
+				i.Screen ??= "";
+				i.Size = WidgetKind.Find(i.Kind)!.Fit(i.Size);
+			}
+			return b;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	internal static string Write(WidgetBook b) => JsonSerializer.Serialize(b, Json);
+
+	internal static void Save()
+	{
+		if (SettingsStore.ReadOnlyDiagnostics)
+		{
+			return;
+		}
+		try
+		{
+			DurableStateStore.CommitSoon(StateName, FilePath, Write(_book), j => Read(j) != null);
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Widgets: not saved: " + ex.Message);
+		}
+	}
+
+	// ----- start and stop
+
+	// Once the shell is up: the file is read in the background and the cards come one after the other, so signing in is not
+	// a moment slower for them.
+	internal static void Start(Dispatcher ui)
+	{
+		_ui = ui;
+		if (!SettingsStore.FastSnapshot.DesktopWidgets)
+		{
+			return;
+		}
+		Task.Run(delegate
+		{
+			WidgetBook? book = null;
+			try
+			{
+				string? json = DurableStateStore.Read(StateName, FilePath, null, j => Read(j) != null, 4).Json;
+				book = json == null ? null : Read(json);
+				if (File.Exists(ImportPath) && Read(File.ReadAllText(ImportPath)) is WidgetBook brought)
+				{
+					File.Move(ImportPath, ImportPath + ".used", overwrite: true);
+					if (book == null || book.Items.Count == 0)
+					{
+						book = brought;
+						DurableStateStore.CommitSoon(StateName, FilePath, Write(brought), j => Read(j) != null);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Widgets: not read: " + ex.Message);
+			}
+			ui.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate
+			{
+				_book = book ?? new WidgetBook();
+				_loaded = true;
+				if (_book.Items.All(i => i.X >= 0.0))
+				{
+					ShowAll();
+					return;
+				}
+				DesktopView.IconPlaces(list => ui.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate
+				{
+					_icons = list;
+					PlaceNew();
+					ShowAll();
+				}));
+			});
+		});
+	}
+
+	internal static void PlaceNew()
+	{
+		foreach (WidgetItem i in _book.Items.Where(i => i.X < 0.0).ToArray())
+		{
+			(i.X, i.Y) = FreePlace(i, ScreenOf(i), _icons);
+		}
+		Save();
+	}
+
+	private static void ShowAll()
+	{
+		Tone = WidgetTone.Now();
+		foreach (WidgetItem i in _book.Items.ToArray())
+		{
+			_ui?.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			{
+				if (Shown && _book.Items.Contains(i) && Open.All(w => w.Item != i))
+				{
+					OpenOne(i, fresh: false);
+				}
+			});
+		}
+	}
+
+	private static WidgetWindow? OpenOne(WidgetItem i, bool fresh)
+	{
+		try
+		{
+			WidgetWindow w = new WidgetWindow(i, Tone);
+			Open.Add(w);
+			Watch(true);
+			w.Put(PixelsOf(i));
+			w.Glass(GlassFor(ScreenOf(i)));
+			w.Appear(fresh);
+			MakeGlass();
+			Plan();
+			return w;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Widgets: " + i.Kind + ": " + ex.Message);
+			return null;
+		}
+	}
+
+	// The setting was changed, or the launcher closes.
+	internal static void Apply(bool on)
+	{
+		_ui ??= Application.Current?.Dispatcher;
+		if (!on)
+		{
+			foreach (WidgetWindow w in Open.ToArray())
+			{
+				w.Leave(false);
+			}
+			Open.Clear();
+			Watch(false);
+			Plan();
+		}
+		else if (_loaded)
+		{
+			ShowAll();
+		}
+		else if (_ui != null)
+		{
+			Start(_ui);
+		}
+	}
+
+	// ----- what the user does
+
+	internal static WidgetItem? Add(string kind, string size, Screen? on = null)
+	{
+		WidgetKind? k = WidgetKind.Find(kind);
+		if (k == null)
+		{
+			return null;
+		}
+		if (!SettingsStore.ReadOnlyDiagnostics && !SettingsStore.FastSnapshot.DesktopWidgets)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.DesktopWidgets = true; });
+			Apply(true);
+		}
+		_loaded = true;
+		Screen s = on ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
+		WidgetItem i = new WidgetItem { Kind = kind, Size = k.Fit(size), Screen = s.DeviceName };
+		(i.X, i.Y) = FreePlace(i, s, _icons);
+		_book.Items.Add(i);
+		Save();
+		OpenOne(i, fresh: true);
+		return i;
+	}
+
+	internal static void Remove(WidgetWindow w)
+	{
+		Open.Remove(w);
+		_book.Items.Remove(w.Item);
+		Save();
+		w.Leave(true);
+		if (Open.Count == 0)
+		{
+			Watch(false);
+		}
+		Plan();
+	}
+
+	internal static void RemoveAll()
+	{
+		foreach (WidgetWindow w in Open.ToArray())
+		{
+			Remove(w);
+		}
+		_book.Items.Clear();
+		Save();
+	}
+
+	internal static void Resize(WidgetWindow w, string size)
+	{
+		w.Item.Size = w.Kind.Fit(size);
+		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, ScreenOf(w.Item), w.Item.X, w.Item.Y);
+		w.Rebuild(Tone);
+		w.Put(PixelsOf(w.Item));
+		Save();
+		Plan();
+	}
+
+	internal static void Lock(bool on)
+	{
+		_book.Locked = on;
+		Save();
+	}
+
+	// Let go here (device pixels): the nearest free place of the grid on that screen.
+	internal static void Dropped(WidgetWindow w, Rectangle at)
+	{
+		Screen s = Screen.FromRectangle(at);
+		double k = MonitorDpi.ScaleFor(s.Bounds);
+		bool other = s.DeviceName != ScreenOf(w.Item).DeviceName;
+		w.Item.Screen = s.DeviceName;
+		(w.Item.X, w.Item.Y) = NearestPlace(w.Item, s, (at.X - s.Bounds.X) / k, (at.Y - s.Bounds.Y) / k);
+		Save();
+		w.Slide(PixelsOf(w.Item));
+		if (other)
+		{
+			w.Glass(GlassFor(s));
+			MakeGlass();
+		}
+	}
+
+	// ----- places
+
+	internal static Screen ScreenOf(WidgetItem i) => Screen.AllScreens.FirstOrDefault(s => s.DeviceName == i.Screen) ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
+
+	// The card's place in device pixels, kept inside the free part of its screen.
+	internal static Rectangle PixelsOf(WidgetItem i)
+	{
+		Screen s = ScreenOf(i);
+		double k = MonitorDpi.ScaleFor(s.Bounds);
+		(double w, double h) = SizeOf(i.Size);
+		Rect area = AreaOf(s, k);
+		double x = Math.Clamp(i.X, area.Left, Math.Max(area.Left, area.Right - w)), y = Math.Clamp(i.Y, area.Top, Math.Max(area.Top, area.Bottom - h));
+		return new Rectangle(s.Bounds.X + (int)Math.Round(x * k), s.Bounds.Y + (int)Math.Round(y * k), (int)Math.Round(w * k), (int)Math.Round(h * k));
+	}
+
+	// Where cards may lie on a screen, from its top left, at 100%.
+	private static Rect AreaOf(Screen s, double k)
+	{
+		Rectangle b = s.Bounds, a = s.WorkingArea;
+		return new Rect((a.Left - b.Left) / k + Margin, (a.Top - b.Top) / k + Margin, Math.Max(1.0, a.Width / k - 2.0 * Margin), Math.Max(1.0, a.Height / k - 2.0 * Margin));
+	}
+
+	internal static (double X, double Y) NearestPlace(WidgetItem i, Screen s, double x, double y)
+	{
+		(double w, double h) = SizeOf(i.Size);
+		return Nearest(AreaOf(s, MonitorDpi.ScaleFor(s.Bounds)), w, h, x, y, Taken(i, s));
+	}
+
+	private static List<Rect> Taken(WidgetItem but, Screen s) => _book.Items.Where(o => o != but && o.X >= 0.0 && ScreenOf(o).DeviceName == s.DeviceName).Select(o =>
+	{
+		(double w, double h) = SizeOf(o.Size);
+		return new Rect(o.X, o.Y, w, h);
+	}).ToList();
+
+	internal static (double X, double Y) Nearest(Rect area, double w, double h, double x, double y, List<Rect> taken)
+	{
+		(double X, double Y) best = (area.Right - w, area.Top);
+		double least = double.MaxValue;
+		for (double px = area.Right - w; px >= area.Left - 0.5; px -= Half)
+		{
+			for (double py = area.Top; py + h <= area.Bottom + 0.5; py += Half)
+			{
+				double far = (px - x) * (px - x) + (py - y) * (py - y);
+				if (far < least && Free(new Rect(px, py, w, h), taken))
+				{
+					least = far;
+					best = (px, py);
+				}
+			}
+		}
+		return best;
+	}
+
+	// From the top right downwards, column after column, past other cards and past desktop icons.
+	internal static (double X, double Y) FreePlace(WidgetItem i, Screen s, IReadOnlyList<Rectangle> icons)
+	{
+		double k = MonitorDpi.ScaleFor(s.Bounds);
+		(double w, double h) = SizeOf(i.Size);
+		List<Rect> cards = Taken(i, s);
+		List<Rect> all = cards.Concat(icons.Select(r => new Rect((r.X - s.Bounds.X) / k, (r.Y - s.Bounds.Y) / k, r.Width / k, r.Height / k))).ToList();
+		return First(AreaOf(s, k), w, h, all) ?? First(AreaOf(s, k), w, h, cards) ?? NearestPlace(i, s, double.MaxValue / 4.0, 0.0);
+	}
+
+	internal static (double X, double Y)? First(Rect area, double w, double h, List<Rect> taken)
+	{
+		// columns as wide as a medium card, filled from the right: small cards go two by two inside one
+		double column = 4.0 * Unit;
+		for (double right = area.Right; right - w >= area.Left - 0.5; right -= column)
+		{
+			for (double py = area.Top; py + h <= area.Bottom + 0.5; py += Unit)
+			{
+				for (double px = Math.Max(area.Left, right - column + Gap); px + w <= right + 0.5; px += Unit)
+				{
+					if (Free(new Rect(px, py, w, h), taken))
+					{
+						return (px, py);
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	private static bool Free(Rect r, List<Rect> taken)
+	{
+		foreach (Rect t in taken)
+		{
+			if (r.Left < t.Right + Gap - 1.0 && t.Left < r.Right + Gap - 1.0 && r.Top < t.Bottom + Gap - 1.0 && t.Top < r.Bottom + Gap - 1.0)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static IReadOnlyList<Rectangle> _icons = Array.Empty<Rectangle>();
+
+	// Asked when the gallery opens: where the desktop's icons lie.
+	internal static void LookForIcons() => DesktopView.IconPlaces(list => _icons = list);
+
+	// ----- colours and glass
+
+	internal static WidgetTone Tone { get; private set; } = WidgetTone.Dark;
+
+	private static readonly Dictionary<string, (string Key, BitmapSource? Image)> Glasses = new Dictionary<string, (string, BitmapSource?)>(StringComparer.Ordinal);
+
+	private static bool _making;
+
+	internal static BitmapSource? GlassFor(Screen s) => Glasses.TryGetValue(s.DeviceName, out (string Key, BitmapSource? Image) g) ? g.Image : null;
+
+	// Wallpaper, colours or the kind of glass may have changed: UI thread, cheap when nothing did.
+	internal static void LooksChanged()
+	{
+		if (Open.Count == 0)
+		{
+			return;
+		}
+		WidgetTone tone = WidgetTone.Now();
+		if (tone != Tone)
+		{
+			Tone = tone;
+			foreach (WidgetWindow w in Open)
+			{
+				w.Rebuild(tone);
+			}
+		}
+		MakeGlass();
+	}
+
+	private static void MakeGlass()
+	{
+		if (_making || _ui == null || SettingsStore.ReadOnlyDiagnostics)
+		{
+			return;
+		}
+		_making = true;
+		WidgetTone tone = Tone;
+		string kind = GlassBack.Kind;
+		(string Name, Rectangle Bounds)[] on = Open.Select(w => ScreenOf(w.Item)).DistinctBy(s => s.DeviceName).Select(s => (s.DeviceName, s.Bounds)).ToArray();
+		Dictionary<string, string> have = Glasses.ToDictionary(g => g.Key, g => g.Value.Key);
+		Task.Run(delegate
+		{
+			List<(string, string, BitmapSource?)> made = new List<(string, string, BitmapSource?)>();
+			foreach ((string name, Rectangle bounds) in on)
+			{
+				try
+				{
+					string key = GlassBack.DesktopKey(bounds, tone.Body, kind);
+					if (!have.TryGetValue(name, out string? old) || old != key)
+					{
+						made.Add((name, key, GlassBack.ForDesktop(bounds, tone.Body, kind)));
+					}
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("Widgets: glass: " + ex.Message);
+				}
+			}
+			_ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			{
+				_making = false;
+				foreach ((string name, string key, BitmapSource? image) in made)
+				{
+					Glasses[name] = (key, image);
+				}
+				if (made.Count > 0)
+				{
+					foreach (WidgetWindow w in Open)
+					{
+						w.Glass(GlassFor(ScreenOf(w.Item)));
+					}
+				}
+			});
+		});
+	}
+
+	// ----- time: one timer for all cards, set to the next moment one of them has something new
+
+	private static DispatcherTimer? _timer;
+
+	internal static void Plan()
+	{
+		if (SettingsStore.ReadOnlyDiagnostics)
+		{
+			return;
+		}
+		long now = Environment.TickCount64, next = long.MaxValue;
+		foreach (WidgetWindow w in Open)
+		{
+			next = Math.Min(next, w.Due);
+		}
+		if (next == long.MaxValue)
+		{
+			_timer?.Stop();
+			return;
+		}
+		if (_timer == null)
+		{
+			_timer = new DispatcherTimer(DispatcherPriority.Background);
+			_timer.Tick += delegate { Tick(); };
+		}
+		_timer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(next - now, 30, 3600000));
+		_timer.Start();
+	}
+
+	private static void Tick()
+	{
+		long now = Environment.TickCount64;
+		ShellClock.Mode mode = ShellClock.Current?.CurrentMode ?? ShellClock.Mode.Active;
+		foreach (WidgetWindow w in Open.ToArray())
+		{
+			if (w.Due > now + 15)
+			{
+				continue;
+			}
+			if (mode == ShellClock.Mode.Asleep)
+			{
+				w.Due = now + 5000;
+				w.Late = true;
+				continue;
+			}
+			w.Refresh(now, mode == ShellClock.Mode.Idle);
+		}
+		Plan();
+	}
+
+	// Something a kind of card shows has changed outside its own time (music, open programs, the weather).
+	internal static void Refresh(string kind)
+	{
+		foreach (WidgetWindow w in Open)
+		{
+			if (w.Item.Kind == kind)
+			{
+				w.Refresh(Environment.TickCount64, false);
+			}
+		}
+	}
+
+	internal static bool Any(string kind) => Open.Any(w => w.Item.Kind == kind);
+
+	// ----- order: under every window, and in front while the desktop is shown (Win+D raises the desktop over everything
+	// that is not topmost) or while the user chooses cards
+
+	private static bool _desktopShown;
+
+	internal static bool Choosing { get; private set; }
+
+	internal static void Choose(bool on)
+	{
+		Choosing = on;
+		Order();
+	}
+
+	internal static bool Raised => _desktopShown || Choosing;
+
+	private static readonly HashSet<string> FullScreens = new HashSet<string>(StringComparer.Ordinal);
+
+	// A game or a film fills this screen, or has left it: a card kept in front steps back for as long.
+	internal static void Fullscreen(string screen, bool on)
+	{
+		if ((on ? FullScreens.Add(screen) : FullScreens.Remove(screen)) && Open.Any(w => w.Item.Front))
+		{
+			Order();
+		}
+	}
+
+	internal static bool IsFull(WidgetItem i) => FullScreens.Count > 0 && FullScreens.Contains(ScreenOf(i).DeviceName);
+
+	private static void Order()
+	{
+		foreach (WidgetWindow w in Open)
+		{
+			w.Order();
+		}
+	}
+
+	private static HwndSource? _marker;
+
+	private static nint _hook;
+
+	private static WinEventProc? _hooked;
+
+	private static DispatcherTimer? _look;
+
+	// While there are cards: a window of no size that only marks where the bottom of the order is, and a notice from
+	// Windows when another window comes to the front. If the desktop then lies over the mark, it is being shown.
+	private static void Watch(bool on)
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || on == (_marker != null))
+		{
+			return;
+		}
+		if (on)
+		{
+			_marker = new HwndSource(new HwndSourceParameters("Win81Layer.Widgets") { WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x08000080, Width = 0, Height = 0 });
+			SetWindowPos(_marker.Handle, 1, 0, 0, 0, 0, 0x13u);
+			_hooked = OnFront;
+			_hook = SetWinEventHook(3u, 3u, 0, _hooked, 0u, 0u, 0u);
+			_look ??= Looker();
+		}
+		else
+		{
+			if (_hook != 0)
+			{
+				UnhookWinEvent(_hook);
+				_hook = 0;
+			}
+			_look?.Stop();
+			_marker?.Dispose();
+			_marker = null;
+			_desktopShown = false;
+		}
+	}
+
+	private static DispatcherTimer Looker()
+	{
+		DispatcherTimer t = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(60) };
+		int looks = 0;
+		t.Tick += delegate
+		{
+			bool shown = DesktopOverMark();
+			if (shown != _desktopShown)
+			{
+				_desktopShown = shown;
+				Order();
+			}
+			if (++looks >= 4)   // the desktop comes up a moment after the notice
+			{
+				looks = 0;
+				t.Stop();
+			}
+		};
+		return t;
+	}
+
+	private static void OnFront(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time)
+	{
+		if (idObject != 0 || _look == null)
+		{
+			return;
+		}
+		// only the desktop itself coming forward, or anything while it is shown, can change the answer
+		if (_desktopShown || IsDesktop(hwnd))
+		{
+			_look.Stop();
+			_look.Start();
+		}
+	}
+
+	private static bool IsDesktop(nint hwnd)
+	{
+		char[] name = new char[32];
+		int n = GetClassName(hwnd, name, name.Length);
+		return n > 0 && (new string(name, 0, n) is "Progman" || (new string(name, 0, n) == "WorkerW" && FindWindowEx(hwnd, 0, "SHELLDLL_DefView", null) != 0));
+	}
+
+	private static bool DesktopOverMark()
+	{
+		if (_marker == null)
+		{
+			return false;
+		}
+		nint h = _marker.Handle;
+		for (int i = 0; i < 2000 && (h = GetWindow(h, 3u)) != 0; i++)   // upwards
+		{
+			if (IsWindowVisible(h) && IsDesktop(h))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Screens were added, removed or turned: every card back to its own place, or the nearest there is.
+	internal static void ScreensChanged()
+	{
+		if (Open.Count == 0)
+		{
+			return;
+		}
+		foreach (WidgetWindow w in Open)
+		{
+			w.Put(PixelsOf(w.Item));
+			w.Glass(GlassFor(ScreenOf(w.Item)));
+		}
+		MakeGlass();
+	}
+
+	internal static void QaUse(WidgetBook book, WidgetTone tone)
+	{
+		_book = book;
+		_loaded = true;
+		Tone = tone;
+	}
+
+	private delegate void WinEventProc(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time);
+
+	[DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint mod, WinEventProc cb, uint pid, uint thread, uint flags);
+
+	[DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint h);
+
+	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint h, nint after, int x, int y, int cx, int cy, uint flags);
+
+	[DllImport("user32.dll")] private static extern nint GetWindow(nint h, uint cmd);
+
+	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string? cls, string? name);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint h, char[] name, int max);
+}
+
+// The colours of the cards: dark glass with light ink, or the other way round.
+internal sealed record WidgetTone(bool IsDark, Color Body, Brush Fill, Brush Ink, Brush Ink2, Brush Accent, Brush Lift, Brush Lift2, Brush Track)
+{
+	internal static readonly WidgetTone Dark = Make(true, DarkRestPalette.PopupColor, DarkRestPalette.InkColor, DarkRestPalette.Ink2Color, DarkRestPalette.AccentInkColor);
+
+	internal static readonly WidgetTone Light = Make(false, Color.FromRgb(0xFB, 0xF9, 0xF7), Color.FromRgb(0x1F, 0x1A, 0x16), Color.FromRgb(0x5F, 0x57, 0x50), Color.FromRgb(0xA8, 0x55, 0x24));
+
+	internal static WidgetTone Now() => DarkRest.Visuals || ShellTheme.IsDark ? Dark : Light;
+
+	private static WidgetTone Make(bool dark, Color body, Color ink, Color ink2, Color accent)
+	{
+		Color lift = dark ? Color.FromRgb(0xFF, 0xF1, 0xE2) : Color.FromRgb(0x2A, 0x1C, 0x10);
+		return new WidgetTone(dark, body, B(Color.FromArgb(0xF6, body.R, body.G, body.B)), B(ink), B(ink2), B(accent), B(Color.FromArgb((byte)(dark ? 0x14 : 0x0C), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x26 : 0x18), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x24 : 0x1C), lift.R, lift.G, lift.B)));
+	}
+
+	internal static Brush B(Color c)
+	{
+		SolidColorBrush b = new SolidColorBrush(c);
+		b.Freeze();
+		return b;
+	}
+}

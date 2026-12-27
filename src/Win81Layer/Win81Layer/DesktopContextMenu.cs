@@ -161,6 +161,7 @@ internal static class DesktopContextMenu
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:personalization");
 		}));
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Widgets", 0xE71D, () => WidgetGallery.Open(System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position))));
 		ctx.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, () => _showNative?.Invoke()));
 		Mods.ApplyTo(ctx, "desktop");
 		_cachedMenu = ctx;

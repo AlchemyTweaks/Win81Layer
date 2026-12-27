@@ -796,7 +796,7 @@ internal static class PointerScheme
 	public static readonly string[] Keys = RoleNames.Concat(new string[2] { DefaultKey, SchemeSourceKey }).ToArray();
 
 	// The choices offered in PC Settings and the tray, in order.
-	public static readonly string[] ChoiceLabels = new string[5] { "Windows default", "Windows 8.1", "Alchemy dark", "Alchemy light", "Alchemy auto (follows light/dark mode)" };
+	public static readonly string[] ChoiceLabels = new string[6] { "Windows default", "Windows 8.1", "Alchemy dark", "Alchemy light", "Alchemy auto (follows light/dark mode)", "macOS style" };
 
 	internal static readonly JsonSerializerOptions Json = new JsonSerializerOptions
 	{
@@ -866,6 +866,7 @@ internal static class PointerScheme
 			AlchemyPalettes.Dark => 2,
 			AlchemyPalettes.Light => 3,
 			AlchemyPalettes.Auto => 4,
+			AlchemyPalettes.Mac => 5,
 			_ => 0
 		};
 	}
@@ -879,6 +880,7 @@ internal static class PointerScheme
 			2 => AlchemyPalettes.Dark,
 			3 => AlchemyPalettes.Light,
 			4 => AlchemyPalettes.Auto,
+			5 => AlchemyPalettes.Mac,
 			_ => ""
 		};
 	}
@@ -1234,7 +1236,7 @@ internal static class PointerScheme
 	{
 		if (st.Busy)
 		{
-			return st.BusyAlchemy ? "Preparing the Alchemy pointers…" : "Changing pointers…";
+			return st.BusyAlchemy ? "Preparing the pointers…" : "Changing pointers…";
 		}
 		if (st.Unreadable)
 		{
@@ -1257,6 +1259,11 @@ internal static class PointerScheme
 		case PointerKind.Alchemy:
 		{
 			AlchemyPalette? p = AlchemyPalettes.Find(st.AppliedPalette);
+			if (p?.Id == AlchemyPalettes.Mac)
+			{
+				text = "The macOS style pointers are on. Windows default puts back the pointers you had before.";
+				break;
+			}
 			string tone = p?.Tone ?? AlchemyPalettes.Dark;
 			bool restSet = p != null && p.Season == AlchemyPalettes.RestSeason;
 			if ((st.Mode == AlchemyPalettes.Light || st.Mode == AlchemyPalettes.Auto) && tone == AlchemyPalettes.Dark && (restSet || DarkRest.IsOn))

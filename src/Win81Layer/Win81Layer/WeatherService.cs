@@ -20,7 +20,11 @@ public static class WeatherService
 		DateTimeOffset? ObservedUtc = null, DateTimeOffset? LocalTime = null,
 		DateTimeOffset? SunriseLocal = null, DateTimeOffset? SunsetLocal = null,
 		double? Latitude = null, double? Longitude = null,
-		string? TimeZone = null, string? Provider = null, bool IsStale = false);
+		string? TimeZone = null, string? Provider = null, bool IsStale = false,
+		Day[]? Days = null);
+
+	// One day ahead, today first.
+	public readonly record struct Day(DateTime Date, double Hi, double Lo, string? Key);
 
 	private sealed class CacheEnvelope
 	{
@@ -168,6 +172,7 @@ public static class WeatherService
 			Latitude = meteo.Latitude ?? wttr.Latitude,
 			Longitude = meteo.Longitude ?? wttr.Longitude,
 			TimeZone = meteo.TimeZone,
+			Days = meteo.Days,
 			Provider = "wttr.in + Open-Meteo"
 		};
 	}
@@ -237,7 +242,7 @@ public static class WeatherService
 				+ "&longitude=" + lon.ToString(Inv)
 				+ "&current=temperature_2m,weather_code,is_day"
 				+ "&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset"
-				+ "&forecast_days=2&timezone=auto";
+				+ "&forecast_days=6&timezone=auto";
 			using JsonDocument wxDoc = JsonDocument.Parse(await Http.GetStringAsync(url));
 			JsonElement root = wxDoc.RootElement;
 			JsonElement current = root.GetProperty("current");
@@ -249,6 +254,7 @@ public static class WeatherService
 			double? hi = null, lo = null, tomHi = null, tomLo = null;
 			string todayDesc = DescribeWmo(code), tomorrowDesc = "";
 			DateTimeOffset? sunrise = null, sunset = null;
+			List<Day> days = new List<Day>();
 			try
 			{
 				JsonElement daily = root.GetProperty("daily");
@@ -266,6 +272,14 @@ public static class WeatherService
 					tomLo = min[1].GetDouble();
 					tomorrowDesc = DescribeWmo(dayCodes[1].GetInt32());
 				}
+				JsonElement dates = daily.GetProperty("time");
+				for (int i = 0; i < dates.GetArrayLength(); i++)
+				{
+					if (max[i].ValueKind == JsonValueKind.Number && min[i].ValueKind == JsonValueKind.Number && DateTime.TryParseExact(dates[i].GetString(), "yyyy-MM-dd", Inv, DateTimeStyles.None, out DateTime date))
+					{
+						days.Add(new Day(date, max[i].GetDouble(), min[i].GetDouble(), dayCodes[i].ValueKind == JsonValueKind.Number ? ConditionFromWmo(dayCodes[i].GetInt32()) : null));
+					}
+				}
 			}
 			catch
 			{
@@ -273,7 +287,7 @@ public static class WeatherService
 			return new Result(
 				temp, DescribeWmo(code), hi, lo, name, todayDesc, tomHi, tomLo, tomorrowDesc,
 				ConditionFromWmo(code), code, DateTimeOffset.UtcNow, localTime, sunrise, sunset,
-				lat, lon, zone, "Open-Meteo");
+				lat, lon, zone, "Open-Meteo", Days: days.ToArray());
 		}
 		catch (Exception ex)
 		{

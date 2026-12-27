@@ -114,7 +114,8 @@ internal static class DesktopView
 
 		void _GetFolder();
 
-		void _Item();
+		[PreserveSig]
+		int Item(int index, out nint pidl);
 
 		[PreserveSig]
 		int ItemCount(uint flags, out int count);
@@ -125,9 +126,11 @@ internal static class DesktopView
 
 		void _GetFocusedItem();
 
-		void _GetItemPosition();
+		[PreserveSig]
+		int GetItemPosition(nint pidl, out System.Drawing.Point at);
 
-		void _GetSpacing();
+		[PreserveSig]
+		int GetSpacing(out System.Drawing.Point size);
 
 		void _GetDefaultSpacing();
 
@@ -297,6 +300,38 @@ internal static class DesktopView
 		chosen.Remove(path);
 		chosen.Insert(0, path);   // the clicked one names the archive
 		return new DesktopPick(path, System.IO.Directory.Exists(path), files ? chosen.ConvertAll(p => p!) : new System.Collections.Generic.List<string>());
+	}
+
+	// Where the icons lie, in screen pixels, each with the whole cell it takes; `done` runs on the worker.
+	internal static void IconPlaces(Action<System.Collections.Generic.IReadOnlyList<System.Drawing.Rectangle>> done)
+	{
+		RunSta("Desktop icons", delegate
+		{
+			System.Collections.Generic.List<System.Drawing.Rectangle> list = new System.Collections.Generic.List<System.Drawing.Rectangle>();
+			if (GetDesktopView() is { } view && view.ItemCount(2u, out int count) == 0 && view.GetSpacing(out System.Drawing.Point cell) >= 0 && (view.GetCurrentFolderFlags(out uint flags) != 0 || (flags & FlagNoIcons) == 0))
+			{
+				System.Drawing.Rectangle all = System.Windows.Forms.SystemInformation.VirtualScreen;
+				for (int i = 0; i < Math.Min(count, 400); i++)
+				{
+					if (view.Item(i, out nint pidl) != 0 || pidl == IntPtr.Zero)
+					{
+						continue;
+					}
+					try
+					{
+						if (view.GetItemPosition(pidl, out System.Drawing.Point at) == 0)
+						{
+							list.Add(new System.Drawing.Rectangle(all.X + at.X, all.Y + at.Y, Math.Clamp(cell.X, 32, 300), Math.Clamp(cell.Y, 32, 300)));
+						}
+					}
+					finally
+					{
+						Marshal.FreeCoTaskMem(pidl);
+					}
+				}
+			}
+			done(list);
+		});
 	}
 
 	internal static int Count()

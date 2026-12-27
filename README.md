@@ -78,6 +78,15 @@ and a taskbar that is only its icons on the wallpaper.
 Each app's tray icon can stay on the taskbar or wait behind the arrow: drag it
 there, right-click the arrow for a list, or use the switches in PC settings.
 
+Right-click the desktop and choose "Widgets" to put cards on it: clock, calendar,
+weather, music, your usual apps, system, drives, notes, a photo. Each card comes
+in up to three sizes. Drag a card to move it, right-click it for its choices, and
+press the cross on it to close it.
+
+"Start logo" in PC settings changes the sign on the Start button. For one of your
+own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
+also has a set in the macOS style, drawn by the launcher.
+
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
 

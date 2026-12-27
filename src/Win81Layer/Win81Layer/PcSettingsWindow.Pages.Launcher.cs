@@ -501,6 +501,13 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarSize = v; });
 			TaskbarWindow.RaiseTaskbarSizeChanged();
 		}));
+		(string Id, string Label)[] logos = StartLogo.Choices();
+		pg.Add(ChoiceRow("taskbar.logo", logos.Select(l => l.Label).ToArray(), Math.Max(0, Array.FindIndex(logos, l => l.Id == s.StartLogo)), delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.StartLogo = logos[i].Id; });
+			StartLogo.Apply();
+		}, "The sign on the Start button, the charms, the app switcher and the launcher's icon beside the clock. For one of your own, put a one-colour svg or png into the logos folder.", width: 200.0));
+		pg.Add(ButtonRow("taskbar.logofolder", "Open folder", StartLogo.OpenFolder, "Put an svg or png here to use it as the Start logo"));
 		string[] alignOpts = new string[2] { "Left", "Center" };
 		pg.Add(ChoiceRow("taskbar.alignment", alignOpts, s.TaskbarAlignment == "Center" ? 1 : 0, delegate(int i)
 		{
@@ -601,6 +608,13 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.SnapLayouts = on; });
 			HostApp?.ApplySnapLayouts(on);
 		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard.", secondary: "Choose places at the screen edges, or with Win+Z"));
+		pg.Header("Widgets");
+		pg.Add(ToggleRow("taskbar.widgets", s.DesktopWidgets, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.DesktopWidgets = on; });
+			Widgets.Apply(on);
+		}, "Clock, calendar, weather, music, your apps and more, in three sizes. They lie under your windows. Drag one to move it, right-click it for its size and choices, and close it with the cross on it.", secondary: "Cards on the desktop; right-click the desktop to add one"));
+		pg.Add(ButtonRow("taskbar.widgetadd", "Choose…", delegate { WidgetGallery.Open(System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle)); }, "Pick a kind and a size"));
 		pg.Header("Corners & edges");
 		pg.Add(ToggleRow("taskbar.hotcorners", s.HotCornersEnabled, delegate(bool on)
 		{

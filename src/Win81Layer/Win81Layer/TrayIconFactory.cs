@@ -9,6 +9,24 @@ public static class TrayIconFactory
 	[DllImport("user32.dll")]
 	private static extern bool DestroyIcon(nint hIcon);
 
+	// Straight Bgra pixels, top row first.
+	internal static Icon FromPixels(byte[] bgra, int size)
+	{
+		using Bitmap bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+		System.Drawing.Imaging.BitmapData d = bmp.LockBits(new Rectangle(0, 0, size, size), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+		Marshal.Copy(bgra, 0, d.Scan0, bgra.Length);
+		bmp.UnlockBits(d);
+		nint h = bmp.GetHicon();
+		try
+		{
+			return (Icon)Icon.FromHandle(h).Clone();
+		}
+		finally
+		{
+			DestroyIcon(h);
+		}
+	}
+
 	public static Icon Win81Flag(int size = 32, Color? color = null)
 	{
 		// The authentic Windows 2012 four-pane flag (perspective wave) in Windows cyan — matches the logo used on the

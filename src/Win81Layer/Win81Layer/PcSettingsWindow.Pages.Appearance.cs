@@ -1088,7 +1088,7 @@ public sealed partial class PcSettingsWindow
 				SettingsStore.Update(delegate(AppSettings x) { PointerScheme.SetChoice(x, i); });
 				if (_pointerStatus != null)
 				{
-					_pointerStatus.Text = i >= 2 ? "Preparing the Alchemy pointers…" : "Changing pointers…";
+					_pointerStatus.Text = i >= 2 ? "Preparing the pointers…" : "Changing pointers…";
 				}
 				if (combo != null)
 				{
@@ -1110,7 +1110,7 @@ public sealed partial class PcSettingsWindow
 					combo.IsEnabled = true;
 				}
 			}
-		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Halloween or Christmas is on they can take the season's colours, and while Dark rest is on they use the dark style. Windows default puts back exactly the pointers you had before.", width: 240.0);
+		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Halloween or Christmas is on they can take the season's colours, and while Dark rest is on they use the dark style. The macOS style set is black with a white edge, in every mode. Windows default puts back exactly the pointers you had before.", width: 240.0);
 		combo = Descendants<ComboBox>(row).FirstOrDefault();
 		pg.Add(row);
 		StackPanel body = new StackPanel();

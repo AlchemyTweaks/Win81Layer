@@ -1532,6 +1532,14 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginLook(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--widgettest"))
+		{
+			// Offscreen pictures and checks of the cards for the desktop. Read-only, exactly like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginWidgets(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--seasonaltest"))
 		{
 			// Offscreen QA of the seasonal presets. Read-only: settings/state writes throw and the desktop wallpaper
@@ -2531,12 +2539,12 @@ public partial class App : System.Windows.Application
 		int applyPointersIndex = Array.IndexOf(e.Args, "--applypointers");
 		if (applyPointersIndex >= 0)
 		{
-			// --applypointers windows|win81|dark|light|auto
+			// --applypointers windows|win81|dark|light|auto|mac
 			string choice = applyPointersIndex + 1 < e.Args.Length ? e.Args[applyPointersIndex + 1].Trim().ToLowerInvariant() : "";
-			int index = Array.IndexOf(new string[5] { "windows", "win81", "dark", "light", "auto" }, choice);
+			int index = Array.IndexOf(new string[6] { "windows", "win81", "dark", "light", "auto", "mac" }, choice);
 			if (index < 0)
 			{
-				Logger.Log("--applypointers needs windows, win81, dark, light or auto.");
+				Logger.Log("--applypointers needs windows, win81, dark, light, auto or mac.");
 				Shutdown(2);
 				return;
 			}
@@ -3087,6 +3095,7 @@ public partial class App : System.Windows.Application
 		});
 		// Alchemy "auto" follows light/dark mode; the handler ignores every other setting.
 		ShellTheme.Changed += PointerScheme.OnThemeChanged;
+		ShellTheme.Changed += delegate { Widgets.LooksChanged(); };
 		TaskbarWorkArea.RecoverFromUncleanExit();
 		BootTimeline.Mark("work-area recover");
 		Task.Run((Action)DwmBlurGlassBridge.EnsureOnDemandAutostartPolicy);
@@ -3475,6 +3484,20 @@ public partial class App : System.Windows.Application
 			StartHabits();
 		};
 		pinSyncDelay.Start();
+		// The cards on the desktop, once the shell itself stands: they are never waited for.
+		DispatcherTimer widgetDelay = new DispatcherTimer(DispatcherPriority.ApplicationIdle)
+		{
+			Interval = TimeSpan.FromSeconds(1.5)
+		};
+		widgetDelay.Tick += delegate
+		{
+			widgetDelay.Stop();
+			if (_isPrimary && !_safeMode)
+			{
+				Widgets.Start(((DispatcherObject)this).Dispatcher);
+			}
+		};
+		widgetDelay.Start();
 		// One coalesced shell clock (see ShellClock): heartbeat on every tick, the bars' refresh and fast checks, the
 		// supervisor tick, idle maintenance and the native-host backstop, at a cadence that backs off when the user is
 		// idle and nearly stops while the session is locked or the display is off.
@@ -3552,6 +3575,7 @@ public partial class App : System.Windows.Application
 					{
 					}
 				}
+				Widgets.ScreensChanged();
 			}, Array.Empty<object>());
 		};
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
@@ -3963,7 +3987,7 @@ public partial class App : System.Windows.Application
 			{
 				_trayIcon = new NotifyIcon
 				{
-					Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent()),
+					Icon = StartLogo.TrayIcon(32, TrayMetro.Accent()),
 					Text = "Win81 Experience Layer",
 					Visible = true
 				};
@@ -3972,6 +3996,7 @@ public partial class App : System.Windows.Application
 				{
 					((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
 				};
+				StartLogo.Changed += delegate { TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false); };
 				// Re-tint the tray flag to the Start-menu accent whenever the theme changes (sync with Start).
 				TaskbarWindow.AccentChanged += delegate
 				{
@@ -3982,7 +4007,7 @@ public partial class App : System.Windows.Application
 							if (_trayIcon != null)
 							{
 								System.Drawing.Icon prev = _trayIcon.Icon;
-								_trayIcon.Icon = TrayIconFactory.Win81Flag(32, TrayMetro.Accent());
+								_trayIcon.Icon = StartLogo.TrayIcon(32, TrayMetro.Accent());
 								prev?.Dispose();
 							}
 						}
@@ -5597,6 +5622,8 @@ public partial class App : System.Windows.Application
 			}
 		}
 		try { Habits.Save(now: true); } catch { }
+		// a note still being written goes to the file with the card
+		try { Widgets.Apply(false); } catch { }
 		try { SnapLayouts.Instance?.Dispose(); } catch { }
 		try { _shellClock?.Dispose(); } catch { }
 		try { _idleMaintenance?.Dispose(); } catch { }

@@ -42,6 +42,12 @@ internal static class AlchemyPalettes
 
 	public const string Auto = "auto";
 
+	// The set in the manner of macOS (MacCursorArt): one set for every season and for light and dark. It stands outside
+	// All, whose sets share the brand geometry.
+	public const string Mac = "mac";
+
+	private static readonly AlchemyPalette MacSet = new AlchemyPalette(Mac, Light, "", 0x0B0B0Bu, 0x0B0B0Bu, 255, 255, 0xFFFFFFu, 1.0, 0xFFFFFFu, 0x0B0B0Bu);
+
 	// The Dark rest set: the dark tone with a muted blue-grey accent and a softer, less blue ring, used for every mode
 	// while Dark rest is on. The ring stays light enough (3:1 on mid grey) that the thin resize pointers stay findable.
 	// Its spinner is a light blue-grey rather than the accent: the muted accent alone sits too close to the grey busy
@@ -73,6 +79,10 @@ internal static class AlchemyPalettes
 			return null;
 		}
 		string t = id.Trim();
+		if (string.Equals(t, Mac, StringComparison.OrdinalIgnoreCase))
+		{
+			return MacSet;
+		}
 		foreach (AlchemyPalette p in All)
 		{
 			if (string.Equals(p.Id, t, StringComparison.OrdinalIgnoreCase))
@@ -91,7 +101,7 @@ internal static class AlchemyPalettes
 			return "";
 		}
 		string t = mode.Trim().ToLowerInvariant();
-		return (t == Dark || t == Light || t == Auto) ? t : "";
+		return (t == Dark || t == Light || t == Auto || t == Mac) ? t : "";
 	}
 
 	// "", "halloween", "christmas" or "rest".
@@ -110,9 +120,9 @@ internal static class AlchemyPalettes
 	public static string Resolve(string? mode, bool isDark, string? season, bool seasonalOn)
 	{
 		string m = NormalizeMode(mode);
-		if (m.Length == 0)
+		if (m.Length == 0 || m == Mac)
 		{
-			return "";
+			return m;
 		}
 		string s = NormalizeSeason(season);
 		if (s == RestSeason)
@@ -128,9 +138,9 @@ internal static class AlchemyPalettes
 	public static string OtherTone(string paletteId)
 	{
 		AlchemyPalette? p = Find(paletteId);
-		if (p == null || p.Season == RestSeason)
+		if (p == null || p.Season == RestSeason || p.Id == Mac)
 		{
-			// The Dark rest set has only the dark tone.
+			// The Dark rest set has only the dark tone, the macOS one only its own.
 			return "";
 		}
 		string other = p.Tone == Dark ? Light : Dark;
@@ -141,7 +151,7 @@ internal static class AlchemyPalettes
 // Draws every Alchemy pointer in code, at every frame size, from the measured geometry of the brand cursors: a glowing
 // dot inside a thin ring (normal) and a large open ring (link). Pure managed code, no WPF; safe on any thread.
 // Coverage is analytic: each shape is a signed distance field and a pixel takes clamp(0.5 - distance, 0, 1).
-internal static class AlchemyCursorArt
+internal static partial class AlchemyCursorArt
 {
 	public static readonly int[] Sizes = new int[5] { 32, 48, 64, 96, 128 };
 
@@ -247,6 +257,11 @@ internal static class AlchemyCursorArt
 	{
 		double u = c.U;
 		double C = c.S / 2.0;
+		if (IsMac(p))
+		{
+			DrawMac(c, role, frame);
+			return;
+		}
 		switch (role)
 		{
 		case CursorRole.Arrow:

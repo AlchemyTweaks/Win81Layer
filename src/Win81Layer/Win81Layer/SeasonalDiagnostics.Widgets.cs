@@ -1,0 +1,349 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Rectangle = System.Drawing.Rectangle;
+
+namespace Win81Layer;
+
+// --widgettest <dir>: the cards of the desktop, in pictures and checks. Read-only, nothing shows on the screen.
+internal static partial class SeasonalDiagnostics
+{
+	internal static void BeginWidgets(Application app, string[] args)
+	{
+		string outDir = args[Array.IndexOf(args, "--widgettest") + 1];
+		app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate
+		{
+			int code = 2;
+			try
+			{
+				Directory.CreateDirectory(outDir);
+				code = RunWidgets(outDir);
+			}
+			catch (Exception ex)
+			{
+				File.WriteAllText(Path.Combine(outDir, "widget-error.txt"), ex.ToString());
+			}
+			finally
+			{
+				app.Shutdown(code);
+			}
+		});
+	}
+
+	private static int RunWidgets(string outDir)
+	{
+		List<string> lines = new List<string>();
+		int bad = 0;
+		void Check(string name, bool ok, string note = "")
+		{
+			bad += ok ? 0 : 1;
+			lines.Add((ok ? "PASS " : "FAIL ") + name + (note.Length > 0 ? "  " + note : ""));
+			File.WriteAllLines(Path.Combine(outDir, "widget-checks.txt"), lines);
+		}
+
+		SettingsStore.DiagnosticsOverride = RestSettings(SettingsStore.Load());
+		ShellTheme.ForceForTest(true);
+		DarkRest.Sync();
+
+		// the file
+		WidgetBook book = new WidgetBook { Locked = true };
+		book.Items.Add(new WidgetItem { Kind = "notes", Size = "M", X = 40.0, Y = 60.0, Set = { ["text"] = "γάλα\n\"a\"" } });
+		book.Items.Add(new WidgetItem { Kind = "nothing-like-this" });
+		book.Items.Add(new WidgetItem { Kind = "clock", Size = "HUGE" });
+		WidgetBook? back = Widgets.Read(Widgets.Write(book));
+		Check("file-round-trip", back is { Locked: true, Items.Count: 2 } && back.Items[0].Get("text") == "γάλα\n\"a\"" && back.Items[1].Size == "S");
+		Check("file-broken", Widgets.Read("{ \"Items\": [") == null && Widgets.Read("") == null && Widgets.Read("{\"Items\":null}") == null);
+
+		// places
+		Rect area = new Rect(16.0, 16.0, 1888.0, 984.0);
+		List<Rect> taken = new List<Rect>();
+		foreach (string size in new[] { "S", "S", "M", "L", "S", "M", "L", "S", "S", "M" })
+		{
+			(double w, double h) = Widgets.SizeOf(size);
+			(double X, double Y)? p = Widgets.First(area, w, h, taken);
+			if (p == null)
+			{
+				Check("place-" + size, false, "no place");
+				continue;
+			}
+			taken.Add(new Rect(p.Value.X, p.Value.Y, w, h));
+		}
+		bool apart = true, inside = taken.All(r => area.Contains(r));
+		for (int i = 0; i < taken.Count; i++)
+		{
+			for (int k = i + 1; k < taken.Count; k++)
+			{
+				Rect grown = Rect.Inflate(taken[i], Widgets.Gap - 1.0, Widgets.Gap - 1.0);
+				apart &= !grown.IntersectsWith(taken[k]);
+			}
+		}
+		Check("places-apart", apart && inside, string.Join(" ", taken.Select(r => $"{r.X:0},{r.Y:0}")));
+		Check("places-two-in-a-row", taken[0].Y == taken[1].Y && taken[1].X - taken[0].X == 2.0 * Widgets.Unit && taken[1].Right == area.Right);
+		(double nx, double ny) = Widgets.Nearest(area, 164.0, 164.0, taken[0].X + 5.0, taken[0].Y + 3.0, taken);
+		Check("drop-on-another", taken.All(r => !r.IntersectsWith(new Rect(nx, ny, 164.0, 164.0))), $"{nx:0},{ny:0}");
+		(double fx, double fy) = Widgets.Nearest(area, 340.0, 340.0, -900.0, 5000.0, new List<Rect>());
+		Check("drop-outside", area.Contains(new Rect(fx, fy, 340.0, 340.0)) && fx < 80.0 && fy > 600.0, $"{fx:0},{fy:0}");
+		Check("full-screen-no-place", Widgets.First(area, 340.0, 340.0, new List<Rect> { area }) == null);
+
+		// months
+		DateTime feb = new DateTime(2027, 2, 1), aug = new DateTime(2026, 8, 1);
+		Check("month-weeks", WidgetMonth.Weeks(feb, DayOfWeek.Monday) == 4 && WidgetMonth.Weeks(aug, DayOfWeek.Monday) == 6 && WidgetMonth.FirstShown(aug, DayOfWeek.Monday) == new DateTime(2026, 7, 27) && WidgetMonth.FirstShown(aug, DayOfWeek.Sunday) == new DateTime(2026, 7, 26));
+
+		// pictures: every card in every size over a landscape, dark and light
+		string scene = Path.Combine(outDir, "scene.png");
+		SavePng(Scene(window: false), scene);
+		TaskbarTheme.DiagnosticsWallpaperPath = scene;
+		Rectangle screen = new Rectangle(0, 0, 1920, 1080);
+		List<string> wrong = new List<string>();
+		foreach (WidgetTone tone in new[] { WidgetTone.Dark, WidgetTone.Light })
+		{
+			Stopwatch sw = Stopwatch.StartNew();
+			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
+			double glassMs = sw.Elapsed.TotalMilliseconds;
+			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
+			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }) })
+			{
+				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
+				double left = 60.0;
+				foreach (string kind in kinds)
+				{
+					WidgetKind k = WidgetKind.Find(kind)!;
+					foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 0.0, 176.0), ("L", 0.0, 352.0) })
+					{
+						(double w, double h) = Widgets.SizeOf(size);
+						sw.Restart();
+						WidgetView v = k.Make();
+						v.Item = new WidgetItem { Kind = kind, Size = size };
+						v.Tone = tone;
+						v.Sample = true;
+						FrameworkElement body = v.Build();
+						v.Refresh();
+						WidgetCard card = new WidgetCard(tone) { Width = w + 2.0 * WidgetCard.Shade, Height = h + 2.0 * WidgetCard.Shade, Child = body };
+						Rect at = new Rect(left + x, 100.0 + y, w, h);
+						card.SetGlass(glass, new Rect(at.X / 8.0, at.Y / 8.0, w / 8.0, h / 8.0));
+						Canvas.SetLeft(card, at.X - WidgetCard.Shade);
+						Canvas.SetTop(card, at.Y - WidgetCard.Shade);
+						desk.Children.Add(card);
+						desk.Measure(new Size(1920.0, 1080.0));
+						desk.Arrange(new Rect(0.0, 0.0, 1920.0, 1080.0));
+						desk.UpdateLayout();
+						string? over = Overflow(card, w, h);
+						if (over != null)
+						{
+							wrong.Add(kind + " " + size + ": " + over);
+						}
+					}
+					left += 480.0;
+				}
+				RenderTargetBitmap shot = new RenderTargetBitmap(1920, 1080, 96.0, 96.0, PixelFormats.Pbgra32);
+				shot.Render(desk);
+				SavePng(new CroppedBitmap(shot, new Int32Rect(0, 60, 1500, 860)), Path.Combine(outDir, "cards-" + part + (tone.IsDark ? "-dark.png" : "-light.png")));
+			}
+		}
+		Check("cards-fit", wrong.Count == 0, string.Join(" | ", wrong));
+
+		// live content, menus, and the windows themselves, beyond the edge of every screen
+		// a set that came without places: every card gets its own
+		WidgetBook brought = Widgets.Read("{\"Items\":[{\"Kind\":\"clock\",\"Size\":\"S\",\"X\":-1},{\"Kind\":\"calendar\",\"Size\":\"S\",\"X\":-1},{\"Kind\":\"weather\",\"Size\":\"M\",\"X\":-1},{\"Kind\":\"apps\",\"Size\":\"M\",\"X\":-1},{\"Kind\":\"system\",\"Size\":\"M\",\"X\":-1}]}")!;
+		Widgets.QaUse(brought, WidgetTone.Dark);
+		Widgets.PlaceNew();
+		Check("places-brought", brought.Items.Select(i => (i.X, i.Y)).Distinct().Count() == 5 && brought.Items.All(i => i.X > 0.0) && brought.Items[0].Y == brought.Items[1].Y && brought.Items[2].X == brought.Items[4].X && brought.Items[2].Y < brought.Items[3].Y,
+			string.Join(" ", brought.Items.Select(i => $"{i.Kind}@{i.X:0},{i.Y:0}")));
+		Widgets.QaUse(new WidgetBook(), WidgetTone.Dark);
+		nint front = GetForegroundWindow();
+		List<double> cost = new List<double>();
+		foreach (WidgetKind k in WidgetKind.All)
+		{
+			try
+			{
+				Stopwatch sw = Stopwatch.StartNew();
+				WidgetWindow w = new WidgetWindow(new WidgetItem { Kind = k.Id, Size = k.Fit("M"), Screen = "none" }, WidgetTone.Dark);
+				w.Put(new Rectangle(-9000, -9000, 340, 164));
+				w.Appear(false);
+				w.Dispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+				cost.Add(sw.Elapsed.TotalMilliseconds);
+				nint h = new WindowInteropHelper(w).Handle;
+				int ex = GetWindowLongW(h, -20);
+				GetWindowRect(h, out RECT r);
+				ContextMenu menu = w.BuildMenu();
+				bool heads = menu.Items.Count >= 8;
+				w.Put(new Rectangle(-9000, -9000, 340, 340));
+				w.Item.Size = "L";
+				w.Rebuild(WidgetTone.Light);
+				w.Refresh(Environment.TickCount64, false);
+				Check("window-" + k.Id, (ex & 0x08000088) == 0x08000080 && r.Right - r.Left == 360 && r.Bottom - r.Top == 184 && heads && w.Due > Environment.TickCount64, $"ex={ex:X8} {r.Right - r.Left}x{r.Bottom - r.Top} menu={menu.Items.Count} {cost[^1]:0} ms");
+				w.Leave(false);
+			}
+			catch (Exception ex)
+			{
+				Check("window-" + k.Id, false, ex.GetType().Name + ": " + ex.Message + " " + ex.StackTrace?.Split('\n').FirstOrDefault());
+			}
+		}
+		Check("focus-untouched", GetForegroundWindow() == front);
+		// once more, now that the code is warm: what one more card costs in the lighter drawing mode of the launcher
+		RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+		List<string> parts = new List<string>();
+		double sum = 0.0;
+		foreach (WidgetKind k in WidgetKind.All)
+		{
+			Stopwatch sw = Stopwatch.StartNew();
+			WidgetWindow w = new WidgetWindow(new WidgetItem { Kind = k.Id, Size = k.Fit("M"), Screen = "none" }, WidgetTone.Dark);
+			double made = sw.Elapsed.TotalMilliseconds;
+			w.Put(new Rectangle(-9000, -9000, 340, 164));
+			double put = sw.Elapsed.TotalMilliseconds;
+			w.Appear(false);
+			double shown = sw.Elapsed.TotalMilliseconds;
+			w.Dispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+			double all = sw.Elapsed.TotalMilliseconds;
+			sum += all;
+			parts.Add($"{k.Id} {made:0}+{put - made:0}+{shown - put:0}+{all - shown:0}");
+			w.Leave(false);
+		}
+		Check("window-cost", sum / WidgetKind.All.Length < 60.0, $"first round {cost.Average():0} ms each, second {sum / WidgetKind.All.Length:0} ms: " + string.Join(", ", parts));
+
+		// the macOS style pointers: every role on light, grey and dark, large and at their real size
+		AlchemyPalette mac = AlchemyPalettes.Find("mac")!;
+		DrawingVisual pointers = new DrawingVisual();
+		List<string> off = new List<string>();
+		using (DrawingContext dc = pointers.RenderOpen())
+		{
+			Color[] grounds = { Color.FromRgb(0xF5, 0xF3, 0xF0), Color.FromRgb(0x80, 0x80, 0x80), Color.FromRgb(0x19, 0x16, 0x14) };
+			for (int g = 0; g < grounds.Length; g++)
+			{
+				dc.DrawRectangle(new SolidColorBrush(grounds[g]), null, new Rect(0.0, g * 150.0, 17 * 104.0, 150.0));
+				for (int i = 0; i < AlchemyCursorArt.Roles.Length; i++)
+				{
+					CursorRole role = AlchemyCursorArt.Roles[i];
+					foreach ((int px, double y) in new[] { (96, 6.0), (32, 112.0) })
+					{
+						byte[] bgra = AlchemyCursorArt.RenderBgra(role, mac, px, 4);
+						dc.DrawImage(BitmapSource.Create(px, px, 96.0, 96.0, PixelFormats.Bgra32, null, bgra, px * 4), new Rect(i * 104.0 + (104.0 - px) / 2.0, g * 150.0 + y, px, px));
+						(int hx, int hy) = AlchemyCursorArt.Hotspot(role, px, mac);
+						int shown = 0, edge = 0;
+						for (int k = 0; k < px * px; k++)
+						{
+							int a = bgra[k * 4 + 3];
+							shown += a > 128 ? 1 : 0;
+							edge += a > 60 && (k % px == 0 || k % px == px - 1 || k / px == 0 || k / px == px - 1) ? 1 : 0;
+						}
+						if (g == 0 && (shown < px * px / 40 || edge > 0 || bgra[(hy * px + hx) * 4 + 3] < 100))
+						{
+							off.Add($"{role} {px}: shown={shown} edge={edge} at point={bgra[(hy * px + hx) * 4 + 3]}");
+						}
+					}
+				}
+			}
+		}
+		RenderTargetBitmap pointerSheet = new RenderTargetBitmap(17 * 104, 450, 96.0, 96.0, PixelFormats.Pbgra32);
+		pointerSheet.Render(pointers);
+		SavePng(pointerSheet, Path.Combine(outDir, "pointers.png"));
+		Check("pointers-mac", off.Count == 0, string.Join(" | ", off));
+		AppSettings chosen = new AppSettings { SeasonalActive = "rest" };
+		PointerScheme.SetChoice(chosen, 5);
+		Check("pointers-choice", PointerScheme.ChoiceIndex(chosen) == 5 && PointerScheme.Effective(chosen, true) == new PointerTarget(PointerKind.Alchemy, "mac", "mac") && AlchemyPalettes.OtherTone("mac") == "" && PointerScheme.ChoiceLabels.Length == 6);
+
+		// the sign on the Start button: the shapes, a file of the user's own, and files that are no use
+		string logos = Path.Combine(outDir, "mods", "logos");
+		Directory.CreateDirectory(logos);
+		File.WriteAllText(Path.Combine(logos, "Leaf.svg"), "<svg viewBox='0 0 24 24'><path d='M2 12a10 10 0 0110-10h10v10a10 10 0 01-10 10H2z'/></svg>");
+		File.WriteAllText(Path.Combine(logos, "Broken.svg"), "<svg><circle r='3'/></svg>");
+		foreach (string mine in Directory.EnumerateFiles(Path.Combine(outDir, "..", ".."), "logo-*.svg"))
+		{
+			File.Copy(mine, Path.Combine(logos, Path.GetFileName(mine).Substring(5)), overwrite: true);
+		}
+		Mods.TestFolder = Path.Combine(outDir, "mods");
+		(string Id, string Label)[] choices = StartLogo.Choices();
+		DrawingVisual signs = new DrawingVisual();
+		List<string> drawn = new List<string>();
+		using (DrawingContext dc = signs.RenderOpen())
+		{
+			dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x19, 0x16, 0x14)), null, new Rect(0.0, 0.0, choices.Length * 100.0, 130.0));
+			for (int i = 0; i < choices.Length; i++)
+			{
+				SettingsStore.DiagnosticsOverride!.StartLogo = choices[i].Id;
+				StartLogo.Apply();
+				dc.DrawImage(StartLogo.Tinted(Color.FromRgb(0xF0, 0xE9, 0xE0), 64), new Rect(18.0 + i * 100.0, 10.0, 64.0, 64.0));
+				dc.DrawImage(StartLogo.Tinted(Color.FromRgb(0xF0, 0xE9, 0xE0), 24), new Rect(38.0 + i * 100.0, 90.0, 24.0, 24.0));
+				using System.Drawing.Icon tray = StartLogo.TrayIcon(32, System.Drawing.Color.White);
+				drawn.Add(choices[i].Label + (StartLogo.IsOwn ? "=own" : "=drawn") + tray.Width);
+			}
+		}
+		RenderTargetBitmap signPicture = new RenderTargetBitmap(choices.Length * 100, 130, 96.0, 96.0, PixelFormats.Pbgra32);
+		signPicture.Render(signs);
+		SavePng(signPicture, Path.Combine(outDir, "logos.png"));
+		SettingsStore.DiagnosticsOverride!.StartLogo = "..\\..\\secret.svg";
+		StartLogo.Apply();
+		Check("start-logo", drawn.Contains("Windows 8.1=own32") && drawn.Contains("App grid=drawn32") && drawn.Contains("Leaf=drawn32") && drawn.Contains("Broken=own32") && StartLogo.IsOwn, string.Join(", ", drawn));
+		SettingsStore.DiagnosticsOverride!.StartLogo = "";
+		StartLogo.Apply();
+		Mods.TestFolder = null;
+
+		// the gallery
+		foreach (string kind in new[] { "clock", "weather" })
+		{
+			WidgetGallery g = new WidgetGallery(System.Windows.Forms.Screen.PrimaryScreen!);
+			g.Pick(WidgetKind.Find(kind)!);
+			FrameworkElement content = (FrameworkElement)g.Content;
+			g.Content = null;
+			SavePng(SnapSurface.Picture(content, g.Background, WidgetGallery.WideDip, WidgetGallery.HighDip), Path.Combine(outDir, "gallery-" + kind + ".png"));
+			g.Close();
+		}
+		TaskbarTheme.DiagnosticsWallpaperPath = null;
+		lines.Add(bad == 0 ? "ALL PASS" : bad + " FAILED");
+		File.WriteAllLines(Path.Combine(outDir, "widget-checks.txt"), lines);
+		return bad == 0 ? 0 : 1;
+	}
+
+	// The first text or part that does not lie inside the card's body.
+	private static string? Overflow(WidgetCard card, double w, double h)
+	{
+		string? found = null;
+		void Walk(DependencyObject d)
+		{
+			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d) && found == null; i++)
+			{
+				DependencyObject c = VisualTreeHelper.GetChild(d, i);
+				if (c is Image)
+				{
+					continue;   // a photo is cut to the card on purpose
+				}
+				if (c is TextBlock or WidgetRing or WidgetBar or WidgetSky or WidgetMonth or WidgetDial or Button)
+				{
+					FrameworkElement f = (FrameworkElement)c;
+					Rect r = Rect.Offset(f.TransformToAncestor(card).TransformBounds(new Rect(f.RenderSize)), -WidgetCard.Shade, -WidgetCard.Shade);
+					if (r.Width > 0.0 && (r.Left < -0.5 || r.Top < -0.5 || r.Right > w + 0.5 || r.Bottom > h + 0.5 || (f is TextBlock && f.DesiredSize.Height > f.RenderSize.Height + 1.0 + f.Margin.Top + f.Margin.Bottom)))
+					{
+						found = c.GetType().Name + (c is TextBlock t ? " '" + t.Text + "'" : "") + $" {r.Left:0},{r.Top:0}-{r.Right:0},{r.Bottom:0}";
+						return;
+					}
+				}
+				Walk(c);
+			}
+		}
+		Walk(card);
+		return found;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct RECT
+	{
+		public int Left, Top, Right, Bottom;
+	}
+
+	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+	[DllImport("user32.dll")] private static extern int GetWindowLongW(nint h, int i);
+
+	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out RECT r);
+}

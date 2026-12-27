@@ -153,7 +153,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private readonly HashSet<nint> _iconResolving;
 
-	private static readonly int[] GlyphSizes = new int[7] { 16, 20, 24, 32, 40, 48, 64 };
 
 	private const double GlyphDiu = 24.0;
 
@@ -687,6 +686,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarPositionChanged += InvalidateTaskbarContextMenu;
 		DesktopComposition.ModeChanged += InvalidateTaskbarContextMenu;
 		StartOpenChanged += OnStartOpenChanged;
+		StartLogo.Changed += ApplyStartGlyph;
 		StartButton.Loaded += delegate
 		{
 			ApplyStartGlyph();
@@ -776,6 +776,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			TaskbarTheme.Invalidate();
 		}
 		TaskbarColorChanged?.Invoke();
+		Widgets.LooksChanged();
 		try { AccentChanged?.Invoke(); } catch { }
 	}
 
@@ -2122,9 +2123,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
-	private static ImageSource? PinIcon(PinnedApp p)
+	// An app's own icon for a card on the desktop: any thread of its own, at the size asked for.
+	internal static ImageSource IconOf(PinnedApp p, int px) => IconResolver.EnsureNonBlank(AppInventory.EnsureVisibleOnDark(PinIcon(p, px)), p.Name);
+
+	private static ImageSource? PinIcon(PinnedApp p) => PinIcon(p, PinIconPixels());
+
+	private static ImageSource? PinIcon(PinnedApp p, int px)
 	{
-		int px = PinIconPixels();
 		if (!string.IsNullOrEmpty(p.IconPath))
 		{
 			ImageSource i = AppInventory.LoadIcon(p.IconPath, px);
@@ -2179,15 +2184,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				scale = 1.0;
 			}
 			int targetPx = (int)Math.Round(TaskbarMetrics.StartGlyphSize * scale);
-			int chosen = GlyphSizes.FirstOrDefault((int s) => s >= targetPx, GlyphSizes[^1]);
-			Uri uri = new Uri($"pack://application:,,,/Assets/start81_{chosen}.png", UriKind.Absolute);
-			BitmapImage bmp = new BitmapImage();
-			bmp.BeginInit();
-			bmp.UriSource = uri;
-			bmp.CacheOption = BitmapCacheOption.OnLoad;
-			bmp.EndInit();
-			((Freezable)bmp).Freeze();
-			mask.ImageSource = bmp;
+			mask.ImageSource = StartLogo.Mask(targetPx);
 			if (_startGlyphBrush == null)
 			{
 				_startGlyphBrush = new SolidColorBrush(Colors.White);
@@ -2608,6 +2605,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		_hiddenForFullscreen = hidden;
+		Widgets.Fullscreen(_screen.DeviceName, hidden);
 		if (_fastTimer != null)
 		{
 			_fastTimer.Interval = TimeSpan.FromMilliseconds((hidden || _autoHide) ? 150L : 1000L);
@@ -3910,6 +3908,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		menu.PlacementTarget = this;
 		OpenTrackedMenu(menu);
 		e.Handled = true;
+	}
+
+	// A menu of a card on the desktop: closed by a click elsewhere like every other menu.
+	internal static void OpenMenu(System.Windows.Controls.ContextMenu menu)
+	{
+		CloseOpenContextMenu();
+		OpenTrackedMenu(menu);
 	}
 
 	private static void OpenTrackedMenu(System.Windows.Controls.ContextMenu menu)

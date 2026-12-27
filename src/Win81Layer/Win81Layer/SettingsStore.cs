@@ -478,6 +478,7 @@ public static class SettingsStore
 		settings.WeatherUnits = string.Equals(settings.WeatherUnits, "F", StringComparison.OrdinalIgnoreCase) ? "F" : "C";
 		settings.NewsFeedUrl = NewsFeedService.NormalizeUrl(settings.NewsFeedUrl) ?? NewsFeedService.DefaultUrl;
 		settings.PlaceSearchEngine = string.Equals(settings.PlaceSearchEngine, "Google", StringComparison.OrdinalIgnoreCase) ? "Google" : "Bing";
+		settings.StartLogo = settings.StartLogo?.Trim() ?? "";
 		settings.SeasonalActive = SeasonalTheme.NormalizeId(settings.SeasonalActive);
 		settings.AlchemyCursors = AlchemyPalettes.NormalizeMode(settings.AlchemyCursors);
 		if (settings.AlchemyCursors.Length > 0)

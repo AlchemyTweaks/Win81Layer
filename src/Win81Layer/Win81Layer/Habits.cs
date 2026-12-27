@@ -521,6 +521,24 @@ internal static class Habits
 
 	internal static bool IsOpen(string key) => _open.Contains(key);
 
+	// The front-most window of a program; `found` runs on the worker, with zero when there is none.
+	internal static void WindowOf(string key, Action<nint> found)
+	{
+		Post(delegate
+		{
+			nint window = 0;
+			foreach ((nint hwnd, string _) in WindowList.Enumerate(IntPtr.Zero))
+			{
+				if (KeyFor(hwnd) == key)
+				{
+					window = hwnd;
+					break;
+				}
+			}
+			found(window);
+		});
+	}
+
 	// UI thread, from the shell hook: another window came to the front.
 	internal static void Foreground(nint hwnd)
 	{

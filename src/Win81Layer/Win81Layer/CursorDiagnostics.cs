@@ -2676,7 +2676,7 @@ internal static class CursorDiagnostics
 		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "dark", Mode = "dark" }, "Alchemy dark pointers are on.");
 		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "light", Mode = "auto" }, "Alchemy auto is on: light pointers now, they follow light/dark mode.");
 		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "halloween-dark", Mode = "dark" }, "Alchemy dark pointers are on, in Halloween colours.");
-		Want(new PointerStatus { Busy = true, BusyAlchemy = true }, "Preparing the Alchemy pointers\u2026");
+		Want(new PointerStatus { Busy = true, BusyAlchemy = true }, "Preparing the pointers\u2026");
 		Want(new PointerStatus { Phase = PointerScheme.PhaseApplying }, "A pointer change was interrupted; it will be finished automatically.");
 		Want(new PointerStatus { Unreadable = true }, "The pointer restore point cannot be read right now, so pointer changes are paused.");
 		Want(new PointerStatus { Failure = "Could not create the Alchemy pointers; nothing was changed." }, "Could not create the Alchemy pointers; nothing was changed.");
