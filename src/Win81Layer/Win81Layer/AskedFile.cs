@@ -65,31 +65,43 @@ internal sealed class AskedFile
 		}
 	}
 
+	private const int Tries = 8, BetweenMs = 40;
+
 	private void Make(string? text, long mine)
 	{
 		lock (_writing)
 		{
-			if (mine != Interlocked.Read(ref _asked))
+			for (int i = 1; mine == Interlocked.Read(ref _asked); i++)
 			{
-				return;
-			}
-			try
-			{
-				string temp = _path + ".tmp";
-				if (text == null)
+				try
 				{
-					File.Delete(_path);   // no error when it is not there
-					File.Delete(temp);
+					Once(text);
 					return;
 				}
-				Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-				File.WriteAllText(temp, text);
-				File.Move(temp, _path, overwrite: true);
-			}
-			catch (Exception ex)
-			{
-				_failed(ex.Message);
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && i < Tries)
+				{
+					Thread.Sleep(BetweenMs);   // somebody is reading it just now, the antivirus for one
+				}
+				catch (Exception ex)
+				{
+					_failed(ex.Message);
+					return;
+				}
 			}
 		}
+	}
+
+	private void Once(string? text)
+	{
+		string temp = _path + ".tmp";
+		if (text == null)
+		{
+			File.Delete(_path);   // no error when it is not there
+			File.Delete(temp);
+			return;
+		}
+		Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+		File.WriteAllText(temp, text);
+		File.Move(temp, _path, overwrite: true);
 	}
 }

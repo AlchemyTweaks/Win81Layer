@@ -79,13 +79,9 @@ internal static partial class BootCover
 		}
 		AppSettings s = SettingsStore.Load();
 		bool enabled = WantCover(s);
-		IReadOnlyList<TaskbarWindow> bars = taskbar?.Bars ?? Array.Empty<TaskbarWindow>();
-		if (enabled && !s.TaskbarAutoHide && bars.Any((TaskbarWindow b) => !b.CanBePictured))
-		{
-			return;    // a bar is hidden for a fullscreen app: a later tick
-		}
 		// Once per start, off this thread: the task follows the setting and the stub's presence (spawns schtasks.exe), the pin
-		// icons follow the pins, and a new build gets its preload list even when the picture has not changed. A thread of its
+		// icons follow the pins, and a new build gets its preload list even when the picture has not changed or cannot be
+		// taken now (with a maximized window the bars stay hidden for hours, and the list has nothing to do with them). A thread of its
 		// own: encoding the icons makes WPF objects, and a pool thread would keep the dispatcher that comes with them.
 		if (Interlocked.Exchange(ref _firstLookDone, 1) == 0)
 		{
@@ -118,6 +114,11 @@ internal static partial class BootCover
 				Name = "BootCoverFirstLook"
 			};
 			firstLook.Start();
+		}
+		IReadOnlyList<TaskbarWindow> bars = taskbar?.Bars ?? Array.Empty<TaskbarWindow>();
+		if (enabled && !s.TaskbarAutoHide && bars.Any((TaskbarWindow b) => !b.CanBePictured))
+		{
+			return;    // a bar is hidden for a fullscreen app: a later tick
 		}
 		List<MonitorRect> monitors = ReadMonitors();
 		string monitorKey = MonitorKey(monitors);

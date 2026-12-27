@@ -764,6 +764,17 @@ internal static partial class BootCoverDiagnostics
 		bool gone = !File.Exists(asked) && a.Text() == null;
 		Thread.Sleep(120);
 		bool stays = !File.Exists(asked) && !File.Exists(asked + ".tmp");
+		// Somebody holds the file while it is to be replaced, and lets go a little later.
+		File.WriteAllText(asked, "held");
+		bool held;
+		using (new FileStream(asked, FileMode.Open, FileAccess.Read, FileShare.Read))
+		{
+			a.Set("after", wait: false);
+			Thread.Sleep(100);
+			held = Same(asked, "held");
+		}
+		bool after = SpinWait.SpinUntil(() => { Thread.Sleep(15); return Same(asked, "after"); }, 3000);
+		Check("asked-file-held", held && after && failed.Length == 0, $"untouched while held={held}, replaced afterwards={after}{(failed.Length > 0 ? ", " + failed : "")}");
 		Check("asked-file", reads && atOnce && landed && gone && stays && failed.Length == 0, $"read={reads}, told at once={atOnce}, the last one is written={landed}, taken away before it returns={gone}, and stays away={stays}{(failed.Length > 0 ? ", " + failed : "")}");
 	}
 
