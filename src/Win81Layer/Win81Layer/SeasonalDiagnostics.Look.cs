@@ -226,12 +226,19 @@ internal static partial class SeasonalDiagnostics
 		TaskbarTheme.Invalidate();
 		TaskbarContextMenu.InvalidateTheme();
 		DarkRest.Sync();
+		if (Environment.GetEnvironmentVariable("WIN81LAYER_SNAP_FOCUS") == "menu")
+		{
+			(bool quickOk, string quick) = MenuAim.Qa();   // alone, off the screens
+			File.WriteAllText(Path.Combine(outDir, "look-checks.txt"), (quickOk ? "PASS " : "FAIL ") + "menu-aim  " + quick);
+			return quickOk ? 0 : 1;
+		}
 		if (Environment.GetEnvironmentVariable("WIN81LAYER_SNAP_FOCUS") != null)
 		{
 			// takes the focus for a few seconds, so on its own and only when asked for
 			(bool chooserOk, string chooser) = SnapDiagnostics.Chooser();
-			File.WriteAllText(Path.Combine(outDir, "look-checks.txt"), (chooserOk ? "PASS " : "FAIL ") + "snap-chooser  " + chooser);
-			return chooserOk ? 0 : 1;
+			(bool aimOk, string aim) = MenuAim.QaReal();
+			File.WriteAllText(Path.Combine(outDir, "look-checks.txt"), (chooserOk ? "PASS " : "FAIL ") + "snap-chooser  " + chooser + Environment.NewLine + (aimOk ? "PASS " : "FAIL ") + "menu-aim-real  " + aim);
+			return chooserOk && aimOk ? 0 : 1;
 		}
 
 		string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
@@ -314,6 +321,8 @@ internal static partial class SeasonalDiagnostics
 		(bool snapOk, string snap) = SnapDiagnostics.Windows();
 		Rule("snap-windows", snapOk, snap);
 		SnapDiagnostics.Pictures(outDir);
+		(bool aimedOk, string aimed) = MenuAim.Qa();
+		Rule("menu-aim", aimedOk, aimed);
 		if (Environment.GetEnvironmentVariable("WIN81LAYER_HABITS_TRY") is { Length: > 0 } tryDir && Directory.Exists(tryDir))
 		{
 			SnapDiagnostics.Try(tryDir, Path.Combine(outDir, "habits-try.txt"));

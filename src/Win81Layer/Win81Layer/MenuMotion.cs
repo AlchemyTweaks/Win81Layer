@@ -49,6 +49,7 @@ internal static class MenuMotion
 			return;
 		}
 		_hooked = true;
+		MenuAim.Hook();
 		EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(OnMenuOpened));
 		EventManager.RegisterClassHandler(typeof(MenuItem), MenuItem.SubmenuOpenedEvent, new RoutedEventHandler(OnSubmenuOpened));
 		try
