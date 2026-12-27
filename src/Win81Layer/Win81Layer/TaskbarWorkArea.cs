@@ -49,7 +49,9 @@ public static class TaskbarWorkArea
 	private const uint MONITOR_DEFAULTTONEAREST = 2u;
 	private static readonly object Gate = new object();
 	private static readonly Dictionary<string, RECT> Originals = new Dictionary<string, RECT>(StringComparer.OrdinalIgnoreCase);
-	private static readonly string StatePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "workarea-original.txt");
+	private static readonly AskedFile Journal = new AskedFile(
+		Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "workarea-original.txt"),
+		what => Logger.Log("Work-area persist failed: " + what));
 
 	[DllImport("user32.dll", SetLastError = true)]
 	private static extern bool SystemParametersInfo(uint action, uint param, ref RECT rc, uint winIni);
@@ -83,7 +85,7 @@ public static class TaskbarWorkArea
 					changed = true;
 				}
 			}
-			if (changed || !File.Exists(StatePath))
+			if (changed || Journal.Text() == null)
 			{
 				PersistAll();
 			}
@@ -595,25 +597,15 @@ public static class TaskbarWorkArea
 				Originals.Clear();
 				Standing.Clear();
 				Opened.Clear();
-				ClearPersisted();
+				ClearPersisted(wait: false);   // the start writes a new one a moment later
 			}
 		}
 	}
 
 	private static void PersistAll()
 	{
-		try
-		{
-			Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-			IEnumerable<string> lines = Originals.Select(item => $"{item.Key}|{item.Value.Left},{item.Value.Top},{item.Value.Right},{item.Value.Bottom}");
-			string temp = StatePath + ".tmp";
-			File.WriteAllText(temp, string.Join("\n", lines));
-			File.Move(temp, StatePath, overwrite: true);
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("Work-area persist failed: " + ex.Message);
-		}
+		IEnumerable<string> lines = Originals.Select(item => $"{item.Key}|{item.Value.Left},{item.Value.Top},{item.Value.Right},{item.Value.Bottom}");
+		Journal.Set(string.Join("\n", lines), wait: false);
 	}
 
 	private static bool TryLoadPersisted(out Dictionary<string, RECT> all)
@@ -621,11 +613,12 @@ public static class TaskbarWorkArea
 		all = new Dictionary<string, RECT>(StringComparer.OrdinalIgnoreCase);
 		try
 		{
-			if (!File.Exists(StatePath))
+			string? text = Journal.Text();
+			if (text == null)
 			{
 				return false;
 			}
-			foreach (string raw in File.ReadAllLines(StatePath))
+			foreach (string raw in text.Split('\n'))
 			{
 				string line = raw.Trim();
 				if (line.Length == 0)
@@ -655,22 +648,9 @@ public static class TaskbarWorkArea
 		}
 	}
 
-	private static void ClearPersisted()
+	private static void ClearPersisted(bool wait = true)
 	{
-		try
-		{
-			if (File.Exists(StatePath))
-			{
-				File.Delete(StatePath);
-			}
-			string temp = StatePath + ".tmp";
-			if (File.Exists(temp))
-			{
-				File.Delete(temp);
-			}
-		}
-		catch
-		{
-		}
+		Journal.Set(null, wait);
 	}
+
 }

@@ -539,7 +539,7 @@ internal static partial class BootCover
 				}
 			}
 		}
-		File.WriteAllText(target + ".tmp", BuildPreloadText(header, launcher, ours, windows) + WarmLines(windowsDir, elsewhere), new UTF8Encoding(false));
+		File.WriteAllText(target + ".tmp", BuildPreloadText(header, launcher, ours, windows) + WarmLines(windowsDir, elsewhere) + WarmFolders(launcher, Path.GetDirectoryName(SettingsStore.SettingsPath)!, windowsDir), new UTF8Encoding(false));
 		File.Move(target + ".tmp", target, overwrite: true);
 		Logger.Log($"[boot-cover] preload list written: {ours.Count} + {windows.Count} modules");
 	}
@@ -582,7 +582,27 @@ internal static partial class BootCover
 		{
 			list.Append("wi|").Append(file).Append('\n');
 		}
-		foreach (string name in WarmData)
+		foreach (string name in WarmPrograms)
+		{
+			if (File.Exists(windowsDir + "System32\\" + name))
+			{
+				list.Append("wi|").Append(windowsDir).Append("System32\\").Append(name).Append('\n');
+			}
+		}
+		// The texts of two of Windows' own files in the languages it may ask for, and what its font service keeps for this user
+		// (only an administrator can read that; for anyone else File.Exists says no).
+		List<string> data = new List<string>(WarmData);
+		foreach (string language in new[] { CultureInfo.CurrentUICulture.Name, "en-US" }.Distinct(StringComparer.OrdinalIgnoreCase))
+		{
+			data.Add("System32\\" + language + "\\KernelBase.dll.mui");
+			data.Add("System32\\" + language + "\\mpr.dll.mui");
+		}
+		using (System.Security.Principal.WindowsIdentity me = System.Security.Principal.WindowsIdentity.GetCurrent())
+		{
+			data.Add("ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\~FontCache-" + me.User?.Value + ".dat");
+			data.Add("ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\~FontCache-FontFace.dat");
+		}
+		foreach (string name in data)
 		{
 			if (File.Exists(windowsDir + name))
 			{
@@ -591,6 +611,47 @@ internal static partial class BootCover
 		}
 		return list.ToString();
 	}
+
+	// The shell's own small files, by folder, so that one made after this list is read too: its settings and what they fall back
+	// on, icons, pointers, pictures. Of the test results' folder only the few files a start asks for.
+	internal static string WarmFolders(string launcher, string data, string windowsDir)
+	{
+		StringBuilder list = new StringBuilder(1024);
+		void Folder(string kind, string path)
+		{
+			if (Directory.Exists(path))
+			{
+				list.Append(kind).Append('|').Append(path).Append('\n');
+			}
+		}
+		Folder("wo", data);
+		foreach (string name in new[] { "state", "mods", "seasonal", "assets", "icons", "cursors" })
+		{
+			Folder("wd", Path.Combine(data, name));
+		}
+		foreach (string name in new[] { "assets", "seasonal", "golden" })
+		{
+			Folder("wd", launcher + name);
+		}
+		Folder("wo", windowsDir + "Cursors");
+		Folder("wo", windowsDir + "Cursors\\Windows 8.1");
+		string results = Path.Combine(data, "qa");
+		if (Directory.Exists(results))
+		{
+			foreach (string file in Directory.GetFiles(results, "*.marker"))
+			{
+				list.Append("wf|").Append(file).Append('\n');
+			}
+		}
+		return list.ToString();
+	}
+
+	// Loaded for a moment while the bars come up and let go again, so the list of loaded files does not have them.
+	private static readonly string[] WarmPrograms =
+	{
+		"Windows.Networking.Connectivity.dll", "npmproxy.dll", "dusmapi.dll", "p9np.dll", "drprov.dll", "ntlanman.dll", "davclnt.dll", "wkscli.dll", "cscapi.dll",
+		"AppXDeploymentClient.dll", "imagehlp.dll"
+	};
 
 	private static readonly string[] WarmData =
 	{

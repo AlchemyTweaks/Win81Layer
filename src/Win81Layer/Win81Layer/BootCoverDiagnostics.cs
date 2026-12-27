@@ -657,7 +657,7 @@ internal static partial class BootCoverDiagnostics
 	{
 		string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
 		string[] extra = BootCover.WarmLines(windows, new[] { windows + "WinSxS\\x\\c.dll" }).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-		bool own = extra[0] == "wi|" + windows + "WinSxS\\x\\c.dll" && extra.Skip(1).All(l => l.StartsWith("wf|", StringComparison.Ordinal) && File.Exists(l.Substring(3)));
+		bool own = extra[0] == "wi|" + windows + "WinSxS\\x\\c.dll" && extra.Skip(1).All(l => (l.StartsWith("wf|", StringComparison.Ordinal) || l.StartsWith("wi|", StringComparison.Ordinal)) && File.Exists(l.Substring(3)));
 		Check("warm-lines", own && extra.Length > 10, $"{extra.Length} lines only the early reader takes (the stub knows i| and f| alone); every data file exists");
 
 		string dir = Path.Combine(_outDir, "warm", "boot");
@@ -686,6 +686,7 @@ internal static partial class BootCoverDiagnostics
 			unlocked = false;
 		}
 		Check("warm-lets-go", unlocked, "nothing stays open behind it");
+		WarmPartsChecks(windows);
 
 		string xml = WarmTask.BuildXml("PC\\A&B", "C:\\Launcher Folder\\Win81Layer.exe");
 		XDocument doc = XDocument.Parse(xml);
@@ -709,6 +710,83 @@ internal static partial class BootCoverDiagnostics
 			refused = true;
 		}
 		Check("warm-task-guard", harmless && refused, $"an older build exits at once={harmless}; registering refused in a test={refused}");
+	}
+
+	// Of a program file both kinds of contents, of a folder's large file only the start, no logs, and a subfolder only when asked.
+	private static void WarmPartsChecks(string windows)
+	{
+		string dir = Path.Combine(_outDir, "warm", "parts"), own = Path.Combine(_outDir, "warm", "own"), deep = Path.Combine(own, "deeper");
+		Directory.CreateDirectory(dir);
+		Directory.CreateDirectory(deep);
+		File.WriteAllBytes(Path.Combine(own, "large.png"), new byte[3 * 1024 * 1024]);
+		File.WriteAllText(Path.Combine(own, "small.json"), new string('a', 5 * 1024));
+		File.WriteAllText(Path.Combine(own, "log.txt"), "no");
+		File.WriteAllText(Path.Combine(own, "some.log"), "no");
+		File.WriteAllText(Path.Combine(deep, "below.txt"), new string('b', 2 * 1024));
+		string log = Path.Combine(dir, WarmStart.LogName);
+		string Said(string lines)
+		{
+			File.Delete(log);
+			File.WriteAllText(Path.Combine(dir, "preload.txt"), lines, new UTF8Encoding(false));
+			WarmStart.Run(dir);
+			return string.Join(" ", File.ReadAllLines(log).Skip(1).Select(l => l.Trim()));
+		}
+		string font = "wf|" + windows + "Fonts\\segoeui.ttf\n";   // the list needs one plain line
+		string flat = Said(font + "wo|" + own + "\nwo|" + own + "\\not there\n"), tree = Said(font + "wd|" + own + "\n");
+		// The font, preload.txt itself, and the folder's two (or three).
+		bool folders = flat.StartsWith("4 of 4 files", StringComparison.Ordinal) && flat.Contains("large.png 64 KB", StringComparison.Ordinal) && flat.Contains("small.json 5 KB", StringComparison.Ordinal)
+			&& tree.StartsWith("5 of 5 files", StringComparison.Ordinal) && tree.Contains("below.txt 2 KB", StringComparison.Ordinal) && !tree.Contains(".log", StringComparison.Ordinal);
+		Check("warm-folders", folders, flat + " | " + tree);
+		string dll = AppContext.BaseDirectory + "Win81Layer.dll";
+		long image = ImageBytes(dll), file = new FileInfo(dll).Length;
+		string both = Said("i|" + dll + "\n");
+		long want = (image + (file > 1024 * 1024 ? 64 * 1024 + 512 * 1024 : file)) / 1024L;
+		Check("warm-both-kinds", both.Contains("Win81Layer.dll " + want + " KB", StringComparison.Ordinal), $"as mapped {image / 1024L} KB and as plain contents, {want} KB in all: {both}");
+		string[] lines = BootCover.WarmFolders(AppContext.BaseDirectory, own, windows).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+		bool there = lines.Length > 2 && lines[0] == "wo|" + own && lines.All(l => l[0] == 'w' && l[2] == '|' && (Directory.Exists(l.Substring(3)) || File.Exists(l.Substring(3))));
+		Check("warm-folder-lines", there, $"{lines.Length} lines, every one exists and none is for the stub");
+
+		// The file that follows what was asked last.
+		string asked = Path.Combine(own, "asked.txt");
+		File.WriteAllText(asked, "old");
+		string failed = "";
+		AskedFile a = new AskedFile(asked, what => failed = what);
+		bool reads = a.Text() == "old";
+		for (int i = 0; i < 200; i++)
+		{
+			a.Set(i % 2 == 0 ? null : "n" + i, wait: false);
+		}
+		a.Set("last", wait: false);
+		bool atOnce = a.Text() == "last";
+		bool landed = SpinWait.SpinUntil(() => File.Exists(asked) && Same(asked, "last"), 3000);
+		a.Set("again", wait: false);
+		a.Set(null, wait: true);
+		bool gone = !File.Exists(asked) && a.Text() == null;
+		Thread.Sleep(120);
+		bool stays = !File.Exists(asked) && !File.Exists(asked + ".tmp");
+		Check("asked-file", reads && atOnce && landed && gone && stays && failed.Length == 0, $"read={reads}, told at once={atOnce}, the last one is written={landed}, taken away before it returns={gone}, and stays away={stays}{(failed.Length > 0 ? ", " + failed : "")}");
+	}
+
+	private static bool Same(string path, string text)
+	{
+		try
+		{
+			return File.ReadAllText(path) == text;
+		}
+		catch (IOException)
+		{
+			return false;   // being replaced just now
+		}
+	}
+
+	// SizeOfImage from the file's own header.
+	private static long ImageBytes(string path)
+	{
+		using BinaryReader r = new BinaryReader(File.OpenRead(path));
+		r.BaseStream.Position = 0x3C;
+		int header = r.ReadInt32();
+		r.BaseStream.Position = header + 0x50;
+		return r.ReadUInt32();
 	}
 
 	// ---- The real stub, off-screen only -------------------------------------------------------------------------------

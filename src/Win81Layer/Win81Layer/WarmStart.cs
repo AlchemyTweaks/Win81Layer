@@ -17,7 +17,14 @@ namespace Win81Layer;
 // cache; when the machine needs the memory for something else it simply takes it back.
 //
 // Like EarlyShell it stands apart from App, so that no WPF is loaded for it. The list is boot\preload.txt, which the stub reads
-// too, plus the lines only this knows (BootCover.WarmLines): "wi|" a program file, "wf|" any other file.
+// too, plus the lines only this knows (BootCover.WarmLines): "wi|" a program file, "wf|" any other file, "wo|" the files of a
+// folder, "wd|" those of its subfolders too.
+//
+// A program file is kept in memory twice, once as the loader maps it and once as plain contents, and one does not fill the
+// other. .NET looks at the start of each of its files as plain contents before it loads them, and the start of the others' last
+// part is read that way too (the resources). On a real sign-in with only the first kind in memory those small reads were 1.5 of
+// the 5.2 seconds the shell needed, each behind everything else that was waiting for the disk. The other second went to the
+// shell's own small files and folders.
 internal static unsafe class WarmStart
 {
 	internal const string Switch = "--warm";
@@ -26,15 +33,18 @@ internal static unsafe class WarmStart
 
 	internal const int Done = 0, NoList = 10;
 
-	private const int Workers = 4, BoundMs = 30000, SlowestLogged = 6;
+	private const int Workers = 4, BoundMs = 30000, SlowestLogged = 6, MostFolderFiles = 3000, FolderDepth = 6;
 
-	private const long LogLimit = 64L * 1024, LargestOwnFile = 32L * 1024 * 1024;
+	private const long LogLimit = 64L * 1024, LargestOwnFile = 32L * 1024 * 1024, Whole = 1024L * 1024, Head = 64L * 1024, Tail = 512L * 1024;
 
 	private sealed class Item
 	{
 		internal string Path = "";
 
 		internal bool Image;
+
+		// Of a large file only the first part: a picture in a folder is looked at, not shown.
+		internal bool HeadOnly;
 
 		internal long Bytes, Ms;
 
@@ -87,13 +97,14 @@ internal static unsafe class WarmStart
 	{
 		List<Item> items = new List<Item>(400);
 		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		void Add(string path, bool image)
+		void Add(string path, bool image, bool headOnly = false)
 		{
 			if (path.Length > 0 && seen.Add(path))
 			{
-				items.Add(new Item { Path = path, Image = image });
+				items.Add(new Item { Path = path, Image = image, HeadOnly = headOnly });
 			}
 		}
+		List<(string Path, bool Deep)> folders = new List<(string, bool)>();
 		foreach (string line in File.ReadAllLines(System.IO.Path.Combine(dir, "preload.txt")))
 		{
 			int bar = line.IndexOf('|');
@@ -110,6 +121,10 @@ internal static unsafe class WarmStart
 				case "f":
 				case "wf":
 					Add(line.Substring(bar + 1), false);
+					break;
+				case "wo":
+				case "wd":
+					folders.Add((line.Substring(bar + 1), line[1] == 'd'));
 					break;
 			}
 		}
@@ -130,6 +145,29 @@ internal static unsafe class WarmStart
 				Add(file, false);
 			}
 		}
+		int most = items.Count + MostFolderFiles;
+		foreach ((string path, bool deep) in folders)
+		{
+			try
+			{
+				EnumerationOptions how = new EnumerationOptions { RecurseSubdirectories = deep, MaxRecursionDepth = FolderDepth, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+				foreach (string file in Directory.EnumerateFiles(path, "*", how))
+				{
+					if (items.Count >= most)
+					{
+						break;
+					}
+					string name = System.IO.Path.GetFileName(file);
+					if (!name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("log.txt", StringComparison.OrdinalIgnoreCase))
+					{
+						Add(file, false, headOnly: true);
+					}
+				}
+			}
+			catch
+			{
+			}
+		}
 		return items;
 	}
 
@@ -138,7 +176,9 @@ internal static unsafe class WarmStart
 		long began = Environment.TickCount64;
 		try
 		{
-			item.Ok = (item.Image && Image(item)) || Plain(item, buffer);
+			bool image = item.Image && Image(item);
+			item.Ok = image;
+			item.Ok = Plain(item, buffer, image || item.HeadOnly, image ? Tail : 0L);
 		}
 		catch
 		{
@@ -146,16 +186,32 @@ internal static unsafe class WarmStart
 		item.Ms = Environment.TickCount64 - began;
 	}
 
-	private static bool Plain(Item item, byte[] buffer)
+	// parts: of a file larger than Whole only the first Head bytes and the last tail bytes.
+	private static bool Plain(Item item, byte[] buffer, bool parts, long tail)
 	{
 		using FileStream file = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
-		long total = 0L;
-		for (int n = file.Read(buffer, 0, buffer.Length); n > 0; n = file.Read(buffer, 0, buffer.Length))
+		parts &= file.Length > Whole;
+		Read(file, buffer, parts ? Head : long.MaxValue, item);
+		if (parts && tail > 0L)
 		{
-			total += n;
+			file.Position = Math.Max(Head, file.Length - tail);
+			Read(file, buffer, tail, item);
 		}
-		item.Bytes = total;
 		return true;
+	}
+
+	private static void Read(FileStream file, byte[] buffer, long most, Item item)
+	{
+		while (most > 0L)
+		{
+			int n = file.Read(buffer, 0, (int)Math.Min(buffer.Length, most));
+			if (n <= 0)
+			{
+				return;
+			}
+			most -= n;
+			item.Bytes += n;
+		}
 	}
 
 	// The loader's own view of a program file, which a plain read does not fill (the stub does the same, Win81Boot.c).
