@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -423,7 +424,8 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 	}
 }
 
-// --pchubtest <outDir> [light|dark|rest|halloween|christmas|glass] [stage1|stage2|stage3|all]
+// --pchubtest <outDir> [light|dark|rest|halloween|christmas|glass] [stage1|stage2|stage3|all|perf]
+// perf: only the times (timings.csv has the steps of each opening), in a few seconds.
 // Offscreen QA of the PC Settings hub against the fake settings world. Read-only: SettingsStore.ReadOnlyDiagnostics is
 // set before anything else (App.cs), settings come from a clone of the real ones (DiagnosticsOverride), the theme is
 // forced for this process only, windows stay at (-6000,-6000) without activation, the Windows entries come from a
@@ -452,6 +454,8 @@ internal static partial class PcHubDiagnostics
 	// stage 2 checks (native controls, journal, undo) run unless only stage1 was asked for
 	private static bool _stage2 = true;
 
+	private static bool _perfOnly;
+
 	private static readonly string[] AllLooks = new string[6] { "light", "dark", "rest", "halloween", "christmas", "glass" };
 
 	public static void Begin(App app, string[] args)
@@ -464,7 +468,7 @@ internal static partial class PcHubDiagnostics
 		{
 			idx = Array.IndexOf(args, "--pcsettingstest");
 		}
-		string[] keywords = AllLooks.Concat(new[] { "stage1", "stage2", "stage3", "all" }).ToArray();
+		string[] keywords = AllLooks.Concat(new[] { "stage1", "stage2", "stage3", "all", "perf" }).ToArray();
 		string? outDir = idx >= 0 && idx + 1 < args.Length && !args[idx + 1].StartsWith("--", StringComparison.Ordinal) && !keywords.Contains(args[idx + 1]) ? args[idx + 1] : null;
 		string state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer");
 		if (!ro || outDir == null || Inside(outDir, state))
@@ -483,6 +487,7 @@ internal static partial class PcHubDiagnostics
 			return;
 		}
 		_looks = AllLooks.Where(args.Contains).ToArray();
+		_perfOnly = args.Contains("perf");
 		bool anyStage = args.Any((string a) => a == "stage1" || a == "stage2" || a == "stage3" || a == "all");
 		_stage2 = !anyStage || args.Contains("stage2") || args.Contains("stage3") || args.Contains("all");
 		_stage3 = !anyStage || args.Contains("stage3") || args.Contains("all");
@@ -601,6 +606,12 @@ internal static partial class PcHubDiagnostics
 		DarkRest.Sync();
 		ShellTheme.SyncRest(force: true);
 		LoadIndexFixture();
+		if (_perfOnly)
+		{
+			EscChain();   // (its open list lets the listeners in, as in daily use)
+			PerfChecks();
+			return Results.All((string r) => !r.StartsWith("FAIL", StringComparison.Ordinal));
+		}
 		SafetyChecks();
 		ShellChecks();
 		SearchChecks();
@@ -1315,14 +1326,79 @@ internal static partial class PcHubDiagnostics
 	private static void PerfChecks()
 	{
 		UseLook("light");
+		List<double> opens = Openings();
+		double median = opens[opens.Count / 2];
+		Check("perf-first-frame", median <= 120.0, $"warm median {median:0.0} ms ({string.Join(", ", opens.Select((double v) => v.ToString("0", CultureInfo.InvariantCulture)))})");
+		PageBuildChecks();
+		LatePeerChecks();
+	}
+
+	// What other programs are told about the window: nothing yet while it opens, every control right after.
+	private static void LatePeerChecks()
+	{
+		PcSettingsWindow w = NewWindow();
+		try
+		{
+			w.OpenCategory("mouse");
+			w.Show();
+			LatePeer? peer = UIElementAutomationPeer.CreatePeerForElement(w) as LatePeer;
+			int early = peer?.GetChildren()?.Count ?? 0;
+			bool first = peer?.Ready ?? false;
+			DateTime until = DateTime.UtcNow.AddSeconds(3);
+			while (peer != null && !peer.Ready && DateTime.UtcNow < until)
+			{
+				Pump();
+				Thread.Sleep(20);
+			}
+			Pump();
+			List<string> names = new List<string>();
+			void Walk(AutomationPeer p)
+			{
+				names.Add(p.GetName());
+				foreach (AutomationPeer c in p.GetChildren() ?? new List<AutomationPeer>())
+				{
+					Walk(c);
+				}
+			}
+			if (peer != null)
+			{
+				Walk(peer);
+			}
+			List<string> missing = PcSettingsWindow.Descendants<Control>(w.QaPageElement!).Where((Control c) => c.TemplatedParent == null && c.IsVisible && (c is ButtonBase || c is ComboBox || c is Slider || c is TextBox)).Select(AutomationProperties.GetName).Where((string n) => !names.Contains(n)).ToList();
+			Check("late-peer", peer != null && (first || early == 0) && peer.Ready && missing.Count == 0 && names.Contains("Search settings") && names.Contains("Settings categories") && names.Count > 40, $"while opening {early}, then {names.Count} elements, missing: {string.Join(", ", missing.Take(5))}");
+		}
+		catch (Exception ex)
+		{
+			Check("late-peer", false, ex.Message);
+		}
+		finally
+		{
+			w.Close();
+		}
+	}
+
+	// The times of five warm openings of the window, in order.
+	private static List<double> Openings()
+	{
 		List<double> opens = new List<double>();
 		for (int i = 0; i < 6; i++)
 		{
 			Stopwatch sw = Stopwatch.StartNew();
+			double step = 0.0;
+			void Step(string name)
+			{
+				double now = sw.Elapsed.TotalMilliseconds;
+				Time("step-" + i + "-" + name, now - step);
+				step = now;
+			}
 			PcSettingsWindow w = NewWindow();
+			Step("window");
 			w.OpenCategory("home");
+			Step("page");
 			w.Show();
+			Step("show");
 			w.UpdateLayout();
+			Step("layout");
 			bool rendered = false;
 			void OnRender(object? s, EventArgs e)
 			{
@@ -1337,6 +1413,7 @@ internal static partial class PcHubDiagnostics
 				Dispatcher.PushFrame(frame);
 			}
 			CompositionTarget.Rendering -= OnRender;
+			Step("frame");
 			sw.Stop();
 			if (i > 0)
 			{
@@ -1346,8 +1423,11 @@ internal static partial class PcHubDiagnostics
 			w.Close();
 		}
 		opens.Sort();
-		double median = opens[opens.Count / 2];
-		Check("perf-first-frame", median <= 120.0, $"warm median {median:0.0} ms ({string.Join(", ", opens.Select((double v) => v.ToString("0", CultureInfo.InvariantCulture)))})");
+		return opens;
+	}
+
+	private static void PageBuildChecks()
+	{
 		PcSettingsWindow pw = NewWindow();
 		Show(pw);
 		List<string> slow = new List<string>();

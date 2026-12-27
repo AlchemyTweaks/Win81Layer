@@ -1697,7 +1697,10 @@ public sealed partial class PcSettingsWindow : Window
 		_assumedScale = MonitorDpi.ScaleFor(screen.Bounds);
 		_screenName = screen.DeviceName;
 		PlaceOn(wa, s);
-		ApplySkin();
+		if (_restSkinApplied != DarkRest.Visuals || !string.Equals(_palSignature, PaletteSignature(), StringComparison.Ordinal))
+		{
+			ApplySkin();   // (a new window has just been given it)
+		}
 		LoadCaps();
 		if (page != null || _current.Length == 0)
 		{
@@ -1968,6 +1971,8 @@ public sealed partial class PcSettingsWindow : Window
 			SettingsJournal.Changed += OnJournalChanged;
 		}
 	}
+
+	protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new LatePeer(this);
 
 	protected override void OnActivated(EventArgs e)
 	{
