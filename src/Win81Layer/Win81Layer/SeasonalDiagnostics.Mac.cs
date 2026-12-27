@@ -276,6 +276,7 @@ internal static partial class SeasonalDiagnostics
 			const string set = "Mac sample";
 			check("icons-choices", string.Join("|", IconSets.Choices().Select(c => c.Id)) == "|81|set-Mac sample" && IconSets.ForMac() == set && ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.MacOS, real).IconSet == set
 				&& ShellProfileManager.BuildDefaultsForTest(ShellProfileIds.Native, real).IconSet == "", string.Join("|", IconSets.Choices().Select(c => c.Id)));
+			check("icons-names", IconSets.IdOf("original") == "" && IconSets.IdOf("81") == "81" && IconSets.IdOf("mac SAMPLE") == "set-Mac sample" && IconSets.IdOf("Empty") == null && IconSets.IdOf("..") == null && IconSets.IdOf(null) == null, "");
 			check("icons-choice", IconSets.Choice(new AppSettings { IconSet = set }) == "set-Mac sample" && IconSets.Choice(new AppSettings { IconSet = "gone" }) == "81" && IconSets.Choice(new AppSettings { IconSet = "..", ReplaceSystemIcons = false }) == null
 				&& IconSets.Choice(new AppSettings { ReplaceSystemIcons = false, Replace81AppIcons = false }) == "" && SystemIcons81.Wanted(new AppSettings { ReplaceSystemIcons = false, IconSet = set }) && !SystemIcons81.Wanted(new AppSettings { ReplaceSystemIcons = false }), "");
 			string? ico = IconSets.IcoFor(set, "folder81b.ico"), open = IconSets.IcoFor(set, "folder-open81b.ico"), bin = IconSets.IcoFor(set, "recyclebin-empty81a.ico");
@@ -309,6 +310,11 @@ internal static partial class SeasonalDiagnostics
 			pc.Close();
 			SettingsStore.DiagnosticsOverride = new AppSettings();
 			check("icons-apps", on && off && AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null && AppIconOverrides.Resolve(calc) != null, $"{on} {off}");
+
+			// back to the original icons a full bin looks full at once
+			const string bin81 = "{645FF040-5081-101B-9F08-00AA002F954E}|", dll = "%SystemRoot%\\System32\\imageres.dll,";
+			Dictionary<string, string> bins = new() { [bin81 + "empty"] = dll + "-55", [bin81 + "full"] = dll + "-54" }, oursThere = new() { [bin81 + "full"] = "C:\\x\\Win81Layer\\icons\\recyclebin-full81a.ico" };
+			check("icons-bin-back", SystemIcons81.OriginalBin(bins, true) == dll + "-55" && SystemIcons81.OriginalBin(bins, false) == dll + "-54" && SystemIcons81.OriginalBin(oursThere, false) == null && SystemIcons81.OriginalBin(null, false) == null, "");
 
 			// a library folder gets exactly its own file back, though it is hidden
 			string ini = Path.Combine(mods, "desktop.ini");

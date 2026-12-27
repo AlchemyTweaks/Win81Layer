@@ -105,13 +105,33 @@ internal static class IconSets
 	// One click there and one back: the shell's icons and those of the launcher change together.
 	internal static void Choose(string id)
 	{
-		SettingsStore.Update(delegate(AppSettings x)
-		{
-			x.IconSet = id.StartsWith(Own, StringComparison.Ordinal) ? id.Substring(Own.Length) : "";
-			x.ReplaceSystemIcons = x.Replace81AppIcons = id == Win81;
-		});
+		Save(id);
+		Show();
+	}
+
+	private static void Save(string id) => SettingsStore.Update(delegate(AppSettings x)
+	{
+		x.IconSet = id.StartsWith(Own, StringComparison.Ordinal) ? id.Substring(Own.Length) : "";
+		x.ReplaceSystemIcons = x.Replace81AppIcons = id == Win81;
+	});
+
+	// The icons as the settings say, in Explorer and in the launcher.
+	internal static void Show()
+	{
 		SettingsWorld.Current.ApplyShellIcons();
 		AppIconOverrides.RefreshAllSurfaces();
+	}
+
+	// The id for a name as it is typed: "original", "81" or a set there is. Null: there is none of that name.
+	internal static string? IdOf(string? name) => string.Equals(name, "original", StringComparison.OrdinalIgnoreCase) ? "" : name == Win81 ? Win81
+		: Names().FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) is string set ? Own + set : null;
+
+	// --icon-set <name>: from another process; the running shell is told and shows it.
+	internal static void ChooseFromOutside(string? name)
+	{
+		Save(IdOf(name) ?? throw new ArgumentException("--icon-set requires original, 81 or one of: " + string.Join(", ", Names())));
+		ShellProfileChangeSignal.Set();
+		Logger.Log("Icons: " + name + ", chosen by command.");
 	}
 
 	// For the macOS style profile: the user's own Mac set when there is one, otherwise the original icons.

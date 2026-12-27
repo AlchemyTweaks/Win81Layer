@@ -103,7 +103,9 @@ folder-open, documents, downloads, music, pictures, videos, this-pc, bin-empty, 
 network, user-folder, control-panel, explorer, settings, store, photos, calculator, mail,
 calendar, weather, clock, notepad, terminal, task-manager, remote-desktop and paint. What
 a set does not have keeps its original icon, and so does every other app. With a set there,
-the desktop's right-click menu has "Icons" too.
+the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
+from a command, with "original" and "81" for the other two. Plain folders in Windows'
+own File Explorer stay as they are: Windows 11 takes their icon for the whole PC only.
 
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for the seasonal looks or for Dark rest.

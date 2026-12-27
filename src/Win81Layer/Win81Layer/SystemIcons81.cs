@@ -25,7 +25,7 @@ internal static class SystemIcons81
 	// but it must track bin state, so it is written dynamically by SetRecycleDefault() (from Apply at startup and from
 	// RecycleBinWatcher on every empty<->full transition). Keeping it out of the static table lets Apply's change-
 	// detection stay stable across boots (a static default would mismatch the live state every boot and re-nuke the cache).
-	private static readonly (string Clsid, string Value, string File)[] Overrides = new(string, string, string)[6]
+	private static readonly (string Clsid, string Value, string File)[] Overrides = new (string, string, string)[]
 	{
 		// thispc81b = user-supplied authentic Win8.1 Computer tile (grey #808080 + white monitor/grid). NEW filename
 		// vs thispc81a so Apply() sees a changed DefaultIcon PATH -> RefreshIcons() clears the shell icon cache and the
@@ -35,7 +35,15 @@ internal static class SystemIcons81
 		("{645FF040-5081-101B-9F08-00AA002F954E}", "full", "recyclebin-full81a.ico"),
 		("{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", "", "network81.ico"),
 		("{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", "", "controlpanel81.ico"),
-		("{59031a47-3f72-44a7-89c5-5595fe6b30ee}", "", "usersfiles81.ico")
+		("{59031a47-3f72-44a7-89c5-5595fe6b30ee}", "", "usersfiles81.ico"),
+		("{26EE0668-A00A-44D7-9371-BEB064C98683}", "", "controlpanel81.ico"),   // the Control Panel by category
+		// The same library folders as they are in This PC: Explorer takes their large pictures from here and not from the
+		// folder's desktop.ini. An earlier version wrote these too and later ones no longer knew of them.
+		("{d3162b92-9365-467a-956b-92703aca08af}", "", "documents81.ico"),
+		("{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}", "", "music81.ico"),
+		("{24ad3ad4-a569-4530-98e1-ab02f9417aa8}", "", "pictures81.ico"),
+		("{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}", "", "videos81.ico"),
+		("{088e3905-0323-4b02-9826-5d99428e115f}", "", "downloads81.ico")
 	};
 
 	// This PC library folders (Documents/Music/Pictures/Videos/Downloads) resolve their icon from a desktop.ini INSIDE the
@@ -242,7 +250,7 @@ internal static class SystemIcons81
 			string? icon = IconPath(empty ? "recyclebin-empty81a.ico" : "recyclebin-full81a.ico"), now = ReadValue(Recycle, "");
 			if (icon == null && _set != null && IsOurs(now))
 			{
-				DeleteValue(Recycle, "");
+				PutBinBack(JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SnapPath)), empty);
 				return true;
 			}
 			if (icon == null || string.Equals(now, icon, StringComparison.OrdinalIgnoreCase))
@@ -297,19 +305,24 @@ internal static class SystemIcons81
 			bool mended = RestoreKnownFolderIcons();
 			if (!IsApplied)
 			{
+				foreach ((string clsid, string value, _) in Overrides.Where(o => IsOurs(ReadValue(o.Clsid, o.Value))).ToArray())
+				{
+					DeleteValue(clsid, value);   // left by an earlier version, without a note of what was there
+					RemoveIfEmpty(clsid);
+					mended = true;
+				}
 				if (mended)
 				{
 					RefreshIcons();
-					Logger.Log("[sysicons] the library folders have Windows' own icons again");
+					Logger.Log("[sysicons] icons of an earlier version were left; Windows' own are back");
 				}
 				return;   // already native — do NOT run RefreshIcons/ClearIconCache every boot (that blanks the icons)
 			}
 			Dictionary<string, string> snap = (File.Exists(SnapPath) ? (JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SnapPath)) ?? new Dictionary<string, string>()) : new Dictionary<string, string>());
-			// The recycle Bin unnamed (Default) is managed dynamically (SetRecycleDefault) and isn't in the Overrides
-			// table, so remove it explicitly here to fully return to the native recycle icon.
+			// The Recycle Bin's unnamed (Default) is managed dynamically (SetRecycleDefault) and isn't in the Overrides table.
 			if (IsOurs(ReadValue(Recycle, "")))
 			{
-				DeleteValue(Recycle, "");
+				PutBinBack(snap, RecycleBinIsEmpty());
 			}
 			(string, string, string)[] overrides = Overrides;
 			for (int i = 0; i < overrides.Length; i++)
@@ -340,16 +353,28 @@ internal static class SystemIcons81
 		}
 	}
 
-	private static void PutBack(string clsid, string value, Dictionary<string, string> snap)
+	private static void PutBack(string clsid, string value, Dictionary<string, string> snap) => Write(clsid, value, Original(snap, clsid, value));
+
+	// The picture the bin shows is the unnamed value: Windows keeps "empty" or "full" there and writes it only when the bin
+	// changes. Without it a full bin would look empty until then.
+	private static void PutBinBack(Dictionary<string, string>? snap, bool empty) => Write(Recycle, "", OriginalBin(snap, empty));
+
+	internal static string? OriginalBin(Dictionary<string, string>? snap, bool empty) => snap == null ? null : Original(snap, Recycle, empty ? "empty" : "full");
+
+	private static string? Original(Dictionary<string, string> snap, string clsid, string value)
 	{
-		string? orig = snap.GetValueOrDefault(clsid + "|" + value);
-		if (orig == null || IsOurs(orig) || !OriginalFileResolves(orig))
+		return snap.GetValueOrDefault(clsid + "|" + value) is string orig && !IsOurs(orig) && OriginalFileResolves(orig) ? orig : null;
+	}
+
+	private static void Write(string clsid, string value, string? data)
+	{
+		if (data == null)
 		{
 			DeleteValue(clsid, value);
 		}
 		else
 		{
-			WriteValue(clsid, value, orig);
+			WriteValue(clsid, value, data);
 		}
 	}
 

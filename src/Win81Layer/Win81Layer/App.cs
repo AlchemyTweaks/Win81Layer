@@ -1729,7 +1729,8 @@ public partial class App : System.Windows.Application
 		bool weatherTileTest = e.Args.Contains("--weathertiletest") || e.Args.Contains("--metrotiletest");
 		bool pinDropTest = e.Args.Contains("--pindroptest");
 		bool seasonalRestore = e.Args.Contains("--seasonal-restore");
-		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore;
+		bool iconSet = e.Args.Contains("--icon-set");
+		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet;
 		// Safety net: unconditionally resume any native host a PRIOR unclean exit may have left suspended (no-op if none).
 		// Skip for mutex-free diagnostic CLIs: they must not resume hosts intentionally suspended by the live shell.
 		// The isolated taskbar runtime test replaces the live shell, so it must recover stale suspension first.
@@ -1885,6 +1886,11 @@ public partial class App : System.Windows.Application
 						throw new InvalidOperationException(normal.Message);
 					}
 					Logger.Log("Seasonal: normal look restored by maintenance command: " + normal.Message);
+				}
+				else if (iconSet)
+				{
+					// original, 81 or the name of a set in mods\icons; the running shell puts it on, as after a click.
+					IconSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--icon-set").Skip(1).FirstOrDefault());
 				}
 				else if (restoreNativeShell)
 				{
@@ -4612,12 +4618,18 @@ public partial class App : System.Windows.Application
 	{
 		try
 		{
+			AppSettings before = SettingsStore.FastSnapshot;
+			(string Set, bool Shell, bool Apps) had = (before.IconSet, before.ReplaceSystemIcons, before.Replace81AppIcons);
 			AppSettings refreshed = SettingsStore.LoadForced();   // external profile change must bypass the Load() TTL
 			SeasonalTheme.InvalidateCache();   // a maintenance command may also have changed the seasonal restore point
 			DesktopComposition.ApplyPersistedModeTransition(refreshed.DesktopCompositionMode);
 			ApplyShellProfileLive(refreshed);
 			// A maintenance command (for example --seasonal-restore) may have changed the seasonal look.
 			ApplySeasonalLive();
+			if (had != (refreshed.IconSet, refreshed.ReplaceSystemIcons, refreshed.Replace81AppIcons))
+			{
+				IconSets.Show();
+			}
 			Logger.Log("Shell profile refresh signal consumed by the managed shell.");
 		}
 		catch (Exception ex)
