@@ -154,11 +154,43 @@ internal sealed class SnapBar : SnapSurface
 		ShowAt(new Rectangle(area.Left + (area.Width - w) / 2, area.Top + (int)Math.Round(12.0 * scale), w, h), scale);
 	}
 
-	internal void ShowOver(Rectangle area, double scale, nint dragged)
+	internal void ShowOver(Rectangle area, double scale)
 	{
 		IsAsking = false;
 		Fill(area, scale);
 	}
+
+	// Beside the left (-1) or right (1) edge, with the halves at the height of the pointer: going on to the edge or
+	// letting go at once both mean a half.
+	internal void ShowBeside(Rectangle area, double scale, int side, int y)
+	{
+		IsAsking = false;
+		List<SnapPlaces.Place[]> list = SnapPlaces.For(area, scale);
+		bool upwards = y > area.Top + area.Height / 2;
+		if (upwards)
+		{
+			list.Reverse();
+		}
+		Strip = new SnapStrip(list, 1.0, tall: true);
+		TranslateTransform from = new TranslateTransform();
+		Strip.RenderTransform = from;
+		Content = new Border { Padding = new Thickness(Pad), Child = Strip };
+		if (Motion.Enabled)
+		{
+			from.BeginAnimation(TranslateTransform.XProperty, Motion.Anim(side * 10.0, 0.0, Motion.Move(10.0)));
+			Strip.BeginAnimation(OpacityProperty, Motion.Anim(0.0, 1.0, Motion.Move(10.0)));
+		}
+		int w = (int)Math.Ceiling(SideWidthDip * scale), h = (int)Math.Ceiling((SnapStrip.HeightOf(list.Count, 1.0) + 2.0 * Pad) * scale), in_ = (int)Math.Round(SideInset * scale);
+		int first = (int)Math.Round((Pad + SnapStrip.CellH / 2.0) * scale), room = (int)Math.Round(12.0 * scale);
+		int top = Math.Clamp(upwards ? y - (h - first) : y - first, area.Top + room, Math.Max(area.Top + room, area.Bottom - room - h));
+		ShowAt(new Rectangle(side < 0 ? area.Left + in_ : area.Right - in_ - w, top, w, h), scale);
+	}
+
+	internal const double SideInset = 20.0, SideWidthDip = SnapStrip.CellW + 2.0 * Pad;
+
+	internal Rectangle Place => base.At;
+
+	internal nint Handle => new WindowInteropHelper(this).Handle;
 
 	internal void AskOver(Rectangle area, double scale, Action<int, int> chosen, Action gaveUp)
 	{
@@ -243,9 +275,12 @@ internal sealed class SnapGhost
 
 	internal bool IsUp => _up;
 
+	internal nint Handle => _hwnd;
+
 	internal Rectangle Now => Rectangle.FromLTRB((int)Math.Round(_l), (int)Math.Round(_t), (int)Math.Round(_r), (int)Math.Round(_b));
 
-	// Called on every step of the drag: each one covers a third of the way that is left.
+	// Called on every step of the drag: each one covers a third of the way that is left. It goes right behind "under": the
+	// dragged window, or the bar when Windows moves only an outline and the window itself still covers the screen.
 	internal void ShowAt(Rectangle place, nint under)
 	{
 		if (_hwnd == IntPtr.Zero && !Create())

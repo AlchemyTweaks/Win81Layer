@@ -154,6 +154,55 @@ internal static class SnapDiagnostics
 			{
 				bad.Add($"drag: quiet={quiet} bar={up} sheet={sheet} top={noneAtTop} placed={g} bar after={snap.QaBarUp}");
 			}
+			// the sides: the bar beside the edge, a half at the edge, a quarter near its ends, nothing in the middle again
+			Rectangle At(SnapPlaces.Place p) => SnapPlaces.On(Area, p);
+			SnapPlaces.Place quarter = new SnapPlaces.Place(0, 0, 6, 6), lower = new SnapPlaces.Place(6, 6, 6, 6);
+			int mid = Area.Top + 420;
+			foreach (bool outline in new[] { false, true })
+			{
+				snap.QaBegin(h[1], outline);
+				List<string> seen = new List<string>();
+				void Step(string name, Point at, Rectangle want)
+				{
+					for (int i = 0; i < 30; i++)
+					{
+						snap.Track(at);
+					}
+					if (snap.QaGhost != want || snap.QaBarUp != (want != Rectangle.Empty))
+					{
+						seen.Add($"{name}: {snap.QaGhost} instead of {want}, bar={snap.QaBarUp}");
+					}
+				}
+				Step("beside the left edge", new Point(Area.Left + 34, mid), half);
+				Step("at the left edge", new Point(Area.Left, mid), half);
+				Step("top left corner", new Point(Area.Left + 1, Area.Top + 8), At(quarter));
+				Step("back in the middle", new Point(Area.Left + 900, mid), Rectangle.Empty);
+				Step("at the right edge", new Point(Area.Right - 1, mid), right);
+				Step("bottom right corner", new Point(Area.Right - 1, Area.Bottom - 5), At(lower));
+				Step("away", new Point(Area.Left + 900, mid), Rectangle.Empty);
+				Step("low at the right", new Point(Area.Right - 30, Area.Bottom - 200), right);
+				Step("a picture", snap.QaPicture(0, 3), At(lower));   // low on the screen the list stands on its head
+				// the sheet is under the dragged window, or over it when only an outline moves
+				List<nint> order = new List<nint>();
+				for (nint w = GetWindow(h[1], 0u); w != IntPtr.Zero; w = GetWindow(w, 2u))
+				{
+					order.Add(w);
+				}
+				int bar = order.IndexOf(snap.QaBarWindow), sheetAt = order.IndexOf(snap.QaGhostWindow), window = order.IndexOf(h[1]);
+				if (bar < 0 || sheetAt < bar || outline != sheetAt < window)
+				{
+					seen.Add($"order: bar {bar}, sheet {sheetAt}, window {window}");
+				}
+				snap.QaDrop();
+				Pump(350);
+				SnapLayouts.FrameOf(h[1], out Rectangle put);
+				if (put != At(lower) || snap.QaBarUp || !snap.QaGhost.IsEmpty)
+				{
+					seen.Add("let go: " + put);
+				}
+				bad.AddRange(seen.Select(x => (outline ? "outline, " : "") + x));
+			}
+			note.Add("the sides hold");
 			// dragged away: the size from before
 			snap.QaGiveBack(h[0], first.Size);
 			Pump(350);
@@ -271,6 +320,8 @@ internal static class SnapDiagnostics
 		return (bad.Count == 0, string.Join(" | ", bad.Count == 0 ? note : bad));
 	}
 
+	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetWindow(nint h, uint what);
+
 	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void NotifyWinEvent(uint ev, nint h, int obj, int child);
 
 	[System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowPos(nint h, nint after, int x, int y, int cx, int cy, uint flags);
@@ -284,6 +335,9 @@ internal static class SnapDiagnostics
 		Brush body = new SolidColorBrush(TaskbarTheme.ChromeColor());
 		SnapStrip strip = new SnapStrip(SnapPlaces.For(Area, 1.0)) { Hot = (3, 1) };
 		Save(SnapSurface.Picture(new Border { Padding = new Thickness(14.0), Child = strip }, body, SnapBar.WidthFor(strip.Layouts.Count), SnapBar.HeightDip), Path.Combine(outDir, "snap-bar.png"));
+		SnapStrip tall = new SnapStrip(SnapPlaces.For(Area, 1.0), 1.0, tall: true) { Hot = (0, 0) };
+		double high = SnapStrip.HeightOf(tall.Layouts.Count, 1.0) + 28.0;
+		Save(SnapSurface.Picture(new Border { Padding = new Thickness(14.0), Child = tall }, body, SnapBar.SideWidthDip, high), Path.Combine(outDir, "snap-bar-side.png"));
 		SnapLayouts snap = new SnapLayouts();
 		(nint, string)[] some = { (0, "Inbox - Mail"), (0, "Quarterly plan - Editor"), (0, "Music"), (0, "general - Chat"), (0, "Pictures"), (0, "Calculator") };
 		SnapPicker picker = new SnapPicker(snap, Area, 1.0, SnapPlaces.For(Area, 1.0)[0], 0, 0, some.ToList());

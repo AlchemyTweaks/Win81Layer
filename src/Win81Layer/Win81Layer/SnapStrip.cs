@@ -20,21 +20,26 @@ internal sealed class SnapStrip : FrameworkElement
 
 	private readonly double _size;
 
+	private readonly bool _tall;   // one under the other, for the sides of the screen
+
 	private (int Layout, int Place) _hot = (-1, -1);
 
 	private static readonly Brush Rest = Frozen(0x2E), RestNear = Frozen(0x46);
 
-	internal SnapStrip(IReadOnlyList<SnapPlaces.Place[]> layouts, double size = 1.0)
+	internal SnapStrip(IReadOnlyList<SnapPlaces.Place[]> layouts, double size = 1.0, bool tall = false)
 	{
+		_tall = tall;
 		Layouts = layouts;
 		_size = size;
-		Width = WidthOf(layouts.Count, size);
-		Height = CellH * size;
+		Width = tall ? CellW * size : WidthOf(layouts.Count, size);
+		Height = tall ? HeightOf(layouts.Count, size) : CellH * size;
 		HorizontalAlignment = HorizontalAlignment.Center;
 		SnapsToDevicePixels = true;
 	}
 
 	internal static double WidthOf(int count, double size) => count == 0 ? 0.0 : (count * CellW + (count - 1) * Gap) * size;
+
+	internal static double HeightOf(int count, double size) => count == 0 ? 0.0 : (count * CellH + (count - 1) * Gap) * size;
 
 	private static Brush Frozen(byte a)
 	{
@@ -58,26 +63,27 @@ internal sealed class SnapStrip : FrameworkElement
 
 	private Rect Cell(int layout, SnapPlaces.Place p)
 	{
-		double x = layout * (CellW + Gap) * _size, w = CellW * _size, h = CellH * _size, g = Inner * _size / 2.0;
-		return new Rect(new Point(x + w * p.X / 12.0 + (p.X > 0 ? g : 0.0), h * p.Y / 12.0 + (p.Y > 0 ? g : 0.0)),
-			new Point(x + w * (p.X + p.W) / 12.0 - (p.X + p.W < 12 ? g : 0.0), h * (p.Y + p.H) / 12.0 - (p.Y + p.H < 12 ? g : 0.0)));
+		double x = _tall ? 0.0 : layout * (CellW + Gap) * _size, y = _tall ? layout * (CellH + Gap) * _size : 0.0, w = CellW * _size, h = CellH * _size, g = Inner * _size / 2.0;
+		return new Rect(new Point(x + w * p.X / 12.0 + (p.X > 0 ? g : 0.0), y + h * p.Y / 12.0 + (p.Y > 0 ? g : 0.0)),
+			new Point(x + w * (p.X + p.W) / 12.0 - (p.X + p.W < 12 ? g : 0.0), y + h * (p.Y + p.H) / 12.0 - (p.Y + p.H < 12 ? g : 0.0)));
 	}
 
 	// The gaps belong to the nearest place, so nothing goes dark between two of them.
 	internal (int Layout, int Place) HitAt(Point at)
 	{
-		if (at.Y < -Gap || at.Y > CellH * _size + Gap)
+		double cross = _tall ? at.X : at.Y, along = _tall ? at.Y : at.X, thick = (_tall ? CellW : CellH) * _size, step = _tall ? CellH : CellW;
+		if (cross < -Gap || cross > thick + Gap)
 		{
 			return (-1, -1);
 		}
 		for (int i = 0; i < Layouts.Count; i++)
 		{
-			double x = i * (CellW + Gap) * _size;
-			if (at.X < x - Gap * _size / 2.0 || at.X >= x + (CellW + Gap / 2.0) * _size)
+			double from = i * (step + Gap) * _size;
+			if (along < from - Gap * _size / 2.0 || along >= from + (step + Gap / 2.0) * _size)
 			{
 				continue;
 			}
-			double u = Math.Clamp((at.X - x) / (CellW * _size), 0.0, 0.999) * 12.0, v = Math.Clamp(at.Y / (CellH * _size), 0.0, 0.999) * 12.0;
+			double u = Math.Clamp((at.X - (_tall ? 0.0 : from)) / (CellW * _size), 0.0, 0.999) * 12.0, v = Math.Clamp((at.Y - (_tall ? from : 0.0)) / (CellH * _size), 0.0, 0.999) * 12.0;
 			for (int k = 0; k < Layouts[i].Length; k++)
 			{
 				SnapPlaces.Place p = Layouts[i][k];

@@ -13,9 +13,9 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace Win81Layer;
 
-// Arranging windows, in the launcher's look. Drag a window near the top edge: a small bar of arrangements comes down and
-// the place under the pointer is shown on the screen; let go and the window is there. Drop it against a side or a corner
-// (Windows places it), or use Win+Left/Right: the rest of the screen offers the other windows to choose from, one place
+// Arranging windows, in the launcher's look. Drag a window near the top edge or a side: a small bar of arrangements comes and
+// the place under the pointer is shown on the screen; let go and the window is there. Drop it against a side or a corner,
+// or use Win+Left/Right: the rest of the screen offers the other windows to choose from, one place
 // after the other. Win+Z shows the same bar for the window in front.
 // Costs nothing until a window is moved: one event hook, and a timer that lives as long as the drag. Never shown for a
 // maximized window, never unasked, every call to another program's window is queued (no wait on it).
@@ -98,6 +98,11 @@ internal sealed class SnapLayouts : IDisposable
 			}
 			else if (_moving != IntPtr.Zero)
 			{
+				if (QaArea == null && ButtonDown())
+				{
+					EndDrag();   // Esc: the button is still held
+					return;
+				}
 				Drop();
 			}
 		}
@@ -120,6 +125,8 @@ internal sealed class SnapLayouts : IDisposable
 		_sizing = false;
 		Point at = _from = Cursor();
 		_far = false;
+		_began = Environment.TickCount64;
+		_outlineOnly = SystemParametersInfo(0x26u, 0u, out int full, 0u) && full == 0;
 		_poll.Start();
 		if (IsZoomed(hwnd))
 		{
@@ -147,8 +154,8 @@ internal sealed class SnapLayouts : IDisposable
 	{
 		_poll.Stop();
 		_moving = IntPtr.Zero;
-		_bar?.Leave();
-		_ghost?.Leave();
+		_besideSince = 0;
+		Nothing();
 	}
 
 	private Screen? _screen;
@@ -169,8 +176,14 @@ internal sealed class SnapLayouts : IDisposable
 
 	internal Point QaPicture(int layout, int place) => _bar!.PixelOf(layout, place);
 
-	internal void QaBegin(nint hwnd)
+	internal nint QaGhostWindow => _ghost?.Handle ?? 0;
+
+	internal nint QaBarWindow => _bar?.Handle ?? 0;
+
+	internal void QaBegin(nint hwnd, bool outline = false)
 	{
+		_outlineOnly = outline;
+		_far = true;
 		_moving = hwnd;
 		FrameOf(hwnd, out _before);
 	}
@@ -204,12 +217,17 @@ internal sealed class SnapLayouts : IDisposable
 		_far |= Math.Abs(at.X - _from.X) + Math.Abs(at.Y - _from.Y) > 40;
 		if (_screen == null || (QaArea == null && !_screen.Bounds.Contains(at)) || _bar?.IsUp != true)
 		{
-			_bar?.Leave();   // on another screen now
+			_side = 0;   // on another screen now
+			_bar?.Leave();
 			_ghost?.Leave();
 			_screen = Screen.FromPoint(at);
 			_area = AreaOf(_screen);
 		}
 		double scale = ScaleAt(at);
+		if (TrackSide(at, scale))
+		{
+			return;
+		}
 		int down = at.Y - _area.Top, across = Math.Abs(at.X - (_area.Left + _area.Width / 2));
 		bool up = _bar?.IsUp == true;
 		double half = SnapBar.WidthFor(SnapPlaces.For(_area, scale).Count) * scale / 2.0;
@@ -217,35 +235,110 @@ internal sealed class SnapLayouts : IDisposable
 		bool near = down < (up ? 170 : 90) * scale && across < half + (up ? 140 : 60) * scale;
 		if (!near)
 		{
-			_bar?.Leave();
-			_ghost?.Leave();
+			Nothing();
 			return;
 		}
 		if (!up)
 		{
-			if (QaArea == null && NativeChoiceIsUp(60))
+			// Windows brings its own in the first moments of a drag
+			if (QaArea == null && (Environment.TickCount64 - _began < 150 || NativeChoiceIsUp(60)))
 			{
 				return;   // Windows shows its own today
 			}
 			_bar ??= new SnapBar();
-			_bar.ShowOver(_area, scale, _moving);
+			_bar.ShowOver(_area, scale);
 		}
-		(int layout, int place) = down <= 3 * scale ? (-1, -1) : _bar!.At(at);
-		_bar!.Strip.Hot = (layout, place);
-		if (layout < 0)
+		Light(down <= 3 * scale ? (-1, -1) : _bar!.At(at), null);
+	}
+
+	private void Nothing()
+	{
+		_side = 0;
+		_choice = null;
+		_bar?.Leave();
+		_ghost?.Leave();
+	}
+
+	// What letting go now would do: the picture under the pointer, or else the place the edge itself stands for.
+	private void Light((int Layout, int Place) hot, (SnapPlaces.Place[] Layout, int Index)? edge)
+	{
+		_bar!.Strip.Hot = hot;
+		_choice = hot.Layout >= 0 ? (_bar.Strip.Layouts[hot.Layout], hot.Place) : edge;
+		if (_choice == null)
 		{
 			_ghost?.Leave();
 			return;
 		}
 		_ghost ??= new SnapGhost();
-		_ghost.ShowAt(SnapPlaces.On(_area, _bar.Strip.Layouts[layout][place]), _moving);
+		_ghost.ShowAt(SnapPlaces.On(_area, _choice.Value.Layout[_choice.Value.Index]), _outlineOnly ? _bar.Handle : _moving);
+	}
+
+	private (SnapPlaces.Place[] Layout, int Index)? _choice;
+
+	private int _side;   // -1 the bar stands at the left, 1 at the right, 0 at the top or nowhere
+
+	private long _began, _besideSince;
+
+	private bool _outlineOnly;   // "Show window contents while dragging" is off
+
+	// The left and right side: the bar beside the edge; at the edge itself a half, near its ends a quarter. The place is
+	// given here and not left to Windows, which does not always do it.
+	private bool TrackSide(Point at, double scale)
+	{
+		int side = at.X - _area.Left <= _area.Right - 1 - at.X ? -1 : 1;
+		int off = Math.Max(0, side < 0 ? at.X - _area.Left : _area.Right - 1 - at.X);
+		bool up = _side != 0 && _bar?.IsUp == true;
+		bool stays = up && side == _side && off < (SnapBar.SideInset + SnapBar.SideWidthDip + 50.0) * scale
+			&& (off <= 12 * scale || at.Y > _bar!.Place.Top - 60 * scale && at.Y < _bar.Place.Bottom + 60 * scale);
+		if (!stays)
+		{
+			if (off > 40 * scale || !_far)
+			{
+				_besideSince = 0;
+				if (up)
+				{
+					Nothing();
+				}
+				return false;
+			}
+			// where another screen goes on, the pointer may only be passing through
+			long now = Environment.TickCount64;
+			if (_besideSince == 0)
+			{
+				_besideSince = now;
+			}
+			if (now - _besideSince < (Screens(side) ? 220 : 0))
+			{
+				return false;
+			}
+			_bar ??= new SnapBar();
+			_bar.Leave();
+			_bar.ShowBeside(_area, scale, side, at.Y);
+			_side = side;
+		}
+		(int Layout, int Place) hot = off <= 12 * scale ? (-1, -1) : _bar!.At(at);
+		(SnapPlaces.Place[], int)? edge = null;
+		if (off <= 12 * scale)
+		{
+			int end = Math.Max((int)(70 * scale), _area.Height / 9), x = side < 0 ? 0 : 6;
+			int y = at.Y - _area.Top < end ? 0 : _area.Bottom - at.Y < end ? 6 : -1;
+			edge = y < 0 ? (new[] { SnapPlaces.LeftHalf, SnapPlaces.RightHalf }, side < 0 ? 0 : 1)
+				: (new[] { new SnapPlaces.Place(x, y, 6, 6), new SnapPlaces.Place(x, 6 - y, 6, 6), new SnapPlaces.Place(6 - x, 0, 6, 12) }, 0);
+		}
+		Light(hot, edge);
+		return true;
+	}
+
+	private bool Screens(int side)
+	{
+		Point beyond = new Point(side < 0 ? _screen!.Bounds.Left - 2 : _screen!.Bounds.Right + 1, _area.Top + _area.Height / 2);
+		return QaArea == null && Screen.AllScreens.Any(s => s.Bounds.Contains(beyond));
 	}
 
 	private void Drop()
 	{
 		nint hwnd = _moving;
-		(int layout, int place) = _bar?.IsUp == true ? _bar.Strip.Hot : (-1, -1);
-		SnapPlaces.Place[]? chosen = layout >= 0 ? _bar!.Strip.Layouts[layout] : null;
+		(SnapPlaces.Place[] Layout, int Index)? choice = _bar?.IsUp == true ? _choice : null;
 		Rectangle area = _area;
 		Rectangle before = _before;
 		bool sizing = _sizing, far = _far;
@@ -254,10 +347,12 @@ internal sealed class SnapLayouts : IDisposable
 		{
 			return;
 		}
-		if (chosen != null)
+		if (choice != null)
 		{
-			Put(hwnd, SnapPlaces.On(area, chosen[place]), before.Size);
-			Offer(hwnd, area, chosen, place);
+			// a window dragged out of its maximized state has its own size again by now
+			Put(hwnd, SnapPlaces.On(area, choice.Value.Layout[choice.Value.Index]), FrameOf(hwnd, out Rectangle own) ? own.Size : before.Size);
+			Logger.Log($"Snap layouts: let go on place {choice.Value.Index + 1} of {choice.Value.Layout.Length}");
+			Offer(hwnd, area, choice.Value.Layout, choice.Value.Index);
 			return;
 		}
 		Point at = Cursor();
@@ -564,6 +659,8 @@ internal sealed class SnapLayouts : IDisposable
 	[DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint mod, WinEventProc cb, uint pid, uint thread, uint flags);
 
 	[DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint h);
+
+	[DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint what, uint a, out int v, uint flags);
 
 	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
 
