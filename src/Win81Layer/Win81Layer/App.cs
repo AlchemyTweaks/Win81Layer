@@ -3464,6 +3464,7 @@ public partial class App : System.Windows.Application
 		{
 			pinSyncDelay.Stop();
 			StartNativePinSync();
+			StartHabits();
 		};
 		pinSyncDelay.Start();
 		// One coalesced shell clock (see ShellClock): heartbeat on every tick, the bars' refresh and fast checks, the
@@ -3499,6 +3500,15 @@ public partial class App : System.Windows.Application
 		};
 		_shellClock.ModeChanged = delegate(ShellClock.Mode was, ShellClock.Mode now)
 		{
+			Habits.Away(now != ShellClock.Mode.Active);
+			if (now == ShellClock.Mode.Active)
+			{
+				WarmAgain();
+			}
+			else if (was == ShellClock.Mode.Active)
+			{
+				try { HabitAdvice.Idle(); } catch (Exception ex) { Logger.Log("Habits: " + ex.Message); }
+			}
 			if (was == ShellClock.Mode.Asleep && now != ShellClock.Mode.Asleep)
 			{
 				// Unlock or display-on: input typed on the lock screen or another desktop never reached the hooks.
@@ -3680,15 +3690,19 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				SnapService.SnapForeground(left: true);
+				SnapSide(left: true);
 			}, Array.Empty<object>());
 		};
 		_winHook.WinSnapRight += delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				SnapService.SnapForeground(left: false);
+				SnapSide(left: false);
 			}, Array.Empty<object>());
+		};
+		_winHook.WinZTapped += delegate
+		{
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate { SnapLayouts.Instance?.Ask(); }, Array.Empty<object>());
 		};
 		_winHook.WinMoveLeft += delegate
 		{
@@ -3916,10 +3930,14 @@ public partial class App : System.Windows.Application
 		// its native-SnapAssist registry override) is exactly the kind of DWM/window feature that acted unbidden and
 		// drew a panel over a maximized window. It is removed; Windows' OWN native snap (and native snap assist) is
 		// used untouched. Reversible: restore the SnapAssist/SnapWatcher construction to bring the custom snap back.
+		// 2026-12-27 (user): asked for the choice of places at the screen edges, which Windows' own does not show while
+		// the launcher runs. SnapLayouts gives it only when the user drags or snaps a window, and leaves Windows' own
+		// settings alone.
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
 			try { SnapWatcher.EnsureNativeSnapAssistRestored(); }
 			catch (Exception ex5) { Logger.Log("Native snap-assist restore failed: " + ex5.Message); }
+			ApplySnapLayouts(SettingsStore.FastSnapshot.SnapLayouts);
 		}, DispatcherPriority.Background, Array.Empty<object>());
 		// Custom Win8.1 system icons are DISABLED (user directive): they kept fighting Windows' icon cache, so we always
 		// keep the NATIVE This PC / Recycle Bin icons regardless of the ReplaceSystemIcons setting (the setting/profile
@@ -4661,7 +4679,7 @@ public partial class App : System.Windows.Application
 	{
 		foreach (Window w in System.Windows.Application.Current.Windows)
 		{
-			if (w.IsVisible && (w is StartScreen || w is Win7StartMenu || w is ActionCenter || w is AppSwitcher || w is CharmListPane || w is CharmsBar || w is CharmsClock || w is SearchPane || w is SettingsPane || w is SnapAssist || w is ThumbnailPreview || w is OsdWindow))
+			if (w.IsVisible && (w is StartScreen || w is Win7StartMenu || w is ActionCenter || w is AppSwitcher || w is CharmListPane || w is CharmsBar || w is CharmsClock || w is SearchPane || w is SettingsPane || w is SnapAssist || w is SnapSurface || w is ThumbnailPreview || w is OsdWindow))
 			{
 				return true;
 			}
@@ -4900,13 +4918,105 @@ public partial class App : System.Windows.Application
 	}
 
 	// Target of the Start-menu shortcut an app-list entry came from (by display name), parsed from the file without COM.
-	private static string? StartMenuShortcutTarget(string displayName)
+	internal static string? StartMenuShortcutTarget(string displayName)
 	{
 		if (!StartMenuIndex.Get().TryGetValue(displayName, out StartMenuIndex.Info? info) || string.IsNullOrEmpty(info.LnkPath))
 		{
 			return null;
 		}
 		return ShellLink.GetTargetPath(File.ReadAllBytes(info.LnkPath));
+	}
+
+	// Learning from use (see Habits): the programs of this PC by name once the list is there, and again when it changes.
+	private void StartHabits()
+	{
+		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics || PerfProbe.Active)
+		{
+			return;
+		}
+		void Programs()
+		{
+			if (_startScreen != null && _startScreen.AllApps.Count > 0)
+			{
+				Habits.SetPrograms(_startScreen.AllApps, StartMenuShortcutTarget);
+			}
+		}
+		bool brought = File.Exists(HabitAdvice.ImportPath);
+		if (brought && !Habits.On)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.LearnHabits = "On"; });
+		}
+		Habits.ProgramsNeeded = Programs;
+		HabitAdvice.StartPinsChanged = () => _win7Start?.RefreshAfterExternalPinChange();
+		StartScreen.AppsReloaded += Programs;
+		Programs();
+		Habits.WindowsChanged();
+		if (!brought)
+		{
+			return;
+		}
+		// after the list was sorted on the worker
+		DispatcherTimer import = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(6.0) };
+		int tries = 0;
+		import.Tick += delegate
+		{
+			if (Habits.Programs.ByKey.Count > 0 || ++tries > 10)
+			{
+				import.Stop();
+				HabitAdvice.TakeImport();
+			}
+		};
+		import.Start();
+	}
+
+	internal void ApplySnapLayouts(bool on)
+	{
+		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics)
+		{
+			return;
+		}
+		if (on && SnapLayouts.Instance == null)
+		{
+			SnapLayouts.Instance = new SnapLayouts();
+			SnapLayouts.Instance.Start();
+		}
+		else if (!on)
+		{
+			SnapLayouts.Instance?.Dispose();
+			SnapLayouts.Instance = null;
+		}
+	}
+
+	private static void SnapSide(bool left)
+	{
+		if (SnapLayouts.Instance != null)
+		{
+			SnapLayouts.Instance.SnapSide(left);
+		}
+		else
+		{
+			SnapService.SnapForeground(left);
+		}
+	}
+
+	private int _warmTrims;
+
+	// Back at the PC after a rest in which memory was given back: Start and the glass are made ready again before they are
+	// asked for, instead of at the first click.
+	private void WarmAgain()
+	{
+		if (_warmTrims == IdleMaintenance.TrimCount)
+		{
+			return;
+		}
+		_warmTrims = IdleMaintenance.TrimCount;
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+		{
+			if (!AnyShellSurfaceOpen())
+			{
+				PrewarmWin7Start();
+			}
+		}, DispatcherPriority.ApplicationIdle, Array.Empty<object>());
 	}
 
 	// Native pin sync (see NativePinSync): the primary shell only, never in safe mode or a diagnostics run.
@@ -5478,6 +5588,8 @@ public partial class App : System.Windows.Application
 			{
 			}
 		}
+		try { Habits.Save(now: true); } catch { }
+		try { SnapLayouts.Instance?.Dispose(); } catch { }
 		try { _shellClock?.Dispose(); } catch { }
 		try { _idleMaintenance?.Dispose(); } catch { }
 		try

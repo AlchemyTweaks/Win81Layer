@@ -148,6 +148,10 @@ public sealed partial class Win7StartMenu
         _searchResults = groups;
         _searchMatches = groups.TryGetValue(SearchGroup.Programs, out List<SearchResult>? progs) ? progs.Count : 0;
         List<SearchGroup> order = OrderGroups(groups);
+        if (!_qa && Habits.Meant(raw) is string meant)
+        {
+            PutFirst(groups, order, meant);
+        }
         if (order.Count == 0)
         {
             bool loading = index == null && (_qa ? _qaSystemIndexOff : SystemSearchIndex.Loading);

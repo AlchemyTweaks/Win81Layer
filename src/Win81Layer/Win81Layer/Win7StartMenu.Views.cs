@@ -345,21 +345,27 @@ public sealed partial class Win7StartMenu
                 ? Math.Min(_recentMax, PremiumSuggestions(pinned.Count, _layout.V))
                 : Math.Min(_recentMax, Math.Max(0, (int)Math.Floor((_layout.V - pinsBlock) / 36.0)));
         }
-        List<AppEntry> recent = RecentPrograms(apps, pinPaths, hidden, _recentMax);
+        W7Row? usual = Learned && _recentMax > 0 ? UsualRow() : null;
+        int room = _recentMax - (usual != null ? 1 : 0);
+        List<AppEntry> recent = Learned ? HabitPrograms(apps, pinPaths, hidden, room) : RecentPrograms(apps, pinPaths, hidden, room);
         foreach (AppEntry a in pinned)
         {
             _mainList.Children.Add(ProgramRow(a, Look.Premium ? W7Row.Kind.Tile : W7Row.Kind.Program36, isRecent: false));
         }
-        if (pinned.Count > 0 && recent.Count > 0)
+        if (pinned.Count > 0 && (recent.Count > 0 || usual != null))
         {
             _mainList.Children.Add(Look.Premium ? SuggestedHeader() : PinSeparator());
+        }
+        if (usual != null)
+        {
+            _mainList.Children.Add(usual);
         }
         foreach (AppEntry a in recent)
         {
             _mainList.Children.Add(ProgramRow(a, W7Row.Kind.Program36, isRecent: true));
         }
         _mainPins = pinned.Count;
-        _mainRecent = recent.Count;
+        _mainRecent = recent.Count + (usual != null ? 1 : 0);
         if (Look.Premium)
         {
             UpdatePremiumHeading();

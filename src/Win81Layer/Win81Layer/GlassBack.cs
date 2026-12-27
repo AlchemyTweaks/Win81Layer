@@ -49,6 +49,8 @@ internal static class GlassBack
 
 	private static long _restUntil;
 
+	private static long _slowMs;
+
 	// How a material treats what is behind it. Step: how much smaller the copy is; Radius: of each of the three blur passes,
 	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least.
 	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read);
@@ -88,10 +90,15 @@ internal static class GlassBack
 		finally
 		{
 			LastMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-			if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
+			long now = Environment.TickCount64;
+			if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics && now - _slowMs > 15000)
+			{
+				_slowMs = now;   // one slow copy is only the first after a pause
+			}
+			else if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
 			{
 				// the graphics card is busy with something heavier: plain bodies for a while, so opening stays instant
-				_restUntil = Environment.TickCount64 + 20000;
+				_restUntil = now + 20000;
 				Logger.Log($"Glass: {LastMs:0} ms for {at.Width}x{at.Height}, plain panels for 20 s");
 			}
 		}

@@ -246,6 +246,8 @@ public sealed class WinKeyHook : IDisposable
 
 	private bool _swallowSUp;
 
+	private bool _swallowZUp;
+
 	private bool _swallowAUp;
 
 	private bool _swallowLeftUp;
@@ -294,6 +296,8 @@ public sealed class WinKeyHook : IDisposable
 	public event Action? WinTabTapped;
 
 	public event Action? WinSTapped;
+
+	public event Action? WinZTapped;
 
 	public event Action? WinATapped;
 
@@ -533,6 +537,7 @@ public sealed class WinKeyHook : IDisposable
 					_swallowEUp = false;
 					_swallowTabUp = false;
 					_swallowSUp = false;
+					_swallowZUp = false;
 					_swallowAUp = false;
 					_swallowLeftUp = false;
 					_swallowRightUp = false;
@@ -599,6 +604,7 @@ public sealed class WinKeyHook : IDisposable
 						_otherKeyWhileWin = false;
 						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false))))));
 						_swallowAUp = false;
+						_swallowZUp = false;
 					}
 					else if (isUp && _winDown)
 					{
@@ -682,6 +688,17 @@ public sealed class WinKeyHook : IDisposable
 								Raise(WinSTapped);
 							}
 							_swallowSUp = true;
+							return 1;
+						}
+						// Win+Z: the bar of arrangements for the window in front.
+						if (info.vkCode == 90 && DominantMode && SnapLayouts.Instance != null && !OtherModifierHeld())
+						{
+							if (!_swallowZUp)
+							{
+								_comboConsumed = true;
+								Raise(WinZTapped);
+							}
+							_swallowZUp = true;
 							return 1;
 						}
 						// Win+A → our Action Center (suppress the native one). Gated on DominantMode like Win+S.
@@ -791,6 +808,11 @@ public sealed class WinKeyHook : IDisposable
 						if (isUp && _swallowSUp && info.vkCode == 83)
 						{
 							_swallowSUp = false;
+							return 1;
+						}
+						if (isUp && _swallowZUp && info.vkCode == 90)
+						{
+							_swallowZUp = false;
 							return 1;
 						}
 						if (isUp && _swallowAUp && info.vkCode == 65)

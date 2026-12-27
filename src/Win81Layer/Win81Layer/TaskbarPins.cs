@@ -544,6 +544,8 @@ public static class TaskbarPins
 		}
 	}
 
+	internal static void LaunchPin(PinnedApp p) => Launch(new PinnedTile { Name = p.Name, LaunchPath = p.LaunchPath, Args = p.Args, ExePath = p.ExePath, IconPath = p.IconPath, AumidExplicit = p.Aumid, WorkingDir = p.WorkingDir });
+
 	public static void Launch(PinnedTile tile)
 	{
 		string launchPath = tile.LaunchPath;

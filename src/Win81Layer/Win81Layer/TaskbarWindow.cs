@@ -3006,6 +3006,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				if (_isPrimary)
 				{
 					QueueTrayScan();
+					Habits.WindowsChanged();
 				}
 				break;
 			case 13:
@@ -3021,6 +3022,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				UpdateFullscreenVisibility();
 				UpdateForegroundOnly();
 				QueueRefresh();
+				if (_isPrimary)
+				{
+					Habits.Foreground(((IntPtr)lParam));
+				}
 				break;
 			}
 		}
@@ -10517,7 +10522,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			nint rawForeground = GetForegroundWindow();
 			nint fg = PressForeground();
 			bool targetIsForeground = tw.Hwnd == fg || tw.Members.Contains(fg);
-			Logger.Log($"[taskbar-diag] task Click -> '{tw.Title}' rawFg=0x{rawForeground:X} pressFg=0x{fg:X} rep=0x{tw.Hwnd:X} members={tw.Members.Count} targetForeground={targetIsForeground}");
+			Logger.Log($"[taskbar-diag] task Click -> '{System.IO.Path.GetFileName(WindowList.GetExePath(tw.Hwnd))}' rawFg=0x{rawForeground:X} pressFg=0x{fg:X} rep=0x{tw.Hwnd:X} members={tw.Members.Count} targetForeground={targetIsForeground}");
 			if (targetIsForeground)
 			{
 				WindowList.Minimize(fg);
@@ -12501,6 +12506,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		AumidByWindow.Clear();
 		AumidByProcess.Clear();
 	}
+
+	internal static string? AppIdOfWindow(nint hwnd) => AumidForWindow(hwnd);
 
 	// --perfprobe unit seams.
 	internal static string? QaAumid(nint hwnd)

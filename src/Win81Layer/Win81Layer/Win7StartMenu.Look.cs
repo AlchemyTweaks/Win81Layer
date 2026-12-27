@@ -601,6 +601,13 @@ public sealed partial class Win7StartMenu
         {
             ToggleAllPrograms();
         }
+        else if (view == "habits")
+        {
+            // the test fed habits of its own; the browser is open already
+            _qaIsOpen = key => key.Contains("browser", StringComparison.Ordinal);
+            RefreshMain();
+            _qaIsOpen = null;
+        }
         else if (view == "search")
         {
             _search.Text = "s";

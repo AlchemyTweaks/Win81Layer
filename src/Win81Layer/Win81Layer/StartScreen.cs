@@ -2940,6 +2940,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			try
 			{
 				UsageStore.Load();   // moved off the boot UI thread; runs before its first consumer RegisterInventory below
+				Habits.Load();
 				List<(AppEntry, AppInventory.IShellItem)> list = null;
 				List<AppEntry> apps;
 				try

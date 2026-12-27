@@ -283,6 +283,15 @@ public sealed class AppSettings
 	// look's own.
 	public string TraySymbols { get; set; } = "";
 
+	// Learning from use (Habits): "On", "Off", or empty to follow Windows' own "track app launches" setting.
+	public string LearnHabits { get; set; } = "";
+
+	// What it may do with the pins: "Ask" (or empty) proposes changes on the settings page, "Auto" makes them, "Never".
+	public string HabitPins { get; set; } = "";
+
+	// Where windows go: the bar of arrangements at the top edge and the choice of the next window beside a snapped one.
+	public bool SnapLayouts { get; set; } = true;
+
 	public bool ClockShowDate { get; set; } = true;
 
 	public bool TaskbarSameOnAllDisplays { get; set; } = true;

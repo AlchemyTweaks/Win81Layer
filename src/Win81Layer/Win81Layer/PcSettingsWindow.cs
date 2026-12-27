@@ -659,6 +659,7 @@ public sealed partial class PcSettingsWindow : Window
 		KeyboardNavigation.SetTabIndex(_nav, 1);
 		_nav.SelectionChanged += OnNavSelection;
 		_nav.PreviewKeyDown += OnNavKey;
+		_nav.SizeChanged += delegate { FitSidebar(); };
 		Grid.SetRow(_nav, 2);
 		_railGrid.Children.Add(_nav);
 	}
@@ -973,6 +974,30 @@ public sealed partial class PcSettingsWindow : Window
 		return "Local account";
 	}
 
+	// In a small window the entries stand a little closer, so that all of them are seen without scrolling.
+	private void FitSidebar()
+	{
+		if (!Look.Premium || _nav == null)
+		{
+			return;
+		}
+		// before the first layout: what the window leaves for it, so that nothing is laid out twice
+		double room = _nav.ActualHeight >= 1.0 ? _nav.ActualHeight : (ActualHeight >= 1.0 ? ActualHeight : Height) - 97.0;
+		if (!(room > 0.0))
+		{
+			return;
+		}
+		List<NavEntry> shown = _entries.Where(e => e.Visible && e.Page != null).ToList();
+		double row = 48.0 + shown.Sum(e => 30.0 + e.Item.Margin.Top) > room ? 28.0 : 30.0;
+		foreach (NavEntry e in shown)
+		{
+			if (e.Item.Content is Grid g && g.Height != row)
+			{
+				g.Height = row;
+			}
+		}
+	}
+
 	private ListBoxItem PageItem(HubPage p, out TextBlock label)
 	{
 		Grid g = new Grid { Height = Look.Premium ? 30.0 : 28.0 };
@@ -1052,7 +1077,9 @@ public sealed partial class PcSettingsWindow : Window
 				e.Label.Text = SidebarTitle(e.Page);
 			}
 		}
+		FitSidebar();
 	}
+
 
 	// The page entries the sidebar shows now, in order (Ctrl+1..9 and QA).
 	internal List<string> VisibleEntries() => _entries.Where((NavEntry e) => e.Visible && e.Page != null).Select((NavEntry e) => e.Id).ToList();
@@ -1171,6 +1198,8 @@ public sealed partial class PcSettingsWindow : Window
 		bool drill = HubCatalog.Page(id)?.Parent != null && HubCatalog.Page(id)!.Parent == TopLevel(_current);
 		bool back = direction < 0;
 		_current = id;
+		Habits.Page(id);
+		_forgetAsked = false;
 		_content.Direction = back ? -1 : 1;
 		_content.Distance = drill || (back && HubCatalog.Page(_back.Count > 0 ? _back[^1].Page : "")?.Parent != null) ? 16.0 : 8.0;
 		string pageId = id;
@@ -1315,6 +1344,8 @@ public sealed partial class PcSettingsWindow : Window
 			"appearance/rest" => RestOptionsPage(),
 			"taskbar" => TaskbarPage(),
 			"start" => StartPage(),
+			"habits" => HabitsPage(),
+			"taskbar/icons" => TrayIconsPage(),
 			"notifications" => NotificationsPage(),
 			"accessibility" => AccessibilityPage(),
 			"time" => TimePage(),

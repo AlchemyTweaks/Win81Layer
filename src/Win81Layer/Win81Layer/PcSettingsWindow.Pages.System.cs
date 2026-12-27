@@ -278,6 +278,21 @@ public sealed partial class PcSettingsWindow
 			pg.Add(DrillRow("home.recent", recent.Count + (recent.Count == 1 ? " change" : " changes"), delegate { Navigate("recent", null, push: true); }, title: "All changes"));
 		}
 		FixChips(pg);
+		List<string> often = Habits.Pages(5);
+		if (often.Count >= 2)
+		{
+			pg.Header("You open these often");
+			foreach (string page in often)
+			{
+				if (HubCatalog.Page(page) != null)
+				{
+					string target = page;
+					pg.Add(ClickRow(PageTitle(page), null, MenuGlyphs.ChevronPath(_pal.Ink2), delegate { Navigate(target, null, push: true); }));
+				}
+			}
+		}
+		else
+		{
 		pg.Header("Common");
 		foreach ((string page, string line) in new[] { ("sound", "Output, input and app volume"), ("mouse", "Speed, buttons and wheel"), ("keyboard", "Repeat, cursor and languages"), ("displays", "Brightness, arrangement and night light"), ("power", "Plan, screen and sleep") })
 		{
@@ -286,6 +301,7 @@ public sealed partial class PcSettingsWindow
 				string target = page;
 				pg.Add(ClickRow(PageTitle(page), line, MenuGlyphs.ChevronPath(_pal.Ink2), delegate { Navigate(target, null, push: true); }));
 			}
+		}
 		}
 		pg.Header("More");
 		pg.Add(LinkRow("home.windows"));

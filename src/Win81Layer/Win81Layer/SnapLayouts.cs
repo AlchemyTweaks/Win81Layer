@@ -1,0 +1,579 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Forms;
+using System.Windows.Threading;
+using Point = System.Drawing.Point;
+using Rectangle = System.Drawing.Rectangle;
+
+namespace Win81Layer;
+
+// Arranging windows, in the launcher's look. Drag a window near the top edge: a small bar of arrangements comes down and
+// the place under the pointer is shown on the screen; let go and the window is there. Drop it against a side or a corner
+// (Windows places it), or use Win+Left/Right: the rest of the screen offers the other windows to choose from, one place
+// after the other. Win+Z shows the same bar for the window in front.
+// Costs nothing until a window is moved: one event hook, and a timer that lives as long as the drag. Never shown for a
+// maximized window, never unasked, every call to another program's window is queued (no wait on it).
+internal sealed class SnapLayouts : IDisposable
+{
+	internal static SnapLayouts? Instance;
+
+	private const uint EVENT_SYSTEM_MOVESIZESTART = 10u, EVENT_SYSTEM_MOVESIZEEND = 11u;
+
+	private readonly WinEventProc _proc;
+
+	private readonly Dispatcher _ui;
+
+	private readonly DispatcherTimer _poll;
+
+	private nint _hook;
+
+	private nint _moving;
+
+	private bool _sizing;
+
+	private Rectangle _before;
+
+	private SnapBar? _bar;
+
+	private SnapGhost? _ghost;
+
+	private SnapPicker? _picker;
+
+	// Windows this class placed: where, and the size they had, which they get back when dragged away.
+	private readonly Dictionary<nint, (Rectangle Place, System.Drawing.Size Was)> _placed = new Dictionary<nint, (Rectangle, System.Drawing.Size)>();
+
+	internal SnapLayouts()
+	{
+		_ui = Dispatcher.CurrentDispatcher;
+		_proc = OnEvent;
+		_poll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15.0) };
+		_poll.Tick += delegate { Follow(); };
+	}
+
+	internal void Start()
+	{
+		if (_hook == IntPtr.Zero)
+		{
+			_hook = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, _proc, 0u, 0u, 0u);
+			Logger.Log("Snap layouts: " + (_hook != IntPtr.Zero ? "on" : "no hook"));
+		}
+	}
+
+	public void Dispose()
+	{
+		if (_hook != IntPtr.Zero)
+		{
+			UnhookWinEvent(_hook);
+			_hook = IntPtr.Zero;
+		}
+		_poll.Stop();
+		_picker?.Close();
+		_bar?.Close();
+		_ghost?.Close();
+		_picker = null;
+		_bar = null;
+		_ghost = null;
+	}
+
+	// ----- the drag
+
+	private void OnEvent(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time)
+	{
+		try
+		{
+			if (ev == EVENT_SYSTEM_MOVESIZESTART)
+			{
+				Begin(hwnd);
+			}
+			else if (_moving != IntPtr.Zero)
+			{
+				Drop();
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Snap layouts: " + ex.Message);
+			EndDrag();
+		}
+	}
+
+	private void Begin(nint hwnd)
+	{
+		EndDrag();
+		_picker?.Leave(giveBack: false);
+		if (!CanPlace(hwnd) || !ButtonDown() || !FrameOf(hwnd, out _before))
+		{
+			return;
+		}
+		_moving = hwnd;
+		_sizing = false;
+		Point at = Cursor();
+		// an edge is being pulled, not the window: asked off this thread, the answer comes long before the pointer is anywhere
+		Task.Run(delegate
+		{
+			nint where = SendMessageTimeout(hwnd, 0x84u, IntPtr.Zero, (nint)((at.Y << 16) | (at.X & 0xFFFF)), 2u, 150u, out nint hit) == IntPtr.Zero ? 0 : hit;
+			if (where is >= 10 and <= 17)
+			{
+				_ui.BeginInvoke((Action)delegate
+				{
+					if (_moving == hwnd)
+					{
+						_sizing = true;
+						EndDrag();
+					}
+				});
+			}
+		});
+		_poll.Start();
+	}
+
+	private void EndDrag()
+	{
+		_poll.Stop();
+		_moving = IntPtr.Zero;
+		_bar?.Leave();
+		_ghost?.Leave();
+	}
+
+	private Screen? _screen;
+
+	private Rectangle _area;
+
+	internal Rectangle? QaArea;   // the look test works left of all screens
+
+	private Rectangle AreaOf(Screen s) => QaArea ?? TaskbarWorkArea.Current(s);
+
+	internal bool QaBarUp => _bar?.IsUp == true;
+
+	internal Rectangle QaGhost => _ghost?.IsUp == true ? _ghost.Now : Rectangle.Empty;
+
+	internal Point QaPicture(int layout, int place) => _bar!.PixelOf(layout, place);
+
+	internal void QaBegin(nint hwnd)
+	{
+		_moving = hwnd;
+		FrameOf(hwnd, out _before);
+	}
+
+	internal void QaDrop() => Drop();
+
+	internal void QaGiveBack(nint hwnd, System.Drawing.Size was)
+	{
+		FrameOf(hwnd, out Rectangle now);
+		_placed[hwnd] = (now with { X = now.X + 300 }, was);
+		GiveSizeBack(hwnd, now, new Point(now.Left + now.Width / 2, now.Top + 10));
+	}
+
+	private void Follow()
+	{
+		if (_moving == IntPtr.Zero)
+		{
+			_poll.Stop();
+			return;
+		}
+		if (!ButtonDown() || !IsWindow(_moving))
+		{
+			return;   // the end event is on its way
+		}
+		Track(Cursor());
+	}
+
+	// One step of the drag (also driven by the look test).
+	internal void Track(Point at)
+	{
+		if (_screen == null || (QaArea == null && !_screen.Bounds.Contains(at)) || _bar?.IsUp != true)
+		{
+			_bar?.Leave();   // on another screen now
+			_ghost?.Leave();
+			_screen = Screen.FromPoint(at);
+			_area = AreaOf(_screen);
+		}
+		double scale = ScaleAt(at);
+		int down = at.Y - _area.Top, across = Math.Abs(at.X - (_area.Left + _area.Width / 2));
+		bool up = _bar?.IsUp == true;
+		double half = SnapBar.WidthFor(SnapPlaces.For(_area, scale).Count) * scale / 2.0;
+		// a fast throw at the very top still maximizes, as Windows does; the bar stands a little lower
+		bool near = down < (up ? 170 : 90) * scale && across < half + (up ? 140 : 60) * scale;
+		if (!near)
+		{
+			_bar?.Leave();
+			_ghost?.Leave();
+			return;
+		}
+		if (!up)
+		{
+			if (QaArea == null && NativeChoiceIsUp(60))
+			{
+				return;   // Windows shows its own today
+			}
+			_bar ??= new SnapBar();
+			_bar.ShowOver(_area, scale, _moving);
+		}
+		(int layout, int place) = down <= 3 * scale ? (-1, -1) : _bar!.At(at);
+		_bar!.Strip.Hot = (layout, place);
+		if (layout < 0)
+		{
+			_ghost?.Leave();
+			return;
+		}
+		_ghost ??= new SnapGhost();
+		_ghost.ShowAt(SnapPlaces.On(_area, _bar.Strip.Layouts[layout][place]), _moving);
+	}
+
+	private void Drop()
+	{
+		nint hwnd = _moving;
+		(int layout, int place) = _bar?.IsUp == true ? _bar.Strip.Hot : (-1, -1);
+		SnapPlaces.Place[]? chosen = layout >= 0 ? _bar!.Strip.Layouts[layout] : null;
+		Rectangle area = _area;
+		Rectangle before = _before;
+		bool sizing = _sizing;
+		EndDrag();
+		if (sizing)
+		{
+			return;
+		}
+		if (chosen != null)
+		{
+			Put(hwnd, SnapPlaces.On(area, chosen[place]), before.Size);
+			Offer(hwnd, area, chosen, place);
+			return;
+		}
+		Point at = Cursor();
+		// Windows finishes its own placing first
+		Later(180, delegate
+		{
+			if (!FrameOf(hwnd, out Rectangle now) || IsZoomed(hwnd) || IsIconic(hwnd))
+			{
+				return;
+			}
+			Screen screen = Screen.FromRectangle(now);
+			Rectangle ours = TaskbarWorkArea.Current(screen);
+			(SnapPlaces.Place[] Layout, int Index)? begun = SnapPlaces.Begun(now, ours);
+			if (begun == null && screen.WorkingArea != ours)
+			{
+				begun = SnapPlaces.Begun(now, screen.WorkingArea);
+			}
+			if (begun != null && !Near(now, before))
+			{
+				if (!NativeChoiceIsUp())
+				{
+					Offer(hwnd, ours, begun.Value.Layout, begun.Value.Index);
+				}
+				return;
+			}
+			GiveSizeBack(hwnd, now, at);
+		});
+	}
+
+	private static bool Near(Rectangle a, Rectangle b) => Math.Abs(a.Left - b.Left) + Math.Abs(a.Top - b.Top) + Math.Abs(a.Right - b.Right) + Math.Abs(a.Bottom - b.Bottom) < 24;
+
+	// Dragged out of a place given here: the size from before, under the pointer.
+	private void GiveSizeBack(nint hwnd, Rectangle now, Point at)
+	{
+		if (!_placed.Remove(hwnd, out (Rectangle Place, System.Drawing.Size Was) p) || Math.Abs(now.Width - p.Place.Width) > 24 || Math.Abs(now.Height - p.Place.Height) > 24 || Near(now, p.Place))
+		{
+			return;
+		}
+		double part = Math.Clamp((at.X - now.Left) / (double)Math.Max(1, now.Width), 0.0, 1.0);
+		Move(hwnd, new Rectangle(at.X - (int)(part * p.Was.Width), now.Top, p.Was.Width, p.Was.Height));
+	}
+
+	// ----- the keyboard
+
+	internal void SnapSide(bool left)
+	{
+		nint hwnd = GetForegroundWindow();
+		if (!CanPlace(hwnd) || !FrameOf(hwnd, out Rectangle now))
+		{
+			return;
+		}
+		Rectangle area = TaskbarWorkArea.Current(Screen.FromRectangle(now));
+		SnapPlaces.Place[] halves = { SnapPlaces.LeftHalf, SnapPlaces.RightHalf };
+		Put(hwnd, SnapPlaces.On(area, halves[left ? 0 : 1]), now.Size);
+		Offer(hwnd, area, halves, left ? 0 : 1);
+	}
+
+	// Win+Z
+	internal void Ask()
+	{
+		nint hwnd = GetForegroundWindow();
+		if (_bar?.IsAsking == true)
+		{
+			_bar.Leave();
+			return;
+		}
+		if (!CanPlace(hwnd) || !FrameOf(hwnd, out Rectangle now))
+		{
+			return;
+		}
+		_picker?.Leave(giveBack: false);
+		Rectangle area = TaskbarWorkArea.Current(Screen.FromRectangle(now));
+		_bar ??= new SnapBar();
+		SnapBar bar = _bar;
+		bar.AskOver(area, ScaleAt(new Point(area.Left + area.Width / 2, area.Top + 1)), delegate(int layout, int place)
+		{
+			SnapPlaces.Place[] chosen = bar.Strip.Layouts[layout];
+			bar.Leave();
+			Put(hwnd, SnapPlaces.On(area, chosen[place]), now.Size);
+			WindowList.TryActivate(hwnd);
+			Offer(hwnd, area, chosen, place);
+		}, delegate { WindowList.TryActivate(hwnd); });
+	}
+
+	// ----- the rest of the screen
+
+	private void Offer(nint first, Rectangle area, SnapPlaces.Place[] layout, int place)
+	{
+		_picker?.Leave(giveBack: false);
+		List<(nint Hwnd, string Title)> others = Others(first);
+		if (others.Count == 0 || layout.Length < 2 || QaArea != null)
+		{
+			return;
+		}
+		_picker = new SnapPicker(this, area, ScaleAt(new Point(area.Left + area.Width / 2, area.Top + 1)), layout, place, first, others);
+		_picker.Closed += delegate(object? s, EventArgs _)
+		{
+			if (ReferenceEquals(_picker, s))
+			{
+				_picker = null;
+			}
+		};
+		// after the placed window stands there, so the picker opens beside it and not over it
+		SnapPicker mine = _picker;
+		Later(90, delegate
+		{
+			if (ReferenceEquals(_picker, mine))
+			{
+				mine.Open();
+			}
+		});
+	}
+
+	// The other windows, the last used first; one that tends to be used together with this one moves up a little.
+	internal static List<(nint Hwnd, string Title)> Others(nint first)
+	{
+		string? mine = Habits.KnownWindow(first);
+		return WindowList.Enumerate(IntPtr.Zero).Where(w => w.Hwnd != first && CanPlace(w.Hwnd) && !WindowList.IsHung(w.Hwnd))
+			.Select((w, i) => (w, Rank: i - 4.0 * (mine != null && Habits.KnownWindow(w.Hwnd) is string k ? Habits.Follows(mine, k) : 0.0)))
+			.OrderBy(x => x.Rank).Take(12).Select(x => x.w).ToList();
+	}
+
+	// ----- placing
+
+	internal void Put(nint hwnd, Rectangle place, System.Drawing.Size? was = null)
+	{
+		if (_placed.Count > 64)
+		{
+			foreach (nint gone in _placed.Keys.Where(h => !IsWindow(h)).ToArray())
+			{
+				_placed.Remove(gone);
+			}
+		}
+		System.Drawing.Size size = _placed.TryGetValue(hwnd, out (Rectangle Place, System.Drawing.Size Was) p) ? p.Was : was ?? (FrameOf(hwnd, out Rectangle f) ? f.Size : place.Size);
+		if (IsZoomed(hwnd) || IsIconic(hwnd))
+		{
+			size = NormalSize(hwnd) ?? size;
+		}
+		_placed[hwnd] = (place, size);
+		Move(hwnd, place);
+	}
+
+	// Queued to the window; looked at again when it has drawn itself, because the invisible border of a window that was
+	// minimized or maximized is known only then.
+	private void Move(nint hwnd, Rectangle place)
+	{
+		bool resting = IsZoomed(hwnd) || IsIconic(hwnd);
+		if (resting)
+		{
+			ShowWindowAsync(hwnd, IsIconic(hwnd) ? 4 : 9);   // SW_SHOWNOACTIVATE, SW_RESTORE
+		}
+		(int L, int T, int R, int B) rim = resting ? UsualRim(hwnd) : RimOf(hwnd);
+		bool fixedSize = (GetWindowLong(hwnd, -16) & 0x40000) == 0;
+		void Go((int L, int T, int R, int B) r)
+		{
+			Rectangle o = SnapPlaces.Outer(place, r);
+			if (fixedSize && GetWindowRect(hwnd, out RECT w))
+			{
+				// it cannot be resized: in the middle of its place
+				SetWindowPos(hwnd, IntPtr.Zero, place.Left + (place.Width - (w.R - w.L)) / 2, place.Top + (place.Height - (w.B - w.T)) / 2, 0, 0, 0x4015u);
+				return;
+			}
+			SetWindowPos(hwnd, IntPtr.Zero, o.Left, o.Top, o.Width, o.Height, 0x4014u);   // NOZORDER | NOACTIVATE | ASYNCWINDOWPOS
+		}
+		Go(rim);
+		if (fixedSize)
+		{
+			return;
+		}
+		Later(140, delegate
+		{
+			if (IsWindow(hwnd) && !IsIconic(hwnd) && FrameOf(hwnd, out Rectangle f) && (Math.Abs(f.Left - place.Left) > 1 || Math.Abs(f.Top - place.Top) > 1 || Math.Abs(f.Right - place.Right) > 1 || Math.Abs(f.Bottom - place.Bottom) > 1))
+			{
+				Go(RimOf(hwnd));
+			}
+		});
+	}
+
+	private static (int L, int T, int R, int B) UsualRim(nint hwnd)
+	{
+		if ((GetWindowLong(hwnd, -16) & 0x40000) == 0)
+		{
+			return (0, 0, 0, 0);
+		}
+		int b = (int)Math.Round(7.0 * Math.Max(96u, GetDpiForWindow(hwnd)) / 96.0);
+		return (b, 0, b, b);
+	}
+
+	private static (int L, int T, int R, int B) RimOf(nint hwnd)
+	{
+		if (!GetWindowRect(hwnd, out RECT w) || !FrameOf(hwnd, out Rectangle f))
+		{
+			return UsualRim(hwnd);
+		}
+		(int L, int T, int R, int B) r = (f.Left - w.L, f.Top - w.T, w.R - f.Right, w.B - f.Bottom);
+		bool sane = Math.Min(Math.Min(r.L, r.T), Math.Min(r.R, r.B)) >= 0 && Math.Max(Math.Max(r.L, r.T), Math.Max(r.R, r.B)) <= 40;
+		return sane ? r : UsualRim(hwnd);
+	}
+
+	internal static bool CanPlace(nint hwnd)
+	{
+		if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+		{
+			return false;
+		}
+		int style = GetWindowLong(hwnd, -16), ex = GetWindowLong(hwnd, -20);
+		return (style & 0x40000000) == 0 && (ex & 0x80) == 0 && (style & 0x50000) != 0;   // no child, no tool window; can be sized or maximized
+	}
+
+	// Windows' own chooser of windows, when it does come up: then ours stays away.
+	private static bool NativeChoiceIsUp(int tall = 200)
+	{
+		nint h = IntPtr.Zero;
+		while ((h = FindWindowEx(IntPtr.Zero, h, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero)
+		{
+			if (IsWindowVisible(h) && DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked == 0 && GetWindowRect(h, out RECT r) && r.R - r.L > 200 && r.B - r.T > tall)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void Later(int ms, Action act)
+	{
+		DispatcherTimer t = new DispatcherTimer(DispatcherPriority.Input, _ui) { Interval = TimeSpan.FromMilliseconds(ms) };
+		t.Tick += delegate
+		{
+			t.Stop();
+			try
+			{
+				act();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Snap layouts: " + ex.Message);
+			}
+		};
+		t.Start();
+	}
+
+	// ----- Windows
+
+	internal static bool FrameOf(nint hwnd, out Rectangle frame)
+	{
+		if (DwmGetWindowAttribute(hwnd, 9, out RECT r, Marshal.SizeOf<RECT>()) == 0 && r.R > r.L || GetWindowRect(hwnd, out r))
+		{
+			frame = Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+			return frame.Width > 0;
+		}
+		frame = default;
+		return false;
+	}
+
+	private static System.Drawing.Size? NormalSize(nint hwnd)
+	{
+		WINDOWPLACEMENT p = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+		return GetWindowPlacement(hwnd, ref p) && p.Normal.R > p.Normal.L ? new System.Drawing.Size(p.Normal.R - p.Normal.L, p.Normal.B - p.Normal.T) : null;
+	}
+
+	internal static double ScaleAt(Point at)
+	{
+		nint m = MonitorFromPoint(new POINT { X = at.X, Y = at.Y }, 2u);
+		return GetDpiForMonitor(m, 0, out uint x, out _) == 0 && x > 0 ? x / 96.0 : 1.0;
+	}
+
+	private static Point Cursor() => WindowUtil.TryGetCursorPos(out int x, out int y) ? new Point(x, y) : System.Windows.Forms.Cursor.Position;
+
+	private static bool ButtonDown() => (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(2) & 0x8000) != 0;
+
+	private delegate void WinEventProc(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time);
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct RECT
+	{
+		public int L, T, R, B;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct POINT
+	{
+		public int X, Y;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct WINDOWPLACEMENT
+	{
+		public int Length, Flags, Show;
+
+		public POINT Min, Max;
+
+		public RECT Normal;
+	}
+
+	[DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint mod, WinEventProc cb, uint pid, uint thread, uint flags);
+
+	[DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint h);
+
+	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out RECT r);
+
+	[DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint h, ref WINDOWPLACEMENT p);
+
+	[DllImport("user32.dll")] private static extern bool IsWindow(nint h);
+
+	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
+
+	[DllImport("user32.dll")] private static extern bool IsZoomed(nint h);
+
+	[DllImport("user32.dll")] private static extern bool IsIconic(nint h);
+
+	[DllImport("user32.dll")] private static extern int GetWindowLong(nint h, int i);
+
+	[DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint h);
+
+	[DllImport("user32.dll")] private static extern short GetAsyncKeyState(int k);
+
+	[DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint h, int n);
+
+	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint h, nint after, int x, int y, int cx, int cy, uint flags);
+
+	[DllImport("user32.dll")] private static extern nint MonitorFromPoint(POINT p, uint flags);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
+
+	[DllImport("user32.dll")] private static extern nint SendMessageTimeout(nint h, uint msg, nint w, nint l, uint flags, uint ms, out nint result);
+
+	[DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint m, int type, out uint x, out uint y);
+
+	[DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint h, int attr, out RECT r, int size);
+
+	[DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint h, int attr, out int v, int size);
+}

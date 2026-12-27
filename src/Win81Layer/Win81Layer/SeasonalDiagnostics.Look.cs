@@ -256,12 +256,14 @@ internal static partial class SeasonalDiagnostics
 		{
 			hub.QaRender(Path.Combine(outDir, "settings-" + page + ".png"), page, 1100.0, 760.0);
 		}
+		(bool learnOk, string learn) = LookHabits(hub, menu, apps, outDir);
 		string before = bar.QaWhere();
 		(bool chooseOk, string choose) = bar.QaTrayChoice(1920.0, Path.Combine(outDir, "tray-choice.png"));
 		choose += " | bar before " + before + ", after " + bar.QaWhere();
 		// the same made-up apps in the arrow's right-click list and in PC settings
 		s.TrayForceShown = new System.Collections.Generic.List<string> { "notepad", "charmap" };
-		hub.QaRender(Path.Combine(outDir, "settings-tray.png"), "taskbar", 1100.0, 1900.0);
+		hub.QaRender(Path.Combine(outDir, "settings-tray.png"), "taskbar/icons", 1100.0, 760.0);
+		hub.QaRender(Path.Combine(outDir, "settings-taskbar-long.png"), "taskbar", 1100.0, 1500.0);
 		System.Windows.Controls.ContextMenu trayMenu = bar.QaTrayMenu();
 		TaskbarContextMenu.PrepareForInstantOpen(trayMenu);
 		RenderTargetBitmap trayShot = new RenderTargetBitmap(Math.Max(1, (int)trayMenu.ActualWidth), Math.Max(1, (int)trayMenu.ActualHeight), 96.0, 96.0, PixelFormats.Pbgra32);
@@ -293,6 +295,22 @@ internal static partial class SeasonalDiagnostics
 		}
 		SavePng(SymbolSheet(), Path.Combine(outDir, "symbols.png"));
 		Rule("tray-icons-as-chosen", chooseOk, choose);
+		(bool habitsOk, string habits) = Habits.Qa();
+		Rule("habits-learned", habitsOk, habits);
+		(bool adviceOk, string advice) = SnapDiagnostics.Advice();
+		Rule("habits-arrange", adviceOk, advice);
+		(bool meantOk, string meant) = SnapDiagnostics.Search();
+		Rule("habits-search", meantOk, meant);
+		Rule("habits-in-start", learnOk, learn);
+		(bool placesOk, string places) = SnapDiagnostics.Places();
+		Rule("snap-places", placesOk, places);
+		(bool snapOk, string snap) = SnapDiagnostics.Windows();
+		Rule("snap-windows", snapOk, snap);
+		SnapDiagnostics.Pictures(outDir);
+		if (Environment.GetEnvironmentVariable("WIN81LAYER_HABITS_TRY") is { Length: > 0 } tryDir && Directory.Exists(tryDir))
+		{
+			SnapDiagnostics.Try(tryDir, Path.Combine(outDir, "habits-try.txt"));
+		}
 		Rule("tray-habits", TaskbarWindow.TrayQuiet(new AppSettings()) == Look.Premium && !TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "All" }) && TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "Hidden" })
 			&& TraySymbols.Style("") == (Look.Premium ? TraySymbols.LineId : TraySymbols.Win81Id) && TaskbarWindow.BarBody("nonsense") == GlassBack.GlassId && GlassBack.KindOf("nonsense") == (Look.Premium ? GlassBack.GlassId : GlassBack.SolidId), "");
 		if (Look.Premium)
@@ -327,6 +345,38 @@ internal static partial class SeasonalDiagnostics
 		}
 		File.WriteAllLines(Path.Combine(outDir, "look-checks.txt"), lines);
 		return lines.Any(l => l.StartsWith("FAIL", StringComparison.Ordinal)) ? 1 : 0;
+	}
+
+	// Start and the settings page with the habits of a made-up user.
+	private static (bool Ok, string Note) LookHabits(PcSettingsWindow hub, Win7StartMenu menu, System.Collections.Generic.List<AppEntry> apps, string outDir)
+	{
+		HabitAdvice.Facts f = SnapDiagnostics.Sample();
+		AppEntry[] real = apps.Where(a => !Win7StartMenu.IsExcludedFromRecent(a.Name)).Skip(14).Take(8).ToArray();
+		Habits.Shelf shelf = SnapDiagnostics.Sample().Shelf;
+		string[] keys = f.Book.Apps.Keys.ToArray();
+		for (int i = 0; i < Math.Min(keys.Length, real.Length); i++)
+		{
+			shelf.ByKey[keys[i]] = real[i];
+			shelf.KeyOf[real[i].LaunchPath] = keys[i];
+		}
+		Habits.Book kept = Habits.Ask(b => b);
+		Habits.Use(f.Book);
+		Habits.QaOn = true;
+		HabitAdvice.QaFacts = f;
+		try
+		{
+			hub.QaRender(Path.Combine(outDir, "settings-habits.png"), "habits", 1100.0, 1000.0);
+			Habits.QaPrograms(shelf);
+			SavePng(menu.QaLook("habits"), Path.Combine(outDir, "start-habits.png"));
+			return menu.QaHabitRows();
+		}
+		finally
+		{
+			Habits.QaOn = null;
+			HabitAdvice.QaFacts = null;
+			Habits.Use(kept);
+			Habits.QaPrograms(new Habits.Shelf());
+		}
 	}
 
 	// A drawn wallpaper (no picture from this computer) with the surfaces where they open.

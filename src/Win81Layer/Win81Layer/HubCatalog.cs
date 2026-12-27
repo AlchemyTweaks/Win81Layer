@@ -231,6 +231,8 @@ internal static class HubCatalog
 			new HubPage("appearance/rest", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", 0, '', "#C72382", "dark rest night calm dim wallpaper|σκοτεινή ξεκούραση νύχτα ήρεμο θαμπό ταπετσαρία", "appearance"),
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
+			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
+			new HubPage("taskbar/icons", "App icons beside the clock", "Εικονίδια δίπλα στο ρολόι", 0, '\uE71D', "#008299", "tray notification area icons hidden arrow|εικονίδια ειδοποίηση περιοχή βέλος", "taskbar"),
 			new HubPage("notifications", "Notifications", "Ειδοποιήσεις", 5, '', "#CF2056", "notification toast banners alerts|ειδοποιήσεις μηνύματα"),
 			new HubPage("accessibility", "Accessibility", "Προσβασιμότητα", 5, '', "#0063B1", "ease of access narrator magnifier contrast|ευκολία πρόσβασης αφηγητής μεγεθυντικός αντίθεση"),
 			new HubPage("time", "Time & language", "Ώρα και γλώσσα", 5, '', "#1E7145", "clock date region format language|ρολόι ημερομηνία περιοχή μορφή γλώσσα"),
@@ -362,6 +364,7 @@ internal static class HubCatalog
 	// Rows of Appearance that live on its drill-ins (the seasonal and the Dark rest options).
 	private static readonly Dictionary<string, string> SubPageRows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 	{
+		["taskbar.trayicons"] = "taskbar/icons",
 		["appearance.seasonalwallpaper"] = "appearance/seasonal",
 		["appearance.seasonalpictures"] = "appearance/seasonal",
 		["appearance.drawnscenes"] = "appearance/seasonal",
@@ -616,6 +619,15 @@ internal static class HubCatalog
 			R("taskbar.switchermode", "Corners & edges", "How the mouse opens the app switcher", "Πώς ανοίγει η εναλλαγή εφαρμογών με το ποντίκι", "left corner slide down edge switcher side panel|αριστερή γωνία άκρη πλαϊνό πάνελ", Ch),
 			R("taskbar.screenshot", "Corners & edges", "Screenshot app", "Εφαρμογή στιγμιότυπων", "share charm screenshot|στιγμιότυπο οθόνης", Ln),
 			R("taskbar.windows", "More", "Windows taskbar settings", "Ρυθμίσεις γραμμής εργασιών των Windows", "native taskbar|εγγενής γραμμή εργασιών", Ln, P("ms-settings:taskbar")),
+
+			R("taskbar.icons", "Clock & icons", "App icons beside the clock", "Εικονίδια εφαρμογών δίπλα στο ρολόι", "tray icons choose show hide arrow|εικονίδια επιλογή εμφάνιση απόκρυψη", Dr),
+			R("taskbar.snap", "Windows", "Help me arrange windows", "Βοήθεια στη στοίχιση παραθύρων", "snap layouts assist halves thirds quarters edges side by side win z|στοίχιση παράθυρα μισά τέταρτα άκρες δίπλα δίπλα", Tg),
+
+			// ---- Adapts to you
+			R("habits.on", "Learning", "Adapt to how I use the PC", "Προσαρμογή στον τρόπο που χρησιμοποιώ τον υπολογιστή", "learn habits track usage privacy|μαθαίνει συνήθειες χρήση απόρρητο", Tg),
+			R("habits.pins", "Learning", "Pins on the taskbar and in Start", "Καρφιτσωμένα στη γραμμή εργασιών και στην Έναρξη", "suggest automatic pins|προτάσεις αυτόματα καρφιτσώματα", Ch),
+			R("habits.arrange", "Arrange", "Arrange everything by use", "Τακτοποίηση όλων με βάση τη χρήση", "order pins most used|σειρά πιο συχνά", Bt),
+			R("habits.forget", "What it knows", "Forget what it learned", "Διαγραφή όσων έμαθε", "delete habits history clear|διαγραφή ιστορικό", Bt),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),

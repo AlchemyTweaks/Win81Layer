@@ -594,18 +594,13 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ClockShowDate = on; });
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}));
-		pg.Header("App icons beside the clock");
-		List<Action> follow = new List<Action>();
-		foreach (TrayApp app in TaskbarWindow.TrayApps())
+		pg.Add(DrillRow("taskbar.icons", TrayCount(), delegate { Navigate("taskbar/icons", null, push: true); }));
+		pg.Header("Windows");
+		pg.Add(ToggleRow("taskbar.snap", s.SnapLayouts, delegate(bool on)
 		{
-			pg.Add(TrayAppRow(app, follow));
-		}
-		pg.Add(ChoiceRow("taskbar.trayicons", new[] { "Behind the arrow", "On the bar" }, TaskbarWindow.TrayQuiet(s) ? 0 : 1, delegate(int i)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.TrayAppIcons = i == 0 ? "Hidden" : "All"; });
-			TaskbarWindow.RaiseTrayChanged();
-			follow.ForEach(f => f());
-		}, secondary: "And the ones you install later", width: 200.0));
+			SettingsStore.Update(delegate(AppSettings x) { x.SnapLayouts = on; });
+			HostApp?.ApplySnapLayouts(on);
+		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard.", secondary: "Choose places at the screen edges, or with Win+Z"));
 		pg.Header("Corners & edges");
 		pg.Add(ToggleRow("taskbar.hotcorners", s.HotCornersEnabled, delegate(bool on)
 		{
@@ -645,6 +640,32 @@ public sealed partial class PcSettingsWindow
 		}, "Opened by the Share charm: " + shotName, glyph: ""));
 		pg.Header("More");
 		pg.Add(LinkRow("taskbar.windows"));
+		return pg.Done();
+	}
+
+	private static string TrayCount()
+	{
+		IReadOnlyCollection<TrayApp> all = TaskbarWindow.TrayApps().ToList();
+		return all.Count == 0 ? "" : all.Count(a => a.OnBar) + " of " + all.Count + " on the bar";
+	}
+
+	private ScrollViewer TrayIconsPage()
+	{
+		AppSettings s = SettingsStore.Load();
+		Pg pg = new Pg(this, "taskbar/icons");
+		pg.Header("On the bar");
+		List<Action> follow = new List<Action>();
+		foreach (TrayApp app in TaskbarWindow.TrayApps())
+		{
+			pg.Add(TrayAppRow(app, follow));
+		}
+		pg.Card();
+		pg.Add(ChoiceRow("taskbar.trayicons", new[] { "Behind the arrow", "On the bar" }, TaskbarWindow.TrayQuiet(s) ? 0 : 1, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.TrayAppIcons = i == 0 ? "Hidden" : "All"; });
+			TaskbarWindow.RaiseTrayChanged();
+			follow.ForEach(f => f());
+		}, secondary: "And the ones you install later", width: 200.0));
 		return pg.Done();
 	}
 

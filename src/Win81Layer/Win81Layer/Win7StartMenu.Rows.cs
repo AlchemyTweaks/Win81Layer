@@ -1193,9 +1193,11 @@ public sealed partial class Win7StartMenu
         switch (FirstResultRow()?.Payload)
         {
         case AppEntry first:
+            NotePick(first.LaunchPath);
             LaunchProgram(first, asAdmin);
             break;
         case SystemHit hit:
+            NotePick(SearchUsageKey(hit));
             LaunchHit(hit, asAdmin);
             break;
         default:
@@ -1212,9 +1214,11 @@ public sealed partial class Win7StartMenu
             ActivateCommandRow(byKeyboard: true);
             break;
         case W7Row row when row.Payload is AppEntry a:
+            NotePick(a.LaunchPath);
             LaunchProgram(a, asAdmin);
             break;
         case W7Row row when row.Payload is SystemHit hit:
+            NotePick(SearchUsageKey(hit));
             LaunchHit(hit, asAdmin);
             break;
         case W7Row row when row.Payload is TreeNode folder:
@@ -1430,11 +1434,13 @@ public sealed partial class Win7StartMenu
         }
         if (row.Payload is AppEntry a)
         {
+            NotePick(a.LaunchPath);
             LaunchProgram(a, asAdmin: false);
             return;
         }
         if (row.Payload is SystemHit hit)
         {
+            NotePick(SearchUsageKey(hit));
             LaunchHit(hit, asAdmin: false);
             return;
         }
