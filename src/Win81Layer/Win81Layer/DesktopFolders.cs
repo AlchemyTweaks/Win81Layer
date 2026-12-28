@@ -124,7 +124,11 @@ internal static class DesktopFolders
 						WriteNote(notePath, note);   // before the folder is touched
 						if (!there)
 						{
-							SystemIcons81.WriteMergedIni(ini, icon + ",0");
+							Tell(dir, ini, icon);
+							if (SystemIcons81.ReadIniIconResource(ini) != icon + ",0" || !File.GetAttributes(ini).HasFlag(FileAttributes.Hidden | FileAttributes.System))
+							{
+								SystemIcons81.WriteMergedIni(ini, icon + ",0");
+							}
 						}
 						File.SetAttributes(dir, was | FileAttributes.ReadOnly);   // Windows looks for the file only then; the folder can be written to as before
 					}
@@ -133,16 +137,14 @@ internal static class DesktopFolders
 						note[dir] = entry ??= new Entry();
 						entry.To = 0;
 						WriteNote(notePath, note);
+						Tell(dir, ini, null);
 						SystemIcons81.WriteMergedIni(ini, null);
 						if (File.ReadAllLines(ini).All(l => l.Trim() is "" or "[.ShellClassInfo]"))
 						{
 							File.SetAttributes(ini, FileAttributes.Normal);
 							File.Delete(ini);
 						}
-						if (!File.Exists(ini) && !entry.ReadOnly)
-						{
-							File.SetAttributes(dir, was & ~FileAttributes.ReadOnly);
-						}
+						File.SetAttributes(dir, File.Exists(ini) || entry.ReadOnly ? was | FileAttributes.ReadOnly : was & ~FileAttributes.ReadOnly);
 					}
 					else
 					{
@@ -176,6 +178,44 @@ internal static class DesktopFolders
 		}
 		return changed;
 	}
+
+	// Explorer keeps what a folder's desktop.ini said for about 30 seconds (measured), whatever the file says meanwhile and
+	// however often it is told: two changes of the style in a row left the first one's icon there. Only when Windows' own call
+	// makes the change does it look again at once. The call says nothing when the file has the icon already, so it goes first.
+	private static void Tell(string dir, string ini, string? icon)
+	{
+		if (icon != null && !File.Exists(ini))
+		{
+			File.WriteAllText(ini, "[.ShellClassInfo]\r\n", System.Text.Encoding.Unicode);   // (Windows would make one without Unicode)
+			File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System);
+		}
+		FolderSettings s = new FolderSettings { Size = (uint)Marshal.SizeOf<FolderSettings>(), Mask = 0x10 /* the icon */, Icon = icon, IconLength = (uint)(icon?.Length ?? 0) };
+		SHGetSetFolderCustomSettings(ref s, dir, 2u /* write */);
+	}
+
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	private struct FolderSettings
+	{
+		public uint Size;
+		public uint Mask;
+		public nint View;
+		public nint Template;
+		public uint TemplateLength;
+		public nint TemplateVersion;
+		public nint Tip;
+		public uint TipLength;
+		public nint Class;
+		public uint Flags;
+		[MarshalAs(UnmanagedType.LPWStr)]
+		public string? Icon;
+		public uint IconLength;
+		public int IconIndex;
+		public nint Logo;
+		public uint LogoLength;
+	}
+
+	[DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+	private static extern int SHGetSetFolderCustomSettings(ref FolderSettings settings, string dir, uint how);
 
 	// What Windows may still be drawing from before gets this long.
 	private const int CalmMs = 700;
