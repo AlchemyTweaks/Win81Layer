@@ -176,7 +176,12 @@ public static class TaskbarWorkArea
 				Opened.Remove(gone);   // unplugged
 			}
 			RECT desired = Desired(screen, position, thicknessPx);
+			bool other = !Standing.TryGetValue(screen.DeviceName, out RECT had) || !Equal(had, desired);
 			Standing[screen.DeviceName] = desired;
+			if (other && Opened.Count > 0)
+			{
+				SettleDesktop();   // SetWorkArea leaves the icons alone while a maximized window has a whole screen
+			}
 			if (Opened.TryGetValue(screen.DeviceName, out int strip))
 			{
 				desired = OpenArea(screen.Bounds, strip);
@@ -308,8 +313,120 @@ public static class TaskbarWorkArea
 		}
 	}
 
+	private static int _settling;
+
+	// At sign-in Explorer fills the desktop when the bars have their room already, but goes by the whole screen: the first row
+	// of icons lies under the menu bar until something makes it look again, and a change of the style then moves the rows. So
+	// it is told once more as soon as the icons are there, and what came of it is looked at when it may be asked.
+	internal static void SettleDesktop()
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || System.Threading.Interlocked.Exchange(ref _settling, 1) != 0)
+		{
+			return;
+		}
+		System.Threading.Tasks.Task.Run(delegate
+		{
+			try
+			{
+				for (int i = 0, last = 0, same = 0; i < 120 && same < 4; i++)
+				{
+					int now = DesktopView.QuickCount();
+					same = now > 0 && now == last ? same + 1 : 0;
+					last = now;
+					System.Threading.Thread.Sleep(150);
+				}
+				TellDesktop();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Desktop icons: " + ex.Message);
+			}
+			finally
+			{
+				System.Threading.Volatile.Write(ref _settling, 0);
+			}
+			DesktopView.IconPlaces(delegate(IReadOnlyList<Rectangle> icons)
+			{
+				int under = UnderBars(icons);
+				if (under == 0)
+				{
+					Logger.Log($"Desktop icons: {icons.Count}, all clear of the bars");
+					return;
+				}
+				TellDesktop();
+				System.Threading.Thread.Sleep(300);
+				DesktopView.IconPlaces(again => Logger.Log($"Desktop icons: {under} of {icons.Count} were under a bar, {UnderBars(again)} still are"));
+			});
+		});
+	}
+
+	// Explorer lays the icons out within the call. A screen that a maximized window has all of counts with its bars for that
+	// moment, or its icons would go under them.
+	private static void TellDesktop()
+	{
+		nint desktop = FindWindow("Progman", null);
+		if (desktop == nint.Zero || !GetClientRect(desktop, out RECT size) || size.Right <= 0 || size.Bottom <= 0)
+		{
+			return;
+		}
+		bool opened = false;
+		lock (Gate)
+		{
+			if (Standing.Count == 0)
+			{
+				return;   // Windows' own bar is the one in use
+			}
+			foreach (string name in Opened.Keys)
+			{
+				if (Standing.TryGetValue(name, out RECT standing))
+				{
+					opened |= SystemParametersInfo(SPI_SETWORKAREA, 0u, ref standing, 0u);
+				}
+			}
+		}
+		SendMessageTimeout(desktop, 0x0005u, 0, (nint)((size.Bottom << 16) | (size.Right & 0xFFFF)), 2u, 500u, out _);
+		if (opened)
+		{
+			lock (Gate)
+			{
+				foreach (Screen screen in Screen.AllScreens)
+				{
+					if (Opened.TryGetValue(screen.DeviceName, out int strip))
+					{
+						RECT whole = OpenArea(screen.Bounds, strip);
+						SystemParametersInfo(SPI_SETWORKAREA, 0u, ref whole, 0u);
+					}
+				}
+			}
+		}
+	}
+
+	private static int UnderBars(IReadOnlyList<Rectangle> icons)
+	{
+		return UnderBars(icons, Screen.AllScreens.Select(s => (s.Bounds, StandingOf(s.Bounds) ?? s.Bounds)).ToArray());
+	}
+
+	// How many of them reach out of the free area of their screen; the empty rest of a cell does not count.
+	internal static int UnderBars(IEnumerable<Rectangle> icons, IReadOnlyList<(Rectangle Screen, Rectangle Free)> screens)
+	{
+		return icons.Count(delegate(Rectangle icon)
+		{
+			foreach ((Rectangle screen, Rectangle free) in screens)
+			{
+				if (screen.Contains(icon.Left + icon.Width / 2, icon.Top + icon.Height / 2))
+				{
+					return icon.Left < free.Left || icon.Top < free.Top || icon.Left + 48 > free.Right || icon.Top + 48 > free.Bottom;
+				}
+			}
+			return false;
+		});
+	}
+
+	[DllImport("user32.dll")]
+	private static extern nint SendMessageTimeout(nint window, uint message, nint w, nint l, uint flags, uint ms, out nint result);
+
 	[DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode)]
-	private static extern nint FindWindow(string kind, string title);
+	private static extern nint FindWindow(string kind, string? title);
 
 	[DllImport("user32.dll")]
 	private static extern bool GetClientRect(nint window, out RECT rect);

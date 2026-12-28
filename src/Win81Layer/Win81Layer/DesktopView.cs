@@ -594,12 +594,7 @@ internal static class DesktopView
 					return true;
 				}
 			}
-			nint view = FindWindowEx(desktop, 0, "SHELLDLL_DefView", null);
-			for (nint worker = 0; view == 0 && (worker = FindWindowEx(0, worker, "WorkerW", null)) != 0;)
-			{
-				view = FindWindowEx(worker, 0, "SHELLDLL_DefView", null);
-			}
-			bool stands = view != 0 && FindWindowEx(view, 0, "SysListView32", null) != 0 && SendMessageTimeout(desktop, 0, 0, 0, 2u, 500u, out _) != 0;
+			bool stands = IconList(desktop) != 0 && SendMessageTimeout(desktop, 0, 0, 0, 2u, 500u, out _) != 0;
 			long age = 0L;
 			try
 			{
@@ -628,6 +623,24 @@ internal static class DesktopView
 				return true;
 			}
 		}
+	}
+
+	private static nint IconList(nint desktop)
+	{
+		nint view = FindWindowEx(desktop, 0, "SHELLDLL_DefView", null);
+		for (nint worker = 0; view == 0 && (worker = FindWindowEx(0, worker, "WorkerW", null)) != 0;)
+		{
+			view = FindWindowEx(worker, 0, "SHELLDLL_DefView", null);
+		}
+		return view == 0 ? 0 : FindWindowEx(view, 0, "SysListView32", null);
+	}
+
+	// How many icons are there already. A plain question to the window, so it may be asked at any time; on a worker only.
+	internal static int QuickCount()
+	{
+		nint desktop = GetShellWindow();
+		nint list = desktop == 0 ? 0 : IconList(desktop);
+		return list != 0 && SendMessageTimeout(list, 0x1004u, 0, 0, 2u, 300u, out nint count) != 0 ? (int)count : 0;
 	}
 
 	// On a worker only.

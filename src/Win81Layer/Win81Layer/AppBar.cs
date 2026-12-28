@@ -119,6 +119,7 @@ public static class AppBar
 	public static void HideNativeTaskbar()
 	{
 		Volatile.Write(ref _hide, true);
+		HideTipsSoon();
 		if (HideFilled() || Interlocked.Exchange(ref _waiting, 1) != 0)
 		{
 			return;
@@ -158,8 +159,45 @@ public static class AppBar
 				}
 			}
 			ShowWindowAsync(t, 0);
+			HideTips(t);
 		});
 		return all;
+	}
+
+	// A tip of Windows' own taskbar, like the one of its Start button while the pointer is in that corner, is a window of its
+	// own: it would stay on the screen when the bar goes.
+	internal static int HideTips(nint bar, string kind = "Xaml_WindowedPopupClass")
+	{
+		int hidden = 0;
+		for (nint tip = 0; (tip = FindWindowEx(0, tip, kind, null)) != 0;)
+		{
+			if (IsWindowVisible(tip) && GetWindow(tip, 4u) == bar)
+			{
+				ShowWindowAsync(tip, 0);
+				hidden++;
+			}
+		}
+		return hidden;
+	}
+
+	private static int _tips;
+
+	// One that was about to come while the bar went.
+	private static void HideTipsSoon()
+	{
+		if (Interlocked.Exchange(ref _tips, 1) != 0)
+		{
+			return;
+		}
+		Task.Run(async delegate
+		{
+			await Task.Delay(1500);
+			Volatile.Write(ref _tips, 0);
+			if (Volatile.Read(ref _hide))
+			{
+				ForEachTaskbar(t => HideTips(t));
+			}
+		});
 	}
 
 	// True when there is a taskbar of Explorer and every one there is now has been seen visible.
@@ -203,6 +241,7 @@ public static class AppBar
 			if (IsWindowVisible(t) && MayTake(t))
 			{
 				ShowWindowAsync(t, 0);
+				HideTips(t);
 				leaked = true;
 			}
 		});
@@ -346,6 +385,9 @@ public static class AppBar
 	private static extern nint GetShellWindow();
 
 	[DllImport("user32.dll")]
+	private static extern nint GetWindow(nint window, uint which);
+
+	[DllImport("user32.dll")]
 	private static extern uint GetWindowThreadProcessId(nint hWnd, out uint pid);
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -361,4 +403,13 @@ public static class AppBar
 
 	[DllImport("user32.dll")]
 	private static extern bool IsWindowVisible(nint hWnd);
+
+	internal static bool IsShown(nint window) => IsWindowVisible(window);
+
+	internal static string KindOf(nint window)
+	{
+		StringBuilder name = new StringBuilder(128);
+		GetClassName(window, name, name.Capacity);
+		return name.ToString();
+	}
 }

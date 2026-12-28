@@ -667,6 +667,10 @@ public partial class App : System.Windows.Application
 				AppBar.ShowNativeTaskbar();
 				MendNativeSoon();
 			}
+			else if (IsRunningShell)
+			{
+				TaskbarWorkArea.SettleDesktop();
+			}
 			_taskbar?.SyncRoles();
 			StartLogo.Apply();
 			Widgets.Apply(settings.DesktopWidgets);
@@ -3288,6 +3292,10 @@ public partial class App : System.Windows.Application
 			{
 				_taskbar.Activate();
 				BootCover.OnBarsCreated(_taskbar);
+				if (IsRunningShell)
+				{
+					TaskbarWorkArea.SettleDesktop();
+				}
 			}
 			catch (Exception exTb)
 			{

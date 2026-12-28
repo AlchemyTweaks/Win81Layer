@@ -352,6 +352,31 @@ internal static partial class SeasonalDiagnostics
 				&& TaskbarWorkArea.BackToEdgeForTest(leftHalf, leftHalf, screen) == null && TaskbarWorkArea.BackToEdgeForTest(leftHalf, new(1960, 29, 974, 1000), screen) == null && TaskbarWorkArea.BackToEdgeForTest(leftHalf, new(1920, 29, 960, 1000), screen) == null
 				&& TaskbarWorkArea.BackToEdgeForTest(new(2000, 29, 974, 1000), new(1920, 29, 974, 1000), screen) == null, "");
 
+			// desktop icons: a first row under the menu bar, one under the dock and one past a bar at the side are seen; rows that are clear are not
+			(System.Drawing.Rectangle, System.Drawing.Rectangle)[] both = { (new(0, 0, 1920, 1080), new(0, 28, 1920, 996)), (new(1920, 0, 1920, 1080), new(1980, 0, 1860, 1080)) };
+			int Under(params (int X, int Y)[] at) => TaskbarWorkArea.UnderBars(at.Select(p => new System.Drawing.Rectangle(p.X, p.Y, 76, 83)), both);
+			check("icons-clear-of-bars", Under((22, 30), (22, 932), (98, 112), (1982, 2), (3700, 904)) == 0 && Under((22, 2), (98, 2), (22, 85)) == 2 && Under((22, 998)) == 1 && Under((1942, 2)) == 1 && Under() == 0, "");
+
+			// a tip of Windows' own bar goes with it, and only its own
+			System.Windows.Forms.NativeWindow Plain(nint owner)
+			{
+				System.Windows.Forms.NativeWindow w = new();
+				w.CreateHandle(new System.Windows.Forms.CreateParams { ClassName = "STATIC", X = -5000, Y = -5000, Width = 20, Height = 20, Parent = owner, Style = unchecked((int)0x90000000), ExStyle = 0x08000080 });
+				return w;
+			}
+			System.Windows.Forms.NativeWindow bar1 = Plain(0), bar2 = Plain(0), tip1 = Plain(bar1.Handle), tip2 = Plain(bar2.Handle);
+			int went = AppBar.HideTips(bar1.Handle, AppBar.KindOf(tip1.Handle));
+			for (int i = 0; i < 40 && AppBar.IsShown(tip1.Handle); i++)
+			{
+				System.Windows.Forms.Application.DoEvents();
+				System.Threading.Thread.Sleep(10);
+			}
+			check("native-tip-goes", went == 1 && !AppBar.IsShown(tip1.Handle) && AppBar.IsShown(tip2.Handle) && AppBar.IsShown(bar1.Handle), $"{went}");
+			foreach (System.Windows.Forms.NativeWindow w in new[] { tip1, tip2, bar1, bar2 })
+			{
+				w.DestroyHandle();
+			}
+
 			// back to the original icons a full bin looks full at once
 			const string bin81 = "{645FF040-5081-101B-9F08-00AA002F954E}|", dll = "%SystemRoot%\\System32\\imageres.dll,";
 			Dictionary<string, string> bins = new() { [bin81 + "empty"] = dll + "-55", [bin81 + "full"] = dll + "-54" }, oursThere = new() { [bin81 + "full"] = "C:\\x\\Win81Layer\\icons\\recyclebin-full81a.ico" };
