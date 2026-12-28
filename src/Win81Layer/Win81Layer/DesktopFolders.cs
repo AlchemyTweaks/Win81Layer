@@ -15,9 +15,9 @@ namespace Win81Layer;
 // folders, are left alone, and all of it goes away without a trace.
 // Windows keeps the pictures it has drawn by the date of the folder or shortcut, and may draw one while the icons are still
 // changing. So it goes in two steps: Show puts the files there and leaves the date as it was, and Settle, once the shell's
-// icons are all changed, moves the date by a few milliseconds and says so. Every icon has its own number of milliseconds:
-// after a change of the set no date comes up again with the picture of another one. Without an icon it is exactly the first
-// date again.
+// icons are all changed, moves the date by some milliseconds and says so. Every change has a number of its own: a date that
+// was there before could bring up the picture that was drawn while its icon was going. Without an icon it is exactly the
+// first date again.
 internal static class DesktopFolders
 {
 	private static string NotePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "desktop-folders.snap");
@@ -35,19 +35,21 @@ internal static class DesktopFolders
 		public long At { get; set; }
 
 		public int? To { get; set; }
+
+		public bool Fresh { get; set; }   // the number was not there before (an earlier version had one for each icon)
 	}
 
 	private static long _touchedAt;
 
-	// 1 to 499, always the same for the same icon.
-	internal static int MsOf(string icon)
+	// Goes with the time, so a number comes again only by a rare chance; under two seconds in all.
+	private static int NextMs(Dictionary<string, Entry> note)
 	{
-		uint h = 2166136261u;
-		foreach (char c in Path.GetFileName(icon).ToLowerInvariant())
+		int ms = 1 + (int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond % 1999L);
+		while (note.Values.Any(e => e.Ms == ms || e.To == ms))
 		{
-			h = unchecked((h ^ c) * 16777619u);
+			ms = 1 + ms % 1999;
 		}
-		return 1 + (int)(h % 499u);
+		return ms;
 	}
 
 	private static Dictionary<string, Entry> ReadNote(string path)
@@ -93,7 +95,7 @@ internal static class DesktopFolders
 				return 0;
 			}
 			Dictionary<string, Entry> note = ReadNote(notePath);
-			int noted = note.Count, to = icon == null ? 0 : MsOf(icon);
+			int noted = note.Count, to = icon == null ? 0 : NextMs(note);
 			foreach (string dir in Directory.GetDirectories(desktop).Concat(Links(desktop).Select(l => l.Key).Where(MayCarry)).Concat(note.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
 			{
 				try
@@ -115,12 +117,13 @@ internal static class DesktopFolders
 					if (icon != null)
 					{
 						bool there = now == icon + ",0";
-						if ((there && entry is { To: null } && entry.Ms == to) || (!ours && File.Exists(ini)) || (was & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0 || Path.Exists(Path.Combine(dir, ".git")))
+						if ((there && entry is { To: null, Fresh: true }) || (!ours && File.Exists(ini)) || (was & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0 || Path.Exists(Path.Combine(dir, ".git")))
 						{
 							continue;
 						}
 						note[dir] = entry ??= new Entry { ReadOnly = !ours && was.HasFlag(FileAttributes.ReadOnly) };
 						entry.To = to;
+						entry.Fresh = true;
 						WriteNote(notePath, note);   // before the folder is touched
 						if (!there)
 						{

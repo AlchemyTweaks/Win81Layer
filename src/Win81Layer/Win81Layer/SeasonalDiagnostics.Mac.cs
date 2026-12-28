@@ -373,15 +373,14 @@ internal static partial class SeasonalDiagnostics
 			File.SetAttributes(Path.Combine(desk, "locked"), FileAttributes.Directory | FileAttributes.ReadOnly);
 			DateTime old = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old);
-			int inBlue = DesktopFolders.MsOf(blue), inGreen = DesktopFolders.MsOf(green);
 			DateTime Date(string d) => Directory.GetLastWriteTimeUtc(Path.Combine(desk, d));
 			int nothing = DesktopFolders.Show(null, desk, notes), put = System.Threading.Tasks.Task.Run(() => DesktopFolders.Show(blue, desk, notes)).GetAwaiter().GetResult();
 			// the date moves only once the icons are all there; closed before that, the next start does it
 			bool early = Date("plain") == old, again = DesktopFolders.Show(blue, desk, notes) == put;
 			DesktopFolders.Settle(desk, notes, 0);
-			int twice = DesktopFolders.Show(blue, desk, notes);
+			int inBlue = (int)(Date("plain") - old).TotalMilliseconds, twice = DesktopFolders.Show(blue, desk, notes);
 			DesktopFolders.Settle(desk, notes, 0);
-			bool worn = early && again && inBlue != inGreen && File.GetLastWriteTimeUtc(Path.Combine(desk, "far.lnk")) == old.AddMilliseconds(inBlue) && File.ReadAllText(Path.Combine(far, "desktop.ini")).Contains(blue) && !DesktopFolders.MayCarry("C:\\") && !DesktopFolders.MayCarry(Environment.SystemDirectory) && !DesktopFolders.MayCarry("\\\\pc\\share\\x") && !DesktopFolders.MayCarry("") && File.ReadAllText(Ini("plain")).Contains("IconResource=" + blue + ",0") && File.GetAttributes(Ini("plain")).HasFlag(FileAttributes.Hidden | FileAttributes.System) && File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && !File.Exists(Ini("git")) && File.ReadAllText(Ini("own")).Contains("mine.ico") && Date("plain") == old.AddMilliseconds(inBlue);
+			bool worn = early && again && inBlue is > 0 and < 2000 && File.GetLastWriteTimeUtc(Path.Combine(desk, "far.lnk")) == old.AddMilliseconds(inBlue) && File.ReadAllText(Path.Combine(far, "desktop.ini")).Contains(blue) && !DesktopFolders.MayCarry("C:\\") && !DesktopFolders.MayCarry(Environment.SystemDirectory) && !DesktopFolders.MayCarry("\\\\pc\\share\\x") && !DesktopFolders.MayCarry("") && File.ReadAllText(Ini("plain")).Contains("IconResource=" + blue + ",0") && File.GetAttributes(Ini("plain")).HasFlag(FileAttributes.Hidden | FileAttributes.System) && File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && !File.Exists(Ini("git")) && File.ReadAllText(Ini("own")).Contains("mine.ico") && Date("plain") == old.AddMilliseconds(inBlue);
 			File.WriteAllText(Path.Combine(desk, "plain", "still-writable.txt"), "x");
 			Directory.SetLastWriteTimeUtc(Path.Combine(desk, "plain"), old.AddMilliseconds(inBlue));
 			DateTime later = old.AddDays(3.0);   // something was put into this one since
@@ -391,7 +390,8 @@ internal static partial class SeasonalDiagnostics
 			Directory.Delete(Path.Combine(desk, "gone"), true);
 			int another = DesktopFolders.Show(green, desk, notes);
 			DesktopFolders.Settle(desk, notes, 0);
-			bool otherSet = Date("plain") == old.AddMilliseconds(inGreen) && Date("locked") == later.AddMilliseconds(inGreen);
+			int inGreen = (int)(Date("plain") - old).TotalMilliseconds;
+			bool otherSet = inGreen is > 0 and < 2000 && inGreen != inBlue && Date("plain") == old.AddMilliseconds(inGreen) && Date("locked") == later.AddMilliseconds(inGreen);
 			int ended = DesktopFolders.Show(null, desk, notes);
 			DesktopFolders.Settle(desk, notes, 0);
 			// the note of an earlier version: read-only or not, and one millisecond
@@ -403,7 +403,7 @@ internal static partial class SeasonalDiagnostics
 			File.WriteAllText(notes81, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, bool> { [was81] = false }));
 			int taken = DesktopFolders.Show(blue, kept81, notes81);
 			DesktopFolders.Settle(kept81, notes81, 0);
-			bool older = taken == 1 && Directory.GetLastWriteTimeUtc(was81) == old.AddMilliseconds(inBlue) && DesktopFolders.Show(null, kept81, notes81) == 1;
+			bool older = taken == 1 && (Directory.GetLastWriteTimeUtc(was81) - old).TotalMilliseconds is > 0.0 and < 2000.0 && DesktopFolders.Show(null, kept81, notes81) == 1;
 			DesktopFolders.Settle(kept81, notes81, 0);
 			older &= Directory.GetLastWriteTimeUtc(was81) == old && !File.Exists(notes81) && !File.Exists(Path.Combine(was81, "desktop.ini")) && !File.GetAttributes(was81).HasFlag(FileAttributes.ReadOnly);
 			bool clean = otherSet && older && Date("locked") == later && File.GetLastWriteTimeUtc(Path.Combine(desk, "far.lnk")) == old && !File.Exists(Path.Combine(far, "desktop.ini")) && !File.Exists(Ini("plain")) && !File.Exists(Ini("locked")) && !File.Exists(notes) && !File.GetAttributes(Path.Combine(desk, "plain")).HasFlag(FileAttributes.ReadOnly) && File.GetAttributes(Path.Combine(desk, "locked")).HasFlag(FileAttributes.ReadOnly) && Directory.GetLastWriteTimeUtc(Path.Combine(desk, "plain")) == old && File.ReadAllText(Ini("own")).Contains("mine.ico");
