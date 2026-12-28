@@ -239,6 +239,10 @@ internal static class SystemIcons81
 		{
 			Logger.Log("[sysicons] apply failed: " + ex.Message);
 		}
+		finally
+		{
+			DesktopFolders.Settle();   // last: what is drawn from now on has the new icons
+		}
 	}
 
 	// Writes the rendered Recycle Bin (Default) icon to match state. Returns true only if it actually changed. Called at
@@ -357,6 +361,10 @@ internal static class SystemIcons81
 		{
 			Logger.Log("[sysicons] restore failed: " + ex.Message);
 		}
+		finally
+		{
+			DesktopFolders.Settle();
+		}
 	}
 
 	private static void PutBack(string clsid, string value, Dictionary<string, string> snap) => Write(clsid, value, Original(snap, clsid, value));
@@ -471,9 +479,9 @@ internal static class SystemIcons81
 		k?.SetValue(index, data, RegistryValueKind.ExpandString);
 	}
 
-	private static void DeleteShellIcon(string index, bool machine = false)
+	private static void DeleteShellIcon(string index)
 	{
-		using RegistryKey k = (machine ? Registry.LocalMachine : Registry.CurrentUser).OpenSubKey(ShellIconsPath, writable: true);
+		using RegistryKey k = Registry.CurrentUser.OpenSubKey(ShellIconsPath, writable: true);
 		try
 		{
 			k?.DeleteValue(index, throwOnMissingValue: false);
@@ -548,6 +556,11 @@ internal static class SystemIcons81
 	// Windows 11 no longer looks at the user's values above: it takes the plain folder's icon for the whole PC only. So
 	// these two are written there too, which needs an administrator; without one, plain folders keep their icon. The
 	// pictures lie where every account can read them.
+	// Every program looks at the value each time, so a change shows at once, but only until it finds none: from then on it
+	// keeps Windows' own picture until it is started again (measured). So the value is never taken away: with the original
+	// icons it names Windows' own two pictures.
+	internal static string OwnFolder(string index) => Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",-" + index;
+
 	private static string SharedDir => Mods.TestFolder is string test ? Path.Combine(test, "Win81Layer", "icons") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Win81Layer", "icons");
 
 	private static string MachineSnapPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "machine-icons.snap");
@@ -598,7 +611,7 @@ internal static class SystemIcons81
 			foreach ((string index, _) in ShellIconOverrides.Where(o => !snap.ContainsKey(o.Index)))
 			{
 				string? now = ReadShellIcon(index, machine: true);
-				snap[index] = IsOurs(now) ? null : now;
+				snap[index] = IsOurs(now) || string.Equals(now, OwnFolder(index), StringComparison.OrdinalIgnoreCase) ? null : now;
 			}
 			File.WriteAllText(MachineSnapPath, JsonSerializer.Serialize(snap));   // before anything is written
 			List<string?> used = new();
@@ -638,28 +651,13 @@ internal static class SystemIcons81
 				{
 					continue;   // not there, or changed by something else since: left alone
 				}
-				if (snap.GetValueOrDefault(index) is string orig && OriginalFileResolves(orig))
-				{
-					WriteShellIcon(index, orig, machine: true);
-				}
-				else
-				{
-					DeleteShellIcon(index, machine: true);
-				}
+				WriteShellIcon(index, snap.GetValueOrDefault(index) is string orig && OriginalFileResolves(orig) ? orig : OwnFolder(index), machine: true);
 				changed = true;
 			}
 			if (ShellIconOverrides.Any(o => IsOurs(ReadShellIcon(o.Index, machine: true))))
 			{
 				Logger.Log("[sysicons] the plain folders' icon could not be put back; tried again at the next start");
 				return false;   // (the note and the pictures stay)
-			}
-			if (changed)
-			{
-				using RegistryKey? k = Registry.LocalMachine.OpenSubKey(ShellIconsPath);
-				if (k is { ValueCount: 0, SubKeyCount: 0 })
-				{
-					Registry.LocalMachine.DeleteSubKey(ShellIconsPath, throwOnMissingSubKey: false);
-				}
 			}
 			File.Delete(MachineSnapPath);
 			ClearShared();

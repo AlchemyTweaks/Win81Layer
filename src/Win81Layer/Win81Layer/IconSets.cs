@@ -280,8 +280,11 @@ internal static class IconSets
 		{
 			s = new TransformedBitmap(s, new ScaleTransform((double)px / s.PixelWidth, (double)px / s.PixelHeight));
 		}
-		BitmapSource done = new FormatConvertedBitmap(s, PixelFormats.Bgra32, null, 0.0);
-		done = new CachedBitmap(done, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+		s = new FormatConvertedBitmap(s, PixelFormats.Bgra32, null, 0.0);
+		// One dot is one unit: a picture may say it is meant for 576 dots per inch, and where icons are drawn 1:1 it would be a speck.
+		byte[] dots = new byte[s.PixelWidth * s.PixelHeight * 4];
+		s.CopyPixels(dots, s.PixelWidth * 4, 0);
+		BitmapSource done = BitmapSource.Create(s.PixelWidth, s.PixelHeight, 96.0, 96.0, PixelFormats.Bgra32, null, dots, s.PixelWidth * 4);
 		done.Freeze();
 		return done;
 	}

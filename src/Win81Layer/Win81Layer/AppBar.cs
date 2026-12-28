@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace Win81Layer;
@@ -21,10 +25,131 @@ public static class AppBar
 	// the secondary bars, which Explorer creates and shows after it.
 	private static readonly HashSet<nint> SeenVisible = new HashSet<nint>();
 
+	// Windows 11 fills its taskbar about a second after the bar's window is there, and not at all in this sign-in when it was
+	// taken over before that (seen in two boot traces): with the launcher off there is then an empty strip where the bar should
+	// be. So a bar is left alone until it has its content. At sign-in that is behind the boot cover.
+	internal const long ContentBoundMs = 8000L;
+
+	// The first sign of the content is not all of it yet.
+	internal const long ContentSettleMs = 400L;
+
+	// contentForMs: since the content was first seen, or -1 without it.
+	internal static bool MayTake(long contentForMs, long explorerAgeMs) => contentForMs >= ContentSettleMs || explorerAgeMs >= ContentBoundMs;
+
+	private static readonly bool FillsLater = Environment.OSVersion.Version.Build >= 22000;
+
+	private static readonly Dictionary<nint, long> Filled = new Dictionary<nint, long>();   // since when
+
+	private static uint _explorerPid;
+
+	private static long _explorerStarted;
+
+	private static bool _hide;
+
+	private static int _waiting;
+
+	private static long ContentForMs(nint bar)
+	{
+		lock (Filled)
+		{
+			if (Filled.TryGetValue(bar, out long since))
+			{
+				return Environment.TickCount64 - since;
+			}
+		}
+		bool found = false;
+		StringBuilder kind = new StringBuilder(128);
+		EnumChildWindows(bar, delegate(nint child, nint _)
+		{
+			kind.Clear();
+			GetClassName(child, kind, kind.Capacity);
+			found = kind.ToString().Contains("Bridge", StringComparison.Ordinal);   // Windows.UI.Composition.DesktopWindowContentBridge
+			return !found;
+		}, 0);
+		if (found)
+		{
+			lock (Filled)
+			{
+				Filled.TryAdd(bar, Environment.TickCount64);
+			}
+		}
+		return found ? 0L : -1L;
+	}
+
+	private static long ExplorerAgeMs(nint bar)
+	{
+		GetWindowThreadProcessId(bar, out uint pid);
+		lock (Filled)
+		{
+			if (pid != _explorerPid)
+			{
+				long started = Environment.TickCount64;
+				try
+				{
+					using Process explorer = Process.GetProcessById((int)pid);
+					started -= (long)(DateTime.Now - explorer.StartTime).TotalMilliseconds;
+				}
+				catch
+				{
+				}
+				(_explorerPid, _explorerStarted) = (pid, started);
+				Filled.Clear();
+			}
+			return Environment.TickCount64 - _explorerStarted;
+		}
+	}
+
+	private static bool MayTake(nint bar)
+	{
+		if (!FillsLater)
+		{
+			return true;
+		}
+		long age = ExplorerAgeMs(bar);
+		return MayTake(ContentForMs(bar), age);
+	}
+
+	// Explorer's first taskbar is there and may be taken over.
+	internal static bool NativeMayBeTaken()
+	{
+		nint bar = PrimaryNativeTaskbar();
+		return bar != 0 && MayTake(bar);
+	}
+
 	public static void HideNativeTaskbar()
 	{
+		Volatile.Write(ref _hide, true);
+		if (HideFilled() || Interlocked.Exchange(ref _waiting, 1) != 0)
+		{
+			return;
+		}
+		Task.Run(delegate
+		{
+			try
+			{
+				while (Volatile.Read(ref _hide) && !HideFilled())
+				{
+					Thread.Sleep(50);
+				}
+			}
+			finally
+			{
+				Volatile.Write(ref _waiting, 0);
+			}
+		});
+	}
+
+	// False when one of them has to be left alone for now.
+	private static bool HideFilled()
+	{
+		bool all = true;
 		ForEachTaskbar(delegate(nint t)
 		{
+			if (!MayTake(t))
+			{
+				all = false;
+				return;
+			}
 			if (IsWindowVisible(t))
 			{
 				lock (SeenVisible)
@@ -34,6 +159,7 @@ public static class AppBar
 			}
 			ShowWindowAsync(t, 0);
 		});
+		return all;
 	}
 
 	// True when there is a taskbar of Explorer and every one there is now has been seen visible.
@@ -74,7 +200,7 @@ public static class AppBar
 		bool leaked = false;
 		ForEachTaskbar(delegate(nint t)
 		{
-			if (IsWindowVisible(t))
+			if (IsWindowVisible(t) && MayTake(t))
 			{
 				ShowWindowAsync(t, 0);
 				leaked = true;
@@ -109,8 +235,61 @@ public static class AppBar
 		return primaryFound && !anyVisible;
 	}
 
+	// Windows' own taskbar never got its content in this sign-in: nothing would be there to click on.
+	internal static bool NativeIsEmpty()
+	{
+		nint bar = FillsLater ? PrimaryNativeTaskbar() : 0;
+		return bar != 0 && ExplorerAgeMs(bar) >= ContentBoundMs && ContentForMs(bar) < 0L;
+	}
+
+	// The bar is about to be needed: Explorer makes it anew when it starts again. A folder window would close with it, so
+	// then the user is asked, and while files are being copied it is left as it is.
+	internal static void MendNative(bool ask)
+	{
+		if (!NativeIsEmpty())
+		{
+			return;
+		}
+		(bool folders, bool copying) = ExplorerWindows();
+		if (copying || (folders && ask && System.Windows.MessageBox.Show("The Windows taskbar did not load when you signed in. File Explorer has to start again once to bring it back; open folder windows will close.\n\nStart it again now?",
+			"Windows taskbar", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question) != System.Windows.MessageBoxResult.Yes))
+		{
+			Logger.Log("[appbar] Windows' own taskbar is empty and stays so: " + (copying ? "files are being copied" : "the user said no"));
+			return;
+		}
+		Logger.Log("[appbar] Windows' own taskbar is empty: Explorer starts again");
+		if (ask)
+		{
+			Task.Run(ShellRestart.RestartShell);
+		}
+		else
+		{
+			ShellRestart.RestartShell();
+		}
+	}
+
+	private static (bool Folders, bool Copying) ExplorerWindows()
+	{
+		bool folders = false, copying = false;
+		StringBuilder kind = new StringBuilder(128);
+		EnumWindows(delegate(nint w, nint _)
+		{
+			if (IsWindowVisible(w))
+			{
+				kind.Clear();
+				GetClassName(w, kind, kind.Capacity);
+				string k = kind.ToString();
+				folders |= k is "CabinetWClass" or "ExploreWClass";
+				copying |= k == "OperationStatusWindow";
+			}
+			return true;
+		}, 0);
+		return (folders, copying);
+	}
+
 	public static void ShowNativeTaskbar()
 	{
+		Volatile.Write(ref _hide, false);
 		TaskbarWorkArea.Restore();
 		ForEachTaskbar(delegate(nint t)
 		{
@@ -151,6 +330,17 @@ public static class AppBar
 		}
 		return IntPtr.Zero;
 	}
+
+	private delegate bool EachWindow(nint window, nint data);
+
+	[DllImport("user32.dll")]
+	private static extern bool EnumWindows(EachWindow each, nint data);
+
+	[DllImport("user32.dll")]
+	private static extern bool EnumChildWindows(nint parent, EachWindow each, nint data);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern int GetClassName(nint window, StringBuilder name, int length);
 
 	[DllImport("user32.dll")]
 	private static extern nint GetShellWindow();

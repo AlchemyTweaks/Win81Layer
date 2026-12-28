@@ -155,6 +155,12 @@ internal static partial class SeasonalDiagnostics
 			ImageSource? row = AppIconOverrides.ForRow(entry.LaunchPath, entry.Name, 32), tool = AppIconOverrides.ForRow(@"C:\Windows\System32\imageres.dll,-5", "x", 32) ?? AppIconOverrides.ForRow("shell:AppsFolder\\{A}\\x\\NEWS.txt", "Release Notes", 32);
 			check("programs-lists", window && AppIconOverrides.Has(entry) && Like(At(AppIconOverrides.TryGet(entry), 0.5, 0.5), blue) && row is BitmapSource { PixelWidth: 32, PixelHeight: 32 } && tool == null, $"{window}");
 
+			// lists draw an icon dot for dot: a picture made for 576 dots per inch must not come out as a speck
+			byte[] red4 = Enumerable.Range(0, 96 * 96).SelectMany(_ => new byte[] { 0x20, 0x20, 0xE0, 0xFF }).ToArray();
+			BitmapSource dense = BitmapSource.Create(96, 96, 576.0, 576.0, PixelFormats.Bgra32, null, red4, 96 * 4);
+			BitmapSource same = IconSets.Sized(dense, 96), third = IconSets.Sized(dense, 32);
+			check("programs-size", dense.Width < 20.0 && Math.Abs(same.Width - 96.0) < 0.01 && Math.Abs(third.Width - 32.0) < 0.01 && Math.Abs(third.Height - 32.0) < 0.01 && third.IsFrozen && row is BitmapSource { Width: > 31.9 and < 32.1 } && AppIconOverrides.TryGet(entry) is BitmapSource { DpiX: > 95.9 and < 96.1 }, $"{same.Width:0.#} {third.Width:0.#}");
+
 			// the shape: a tile fills it, a logo stands on a light ground, a light logo on a dark one, a disc on a light one
 			BitmapSource tile = Read(PngOf(256, dc => dc.DrawRectangle(new SolidColorBrush(red), null, new Rect(0.0, 0.0, 256.0, 256.0)))), logo = Read(PngOf(256, dc => dc.DrawGeometry(new SolidColorBrush(blue), null, Geometry.Parse("M128,20 L236,230 L20,230 Z")))),
 				lightLogo = Read(PngOf(256, dc => dc.DrawGeometry(Brushes.White, null, Geometry.Parse("M128,20 L236,230 L20,230 Z")))), disc = Read(PngOf(48, dc => dc.DrawEllipse(new SolidColorBrush(blue), null, new Point(24.0, 24.0), 22.0, 22.0)));

@@ -591,6 +591,7 @@ internal static partial class BootCoverDiagnostics
 		slept = 0;
 		bool never = TrayHostService.WaitForExplorerTray(() => false, ms => slept += ms);
 		Check("explorer-tray-bounded", !never && slept == TrayHostService.ExplorerTrayWaitMs, slept + " ms, then the host is created anyway");
+		Check("explorer-bar-filled-first", !AppBar.MayTake(-1L, 0L) && !AppBar.MayTake(-1L, AppBar.ContentBoundMs - 1L) && AppBar.MayTake(-1L, AppBar.ContentBoundMs) && !AppBar.MayTake(0L, 1500L) && AppBar.MayTake(AppBar.ContentSettleMs, 1500L), "Windows' own taskbar is left alone until it has its content, or for " + AppBar.ContentBoundMs + " ms");
 		Check("explorer-down-grace", ShellSupervisor.WithinStartupGrace(0L) && ShellSupervisor.WithinStartupGrace(29999L) && !ShellSupervisor.WithinStartupGrace(30000L), "Explorer's absence does not count in the first 30 s of the shell");
 		System.Windows.Forms.Screen[] screens = System.Windows.Forms.Screen.AllScreens;
 		Check("primary-bar-first", TaskbarManager.InBarOrder(screens).First().Primary, screens.Length + " monitor(s)");

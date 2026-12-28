@@ -314,8 +314,100 @@ public static class TaskbarWorkArea
 	[DllImport("user32.dll")]
 	private static extern bool GetClientRect(nint window, out RECT rect);
 
+	// Browsers and the many apps built like one answer a change of the free area by moving wholly inside it. One that fills
+	// half of the screen has its unseen frame past the edge, so every change would leave it a few pixels off. It goes back,
+	// unless it has been moved or sized meanwhile.
+	private static readonly Dictionary<nint, RECT> PastEdge = new Dictionary<nint, RECT>();
+
+	private static int _edgeRun;
+
+	// Where such a window has to go back to, or null. Only sideways: what is above or below is a bar's business.
+	private static RECT? BackToEdge(RECT was, RECT now, RECT bounds)
+	{
+		int width = was.Right - was.Left, left = bounds.Left - was.Left, right = was.Right - bounds.Right;
+		if (now.Right - now.Left != width || now.Left == was.Left)
+		{
+			return null;
+		}
+		bool back = (left is > 0 and <= 16 && now.Left == bounds.Left) || (right is > 0 and <= 16 && now.Right == bounds.Right);
+		return back ? new RECT { Left = was.Left, Top = now.Top, Right = was.Right, Bottom = now.Bottom } : null;
+	}
+
+	internal static Rectangle? BackToEdgeForTest(Rectangle was, Rectangle now, Rectangle bounds)
+	{
+		RECT R(Rectangle r) => new RECT { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
+		return BackToEdge(R(was), R(now), R(bounds)) is { } to ? Rectangle.FromLTRB(to.Left, to.Top, to.Right, to.Bottom) : null;
+	}
+
+	private static void NoteEdges()
+	{
+		if (SettingsStore.ReadOnlyDiagnostics)
+		{
+			return;
+		}
+		int count;
+		lock (PastEdge)
+		{
+			EnumWindows(delegate(nint window, nint _)
+			{
+				if (IsWindowVisible(window) && !IsZoomed(window) && !IsIconic(window) && !PastEdge.ContainsKey(window) && GetWindowRect(window, out RECT r)
+					&& TryGetMonitor(window, out RECT _, out RECT b) && (b.Left - r.Left is > 0 and <= 16 || r.Right - b.Right is > 0 and <= 16) && SnapLayouts.CanPlace(window))
+				{
+					PastEdge[window] = r;
+				}
+				return true;
+			}, IntPtr.Zero);
+			count = PastEdge.Count;
+		}
+		if (count > 0)
+		{
+			int run = System.Threading.Interlocked.Increment(ref _edgeRun);
+			System.Threading.Tasks.Task.Run(async delegate
+			{
+				await System.Threading.Tasks.Task.Delay(500);
+				PutBackToEdge(last: false);
+				await System.Threading.Tasks.Task.Delay(1000);
+				if (run == System.Threading.Volatile.Read(ref _edgeRun))   // (a newer change looks after them)
+				{
+					PutBackToEdge(last: true);
+				}
+			});
+		}
+	}
+
+	// last: nothing more is expected; the launcher is leaving, or the area has been the same for a while.
+	internal static void PutBackToEdge(bool last)
+	{
+		lock (PastEdge)
+		{
+			foreach ((nint window, RECT was) in PastEdge.ToArray())
+			{
+				if (IsWindow(window) && !IsZoomed(window) && !IsIconic(window) && GetWindowRect(window, out RECT now) && TryGetMonitor(window, out RECT _, out RECT bounds) && BackToEdge(was, now, bounds) is { } to)
+				{
+					SetWindowPos(window, nint.Zero, to.Left, to.Top, to.Right - to.Left, to.Bottom - to.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+				}
+			}
+			if (last)
+			{
+				PastEdge.Clear();
+			}
+		}
+	}
+
+	internal static bool AnyPastEdge
+	{
+		get
+		{
+			lock (PastEdge)
+			{
+				return PastEdge.Count > 0;
+			}
+		}
+	}
+
 	internal static void NotifyWorkAreaChanged()
 	{
+		NoteEdges();
 		// A broadcast also wakes Explorer's hidden AppBar, which immediately reasserts its old
 		// 48px reservation. Post to every other top-level window so applications refresh without
 		// letting the suppressed native taskbar race the replacement shell.

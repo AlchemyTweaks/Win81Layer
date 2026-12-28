@@ -531,6 +531,21 @@ public partial class App : System.Windows.Application
 	}
 
 	// Starts the launcher again: the new one waits for this one to leave, and the supervisor sees one of them all the time.
+	// Windows' own taskbar is the one in use from now on. Not while the launcher is about to start again: the next one looks.
+	private void MendNativeSoon()
+	{
+		if (IsRunningShell)
+		{
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+			{
+				if (!_restarting)
+				{
+					AppBar.MendNative(ask: true);
+				}
+			}, (DispatcherPriority)2, Array.Empty<object>());
+		}
+	}
+
 	internal void RestartShell(string why)
 	{
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
@@ -650,6 +665,7 @@ public partial class App : System.Windows.Application
 			if (!settings.TaskbarEnabled)
 			{
 				AppBar.ShowNativeTaskbar();
+				MendNativeSoon();
 			}
 			_taskbar?.SyncRoles();
 			StartLogo.Apply();
@@ -3557,6 +3573,10 @@ public partial class App : System.Windows.Application
 		};
 		// The boot cover never waits for its deadline on a path without bars (taskbar off, safe mode, Activate not run).
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)BootCover.IdleFallback, (DispatcherPriority)2, Array.Empty<object>());
+		if (!settings.TaskbarEnabled)
+		{
+			MendNativeSoon();
+		}
 		_selfHealArgs = e.Args;   // stored so StartScreen can re-check after Profile.Load (dropped-tiles case)
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
@@ -5794,6 +5814,10 @@ public partial class App : System.Windows.Application
 		// inside the WM_ENDSESSION budget.)
 		ExitForensics.WriteBreath(ExitForensics.StateExiting, exitReason, _sessionEnding ? "session ending" : "");
 		TrayHostService.Stop();   // destroy our Shell_TrayWnd + broadcast TaskbarCreated so explorer reclaims the tray
+		if (!_sessionEnding && !_restarting && !SettingsStore.ReadOnlyDiagnostics)
+		{
+			try { AppBar.MendNative(ask: false); } catch (Exception ex5) { Logger.Log("MendNative failed: " + ex5.Message); }
+		}
 		_winHook?.Dispose();
 		_snapWatcher?.Dispose();
 		try
@@ -5812,6 +5836,11 @@ public partial class App : System.Windows.Application
 		{
 			_trayIcon.Visible = false;
 			_trayIcon.Dispose();
+		}
+		if (!_sessionEnding && TaskbarWorkArea.AnyPastEdge)
+		{
+			Thread.Sleep(150);   // the windows answer the change of the free area first
+			TaskbarWorkArea.PutBackToEdge(last: true);
 		}
 		ExitForensics.WriteBreath(ExitForensics.StateExited, exitReason, _sessionEnding ? "session ending" : "");
 		_cleanupDone.Set();

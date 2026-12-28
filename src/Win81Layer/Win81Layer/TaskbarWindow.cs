@@ -2993,6 +2993,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
+				if (_stopped)
+				{
+					return;   // Windows' own bar is on again
+				}
 				try
 				{
 					if (_isPrimary)
@@ -4684,6 +4688,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					if (AppIconOverrides.On)
 					{
 						icon = AppIconOverrides.ResolveWindow(windowAppId, exePath, out ready);
+					}
+					// A web app runs in the browser's exe, whose icon is the browser's: the window carries its own.
+					if (icon == null && windowAppId?.Contains("._crx_", StringComparison.OrdinalIgnoreCase) == true)
+					{
+						icon = WindowList.GetIcon(hwnd);
 					}
 				}
 				catch

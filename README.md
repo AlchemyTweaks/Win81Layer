@@ -111,11 +111,12 @@ With a set there, the desktop's right-click menu has "Icons" too. `Win81Layer.ex
 from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
 the whole PC, so with a set these change for every account on it. That needs the launcher
 to run as administrator; without it plain folders keep their icon.
-The desktop shows it from the next sign-in on. Where Windows draws a preview of the contents into
+With "Original" that value stays and names Windows' own folder picture. The first time, plain folders and shortcuts to
+folders may show the change only after the next sign-in. Where Windows draws a preview of the contents into
 a folder (the desktop, medium icons and larger), that picture is its own and stays yellow.
 For the folders on the desktop, and those its shortcuts lead to, "Icons on desktop folders" shows the set's icon instead: each gets a small
 hidden desktop.ini, which goes away again with the switch or with "Original" (`--desktop-folders on` after
-`--icon-set <name>` does it from a command). A shortcut to a folder shows it after the next sign-in.
+`--icon-set <name>` does it from a command).
 
 "Sounds" next to it goes between your own Windows sounds, the Windows 8.1 ones and sets of
 your own: a folder with .wav files in `mods\sounds`. Names it knows are beep, information,

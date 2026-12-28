@@ -12,35 +12,93 @@ namespace Win81Layer;
 // The folders on the user's desktop, and those a shortcut on it leads to. Where a folder shows a preview of its contents Windows draws it from pictures of its
 // own, whatever the folder icon is; only a folder with an icon of its own is drawn with that. So, if the user wants it,
 // each gets the set's icon through a small hidden desktop.ini. Folders that already have such a file, and Git working
-// folders, are left alone, and all of it goes away without a trace. Windows keeps the pictures it has drawn by the date of
-// the folder or shortcut, so that moves by a millisecond, or the old picture would stay; afterwards it is exactly the first
-// one again.
+// folders, are left alone, and all of it goes away without a trace.
+// Windows keeps the pictures it has drawn by the date of the folder or shortcut, and may draw one while the icons are still
+// changing. So it goes in two steps: Show puts the files there and leaves the date as it was, and Settle, once the shell's
+// icons are all changed, moves the date by a few milliseconds and says so. Every icon has its own number of milliseconds:
+// after a change of the set no date comes up again with the picture of another one. Without an icon it is exactly the first
+// date again.
 internal static class DesktopFolders
 {
 	private static string NotePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "desktop-folders.snap");
 
-	private static readonly TimeSpan Shift = TimeSpan.FromMilliseconds(1);
+	private static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-	// Null: back to how they were.
-	internal static void Show(string? icon) => Show(icon, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), NotePath);
+	// A folder that carries the icon. ReadOnly: it was so before. Ms: by how much its date is moved; At: the date it was given
+	// (another one: the folder was changed since, and its date is its own). To: where the date still has to go.
+	internal sealed class Entry
+	{
+		public bool ReadOnly { get; set; }
+
+		public int Ms { get; set; }
+
+		public long At { get; set; }
+
+		public int? To { get; set; }
+	}
+
+	private static long _touchedAt;
+
+	// 1 to 499, always the same for the same icon.
+	internal static int MsOf(string icon)
+	{
+		uint h = 2166136261u;
+		foreach (char c in Path.GetFileName(icon).ToLowerInvariant())
+		{
+			h = unchecked((h ^ c) * 16777619u);
+		}
+		return 1 + (int)(h % 499u);
+	}
+
+	private static Dictionary<string, Entry> ReadNote(string path)
+	{
+		Dictionary<string, Entry> note = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+		if (File.Exists(path))
+		{
+			using JsonDocument d = JsonDocument.Parse(File.ReadAllText(path));
+			foreach (JsonProperty p in d.RootElement.EnumerateObject())
+			{
+				// (an earlier version noted only whether the folder was read-only, and moved every date by one)
+				note[p.Name] = p.Value.ValueKind == JsonValueKind.Object ? p.Value.Deserialize<Entry>()! : new Entry { ReadOnly = p.Value.GetBoolean(), Ms = 1 };
+			}
+		}
+		return note;
+	}
+
+	private static void WriteNote(string path, Dictionary<string, Entry> note)
+	{
+		if (note.Count > 0)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+			File.WriteAllText(path, JsonSerializer.Serialize(note));
+		}
+		else
+		{
+			File.Delete(path);
+		}
+	}
+
+	private static ILookup<string, string> Links(string desktop) => Directory.GetFiles(desktop, "*.lnk").ToLookup(ShellLinkFile.Target, StringComparer.OrdinalIgnoreCase);
+
+	// Null: back to how they were. The number of folders that change.
+	internal static int Show(string? icon) => Show(icon, Desktop, NotePath);
 
 	internal static int Show(string? icon, string desktop, string notePath)
 	{
 		int changed = 0;
 		try
 		{
-			bool noted = File.Exists(notePath);
-			if ((icon == null && !noted) || !Directory.Exists(desktop))
+			if ((icon == null && !File.Exists(notePath)) || !Directory.Exists(desktop))
 			{
 				return 0;
 			}
-			// the folders that carry the icon, and whether each was read-only before
-			Dictionary<string, bool> note = new Dictionary<string, bool>(noted ? JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(notePath)) ?? new() : new(), StringComparer.OrdinalIgnoreCase);
-			ILookup<string, string> links = Directory.GetFiles(desktop, "*.lnk").ToLookup(ShellLinkFile.Target, StringComparer.OrdinalIgnoreCase);
-			foreach (string dir in Directory.GetDirectories(desktop).Concat(links.Select(l => l.Key).Where(MayCarry)).Concat(note.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
+			Dictionary<string, Entry> note = ReadNote(notePath);
+			int noted = note.Count, to = icon == null ? 0 : MsOf(icon);
+			foreach (string dir in Directory.GetDirectories(desktop).Concat(Links(desktop).Select(l => l.Key).Where(MayCarry)).Concat(note.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
 			{
 				try
 				{
+					Entry? entry = note.GetValueOrDefault(dir);
 					if (!Directory.Exists(dir))
 					{
 						if (Directory.Exists(Path.GetPathRoot(dir)))   // (a drive that is not there now comes back)
@@ -54,67 +112,58 @@ internal static class DesktopFolders
 					bool ours = SystemIcons81.IsOurs(now) && Path.GetFileName(now!).StartsWith("folder", StringComparison.OrdinalIgnoreCase);
 					FileAttributes was = File.GetAttributes(dir);
 					DateTime date = Directory.GetLastWriteTimeUtc(dir);
-					TimeSpan moved = TimeSpan.Zero;
 					if (icon != null)
 					{
-						if (now == icon + ",0" || (!ours && File.Exists(ini)) || (was & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0 || Path.Exists(Path.Combine(dir, ".git")))
+						bool there = now == icon + ",0";
+						if ((there && entry is { To: null } && entry.Ms == to) || (!ours && File.Exists(ini)) || (was & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0 || Path.Exists(Path.Combine(dir, ".git")))
 						{
 							continue;
 						}
-						if (!note.ContainsKey(dir))
+						note[dir] = entry ??= new Entry { ReadOnly = !ours && was.HasFlag(FileAttributes.ReadOnly) };
+						entry.To = to;
+						WriteNote(notePath, note);   // before the folder is touched
+						if (!there)
 						{
-							moved = ours ? TimeSpan.Zero : Shift;
-							note[dir] = !ours && was.HasFlag(FileAttributes.ReadOnly);
-							Directory.CreateDirectory(Path.GetDirectoryName(notePath)!);
-							File.WriteAllText(notePath, JsonSerializer.Serialize(note));   // before the folder is touched
+							SystemIcons81.WriteMergedIni(ini, icon + ",0");
 						}
-						SystemIcons81.WriteMergedIni(ini, icon + ",0");
 						File.SetAttributes(dir, was | FileAttributes.ReadOnly);   // Windows looks for the file only then; the folder can be written to as before
-						Directory.SetLastWriteTimeUtc(dir, date + moved);   // last: the picture for this date must be the new one
 					}
 					else if (ours)
 					{
+						note[dir] = entry ??= new Entry();
+						entry.To = 0;
+						WriteNote(notePath, note);
 						SystemIcons81.WriteMergedIni(ini, null);
 						if (File.ReadAllLines(ini).All(l => l.Trim() is "" or "[.ShellClassInfo]"))
 						{
 							File.SetAttributes(ini, FileAttributes.Normal);
 							File.Delete(ini);
 						}
-						if (!File.Exists(ini) && !note.GetValueOrDefault(dir))
+						if (!File.Exists(ini) && !entry.ReadOnly)
 						{
 							File.SetAttributes(dir, was & ~FileAttributes.ReadOnly);
 						}
-						moved = note.ContainsKey(dir) ? -Shift : TimeSpan.Zero;
-						Directory.SetLastWriteTimeUtc(dir, date + moved);
-						note.Remove(dir);
 					}
 					else
 					{
-						note.Remove(dir);   // changed by the user since
+						if (entry is not { To: 0 })   // (0: it was on its way back when the launcher was closed)
+						{
+							note.Remove(dir);   // changed by the user since
+						}
 						continue;
 					}
+					Directory.SetLastWriteTimeUtc(dir, date);
+					_touchedAt = Environment.TickCount64;
 					changed++;
-					foreach (string shown in links[dir].Prepend(dir))
-					{
-						if (shown != dir && moved != TimeSpan.Zero)
-						{
-							try { File.SetLastWriteTimeUtc(shown, File.GetLastWriteTimeUtc(shown) + moved); } catch { }   // (read-only: it shows the change later)
-						}
-						SHChangeNotify(0x2000 /* UPDATEITEM */, 0x3005 /* a path, without waiting */, shown, 0);
-					}
 				}
 				catch (Exception ex)
 				{
 					Logger.Log("[sysicons] a desktop folder keeps its icon: " + ex.GetType().Name);
 				}
 			}
-			if (note.Count > 0)
+			if (changed > 0 || note.Count != noted)
 			{
-				File.WriteAllText(notePath, JsonSerializer.Serialize(note));
-			}
-			else if (noted || File.Exists(notePath))
-			{
-				File.Delete(notePath);
+				WriteNote(notePath, note);
 			}
 			if (changed > 0)
 			{
@@ -126,6 +175,68 @@ internal static class DesktopFolders
 			Logger.Log("[sysicons] desktop folders: " + ex.Message);
 		}
 		return changed;
+	}
+
+	// What Windows may still be drawing from before gets this long.
+	private const int CalmMs = 700;
+
+	// After the shell's icons are changed: the folders that Show has touched, and the shortcuts to them, are drawn anew.
+	internal static void Settle() => Settle(Desktop, NotePath, CalmMs);
+
+	internal static void Settle(string desktop, string notePath, int calmMs)
+	{
+		try
+		{
+			if (!File.Exists(notePath) || !Directory.Exists(desktop))
+			{
+				return;
+			}
+			Dictionary<string, Entry> note = ReadNote(notePath);
+			if (note.Values.All(e => e.To == null))
+			{
+				return;
+			}
+			long left = _touchedAt + calmMs - Environment.TickCount64;
+			if (left > 0)
+			{
+				System.Threading.Thread.Sleep((int)Math.Min(left, calmMs));
+			}
+			ILookup<string, string> links = Links(desktop);
+			foreach ((string dir, Entry entry) in note.Where(e => e.Value.To != null && Directory.Exists(e.Key)).ToArray())
+			{
+				try
+				{
+					int to = entry.To!.Value, by = to - entry.Ms;
+					DateTime date = Directory.GetLastWriteTimeUtc(dir);
+					if (entry.At != 0 && entry.At != date.Ticks)
+					{
+						entry.Ms = 0;   // it was changed since: the date it has now is its own
+					}
+					date = date.AddMilliseconds(to - entry.Ms);
+					Directory.SetLastWriteTimeUtc(dir, date);
+					(entry.Ms, entry.At, entry.To) = (to, date.Ticks, null);
+					if (to == 0)
+					{
+						note.Remove(dir);
+					}
+					SHChangeNotify(0x2000 /* UPDATEITEM */, 0x3005 /* a path, without waiting */, dir, 0);
+					foreach (string link in links[dir])
+					{
+						try { File.SetLastWriteTimeUtc(link, File.GetLastWriteTimeUtc(link).AddMilliseconds(by)); } catch { }   // (read-only: it shows the change later)
+						SHChangeNotify(0x2000, 0x3005, link, 0);
+					}
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("[sysicons] a desktop folder shows its icon later: " + ex.GetType().Name);
+				}
+			}
+			WriteNote(notePath, note);
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[sysicons] desktop folders: " + ex.Message);
+		}
 	}
 
 	// A shortcut's folder: an ordinary one on a drive of this PC, not a whole drive and nothing of Windows or its programs.
