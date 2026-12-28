@@ -66,6 +66,8 @@ internal static class DesktopContextMenu
 
 	private static (string Id, MenuItem Row)[] _iconChoices = Array.Empty<(string, MenuItem)>();
 
+	private static (string Id, MenuItem Row)[] _styles = Array.Empty<(string, MenuItem)>();
+
 	// showNative: opens Windows' own menu at the same place (null where there is no such place, as in the tests).
 	internal static ContextMenu Build(System.Action? showNative = null)
 	{
@@ -169,6 +171,8 @@ internal static class DesktopContextMenu
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:personalization");
 		}));
+		_styles = ShellProfileManager.Profiles.Append(ShellProfileManager.OwnSetup).Select(p => (p.Id, TaskbarContextMenu.Choice(p.Name, false, async () => await ShellProfileManager.ApplyAsync(p.Id)))).ToArray();
+		ctx.Items.Add(TaskbarContextMenu.Sub("Style", 0xE790, _styles.Select(c => (object)c.Row).ToArray()));
 		_sets = IconSets.Names();
 		if (_sets.Length > 0)
 		{
@@ -201,6 +205,12 @@ internal static class DesktopContextMenu
 		if (_grid != null) _grid.IsChecked = (flags & DesktopView.FlagSnapToGrid) != 0;
 		if (_icons != null) _icons.IsChecked = (flags & DesktopView.FlagNoIcons) == 0;
 		if (_paste != null) _paste.IsEnabled = DesktopShell.CanPaste();
+		ShellProfileStatus style = ShellProfileManager.Known;
+		foreach ((string id, MenuItem row) in _styles)
+		{
+			row.IsChecked = string.Equals(id, style.ActiveProfileId, StringComparison.OrdinalIgnoreCase);
+			row.Visibility = id != ShellProfileIds.Custom || style.HasOwnSetup ? Visibility.Visible : Visibility.Collapsed;
+		}
 		string? icons = _sets.Length > 0 ? IconSets.Choice(SettingsStore.Current) : null;
 		foreach ((string id, MenuItem row) in _sets.Length > 0 ? _iconChoices : Array.Empty<(string, MenuItem)>())
 		{

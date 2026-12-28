@@ -20,16 +20,14 @@ namespace Win81Layer;
 // applies live through the same static side effects and App.ApplyXxx hooks as the tray menu and the taskbar menu.
 public sealed partial class PcSettingsWindow
 {
-	private string _shellProfileSel = "";
-
-	private WrapPanel? _shellProfileTiles;
-
 	private TextBlock? _shellProfileStatus;
 
 	private ScrollViewer LauncherPage()
 	{
 		AppSettings s = SettingsStore.Load();
 		Pg pg = new Pg(this, "launcher");
+		pg.Header("Style");
+		pg.Add(ProfileTilesRow());
 		ISettingsWorld world = SettingsWorld.Current;
 		pg.Header("Startup");
 		ToggleButton? logonToggle = null;
@@ -164,14 +162,13 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ForceRebootOnShellFailure = on; });
 		}, "Last resort: reboot (cancellable) if Explorer will not come back. Requires Auto-recover."));
 		pg.Header("Profiles");
-		pg.Add(ProfileTilesRow());
 		pg.Add(ButtonRow("launcher.export", "Export…", ExportProfileDialog, "Start layout, tiles, workspaces and settings in one file", title: "Portable profile"));
 		pg.Add(ButtonRow("launcher.import", "Import…", ImportProfileDialog, "Backs up your setup first; applies after a restart", title: "Import a portable profile"));
 		pg.Header("Advanced");
 		pg.Add(ButtonRow("launcher.mods", "Open folder", Mods.OpenFolder, "Your own menu rows and dark colours, in text files with examples"));
 		pg.Add(DrillRow("launcher.experiments", null, delegate { Navigate("launcher/experiments", null, push: true); }));
 		pg.Add(DrillRow("launcher.diagnostics", null, delegate { Navigate("launcher/diagnostics", null, push: true); }));
-		pg.Add(ButtonRow("launcher.restart", "Restart", delegate { SettingsLink.Command(LogonTask.CanonicalExe); }, "Starts the deployed build again"));
+		pg.Add(ButtonRow("launcher.restart", "Restart", delegate { HostApp?.RestartShell("asked in PC settings"); }, "The bars go for a moment and come back"));
 		return pg.Done();
 	}
 
@@ -204,7 +201,7 @@ public sealed partial class PcSettingsWindow
 		}, "The launcher is drawn without the graphics card, except Metro Start while it shows: about 60-90 MB less memory, plus the graphics memory the launcher holds. Recommended with the Windows 7 Start menu. Animations take about twice the processor time and can draw fewer frames, so check that they still look smooth to you.", secondary: "Uses less memory, needs a restart");
 		line = toggle is Grid g ? FindSecondary(g) : null;
 		host.Children.Add(toggle);
-		Button now = HubButton("Restart now", delegate { SettingsLink.Command(LogonTask.CanonicalExe); });
+		Button now = HubButton("Restart now", delegate { HostApp?.RestartShell("asked in PC settings"); });
 		Grid prompt = RowShell("Restart the launcher", "The new rendering starts with it", null, now, out _);
 		AutomationProperties.SetName(now, "Restart the launcher now");
 		StackPanel ask = new StackPanel();
@@ -216,115 +213,101 @@ public sealed partial class PcSettingsWindow
 		return host;
 	}
 
-	// Experience profiles: one tile per profile and the actions on the selected one.
+	private bool _styleChanging;
+
+	// The styles, one click each, and what can be done with the one that is on.
 	private FrameworkElement ProfileTilesRow()
 	{
-		ShellProfileStatus profileStatus = ShellProfileManager.Describe();
-		if (string.IsNullOrWhiteSpace(_shellProfileSel))
-		{
-			_shellProfileSel = ShellProfileManager.Profiles.Any((ShellProfileDescriptor p) => string.Equals(p.Id, profileStatus.ActiveProfileId, StringComparison.OrdinalIgnoreCase))
-				? profileStatus.ActiveProfileId
-				: ShellProfileIds.Windows81;
-		}
 		StackPanel host = new StackPanel();
-		host.Children.Add(new TextBlock
+		TextBlock Line(string text, double size, Brush ink, double below) => new TextBlock
 		{
-			Text = HubCatalog.Title("launcher.profile"),
+			Text = text,
 			FontFamily = SegoeUi,
-			FontSize = 13.5,
-			Foreground = _pal.Ink,
-			Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
-		});
-		_shellProfileTiles = new WrapPanel();
-		host.Children.Add(_shellProfileTiles);
-		RebuildShellProfileTiles();
-		WrapPanel actions = new WrapPanel { Margin = new Thickness(0.0, 4.0, 0.0, 0.0) };
-		void Add(string text, bool primary, Action act)
+			FontSize = size,
+			Foreground = ink,
+			TextWrapping = TextWrapping.Wrap,
+			Margin = new Thickness(0.0, 0.0, 0.0, below)
+		};
+		ShellProfileStatus status = ShellProfileManager.Describe();
+		ShellProfileDescriptor[] offered = ShellProfileManager.Offered(status);
+		ShellProfileDescriptor? on = offered.FirstOrDefault(p => string.Equals(p.Id, status.ActiveProfileId, StringComparison.OrdinalIgnoreCase));
+		host.Children.Add(Line(HubCatalog.Title("launcher.profile"), 13.5, _pal.Ink, 2.0));
+		host.Children.Add(Line("One click changes the bars, Start, icons, sounds and pointers together, and each style comes back the way you left it. Your wallpaper, pins and dark mode stay.", 12.0, _pal.Ink2, 10.0));
+		WrapPanel tiles = new WrapPanel();
+		TextBlock about = Line("", 12.0, _pal.Ink2, 0.0);
+		void Say(string text) => about.Text = text;
+		foreach (ShellProfileDescriptor p in offered)
 		{
-			Button b = HubButton(text, act, accent: primary);
+			Button tile = ModeTile(p.Summary, (char)p.Glyph, p == on, delegate
+			{
+				if (p != on)
+				{
+					ChangeStyle(p, original: false, Say);
+				}
+			}, p.Name);
+			tile.MouseEnter += delegate { if (!_styleChanging) { Say(p.Summary); } };
+			tiles.Children.Add(tile);
+		}
+		tiles.MouseLeave += delegate { if (!_styleChanging) { Say(on?.Summary ?? ""); } };
+		Say(on?.Summary ?? "");
+		host.Children.Add(tiles);
+		host.Children.Add(about);
+		WrapPanel actions = new WrapPanel { Margin = new Thickness(0.0, 10.0, 0.0, 0.0) };
+		void Add(string text, string tip, Action act)
+		{
+			Button b = HubButton(text, act);
+			b.ToolTip = tip;
 			b.Margin = new Thickness(0.0, 0.0, 8.0, 6.0);
 			actions.Children.Add(b);
 		}
-		Add("Apply profile", primary: true, delegate
+		ShellProfileDescriptor? before = offered.FirstOrDefault(p => p != on && string.Equals(p.Id, status.PreviousProfileId, StringComparison.OrdinalIgnoreCase));
+		if (before != null)
 		{
-			ShellProfileApplyResult result = ShellProfileManager.Apply(_shellProfileSel);
-			if (!result.Success)
-			{
-				ShowShellProfileFailure(result);
-			}
-			RebuildShellProfileTiles();
-			RefreshShellProfileStatus();
-		});
-		Add("Restore previous", primary: false, delegate
+			Add("Back to " + before.Name, "The style that was on before this one", delegate { ChangeStyle(before, original: false, Say); });
+		}
+		if (on != null && on.Id != ShellProfileIds.Custom && status.IsCustomized)
 		{
-			ShellProfileApplyResult result = ShellProfileManager.RestorePrevious();
-			if (result.Success && !string.IsNullOrWhiteSpace(result.ProfileId))
-			{
-				_shellProfileSel = result.ProfileId;
-			}
-			else if (!result.Success)
-			{
-				ShowShellProfileFailure(result);
-			}
-			RebuildShellProfileTiles();
-			RefreshShellProfileStatus();
-		});
-		Add("Native recovery", primary: false, delegate
+			Add("Undo my changes to " + on.Name, "This style as it first was. Your pins and Start layout stay.", delegate { ChangeStyle(on, original: true, Say); });
+		}
+		Add("Keep as my own setup", "Keeps everything as it is now, to come back to from here", async delegate
 		{
-			ShellProfileApplyResult result = ShellProfileManager.Apply(ShellProfileIds.Native);
-			if (result.Success)
+			bool kept = await Task.Run(ShellProfileManager.KeepAsOwn);
+			RebuildCurrentPage();
+			if (!kept)
 			{
-				_shellProfileSel = ShellProfileIds.Native;
-			}
-			else
-			{
-				ShowShellProfileFailure(result);
-			}
-			RebuildShellProfileTiles();
-			RefreshShellProfileStatus();
-		});
-		Add("Reset selected", primary: false, delegate
-		{
-			if (MessageBox.Show("Reset the selected experience to its built-in defaults? Common settings, Start layout and pins are preserved.", "Reset experience profile", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
-			{
-				ShellProfileApplyResult result = ShellProfileManager.ResetAndApply(_shellProfileSel);
-				if (!result.Success)
-				{
-					ShowShellProfileFailure(result);
-				}
-				RebuildShellProfileTiles();
-				RefreshShellProfileStatus();
+				Say("Your setup could not be kept.");
 			}
 		});
 		host.Children.Add(actions);
 		return CustomRow("launcher.profile", host);
 	}
 
-	private void RebuildShellProfileTiles()
+	private async void ChangeStyle(ShellProfileDescriptor to, bool original, Action<string> say)
 	{
-		if (_shellProfileTiles == null)
+		if (_styleChanging)
 		{
 			return;
 		}
-		_shellProfileTiles.Children.Clear();
-		foreach (ShellProfileDescriptor profile in ShellProfileManager.Profiles)
+		_styleChanging = true;
+		say("Changing to " + to.Name + "…");
+		string? problem = null;
+		try
 		{
-			ShellProfileDescriptor p = profile;
-			bool selected = string.Equals(profile.Id, _shellProfileSel, StringComparison.OrdinalIgnoreCase);
-			_shellProfileTiles.Children.Add(ModeTile(profile.Name, (char)profile.Glyph, selected, delegate
-			{
-				_shellProfileSel = p.Id;
-				RebuildShellProfileTiles();
-			}));
+			ShellProfileApplyResult result = await ShellProfileManager.ApplyAsync(to.Id, original);
+			problem = result.Success ? null : result.Message;
 		}
-	}
-
-	private void RefreshShellProfileStatus()
-	{
-		if (_shellProfileStatus != null)
+		catch (Exception ex)
 		{
-			_shellProfileStatus.Text = ShellProfileStatusText();
+			problem = ex.Message;
 		}
+		_styleChanging = false;
+		if (problem == null)
+		{
+			RebuildCurrentPage();
+			return;
+		}
+		Logger.Log("PC settings: style " + to.Id + ": " + problem);
+		say(to.Name + " could not be put on, so everything is as before. " + problem);
 	}
 
 	private static string ShellProfileStatusText()
@@ -340,11 +323,6 @@ public sealed partial class PcSettingsWindow
 			text += " | " + status.LastError;
 		}
 		return text;
-	}
-
-	private static void ShowShellProfileFailure(ShellProfileApplyResult result)
-	{
-		MessageBox.Show(result.Message, "Experience profile", MessageBoxButton.OK, MessageBoxImage.Error);
 	}
 
 	private void ExportProfileDialog()

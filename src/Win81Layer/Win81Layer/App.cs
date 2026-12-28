@@ -496,7 +496,67 @@ public partial class App : System.Windows.Application
 
 	public void ApplyTaskbarEnabled(bool on)
 	{
+		// The icons beside the clock belong to whichever bar is on.
+		try { if (on && !_safeMode && !SettingsStore.ReadOnlyDiagnostics) { TrayHostService.Start(); } } catch { }
 		try { if (_taskbar != null) { if (on) { _taskbar.Activate(); } else { _taskbar.Deactivate(); } } } catch { }
+		try { if (!on) { TrayHostService.Stop(); } } catch { }
+		ApplyStandsBack();
+	}
+
+	// With Windows' own shell on, the keys and the screen edges are Windows' too.
+	private void ApplyStandsBack()
+	{
+		AppSettings s = SettingsStore.FastSnapshot;
+		if (_winHook != null)
+		{
+			_winHook.StandsBack = ShellProfileManager.StandsBack(s);
+		}
+		ApplySnapLayouts(s.SnapLayouts);
+	}
+
+	// The running shell itself, not a test or a maintenance command.
+	internal bool IsRunningShell => _isPrimary && !SettingsStore.ReadOnlyDiagnostics;
+
+	private bool _restarting;
+
+	// Look.Premium is read once at start.
+	internal static bool LookDiffers(AppSettings s) => Look.Premium == string.Equals(s.ShellLook, Look.ClassicId, StringComparison.OrdinalIgnoreCase);
+
+	internal void RestartForLook()
+	{
+		if (LookDiffers(SettingsStore.FastSnapshot))
+		{
+			RestartShell("another look");
+		}
+	}
+
+	// Starts the launcher again: the new one waits for this one to leave, and the supervisor sees one of them all the time.
+	internal void RestartShell(string why)
+	{
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+		{
+			if (!IsRunningShell || _restarting)
+			{
+				return;
+			}
+			try
+			{
+				_restarting = true;
+				Logger.Log("Restart: " + why);
+				Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--autostart --healed" + (_managed ? " --managed" : "") + (_pcSettings != null ? " --open-settings" : ""))
+				{
+					UseShellExecute = false,
+					WorkingDirectory = AppContext.BaseDirectory
+				})?.Dispose();
+				_exitReason = "restart: " + why;
+				ExitApp();
+			}
+			catch (Exception ex)
+			{
+				_restarting = false;
+				Logger.Log("Restart failed: " + ex.Message);
+			}
+		}, Array.Empty<object>());
 	}
 
 	// Dominant mode cascades: it also flips suspend-native and the custom taskbar (matches the tray handler, which
@@ -1730,7 +1790,8 @@ public partial class App : System.Windows.Application
 		bool pinDropTest = e.Args.Contains("--pindroptest");
 		bool seasonalRestore = e.Args.Contains("--seasonal-restore");
 		bool iconSet = e.Args.Contains("--icon-set");
-		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet;
+		bool soundSet = e.Args.Contains("--sound-set");
+		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet || soundSet;
 		// Safety net: unconditionally resume any native host a PRIOR unclean exit may have left suspended (no-op if none).
 		// Skip for mutex-free diagnostic CLIs: they must not resume hosts intentionally suspended by the live shell.
 		// The isolated taskbar runtime test replaces the live shell, so it must recover stale suspension first.
@@ -1891,6 +1952,11 @@ public partial class App : System.Windows.Application
 				{
 					// original, 81 or the name of a set in mods\icons; the running shell puts it on, as after a click.
 					IconSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--icon-set").Skip(1).FirstOrDefault(), e.Args.SkipWhile(a => a != "--desktop-folders").Skip(1).FirstOrDefault());
+				}
+				else if (soundSet)
+				{
+					// original, 81 or the name of a set in mods\sounds
+					SoundSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--sound-set").Skip(1).FirstOrDefault());
 				}
 				else if (restoreNativeShell)
 				{
@@ -3111,7 +3177,7 @@ public partial class App : System.Windows.Application
 		}
 		Task.Run((Action)delegate
 		{
-			if (settings.UseWin81Sounds) SoundScheme.Apply(); else SoundScheme.Revert();
+			SoundScheme.Sync(settings);
 		});
 		Task.Run(delegate
 		{
@@ -3143,7 +3209,7 @@ public partial class App : System.Windows.Application
 		{
 			// What the state-aware seasonal tray icons learned is read off the UI thread before the first tray icon arrives.
 			if (SettingsStore.PeekSeasonalAppIcons().AppIcons && !SettingsStore.PeekSeasonalTrayOriginal()) { SeasonalTrayIcons.Preload(); }
-			if (!_safeMode) { TrayHostService.Start(); }   // safe mode: leave the native tray host in place
+			if (!_safeMode && settings.TaskbarEnabled) { TrayHostService.Start(); }   // safe mode: leave the native tray host in place
 			BootTimeline.Mark("TrayHost.Start");
 		}
 		catch (Exception exTray)
@@ -3645,7 +3711,8 @@ public partial class App : System.Windows.Application
 			ReplaceStartButton = settings.ReplaceStartMenu,
 			ReplaceDesktopMenu = settings.ReplaceDesktopMenu,
 			ReplaceExplorerShortcut = settings.DominantMode,
-			DominantMode = settings.DominantMode
+			DominantMode = settings.DominantMode,
+			StandsBack = ShellProfileManager.StandsBack(settings)
 		};
 		BootTimeline.Mark("hook ctor");
 		// Hot corners: armed by the mouse hook's zone changes instead of a 10 Hz poll; the poll comes back whenever the
@@ -3891,7 +3958,7 @@ public partial class App : System.Windows.Application
 			{
 				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate { _charmsBar?.FinishReveal(open); }, Array.Empty<object>());
 			},
-			IsBlocked = () => TaskbarWindow.AnyFullscreenForeground()
+			IsBlocked = () => TaskbarWindow.AnyFullscreenForeground() || ShellProfileManager.StandsBack(SettingsStore.FastSnapshot)
 		};
 		}
 		catch (Exception exGesture) { Logger.Log("Charms edge gesture init failed: " + exGesture.Message); }
@@ -3997,6 +4064,10 @@ public partial class App : System.Windows.Application
 			try { SnapWatcher.EnsureNativeSnapAssistRestored(); }
 			catch (Exception ex5) { Logger.Log("Native snap-assist restore failed: " + ex5.Message); }
 			ApplySnapLayouts(SettingsStore.FastSnapshot.SnapLayouts);
+			if (Array.IndexOf(e.Args, "--open-settings") >= 0)
+			{
+				OpenPcSettings("Launcher");   // it was open before the restart
+			}
 		}, DispatcherPriority.Background, Array.Empty<object>());
 		// Custom Win8.1 system icons are DISABLED (user directive): they kept fighting Windows' icon cache, so we always
 		// keep the NATIVE This PC / Recycle Bin icons regardless of the ReplaceSystemIcons setting (the setting/profile
@@ -4021,7 +4092,17 @@ public partial class App : System.Windows.Application
 				BootTimeline.Mark("NotifyIcon");
 				_trayIcon.DoubleClick += delegate
 				{
-					((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
+					((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
+					{
+						if (ShellProfileManager.StandsBack(SettingsStore.FastSnapshot))
+						{
+							OpenPcSettings("Launcher");   // the way back from Windows' own shell
+						}
+						else
+						{
+							ToggleStart();
+						}
+					}, Array.Empty<object>());
 				};
 				StartLogo.Changed += delegate { TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false); };
 				// Re-tint the tray flag to the Start-menu accent whenever the theme changes (sync with Start).
@@ -4216,6 +4297,29 @@ public partial class App : System.Windows.Application
 			}, Array.Empty<object>());
 		};
 		menu.Items.Add(launcherSettingsItem);
+		// Style: macOS, Windows 8.1, Windows 7 or Windows itself, and the user's own setup once one was kept
+		ToolStripMenuItem styleMenu = new ToolStripMenuItem("Style");
+		foreach (ShellProfileDescriptor style in ShellProfileManager.Profiles.Append(ShellProfileManager.OwnSetup))
+		{
+			ToolStripMenuItem styleItem = new ToolStripMenuItem(style.Name)
+			{
+				Tag = style.Id,
+				ToolTipText = style.Summary
+			};
+			TrayMenuMetrics.MarkRadio(styleItem);
+			styleItem.Click += async delegate { await ShellProfileManager.ApplyAsync((string)styleItem.Tag); };
+			styleMenu.DropDownItems.Add(styleItem);
+		}
+		styleMenu.DropDownOpening += delegate
+		{
+			ShellProfileStatus now = ShellProfileManager.Known;
+			foreach (ToolStripMenuItem item in styleMenu.DropDownItems.OfType<ToolStripMenuItem>())
+			{
+				item.Checked = string.Equals(item.Tag as string, now.ActiveProfileId, StringComparison.OrdinalIgnoreCase);
+				item.Available = !string.Equals(item.Tag as string, ShellProfileIds.Custom, StringComparison.OrdinalIgnoreCase) || now.HasOwnSetup;
+			}
+		};
+		menu.Items.Add(styleMenu);
 		// The Share charm's screenshot tool is chosen in PC settings; the first-run detection stays here.
 		if (string.IsNullOrWhiteSpace(settings.ScreenshotApp))
 		{
@@ -4626,6 +4730,8 @@ public partial class App : System.Windows.Application
 			ApplyShellProfileLive(refreshed);
 			// A maintenance command (for example --seasonal-restore) may have changed the seasonal look.
 			ApplySeasonalLive();
+			ShellProfileManager.Describe();
+			RestartForLook();
 			if (had != (refreshed.IconSet, refreshed.ReplaceSystemIcons, refreshed.Replace81AppIcons, refreshed.IconDesktopFolders))
 			{
 				IconSets.Show();
@@ -5041,6 +5147,7 @@ public partial class App : System.Windows.Application
 		{
 			return;
 		}
+		on &= !ShellProfileManager.StandsBack(SettingsStore.FastSnapshot);
 		if (on && SnapLayouts.Instance == null)
 		{
 			SnapLayouts.Instance = new SnapLayouts();
@@ -5644,6 +5751,10 @@ public partial class App : System.Windows.Application
 			// the supervisor (which holds relaunch while the session end is pending) restores the shell if it is.
 			try { Logger.Log("Clean-exit marker withheld (WPF session-end fallback): the supervisor restores the shell if the session goes on."); } catch { }
 		}
+		else if (_restarting)
+		{
+			// no marker: if the new launcher does not come up, the supervisor starts one
+		}
 		else
 		{
 			try
@@ -5674,8 +5785,9 @@ public partial class App : System.Windows.Application
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { NativeShell.ResumeShellHosts(); } catch (Exception ex2) { Logger.Log("ResumeShellHosts failed: " + ex2.Message); }
-			try { _taskbar?.Deactivate(); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }
-			try { AppBar.ShowNativeTaskbar(); } catch (Exception ex4) { Logger.Log("ShowNativeTaskbar failed: " + ex4.Message); }
+			bool barsComeBack = _restarting && SettingsStore.FastSnapshot.TaskbarEnabled;   // then Windows' own bar does not show in between
+			try { _taskbar?.Deactivate(barsComeBack); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }
+			try { if (!barsComeBack) { AppBar.ShowNativeTaskbar(); } } catch (Exception ex4) { Logger.Log("ShowNativeTaskbar failed: " + ex4.Message); }
 		}
 		// Last-breath "exiting" only now: it is a synchronous write-through file write, and the panic hotkey / tray Exit
 		// must get the native shell back first. (On the session-end path the restore is skipped, so this stays early
@@ -5686,7 +5798,7 @@ public partial class App : System.Windows.Application
 		_snapWatcher?.Dispose();
 		try
 		{
-			if (!_sessionEnding && SystemIcons81.Wanted(SettingsStore.Load()))
+			if (!_sessionEnding && !_restarting && SystemIcons81.Wanted(SettingsStore.Load()))
 			{
 				SystemIcons81.Restore();
 			}

@@ -616,7 +616,7 @@ public sealed partial class PcSettingsWindow
 		pg.Add(CustomRow("sound.appvolume", apps, new Thickness(0.0)));
 		AppVolumes(apps, 4);
 		pg.Header("Sounds");
-		pg.Add(ToggleRow("sound.win81", SettingsStore.FastSnapshot.UseWin81Sounds, SetWin81Sounds, "The authentic Windows 8.1 system sounds. Turn off to get your own sound scheme back."));
+		pg.Add(SoundsRow("sound.set"));
 		pg.Add(LinkRow("sound.system", "Sound scheme and program events"));
 		pg.Header("More");
 		pg.Add(LinkRow("sound.settings", "Device, volume and balance"));

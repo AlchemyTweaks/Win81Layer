@@ -428,7 +428,19 @@ internal static class DesktopView
 
 	internal static void Warm()
 	{
-		RefreshStateAsync();
+		Thread wait = new Thread(delegate()
+		{
+			if (WaitReady(180000))
+			{
+				RefreshStateAsync();
+			}
+		})
+		{
+			IsBackground = true,
+			Name = "DesktopViewWait",
+			Priority = ThreadPriority.BelowNormal
+		};
+		wait.Start();
 	}
 
 	private static void RefreshStateAsync()
@@ -527,6 +539,7 @@ internal static class DesktopView
 		{
 			try
 			{
+				WaitReady(20000);
 				action();
 			}
 			catch (Exception ex)
@@ -543,8 +556,113 @@ internal static class DesktopView
 		thread.Start();
 	}
 
+	// ----- when Explorer may be asked
+	//
+	// Windows keeps the list of folder windows, the desktop among them, in Explorer. Asked for before Explorer has put it up,
+	// Windows starts a stand-in for it (rundll32), the desktop signs in there and is gone with it a moment later: for the whole
+	// session nobody finds the desktop's icons again. So nothing here asks before Explorer's desktop has stood for a while.
+
+	private const long ExplorerAgeMs = 12000L;
+
+	private const long StandsForMs = 3000L;
+
+	private static readonly object ReadyGate = new object();
+
+	private static uint _readyPid;
+
+	private static uint _seenPid;
+
+	private static long _seenAtMs;
+
+	private static int _missingLogged;
+
+	internal static bool MayAsk(long explorerAgeMs, long standsForMs) => explorerAgeMs >= ExplorerAgeMs && standsForMs >= StandsForMs;
+
+	internal static bool Ready
+	{
+		get
+		{
+			nint desktop = GetShellWindow();
+			if (desktop == 0 || GetWindowThreadProcessId(desktop, out uint pid) == 0)
+			{
+				return false;
+			}
+			lock (ReadyGate)
+			{
+				if (_readyPid == pid)
+				{
+					return true;
+				}
+			}
+			nint view = FindWindowEx(desktop, 0, "SHELLDLL_DefView", null);
+			for (nint worker = 0; view == 0 && (worker = FindWindowEx(0, worker, "WorkerW", null)) != 0;)
+			{
+				view = FindWindowEx(worker, 0, "SHELLDLL_DefView", null);
+			}
+			bool stands = view != 0 && FindWindowEx(view, 0, "SysListView32", null) != 0 && SendMessageTimeout(desktop, 0, 0, 0, 2u, 500u, out _) != 0;
+			long age = 0L;
+			try
+			{
+				using System.Diagnostics.Process explorer = System.Diagnostics.Process.GetProcessById((int)pid);
+				age = (long)(DateTime.Now - explorer.StartTime).TotalMilliseconds;
+			}
+			catch
+			{
+				stands = false;
+			}
+			lock (ReadyGate)
+			{
+				long now = Environment.TickCount64;
+				if (!stands || _seenPid != pid)
+				{
+					_seenPid = stands ? pid : 0u;
+					_seenAtMs = now;
+					return false;
+				}
+				if (!MayAsk(age, now - _seenAtMs))
+				{
+					return false;
+				}
+				_readyPid = pid;
+				_missingLogged = 0;
+				return true;
+			}
+		}
+	}
+
+	// On a worker only.
+	internal static bool WaitReady(int ms)
+	{
+		long until = Environment.TickCount64 + ms;
+		while (!Ready)
+		{
+			if (Environment.TickCount64 >= until)
+			{
+				return false;
+			}
+			Thread.Sleep(400);
+		}
+		return true;
+	}
+
+	[DllImport("user32.dll")]
+	private static extern nint GetShellWindow();
+
+	[DllImport("user32.dll")]
+	private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
+
+	[DllImport("user32.dll")]
+	private static extern nint SendMessageTimeout(nint hwnd, uint msg, nint w, nint l, uint flags, uint ms, out nint result);
+
 	private static IFolderView2? GetDesktopView()
 	{
+		if (!Ready)
+		{
+			return null;
+		}
 		Type t = Type.GetTypeFromCLSID(CLSID_ShellWindows);
 		if ((object)t == null)
 		{
@@ -559,6 +677,10 @@ internal static class DesktopView
 		object empty = 0;
 		if (shellWindows.FindWindowSW(ref loc, ref empty, 8, out int _, 1, out object disp) != 0 || disp == null)
 		{
+			if (Interlocked.Exchange(ref _missingLogged, 1) == 0)
+			{
+				Logger.Log("Desktop: Explorer does not list its desktop in this session; icons are found by their names until Explorer starts again");
+			}
 			return null;
 		}
 		if (!(disp is IServiceProvider sp))

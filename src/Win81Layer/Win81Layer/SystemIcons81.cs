@@ -218,6 +218,10 @@ internal static class SystemIcons81
 				changed = true;
 			}
 			DesktopFolders.Show(SettingsStore.FastSnapshot.IconDesktopFolders ? IconPath(ShellIconOverrides[0].File) : null);
+			if (DriveIcons.Show(_set))
+			{
+				changed = true;
+			}
 			// CRITICAL: only clear the shell icon cache when a value ACTUALLY changed. Apply() runs on EVERY boot, and
 			// RefreshIcons() calls ie4uinit -ClearIconCache — doing that unconditionally nukes the cache each boot and
 			// makes This PC / Recycle Bin fail to load until a later refresh (the reported "icons don't load" bug).
@@ -303,7 +307,7 @@ internal static class SystemIcons81
 			// so folders return to native even if the CLSID snapshot is gone; the RefreshIcons at the end repaints them.
 			RestoreShellIcons();
 			// Revert the native library-folder desktop.ini icons (own snapshot; byte-exact original restored).
-			bool mended = RestoreKnownFolderIcons() | RestoreMachineFolders();
+			bool mended = RestoreKnownFolderIcons() | RestoreMachineFolders() | DriveIcons.Show(null);
 			DesktopFolders.Show(null);
 			if (!IsApplied)
 			{
@@ -544,7 +548,7 @@ internal static class SystemIcons81
 	// Windows 11 no longer looks at the user's values above: it takes the plain folder's icon for the whole PC only. So
 	// these two are written there too, which needs an administrator; without one, plain folders keep their icon. The
 	// pictures lie where every account can read them.
-	private static string SharedDir => Mods.TestFolder is string test ? Path.Combine(test, "shared", "icons") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Win81Layer", "icons");
+	private static string SharedDir => Mods.TestFolder is string test ? Path.Combine(test, "Win81Layer", "icons") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Win81Layer", "icons");
 
 	private static string MachineSnapPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "machine-icons.snap");
 
@@ -560,13 +564,15 @@ internal static class SystemIcons81
 	}
 
 	// What is in the shared folder and not in use any more; the folders go with the last picture.
-	internal static void ClearShared(params string?[] keep)
+	internal static void ClearShared(params string?[] keep) => ClearShared("folder*.ico", keep);
+
+	internal static void ClearShared(string which, string?[] keep)
 	{
 		if (!Directory.Exists(SharedDir))
 		{
 			return;
 		}
-		foreach (string f in Directory.GetFiles(SharedDir, "folder*.ico").Where(f => !keep.Contains(f, StringComparer.OrdinalIgnoreCase)))
+		foreach (string f in Directory.GetFiles(SharedDir, which).Where(f => !keep.Contains(f, StringComparer.OrdinalIgnoreCase)))
 		{
 			try { File.Delete(f); } catch (Exception ex) { Logger.Log("[sysicons] shared icon: " + ex.Message); }
 		}

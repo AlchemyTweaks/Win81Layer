@@ -247,7 +247,8 @@ public sealed class TaskbarManager
 		RebuildForDisplays();
 	}
 
-	public void Deactivate()
+	// stayHidden: the launcher starts again at once, so Windows' own bar does not come up in between.
+	public void Deactivate(bool stayHidden = false)
 	{
 		_active = false;
 		_pinSettle?.Stop();
@@ -257,7 +258,10 @@ public sealed class TaskbarManager
 		}
 		_bars.Clear();
 		Volatile.Write(ref _wheelRouteBars, Array.Empty<TaskbarWindow>());
-		AppBar.ShowNativeTaskbar();
+		if (!stayHidden)
+		{
+			AppBar.ShowNativeTaskbar();
+		}
 		ScreenRoom.GiveBack();
 	}
 

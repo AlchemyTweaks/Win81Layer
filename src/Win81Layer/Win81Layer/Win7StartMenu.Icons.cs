@@ -61,6 +61,15 @@ internal static class W7Icons
 
     internal static event Action<string>? Loaded;
 
+    // Other icons were chosen for the programs: what is here is of no use any more, and the menu asks again.
+    internal static event Action? Replaced;
+
+    internal static void Changed()
+    {
+        Clear();
+        Replaced?.Invoke();
+    }
+
     // QA: load on the calling thread, never start the worker.
     internal static bool Synchronous;
 
@@ -408,6 +417,11 @@ internal static class W7Icons
     // bitmap down would blur it.
     private static Entry LoadEntry(string path, int box, int px, string name)
     {
+        // a set of the user's own, and the shape of its pictures: they have a ground of their own
+        if (AppIconOverrides.ForRow(path, name, px) is ImageSource ofSet)
+        {
+            return new Entry(ofSet, IconPlate.None, IsLetter: false, Plated: null, Environment.TickCount64);
+        }
         ImageSource? img = LoadExact(path, px);
         BitmapSource? main = null;
         if (img is BitmapSource bs && bs.PixelWidth == px && bs.PixelHeight == px)

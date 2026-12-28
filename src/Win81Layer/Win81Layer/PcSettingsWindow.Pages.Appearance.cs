@@ -71,13 +71,21 @@ public sealed partial class PcSettingsWindow
 		{
 			IconSets.Choose(sets[i].Id);
 			RebuildCurrentPage();
-		}, "Folders, This PC, the Recycle Bin and Windows' own apps, everywhere at once. Every other app keeps its icon, and \"Original\" brings all of them back. Plain folders change for every account on this PC; those that show a preview of their contents stay yellow."));
+		}, "Folders, drives, This PC, the Recycle Bin and the programs the set has a picture of, everywhere at once. \"Original\" brings all of them back. Plain folders and drives change for every account on this PC; folders that show a preview of their contents stay yellow."));
+		if (IconSets.Active(s) != null)
+		{
+			pg.Add(ToggleRow("appearance.iconshape", IconSets.Shapes(s), delegate(bool on)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.IconSetShape = on; });
+				AppIconOverrides.RefreshAllSurfaces();
+			}, "Programs the set has no picture of keep their own logo, on a rounded tile like the others. On the bar and in Start."));
+		}
 		pg.Add(ToggleRow("appearance.deskfolders", s.IconDesktopFolders, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.IconDesktopFolders = on; });
 			SettingsWorld.Current.ApplyShellIcons();
 		}, "For the icons chosen above: folders on the desktop show them too, instead of a preview of what is inside. Each gets a small hidden file, which goes away with this switch or with \"Original\"."));
-		pg.Add(ButtonRow("appearance.iconfolder", "Open folder", IconSets.OpenFolder, "Put a folder with .png or .ico files here to choose it above"));
+		pg.Add(ButtonRow("appearance.iconfolder", "Open folder", IconSets.OpenFolder, "Put a folder with .png or .ico files here to choose it above. A file called like a program, discord.png say, stands for that program"));
 		pg.Add(ToggleRow("appearance.shellicons", s.ReplaceSystemIcons && IconSets.Active(s) == null, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.ReplaceSystemIcons = on; x.IconSet = ""; });
@@ -90,7 +98,8 @@ public sealed partial class PcSettingsWindow
 			SettingsWorld.Current.ApplyShellIcons();
 			AppIconOverrides.RefreshAllSurfaces();
 		}, "Authentic Win8.1 / Office 2013 icons on Start tiles, the all-apps list and taskbar pins. Swaps live."));
-		pg.Add(ToggleRow("appearance.sounds81", s.UseWin81Sounds, SetWin81Sounds, "The authentic Windows 8.1 system sounds. Turn off to get your own sound scheme back."));
+		pg.Add(SoundsRow("appearance.sounds"));
+		pg.Add(ButtonRow("appearance.soundfolder", "Open folder", SoundSets.OpenFolder, "Put a folder with .wav files here to choose it above"));
 		pg.Header("Motion");
 		pg.Add(KnobRow("appearance.motion"));
 		pg.Add(DrillRow("appearance.frames", CompositionProfiles.Resolve(DesktopComposition.Mode).Name, delegate { Navigate("appearance/frames", null, push: true); }));
@@ -100,10 +109,15 @@ public sealed partial class PcSettingsWindow
 		return pg.Done();
 	}
 
-	private void SetWin81Sounds(bool on)
+	// On two pages: here and under Sound. A choice is heard at once.
+	private FrameworkElement SoundsRow(string id)
 	{
-		SettingsStore.Update(delegate(AppSettings x) { x.UseWin81Sounds = on; });
-		SettingsWorld.Current.SetWin81Sounds(on);
+		(string Id, string Label)[] sets = SoundSets.Choices();
+		return SegmentedRow(id, sets.Select(c => c.Label).ToArray(), Array.FindIndex(sets, c => c.Id == SoundSets.Choice(SettingsStore.FastSnapshot)), delegate(int i)
+		{
+			SoundSets.Choose(sets[i].Id);
+			SoundSets.Play(sets[i].Id);
+		}, "What Windows plays for notifications, warnings and devices. An event a set has no sound for keeps Windows' own, and \"Original\" brings your sound scheme back.");
 	}
 
 	private static string PointerChoiceLabel(AppSettings s)
@@ -138,6 +152,7 @@ public sealed partial class PcSettingsWindow
 	private void BuildLookSection(Pg pg, AppSettings s)
 	{
 		pg.Header("Look");
+		pg.Add(DrillRow("appearance.style", ShellProfileManager.Known.ActiveProfileName, delegate { Navigate("launcher", "launcher.profile", push: true); }, "macOS, Windows 8.1, Windows 7 or Windows itself, with one click"));
 		StackPanel look = new StackPanel();
 		_seasonTiles = new WrapPanel { Orientation = Orientation.Horizontal };
 		_seasonTilesGen = _buildGen;
@@ -184,7 +199,7 @@ public sealed partial class PcSettingsWindow
 			HubSettings.Update(delegate(AppSettings x) { x.ShellLook = i == 1 ? Look.ClassicId : Look.PremiumId; });
 			Follow(i == 1);
 		}, "Premium: rounded, floating and warm. Windows 8.1: the flat square look the launcher started with."));
-		Button now = HubButton("Restart now", delegate { SettingsLink.Command(LogonTask.CanonicalExe); });
+		Button now = HubButton("Restart now", delegate { HostApp?.RestartShell("asked in PC settings"); });
 		AutomationProperties.SetName(now, "Restart the launcher now");
 		ask.Children.Add(Separator());
 		ask.Children.Add(RowShell("Restart the launcher", "The new style starts with it", null, now, out _));
@@ -1563,19 +1578,13 @@ public sealed partial class PcSettingsWindow
 			return "8.1";
 		case "Alchemy Enhanced":
 			return "Alchemy";
-		case "Windows 8.1 Enhanced":
-			return "8.1 Enhanced";
-		case "Windows 7 Enhanced":
-			return "7 Enhanced";
-		case "Windows Native / Recovery":
-			return "Native / recovery";
 		}
 		string s = label.Replace(" (Authentic)", "", StringComparison.Ordinal);
 		return s.StartsWith("Windows ", StringComparison.Ordinal) ? s.Substring(8) : s;
 	}
 
 	// A 136x64 mode tile (composition modes, experience profiles): accent tone fill, glyph and a short caption.
-	private Button ModeTile(string label, char glyph, bool selected, Action onClick)
+	private Button ModeTile(string label, char glyph, bool selected, Action onClick, string? caption = null)
 	{
 		Grid g = new Grid
 		{
@@ -1601,7 +1610,7 @@ public sealed partial class PcSettingsWindow
 			Background = new SolidColorBrush(TileStripColor()),
 			Child = new TextBlock
 			{
-				Text = ShortTileName(label),
+				Text = caption ?? ShortTileName(label),
 				Foreground = Brushes.White,
 				FontFamily = SegoeUi,
 				FontSize = 11.0,
@@ -1628,7 +1637,7 @@ public sealed partial class PcSettingsWindow
 			ToolTip = label
 		};
 		b.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
-		AutomationProperties.SetName(b, label + (selected ? " (selected)" : ""));
+		AutomationProperties.SetName(b, (caption ?? label) + (selected ? " (selected)" : ""));
 		b.Click += delegate { onClick(); };
 		return b;
 	}

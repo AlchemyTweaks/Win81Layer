@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -23,6 +24,7 @@ internal static class AppIconOverrides
 		["microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.mail"] = "Mail_Windows_8.1",
 		["microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.calendar"] = "Calendar_Windows_8.1",
 		["Microsoft.BingWeather_8wekyb3d8bbwe!App"] = "Weather_Windows_8.1",
+		["Microsoft.Office.OUTLOOK.EXE.15"] = "Outlook",
 		["Claude_pzs8sxrjxfjjc!Claude"] = "Claude",
 		["308046B0AF4A39CB"] = "Firefox",
 		["VisualStudio.10dcc039"] = "VisualStudio",
@@ -126,12 +128,70 @@ internal static class AppIconOverrides
 
 	internal static ImageSource? TryGet(AppEntry e)
 	{
-		return FromKey((!string.IsNullOrEmpty(e.AppId)) ? e.AppId : StripAppsFolder(e.LaunchPath), small: false);
+		return FromKey((!string.IsNullOrEmpty(e.AppId)) ? e.AppId : StripAppsFolder(e.LaunchPath), small: false) ?? OfProgram(false, e.Name, e.AppId, e.LaunchPath);
 	}
 
 	internal static bool Has(AppEntry e)
 	{
-		return AssetFor(e) != null;
+		return AssetFor(e) != null || OfProgram(false, e.Name, e.AppId, e.LaunchPath) != null;
+	}
+
+	// The set's picture for any other program, by the name of its .exe or its own. A web app is known by its own name only:
+	// its .exe is the browser's.
+	private static ImageSource? OfProgram(bool small, string? name, params string?[] paths)
+	{
+		if (Set is not string set)
+		{
+			return null;
+		}
+		if (!paths.Any(p => p != null && p.Contains("._crx_", StringComparison.OrdinalIgnoreCase)))
+		{
+			foreach (string? path in paths)
+			{
+				if (path != null && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && IconSets.PictureOf(set, path.Substring(path.LastIndexOfAny(Separators) + 1)[..^4], small) is ImageSource byExe)
+				{
+					return byExe;
+				}
+			}
+		}
+		return string.IsNullOrWhiteSpace(name) ? null : IconSets.PictureOf(set, name, small);
+	}
+
+	// What stands among the programs in Start and is none: it keeps the look of a sheet of paper.
+	private static readonly HashSet<string> Papers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".txt", ".htm", ".html", ".chm", ".pdf", ".url", ".rtf", ".doc", ".docx", ".md", ".xml", ".log" };
+
+	private static readonly char[] Separators = { '\\', '/', '!' };
+
+	private const int BarPx = 96;
+
+	private static bool Shapes => IconSets.Shapes(SettingsStore.Current);
+
+	// The size to load a program's own icon at: the bar's, or a larger one when a tile is drawn from it.
+	internal static int SourcePx(int px) => Shapes ? Math.Max(px, 2 * BarPx) : px;
+
+	// A program's own icon as the bar shows it: in the shape of the set, or made visible on a dark bar.
+	internal static ImageSource? Own(ImageSource? icon) => Shapes ? IconShape.Of(icon, BarPx) : AppInventory.EnsureVisibleOnDark(icon);
+
+	// The icon of a pinned app: the one in place of its own, or its own.
+	internal static ImageSource? IconOf(PinnedApp p, Func<ImageSource?> own)
+	{
+		ImageSource? other = On ? Resolve(p) : null;
+		return other == null ? Own(own()) : Set != null ? other : AppInventory.EnsureVisibleOnDark(other);
+	}
+
+	// An icon of the Start menu's lists at its exact size. Null: the row shows the program's own icon. Any thread.
+	internal static ImageSource? ForRow(string path, string name, int px)
+	{
+		if (Set == null || !(path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)))
+		{
+			return null;
+		}
+		string id = StripAppsFolder(path)!;
+		if ((FromKey(id, small: true) ?? ResolveByExe(id) ?? OfProgram(true, name, id)) is BitmapSource ready)
+		{
+			return IconSets.Sized(ready, px);
+		}
+		return Shapes && !Papers.Contains(System.IO.Path.GetExtension(id)) && !id.Contains("://", StringComparison.Ordinal) && AppInventory.LoadIconExact(path, Math.Max(64, 2 * px)) is BitmapSource own ? IconShape.Of(own, px) : null;
 	}
 
 	private static string? AssetFor(AppEntry e)
@@ -183,7 +243,15 @@ internal static class AppIconOverrides
 		{
 			return byAumid;
 		}
-		return ResolveByExe(p.ExePath) ?? ResolveByExe(p.LaunchPath);
+		return ResolveByExe(p.ExePath) ?? ResolveByExe(p.LaunchPath) ?? OfProgram(true, p.Name, p.Aumid, p.ExePath, p.LaunchPath);
+	}
+
+	// The icon of a running window by its app id and its .exe.
+	internal static ImageSource? ResolveWindow(string? aumid, string? exePath, out bool ofSet)
+	{
+		ImageSource? icon = (string.IsNullOrEmpty(aumid) ? null : ResolveByAumid(aumid)) ?? ResolveByExe(exePath) ?? OfProgram(true, null, aumid, exePath);
+		ofSet = icon != null && Set != null;
+		return icon;
 	}
 
 	internal static ImageSource? ResolveByAumid(string? aumid)
@@ -335,6 +403,7 @@ internal static class AppIconOverrides
 		catch
 		{
 		}
+		W7Icons.Changed();
 		try
 		{
 			StartScreen.RefreshAppIcons();

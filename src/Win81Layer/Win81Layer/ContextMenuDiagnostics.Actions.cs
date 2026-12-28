@@ -237,8 +237,10 @@ internal static partial class ContextMenuDiagnostics
 			DesktopShell.TestDir = null;
 
 			// the real desktop, only read: each icon must be found as the exact file behind it
+			Check("desktop-asked-only-when-it-stands", !DesktopView.MayAsk(3500, 60000) && !DesktopView.MayAsk(60000, 1000) && DesktopView.MayAsk(12000, 3000), DesktopView.Ready ? "ready" : "waits");
+			bool ready = await Task.Run(() => DesktopView.WaitReady(15000));
 			(int count, int exact, double ms, string wrong) = await OnSta(ReadDesktop);
-			Check("desktop-icons-are-exact", count > 0 && exact == count, $"{exact} of {count}, {ms:F1} ms each{wrong}");
+			Check("desktop-icons-are-exact", count > 0 && exact == count, $"{exact} of {count}, {ms:F1} ms each{wrong}" + (ready && count == 0 ? " (Explorer does not list its desktop in this session)" : string.Empty));
 		}
 		catch (Exception ex)
 		{

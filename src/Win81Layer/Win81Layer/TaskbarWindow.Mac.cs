@@ -101,15 +101,20 @@ public partial class TaskbarWindow
 			LeftCluster.Children.Remove(SearchBtn);
 			TrayRoot.Children.Insert(TrayRoot.Children.IndexOf(ClockPanel), SearchBtn);
 			SearchBtn.Width = 32.0;
-			// one line: the date, then the time
+			// the clock as on a Mac: one line of the same writing, the day and the date, then the time, last on the bar
 			ClockText.Orientation = Orientation.Horizontal;
 			ClockText.Children.Remove(ClockDate);
 			ClockText.Children.Insert(0, ClockDate);
+			ClockDate.FontFamily = ClockTime.FontFamily = MenuFont;
+			ClockDate.FontWeight = ClockTime.FontWeight = FontWeights.SemiBold;
 			ClockDate.FontSize = ClockTime.FontSize = 12.5;
 			ClockDate.SetResourceReference(TextBlock.ForegroundProperty, "TB.Ink");
 			ClockDate.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
+			ClockHover.Margin = new Thickness(1.0, 3.0, 5.0, 3.0);   // (the corner of the screen belongs to the clock too)
 		}
 	}
+
+	private static readonly FontFamily MenuFont = new FontFamily("Segoe UI Variable Text, Segoe UI");
 
 	private string ClockDateFormat => _orientedVertical == true ? "d/M" : _role == BarRole.Menu ? "ddd d MMM" : "ddd, d MMM";
 

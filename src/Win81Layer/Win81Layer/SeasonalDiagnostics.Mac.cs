@@ -163,6 +163,9 @@ internal static partial class SeasonalDiagnostics
 		Mods.TestFolder = Path.Combine(outDir, "mods");
 		PointerSetChecks(outDir, real, Check);
 		IconSetChecks(outDir, real, Check);
+		SoundChecks(outDir, Check);
+		ProgramIconChecks(outDir, real, Check);
+		StyleChecks(outDir, real, Check);
 		foreach (string look in new[] { "rest", "dark", "light" })
 		{
 			AppSettings s = look == "rest" ? RestSettings(mac) : mac.Clone();
@@ -337,7 +340,7 @@ internal static partial class SeasonalDiagnostics
 			SystemIcons81.ClearShared(sharedTwo);
 			bool kept1 = !File.Exists(sharedOne) && File.Exists(sharedTwo);
 			SystemIcons81.ClearShared();
-			check("icons-shared", copies && kept1 && !Directory.Exists(Path.Combine(mods, "shared")) && File.Exists(Path.Combine(folder, "folder.png")), sharedTwo);
+			check("icons-shared", copies && kept1 && !Directory.Exists(Path.Combine(mods, "Win81Layer")) && File.Exists(Path.Combine(folder, "folder.png")), sharedTwo);
 
 			// back to the original icons a full bin looks full at once
 			const string bin81 = "{645FF040-5081-101B-9F08-00AA002F954E}|", dll = "%SystemRoot%\\System32\\imageres.dll,";

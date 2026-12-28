@@ -226,6 +226,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private Window? _menuHost;
 
+	// The sign that opens the Action Center: on the menu bar the two switches of a Mac's Control Center.
+	private System.Windows.Media.ImageSource? NotifySign(int px) => _role == BarRole.Menu ? TraySymbols.Controls(px) : TraySymbols.Notifications(px);
+
 	internal static readonly string[] SharedHostExes = new string[8] { "applicationframehost.exe", "mmc.exe", "rundll32.exe", "dllhost.exe", "pythonw.exe", "python.exe", "javaw.exe", "java.exe" };
 
 	private bool _trayTelemetryBusy;
@@ -816,7 +819,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			// Prefer the AUTHENTIC Win8.1 Action Center flag (ActionCenter.dll) at this bar's tray frame (1:1, ink-centred
 			// canvas, same as network/volume); keep the recreated PNG as fallback. ApplyTrayIconMetrics refreshes it on resize.
-			System.Windows.Media.ImageSource notif = TraySymbols.Notifications(_trayPx) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", _trayPx);
+			System.Windows.Media.ImageSource notif = NotifySign(_trayPx) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", _trayPx);
 			if (notif != null) { NotifIcon81.Source = notif; }
 		}
 		ApplyClockText();
@@ -833,7 +836,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		try
 		{
-			bool left = pos == "Left";
+			bool left = pos == "Left" || _role == BarRole.Menu;   // the clock ends the menu bar, as on a Mac
 			int desired;
 			if (left)
 			{
@@ -972,7 +975,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.TraySlotWidth"] = TaskbarMetrics.TraySlotPx(px) / s;
 		_trayPx = px;
 		_tray?.SetTrayPx(px);
-		System.Windows.Media.ImageSource flag = TraySymbols.Notifications(px) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", px);
+		System.Windows.Media.ImageSource flag = NotifySign(px) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", px);
 		if (flag != null && NotifIcon81 != null)
 		{
 			NotifIcon81.Source = flag;
@@ -1840,13 +1843,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return;
 		}
-		bool replace81 = AppIconOverrides.On;
 		List<(PinnedApp Pin, ImageSource Icon)> resolved = new List<(PinnedApp, ImageSource)>(pins.Length);
 		foreach (PinnedApp p in pins)
 		{
 			try
 			{
-				ImageSource real = AppInventory.EnsureVisibleOnDark((replace81 ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
+				ImageSource real = AppIconOverrides.IconOf(p, () => PinIcon(p));
 				if (real == null || IconResolver.IsBlank(real))
 				{
 					continue;
@@ -1934,7 +1936,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			return fromFile;
 		}
-		ImageSource real = AppInventory.EnsureVisibleOnDark((AppIconOverrides.On ? AppIconOverrides.Resolve(p) : null) ?? PinIcon(p));
+		ImageSource real = AppIconOverrides.IconOf(p, () => PinIcon(p));
 		// Guarantee a real, non-blank icon: EnsureVisibleOnDark for dark-glyph contrast, then EnsureNonBlank so a
 		// pin whose IconPath/ExePath/LaunchPath all fail (or resolve to a blank/white handle) shows a letter tile
 		// instead of a white circle. Never null now, so cache unconditionally.
@@ -2133,9 +2135,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	}
 
 	// An app's own icon for a card on the desktop: any thread of its own, at the size asked for.
-	internal static ImageSource IconOf(PinnedApp p, int px) => IconResolver.EnsureNonBlank(AppInventory.EnsureVisibleOnDark(PinIcon(p, px)), p.Name);
+	internal static ImageSource IconOf(PinnedApp p, int px) => IconResolver.EnsureNonBlank(AppIconOverrides.IconOf(p, () => PinIcon(p, AppIconOverrides.SourcePx(px))), p.Name);
 
-	private static ImageSource? PinIcon(PinnedApp p) => PinIcon(p, PinIconPixels());
+	private static ImageSource? PinIcon(PinnedApp p) => PinIcon(p, AppIconOverrides.SourcePx(PinIconPixels()));
 
 	private static ImageSource? PinIcon(PinnedApp p, int px)
 	{
@@ -4674,11 +4676,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			if (icon == null)
 			{
+				bool ready = false;   // a picture of a set of the user's own: shown as it is
 				try
 				{
-					if (AppIconOverrides.On && !string.IsNullOrEmpty(windowAppId))
+					// By app id, then by exe name: desktop apps (Firefox/devenv/Code) tag no window AUMID. Before the native
+					// LoadIcon fallback, or a running window would keep its native taskbar icon.
+					if (AppIconOverrides.On)
 					{
-						icon = AppIconOverrides.ResolveByAumid(windowAppId);
+						icon = AppIconOverrides.ResolveWindow(windowAppId, exePath, out ready);
 					}
 				}
 				catch
@@ -4686,12 +4691,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				}
 				try
 				{
-					// Desktop apps (Firefox/devenv/Code) tag no window AUMID, so resolve the 8.1 override by exe name BEFORE the
-					// native LoadIcon fallback — otherwise a running window keeps its native taskbar icon.
-					if (icon == null && AppIconOverrides.On)
-					{
-						icon = AppIconOverrides.ResolveByExe(exePath);
-					}
 					// The Settings window runs in a host that has no icon of its own (nor, on newer builds, an app id): the app's.
 					if (icon == null && !string.IsNullOrEmpty(exePath))
 					{
@@ -4713,7 +4712,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 						{
 							// A genuine File Explorer window (Explorer AUMID, or none) — apply the 8.1 File Explorer override
 							// so explorer.exe windows get the icon too (Win+E / folders opened outside the pin).
-							icon = AppIconOverrides.ResolveByAumid(ExplorerAumid);
+							icon = AppIconOverrides.ResolveWindow(ExplorerAumid, null, out ready);
 						}
 					}
 					else if (icon == null && !string.IsNullOrEmpty(exePath) && !IsSharedHostExe(exePath))
@@ -4730,7 +4729,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				}
 				// Guarantee a real, non-blank icon so a running window whose icon resolves to a blank/white handle (common
 				// for Electron/Chromium apps like Gather) shows its title initial instead of a white circle.
-				icon = IconResolver.EnsureNonBlank(AppInventory.EnsureVisibleOnDark(icon), tw.Title);
+				icon = IconResolver.EnsureNonBlank(ready ? icon : AppIconOverrides.Own(icon), tw.Title);
 			}
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{

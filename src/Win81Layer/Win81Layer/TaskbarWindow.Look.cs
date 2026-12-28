@@ -103,7 +103,7 @@ public partial class TaskbarWindow
 				AppIsland.Margin = default;
 				AppIsland.CornerRadius = default;
 				AppIsland.BorderThickness = default;
-				ActionCenterBtn.Margin = new Thickness(0.0, 0.0, 6.0, 0.0);
+				ActionCenterBtn.Margin = default;
 			}
 		}
 	}
@@ -210,7 +210,7 @@ public partial class TaskbarWindow
 		if (_role == BarRole.Menu)
 		{
 			ClockText.MinWidth = 0.0;
-			ClockText.Margin = new Thickness(9.0, 0.0, 9.0, 0.0);
+			ClockText.Margin = new Thickness(9.0, 0.0, 13.0, 0.0);
 			return;
 		}
 		ClockText.MinWidth = !Look.Premium ? (date ? 70.0 : 40.0) : date ? 60.0 : 36.0;
@@ -256,8 +256,9 @@ public partial class TaskbarWindow
 		_tray.Muted = false;
 		_tray.SetNetwork(up: true, wifi: false);
 		TrayPanel.Visibility = Visibility.Visible;
-		ClockTime.Text = "18:30";
-		ClockDate.Text = "Fri, 25 Dec";
+		System.DateTime sample = new System.DateTime(2026, 12, 25, 18, 30, 0);
+		ClockTime.Text = sample.ToString("HH:mm");
+		ClockDate.Text = sample.ToString(ClockDateFormat);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		for (int pass = 0; pass < 4; pass++)
 		{

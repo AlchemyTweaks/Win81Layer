@@ -96,7 +96,7 @@ internal interface ISettingsWorld
 	void SetToggleKeys(bool on);
 
 	// The launcher's own Windows-touching options (sound scheme, shell icons, lock screen, autostart).
-	void SetWin81Sounds(bool on);
+	void ApplySounds();
 
 	void ApplyShellIcons();
 
@@ -671,17 +671,7 @@ internal sealed partial class RealSettingsWorld : ISettingsWorld
 
 	public void SetToggleKeys(bool on) => Mutate("keyboard.toggle", () => AccessibilityKeys.SetToggle(on));
 
-	public void SetWin81Sounds(bool on) => Mutate("sound.win81", delegate
-	{
-		if (on)
-		{
-			SoundScheme.Apply();
-		}
-		else
-		{
-			SoundScheme.Revert();
-		}
-	});
+	public void ApplySounds() => Mutate("sound.set", () => Task.Run(() => SoundScheme.Sync(SettingsStore.Load())));
 
 	public void ApplyShellIcons() => Mutate("appearance.shellicons", delegate
 	{

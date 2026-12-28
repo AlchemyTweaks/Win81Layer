@@ -52,8 +52,48 @@ internal static class IconSets
 		["terminal"] = new[] { "terminal" },
 		["task-manager"] = new[] { "task-manager", "activity-monitor", "system-monitor" },
 		["remote-desktop"] = new[] { "remote-desktop" },
-		["paint"] = new[] { "paint" }
+		["paint"] = new[] { "paint" },
+		["drive"] = new[] { "drive", "drive-harddisk" },
+		["drive-system"] = new[] { "drive-system", "drive-harddisk-root", "drive", "drive-harddisk" },
+		["drive-usb"] = new[] { "drive-usb", "drive-removable-media-usb", "drive-removable-media" },
+		["drive-optical"] = new[] { "drive-optical" },
+		["drive-network"] = new[] { "drive-network", "folder-remote" }
 	};
+
+	// Programs. A file called like the program (its .exe, or its name with - for spaces) stands for it, whatever program
+	// that is; these are the ones that go by more than one name.
+	private static readonly Dictionary<string, string[]> Programs = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+	{
+		["chrome"] = new[] { "chrome", "google-chrome" },
+		["vscode"] = new[] { "vscode", "visual-studio-code", "code" },
+		["visual-studio"] = new[] { "visual-studio", "devenv" },
+		["obs"] = new[] { "obs", "obs-studio", "obs64", "obs32" },
+		["steam"] = new[] { "steam", "steamwebhelper" },
+		["spotify"] = new[] { "spotify", "spotify-client" },
+		["zoom"] = new[] { "zoom", "zoom-workplace" },
+		["whatsapp"] = new[] { "whatsapp", "whatsapp.root" },
+		["github"] = new[] { "github", "github-desktop", "githubdesktop" },
+		["google-drive"] = new[] { "google-drive", "googledrivefs" },
+		["word"] = new[] { "word", "ms-word", "winword" },
+		["excel"] = new[] { "excel", "ms-excel" },
+		["powerpoint"] = new[] { "powerpoint", "ms-powerpoint", "powerpnt" },
+		["onenote"] = new[] { "onenote", "ms-onenote" },
+		["outlook"] = new[] { "outlook", "ms-outlook", "olk", "outlook-(classic)" },
+		["access"] = new[] { "access", "ms-access", "msaccess" },
+		["onedrive"] = new[] { "onedrive" },
+		["pgadmin"] = new[] { "pgadmin", "pgadmin4", "pgadmin-4" },
+		["skype"] = new[] { "skype", "skype-for-business", "lync" },
+		["mendeley"] = new[] { "mendeley", "mendeley-reference-manager" },
+		["edge"] = new[] { "edge", "msedge", "microsoft-edge" },
+		["python"] = new[] { "python", "pythonw" }
+	};
+
+	private static readonly Dictionary<string, string> ProgramOf = Programs.SelectMany(p => p.Value.Select(n => (Name: n, Role: p.Key))).ToDictionary(p => p.Name, p => p.Role, StringComparer.OrdinalIgnoreCase);
+
+	// The names that mean a part of Windows: no other program takes such a picture because it happens to be called so.
+	private static readonly HashSet<string> Taken = Known.Values.SelectMany(n => n).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+	private static string[] NamesOf(string role) => Known.TryGetValue(role, out string[]? a) || Programs.TryGetValue(role, out a) ? a : new[] { role };
 
 	// The Windows 8.1 file or picture each of these stands in for.
 	private static readonly Dictionary<string, string> RoleOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -67,6 +107,9 @@ internal static class IconSets
 		["Calendar_Windows_8.1"] = "calendar", ["Weather_Windows_8.1"] = "weather", ["Clock_81"] = "clock", ["Notepad_81"] = "notepad",
 		["ControlPanel_81"] = "control-panel", ["Cmd_81"] = "terminal", ["PowerShell_81"] = "terminal", ["Terminal_81"] = "terminal",
 		["TaskManager_81"] = "task-manager", ["RemoteDesktop_81"] = "remote-desktop", ["Paint_81"] = "paint",
+		["Word_2013"] = "word", ["Excel_2013"] = "excel", ["PowerPoint_2013"] = "powerpoint", ["OneNote_2013"] = "onenote", ["Access_2013"] = "access",
+		["OneDrive_Windows_8.1"] = "onedrive", ["Firefox"] = "firefox", ["VSCode"] = "vscode", ["VisualStudio"] = "visual-studio", ["Claude"] = "claude", ["Registry_81"] = "regedit",
+		["Outlook"] = "outlook", ["drive"] = "drive", ["drive-system"] = "drive-system", ["drive-usb"] = "drive-usb", ["drive-optical"] = "drive-optical", ["drive-network"] = "drive-network",
 		["Folder81"] = "folder", ["Documents_81"] = "documents", ["Pictures_81"] = "pictures", ["Videos_81"] = "videos", ["Computer_81"] = "this-pc"
 	};
 
@@ -139,9 +182,9 @@ internal static class IconSets
 	}
 
 	// For the macOS style profile: the user's own Mac set when there is one, otherwise the original icons.
-	internal static string ForMac() => Names().FirstOrDefault(n => n.StartsWith("Mac", StringComparison.OrdinalIgnoreCase) || n.StartsWith("Apple", StringComparison.OrdinalIgnoreCase)) ?? "";
+	internal static string ForMac() => Names().FirstOrDefault(IsMac) ?? "";
 
-	private static string? FileOf(string set, string role) => Known[role].SelectMany(n => new[] { ".png", ".ico" }.Select(e => Path.Combine(FolderPath, set, n + e))).FirstOrDefault(File.Exists);
+	private static string? FileOf(string set, string role) => NamesOf(role).SelectMany(n => new[] { ".png", ".ico" }.Select(e => Path.Combine(FolderPath, set, n + e))).FirstOrDefault(File.Exists);
 
 	// The icon file for the shell in place of a Windows 8.1 one; null when the set has none. Its name changes with its
 	// content: the shell shows an old picture as long as the path is the same.
@@ -173,12 +216,22 @@ internal static class IconSets
 	}
 
 	// The picture for a Start tile or a button of the bar in place of a Windows 8.1 one.
-	internal static ImageSource? PictureFor(string set, string asset81, bool small)
+	internal static ImageSource? PictureFor(string set, string asset81, bool small) => RoleOf.TryGetValue(asset81, out string? role) && FileOf(set, role) is string source ? Picture(set, role, source, small) : null;
+
+	// The picture for a program by the name of its .exe or its own name.
+	internal static ImageSource? PictureOf(string set, string program, bool small)
 	{
-		if (!RoleOf.TryGetValue(asset81, out string? role) || FileOf(set, role) is not string source)
+		string name = program.Trim().Replace(' ', '-');
+		if (!IsName(name) || Taken.Contains(name))
 		{
 			return null;
 		}
+		string role = ProgramOf.GetValueOrDefault(name) ?? name.ToLowerInvariant();
+		return FileOf(set, role) is string source ? Picture(set, role, source, small) : null;
+	}
+
+	private static ImageSource? Picture(string set, string role, string source, bool small)
+	{
 		return Pictures.GetOrAdd(source + "|" + File.GetLastWriteTimeUtc(source).Ticks + (small ? "|s" : "|l"), delegate
 		{
 			try
@@ -195,6 +248,12 @@ internal static class IconSets
 		});
 	}
 
+	// Whether the programs the set has no picture of stand on a tile of the same shape: unless it was said otherwise, with
+	// a set of Mac icons only.
+	internal static bool Shapes(AppSettings s) => Active(s) is string set && (s.IconSetShape ?? IsMac(set));
+
+	private static bool IsMac(string set) => set.StartsWith("Mac", StringComparison.OrdinalIgnoreCase) || set.StartsWith("Apple", StringComparison.OrdinalIgnoreCase);
+
 	// Changes with the choice and the files behind it.
 	internal static string Stamp(AppSettings s)
 	{
@@ -204,7 +263,7 @@ internal static class IconSets
 		}
 		try
 		{
-			return set + ":" + new DirectoryInfo(Path.Combine(FolderPath, set)).EnumerateFiles().Select(f => f.LastWriteTimeUtc.Ticks ^ f.Length).Aggregate(17L, (a, b) => unchecked(a * 31L + b)).ToString("x");
+			return set + (Shapes(s) ? "+" + IconShape.Version : "") + ":" + new DirectoryInfo(Path.Combine(FolderPath, set)).EnumerateFiles().Select(f => f.LastWriteTimeUtc.Ticks ^ f.Length).Aggregate(17L, (a, b) => unchecked(a * 31L + b)).ToString("x");
 		}
 		catch
 		{
@@ -214,7 +273,7 @@ internal static class IconSets
 
 	private static byte[] ReadLimited(string path) => new FileInfo(path).Length <= MostBytes ? File.ReadAllBytes(path) : throw new InvalidDataException("the file is too large");
 
-	private static BitmapSource Sized(BitmapSource from, int px)
+	internal static BitmapSource Sized(BitmapSource from, int px)
 	{
 		BitmapSource s = new FormatConvertedBitmap(from, PixelFormats.Pbgra32, null, 0.0);   // (scaled so, no edge gets a light seam)
 		if (s.PixelWidth != px)

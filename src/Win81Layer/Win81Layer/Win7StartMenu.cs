@@ -1072,6 +1072,8 @@ public sealed partial class Win7StartMenu : Window
         _staticSubs++;
         SeasonalAppIcons.Changed += OnSeasonalIconsChanged;
         _staticSubs++;
+        W7Icons.Replaced += OnSeasonalIconsChanged;
+        _staticSubs++;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _staticSubs++;
     }
@@ -1093,6 +1095,8 @@ public sealed partial class Win7StartMenu : Window
         StartScreen.AppsReloaded -= OnAppsReloaded;
         _staticSubs--;
         SeasonalAppIcons.Changed -= OnSeasonalIconsChanged;
+        _staticSubs--;
+        W7Icons.Replaced -= OnSeasonalIconsChanged;
         _staticSubs--;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _staticSubs--;

@@ -106,6 +106,35 @@ internal static class TraySymbols
 
 	internal static ImageSource? Notifications(int px) => Line ? Draw(px, 0xE91C) : null;
 
+	// Two switches, one on and one off: the sign of a Mac's Control Center. Drawn here, the font has none like it.
+	internal static ImageSource? Controls(int px)
+	{
+		if (!Line)
+		{
+			return null;
+		}
+		string key = px + ":controls";
+		if (Cache.TryGetValue(key, out ImageSource? cached))
+		{
+			return cached;
+		}
+		double u = px / 16.0, line = Math.Max(1.0, Math.Round(1.2 * u * 2.0) / 2.0), w = 14.0 * u, h = 6.0 * u, left = u, r = h / 2.0;
+		Rect one = new Rect(left, u, w, h), two = new Rect(left, 9.0 * u, w, h);
+		Pen pen = new Pen(Brushes.White, line);
+		DrawingGroup g = new DrawingGroup();
+		g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0.0, 0.0, px, px))));
+		// on: a full pill with the knob cut out of it at the right; off: an outline with a full knob at the left
+		Geometry knob = new EllipseGeometry(new Point(one.Right - r, one.Top + r), r - line, r - line);
+		g.Children.Add(new GeometryDrawing(Brushes.White, null, new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(one, r, r), knob)));
+		Rect edge = new Rect(two.Left + line / 2.0, two.Top + line / 2.0, two.Width - line, two.Height - line);
+		g.Children.Add(new GeometryDrawing(null, pen, new RectangleGeometry(edge, r - line / 2.0, r - line / 2.0)));
+		g.Children.Add(new GeometryDrawing(Brushes.White, null, new EllipseGeometry(new Point(two.Left + r, two.Top + r), r - line * 0.5, r - line * 0.5)));
+		DrawingImage image = new DrawingImage(g);
+		image.Freeze();
+		Cache[key] = image;
+		return image;
+	}
+
 	// The font's em for a tray frame: always a multiple of 4, which is where its lines fall on whole pixels.
 	internal static int Em(int px) => px switch
 	{
@@ -197,7 +226,8 @@ internal static class TraySymbols
 			("volume-1", Volume(20, false, px)),
 			("volume-2", Volume(50, false, px)),
 			("volume-3", Volume(100, false, px)),
-			("notifications", Notifications(px))
+			("notifications", Notifications(px)),
+			("controls", Controls(px))
 		};
 		List<string> bad = new List<string>();
 		foreach ((string name, ImageSource? image) in all)

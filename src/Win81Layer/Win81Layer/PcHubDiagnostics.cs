@@ -352,9 +352,9 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 		Toggle = on;
 	}
 
-	public void SetWin81Sounds(bool on)
+	public void ApplySounds()
 	{
-		Log("set soundscheme " + (on ? "win81" : "revert"));
+		Log("set sounds");
 	}
 
 	public void ApplyShellIcons()

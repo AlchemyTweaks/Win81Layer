@@ -73,9 +73,15 @@ public sealed class AppSettings
 	// The set's folder icon also on desktop folders that would show a preview (DesktopFolders).
 	public bool IconDesktopFolders { get; set; }
 
+	// Programs the icon set has no picture of, on a tile of the same shape. Null: with a set of Mac icons.
+	public bool? IconSetShape { get; set; }
+
 	// Declarative profile-owned state. Older builds inferred these from the presence of a registry snapshot,
 	// which made the effective experience impossible to reproduce or switch transactionally.
 	public bool UseWin81Sounds { get; set; }
+
+	// The name of a folder in mods\sounds (SoundSets), or "" for the switch above.
+	public string SoundSet { get; set; } = "";
 
 	public bool UseWin81Cursors { get; set; }
 

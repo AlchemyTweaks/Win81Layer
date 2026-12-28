@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Win81Layer;
 
@@ -40,6 +41,7 @@ internal sealed class ShellProfileOwnedSettings
 	public bool ReplaceSystemIcons { get; set; }
 	public bool Replace81AppIcons { get; set; }
 	public bool UseWin81Sounds { get; set; }
+	public string SoundSet { get; set; } = "";
 	public bool UseWin81Cursors { get; set; }
 	public string AlchemyCursors { get; set; } = "";
 	public string IconSet { get; set; } = "";
@@ -76,6 +78,7 @@ internal sealed class ShellProfileOwnedSettings
 	public bool MenuBar { get; set; }
 	public bool TaskbarMagnify { get; set; }
 	public bool DesktopWidgets { get; set; } = true;
+	public string? ShellLook { get; set; }   // null: kept before looks belonged to the styles, the look stays as it is
 
 	public static ShellProfileOwnedSettings Capture(AppSettings source)
 	{
@@ -90,6 +93,7 @@ internal sealed class ShellProfileOwnedSettings
 			ReplaceSystemIcons = source.ReplaceSystemIcons,
 			Replace81AppIcons = source.Replace81AppIcons,
 			UseWin81Sounds = source.UseWin81Sounds,
+			SoundSet = source.SoundSet ?? "",
 			UseWin81Cursors = source.UseWin81Cursors,
 			AlchemyCursors = source.AlchemyCursors ?? "",
 			IconSet = source.IconSet ?? "",
@@ -121,7 +125,8 @@ internal sealed class ShellProfileOwnedSettings
 			StartLogo = source.StartLogo ?? "",
 			MenuBar = source.MenuBar,
 			TaskbarMagnify = source.TaskbarMagnify,
-			DesktopWidgets = source.DesktopWidgets
+			DesktopWidgets = source.DesktopWidgets,
+			ShellLook = source.ShellLook
 		};
 	}
 
@@ -137,6 +142,7 @@ internal sealed class ShellProfileOwnedSettings
 		target.ReplaceSystemIcons = ReplaceSystemIcons;
 		target.Replace81AppIcons = Replace81AppIcons;
 		target.UseWin81Sounds = UseWin81Sounds;
+		target.SoundSet = SoundSet ?? "";
 		target.UseWin81Cursors = UseWin81Cursors;
 		target.AlchemyCursors = AlchemyCursors ?? "";
 		target.IconSet = IconSet ?? "";
@@ -171,6 +177,7 @@ internal sealed class ShellProfileOwnedSettings
 		target.MenuBar = MenuBar;
 		target.TaskbarMagnify = TaskbarMagnify;
 		target.DesktopWidgets = DesktopWidgets;
+		target.ShellLook = ShellLook ?? target.ShellLook;
 		return target;
 	}
 }
@@ -208,6 +215,8 @@ internal sealed class ShellProfileState
 	// One-shot: once-true, every stored slot (and any pending transaction) has had BootToStart neutralized to false so a
 	// profile Apply / interrupted-transaction recovery can never resurrect the old "auto-open Start at login" behaviour.
 	public bool BootToStartSlotsMigrated { get; set; }
+	// One-shot: ShellProfileManager.SortOut has been through the slots of older builds.
+	public bool SlotsSorted { get; set; }
 }
 
 internal sealed class ShellProfileApplyResult
@@ -225,6 +234,7 @@ internal sealed class ShellProfileStatus
 	public string PreviousProfileId { get; init; } = string.Empty;
 	public bool RecoveryPending { get; init; }
 	public bool IsCustomized { get; init; }
+	public bool HasOwnSetup { get; init; }
 	public int SavedSlots { get; init; }
 	public string LastResult { get; init; } = string.Empty;
 	public string LastError { get; init; } = string.Empty;
@@ -234,7 +244,7 @@ internal static class ShellProfileManager
 {
 	private const string StateName = "shell-profile";
 	private const string TransactionMutexName = "Local\\Win81Layer.ShellProfileTransaction.v1";
-	private const int DefinitionVersion = 1;
+	private const int DefinitionVersion = 2;
 	private static readonly object Gate = new object();
 	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions
 	{
@@ -252,32 +262,48 @@ internal static class ShellProfileManager
 		new ShellProfileDescriptor
 		{
 			Id = ShellProfileIds.Windows81,
-			Name = "Windows 8.1 Enhanced",
-			Summary = "Metro Start, Charms, flat composition and the replacement taskbar.",
+			Name = "Windows 8.1",
+			Summary = "The Start screen, charms, flat square bars, and the icons, sounds and pointers of Windows 8.1.",
 			Glyph = 0xE80A
 		},
 		new ShellProfileDescriptor
 		{
 			Id = ShellProfileIds.Windows7,
-			Name = "Windows 7 Enhanced",
-			Summary = "Classic Start, Aero shell skin and the replacement taskbar.",
+			Name = "Windows 7",
+			Summary = "The Start menu, the glass bar and the window frames of Windows 7.",
 			Glyph = 0xE737
 		},
 		new ShellProfileDescriptor
 		{
 			Id = ShellProfileIds.MacOS,
 			Name = "macOS style",
-			Summary = "A dock whose icons grow under the pointer, a slim menu bar at the top, widgets and black arrow pointers.",
+			Summary = "A dock whose icons grow under the pointer, a slim menu bar at the top, widgets, and your Mac icons, sounds and pointers.",
 			Glyph = 0xE7F8
 		},
 		new ShellProfileDescriptor
 		{
 			Id = ShellProfileIds.Native,
-			Name = "Windows Native / Recovery",
-			Summary = "Restores native Start, taskbar, composition, sounds, cursors and icons.",
+			Name = "Windows itself",
+			Summary = "Windows' own Start, taskbar, icons, sounds and pointers. The launcher waits behind its icon beside the clock.",
 			Glyph = 0xE7F4
 		}
 	};
+
+	// The setup the user kept, offered beside the styles once there is one.
+	internal static readonly ShellProfileDescriptor OwnSetup = new ShellProfileDescriptor
+	{
+		Id = ShellProfileIds.Custom,
+		Name = "My own setup",
+		Summary = "The setup you kept.",
+		Glyph = 0xE77B
+	};
+
+	internal static ShellProfileDescriptor[] Offered(ShellProfileStatus status) => status.HasOwnSetup ? Profiles.Append(OwnSetup).ToArray() : Profiles;
+
+	private static ShellProfileStatus? _known;
+
+	// What Describe said last: for a menu, which must not wait for a change that is under way.
+	internal static ShellProfileStatus Known => _known ?? Describe();
 
 	public static void InitializeAndRecover()
 	{
@@ -304,40 +330,109 @@ internal static class ShellProfileManager
 		}
 	}
 
+	// Never waits for a change under way in this process: that one asks the UI thread to do its part, and this is called there.
 	public static ShellProfileStatus Describe()
 	{
-		Mutex? transactionMutex = AcquireTransactionMutex();
-		if (transactionMutex == null)
+		ShellProfileStatus busy = new ShellProfileStatus
 		{
-			return new ShellProfileStatus
-			{
-				LastResult = "busy",
-				LastError = "Another shell profile transaction is still running."
-			};
+			ActiveProfileId = _known?.ActiveProfileId ?? ShellProfileIds.Custom,
+			ActiveProfileName = DisplayName(_known?.ActiveProfileId ?? ShellProfileIds.Custom),
+			PreviousProfileId = _known?.PreviousProfileId ?? string.Empty,
+			HasOwnSetup = _known?.HasOwnSetup ?? false,
+			LastResult = "busy"
+		};
+		if (!Monitor.TryEnter(Gate))
+		{
+			return busy;
 		}
 		try
 		{
-			lock (Gate)
+			Mutex? transactionMutex = AcquireTransactionMutex(2);
+			if (transactionMutex == null)
 			{
-				ShellProfileState state = LoadOrInitializeLocked();
-				bool customized = state.Slots.TryGetValue(state.ActiveProfileId, out ShellProfileSlot? activeSlot)
-					&& !OwnedEqual(activeSlot.Settings, ShellProfileOwnedSettings.Capture(SettingsStore.Load()));
-				return new ShellProfileStatus
-				{
-					ActiveProfileId = state.ActiveProfileId,
-					ActiveProfileName = DisplayName(state.ActiveProfileId),
-					PreviousProfileId = state.PreviousProfileId,
-					RecoveryPending = state.Pending != null,
-					IsCustomized = customized,
-					SavedSlots = state.Slots.Count,
-					LastResult = state.LastResult,
-					LastError = state.LastError
-				};
+				return busy;
+			}
+			try
+			{
+				return _known = StatusOf(LoadOrInitializeLocked());
+			}
+			finally
+			{
+				ReleaseTransactionMutex(transactionMutex);
 			}
 		}
 		finally
 		{
-			ReleaseTransactionMutex(transactionMutex);
+			Monitor.Exit(Gate);
+		}
+	}
+
+	private static ShellProfileStatus StatusOf(ShellProfileState state)
+	{
+		return new ShellProfileStatus
+		{
+			ActiveProfileId = state.ActiveProfileId,
+			ActiveProfileName = DisplayName(state.ActiveProfileId),
+			PreviousProfileId = state.PreviousProfileId,
+			RecoveryPending = state.Pending != null,
+			IsCustomized = state.Slots.TryGetValue(state.ActiveProfileId, out ShellProfileSlot? activeSlot)
+				&& !OwnedEqual(activeSlot.Settings, ShellProfileOwnedSettings.Capture(SettingsStore.Load())),
+			HasOwnSetup = state.Slots.ContainsKey(ShellProfileIds.Custom),
+			SavedSlots = state.Slots.Count,
+			LastResult = state.LastResult,
+			LastError = state.LastError
+		};
+	}
+
+	// Windows' own shell is on and the launcher only waits behind its icon beside the clock.
+	internal static bool StandsBack(AppSettings s) => !s.DominantMode && !s.TaskbarEnabled && !s.ReplaceStartMenu;
+
+	private static int _changing;
+
+	// From a menu or PC settings: off the UI thread, so nothing on the screen stops meanwhile.
+	internal static async Task<ShellProfileApplyResult> ApplyAsync(string id, bool original = false)
+	{
+		if (Interlocked.Exchange(ref _changing, 1) != 0)
+		{
+			return Failure(id, "Another change is still under way.");
+		}
+		try
+		{
+			ShellProfileApplyResult result = await Task.Run(() => original ? ResetAndApply(id) : Apply(id));
+			if (result.Success)
+			{
+				Shell?.RestartForLook();
+			}
+			return result;
+		}
+		finally
+		{
+			Volatile.Write(ref _changing, 0);
+		}
+	}
+
+	// Keeps what is on now as the user's own setup. Not on the UI thread: see Describe.
+	public static bool KeepAsOwn()
+	{
+		lock (Gate)
+		{
+			Mutex? transactionMutex = AcquireTransactionMutex();
+			if (transactionMutex == null)
+			{
+				return false;
+			}
+			try
+			{
+				ShellProfileState state = LoadOrInitializeLocked();
+				state.Slots[ShellProfileIds.Custom] = NewSlot(ShellProfileIds.Custom, ShellProfileOwnedSettings.Capture(SettingsStore.Load()));
+				bool stored = SaveStateLocked(state);
+				_known = StatusOf(state);
+				return stored;
+			}
+			finally
+			{
+				ReleaseTransactionMutex(transactionMutex);
+			}
 		}
 	}
 
@@ -435,8 +530,9 @@ internal static class ShellProfileManager
 			return Failure(targetId, "The original custom baseline is no longer available.");
 		}
 		ShellProfileOwnedSettings after = state.Slots.TryGetValue(targetId, out ShellProfileSlot? saved)
-			? CloneOwned(saved.Settings)
+			? AsThatStyle(targetId, saved.Settings, BuildDefaults(targetId, current))
 			: BuildDefaults(targetId, current);
+		after.ShellLook ??= current.ShellLook;
 		AppSettings target = after.ApplyTo(current);
 		if (!string.Equals(current.DesktopCompositionMode, target.DesktopCompositionMode, StringComparison.OrdinalIgnoreCase))
 		{
@@ -500,7 +596,8 @@ internal static class ShellProfileManager
 			return RollbackLocked(state, current, target, "The final profile commit could not be stored.");
 		}
 
-		ShellProfileChangeSignal.Set();
+		_known = StatusOf(state);
+		TellTheShell();
 		Logger.Log($"Shell profile committed: {sourceId} -> {targetId}; transaction={transactionId}");
 		return new ShellProfileApplyResult
 		{
@@ -548,7 +645,8 @@ internal static class ShellProfileManager
 			state.LastError += " The rollback completed, but its journal cleanup is still pending.";
 			SaveStateLocked(state);
 		}
-		ShellProfileChangeSignal.Set();
+		_known = StatusOf(state);
+		TellTheShell();
 		Logger.Log($"Shell profile transaction rolled back to {state.ActiveProfileId}: {state.LastError}");
 		return new ShellProfileApplyResult
 		{
@@ -608,71 +706,158 @@ internal static class ShellProfileManager
 	private static List<string> ApplyRuntime(AppSettings before, AppSettings after)
 	{
 		List<string> errors = new List<string>();
-		try
+		void Part(string what, Action act)
+		{
+			try
+			{
+				act();
+			}
+			catch (Exception ex)
+			{
+				lock (errors)
+				{
+					errors.Add(what + " failed: " + ex.Message);
+				}
+			}
+		}
+		void Must(bool ok, string otherwise)
+		{
+			if (!ok)
+			{
+				throw new InvalidOperationException(otherwise);
+			}
+		}
+		// What is seen at once comes first: the bars, Start and the window frames. Then the rest of Windows, side by side.
+		Part("The bars and Start", () => OnUi(delegate
 		{
 			DesktopComposition.ApplyPersistedModeTransition(before.DesktopCompositionMode);
-			if (DesktopComposition.LastStatus is DesktopComposition.ApplyStatus.Degraded or DesktopComposition.ApplyStatus.Partial)
-			{
-				errors.Add("Composition: " + (string.IsNullOrWhiteSpace(DesktopComposition.LastError) ? DesktopComposition.LastStatus.ToString() : DesktopComposition.LastError));
-			}
-		}
-		catch (Exception ex)
-		{
-			errors.Add("Composition transition failed: " + ex.Message);
-		}
-
-		try
-		{
-			SystemIcons81.Sync(after);
-			if (SystemIcons81.IsApplied != SystemIcons81.Wanted(after))
-			{
-				errors.Add("System icon state did not verify.");
-			}
-		}
-		catch (Exception ex)
-		{
-			errors.Add("System icons failed: " + ex.Message);
-		}
-
-		try
-		{
-			if (after.UseWin81Sounds) SoundScheme.Apply(); else SoundScheme.Revert();
-			if (SoundScheme.IsApplied != after.UseWin81Sounds)
-			{
-				errors.Add("Sound scheme state did not verify.");
-			}
-		}
-		catch (Exception ex)
-		{
-			errors.Add("Sound scheme failed: " + ex.Message);
-		}
-
-		try
-		{
-			PointerResult pointers = PointerScheme.ApplyBlocking(after, "profile");
-			if (!PointerScheme.MatchesEffective(after))
-			{
-				errors.Add("Pointer scheme state did not verify." + (pointers.Success ? "" : " " + pointers.Message));
-			}
-		}
-		catch (Exception ex)
-		{
-			errors.Add("Pointer scheme failed: " + ex.Message);
-		}
-
-		try
-		{
+			Must(DesktopComposition.LastStatus is not (DesktopComposition.ApplyStatus.Degraded or DesktopComposition.ApplyStatus.Partial),
+				"Composition: " + (string.IsNullOrWhiteSpace(DesktopComposition.LastError) ? DesktopComposition.LastStatus.ToString() : DesktopComposition.LastError));
 			AppIconOverrides.RefreshAllSurfaces();
-			if (System.Windows.Application.Current is App app)
+			if (Shell is App app && !App.LookDiffers(after))   // (another look starts the launcher again: RestartForLook)
 			{
 				app.ApplyShellProfileLive(after);
 			}
-		}
-		catch (Exception ex)
-		{
-			errors.Add("Live shell refresh failed: " + ex.Message);
-		}
+		}));
+		Task.WaitAll(
+			Task.Run(() => Part("Icons", delegate
+			{
+				SystemIcons81.Sync(after);
+				Must(SystemIcons81.IsApplied == SystemIcons81.Wanted(after), "their state did not verify.");
+			})),
+			Task.Run(() => Part("Sounds", delegate
+			{
+				SoundScheme.Sync(after);
+				Must(SoundScheme.Matches(after), "their state did not verify.");
+			})),
+			Task.Run(() => Part("Pointers", delegate
+			{
+				PointerResult pointers = PointerScheme.ApplyBlocking(after, "profile");
+				Must(PointerScheme.MatchesEffective(after), "their state did not verify." + (pointers.Success ? "" : " " + pointers.Message));
+			})));
 		return errors;
+	}
+
+	// The running launcher itself; null in a maintenance command, which only tells it.
+	private static App? Shell => System.Windows.Application.Current is App { IsRunningShell: true } app ? app : null;
+
+	private static void OnUi(Action act)
+	{
+		if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } ui && !ui.CheckAccess())
+		{
+			ui.Invoke(act);
+		}
+		else
+		{
+			act();
+		}
+	}
+
+	// The running launcher has already put the change on when it made it itself.
+	private static void TellTheShell()
+	{
+		if (Shell == null)
+		{
+			ShellProfileChangeSignal.Set();
+		}
+	}
+
+	// ----- what a slot may bring along
+
+	// A style comes back the way the user left it, but always as that style: what makes it what it is comes from its
+	// definition, and what belongs to another style does not stay in it.
+	internal static ShellProfileOwnedSettings AsThatStyle(string id, ShellProfileOwnedSettings left, ShellProfileOwnedSettings own)
+	{
+		if (id == ShellProfileIds.Custom)
+		{
+			return CloneOwned(left);
+		}
+		if (id == ShellProfileIds.Native)
+		{
+			return CloneOwned(own);
+		}
+		ShellProfileOwnedSettings v = CloneOwned(left);
+		v.ReplaceStartMenu = own.ReplaceStartMenu;
+		v.SuspendNativeStart = own.SuspendNativeStart;
+		v.TaskbarEnabled = own.TaskbarEnabled;
+		v.DominantMode = own.DominantMode;
+		v.DesktopCompositionMode = own.DesktopCompositionMode;
+		v.ShellLook ??= own.ShellLook;
+		bool mac = id == ShellProfileIds.MacOS, win81 = id == ShellProfileIds.Windows81;
+		if (!mac)
+		{
+			v.Win7StartMenuEnabled = own.Win7StartMenuEnabled;
+			v.MenuBar = own.MenuBar;
+			v.TaskbarMagnify = own.TaskbarMagnify;
+			v.StartLogo = v.StartLogo == Win81Layer.StartLogo.ForMac() ? own.StartLogo : v.StartLogo;
+		}
+		if ((!mac && v.IconSet.Length > 0 && v.IconSet == IconSets.ForMac()) || (!win81 && (v.ReplaceSystemIcons || v.Replace81AppIcons)))
+		{
+			(v.IconSet, v.ReplaceSystemIcons, v.Replace81AppIcons) = (own.IconSet, own.ReplaceSystemIcons, own.Replace81AppIcons);
+		}
+		if ((!mac && v.SoundSet.Length > 0 && v.SoundSet == SoundSets.ForMac()) || (!win81 && v.UseWin81Sounds))
+		{
+			(v.SoundSet, v.UseWin81Sounds) = (own.SoundSet, own.UseWin81Sounds);
+		}
+		if ((!mac && (v.AlchemyCursors == AlchemyPalettes.Mac || v.AlchemyCursors == PointerSets.ForMac())) || (!win81 && v.UseWin81Cursors))
+		{
+			(v.AlchemyCursors, v.UseWin81Cursors) = (own.AlchemyCursors, own.UseWin81Cursors);
+		}
+		return v;
+	}
+
+	// Builds before 2026-12-28 kept under a style's name whatever was on when it was left, so "Windows 8.1" or "Windows
+	// itself" could bring back a setup that had long been something else. Such a slot is let go and the style starts
+	// from its definition; the one left last is the setup the user really had, and stays as "My own setup".
+	internal static void SortOut(ShellProfileState state, AppSettings current)
+	{
+		if (state.SlotsSorted)
+		{
+			return;
+		}
+		state.SlotsSorted = true;
+		ShellProfileSlot? last = null;
+		foreach (string id in Profiles.Select(p => p.Id).Where(id => id != state.ActiveProfileId))
+		{
+			if (state.Slots.TryGetValue(id, out ShellProfileSlot? slot) && !OwnedEqual(slot.Settings, AsThatStyle(id, slot.Settings, BuildDefaults(id, current)), butLook: true))
+			{
+				last = last == null || slot.CapturedUtc > last.CapturedUtc ? slot : last;
+				state.Slots.Remove(id);
+			}
+		}
+		if (last != null && (!state.Slots.TryGetValue(ShellProfileIds.Custom, out ShellProfileSlot? own) || own.CapturedUtc < last.CapturedUtc))
+		{
+			if (own != null)
+			{
+				state.Slots["custom-before"] = own;
+			}
+			state.Slots[ShellProfileIds.Custom] = last;
+			last.ProfileId = ShellProfileIds.Custom;
+		}
+		foreach (ShellProfileSlot slot in state.Slots.Values)
+		{
+			slot.Settings.ShellLook ??= current.ShellLook;
+		}
 	}
 
 	internal static bool ReadOnlyDiagnosticsSupported => true;
@@ -688,6 +873,7 @@ internal static class ShellProfileManager
 				if (parsed != null)
 				{
 					NormalizeState(parsed);
+					SortOut(parsed, SettingsStore.Load());
 					return parsed;
 				}
 			}
@@ -699,11 +885,6 @@ internal static class ShellProfileManager
 
 		AppSettings current = SettingsStore.Load();
 		bool migrated = false;
-		if (SoundScheme.IsApplied && !current.UseWin81Sounds)
-		{
-			current.UseWin81Sounds = true;
-			migrated = true;
-		}
 		if (PointerScheme.PeekAppliedKind() == PointerKind.Win81 && !current.UseWin81Cursors && string.IsNullOrEmpty(current.AlchemyCursors))
 		{
 			current.UseWin81Cursors = true;
@@ -716,6 +897,7 @@ internal static class ShellProfileManager
 
 		ShellProfileState created = new ShellProfileState
 		{
+			SlotsSorted = true,
 			ActiveProfileId = ShellProfileIds.Custom,
 			LastResult = "initialized-custom-baseline",
 			UpdatedUtc = DateTime.UtcNow
@@ -732,6 +914,7 @@ internal static class ShellProfileManager
 		// one bar with the launcher's own sign, unless the profile below asks for more
 		value.StartLogo = "";
 		value.IconSet = "";
+		value.SoundSet = "";
 		value.MenuBar = false;
 		value.TaskbarMagnify = false;
 		switch (profileId)
@@ -766,9 +949,11 @@ internal static class ShellProfileManager
 				value.CharmBlur = false;
 				value.StartLogo = Win81Layer.StartLogo.ForMac();
 				value.IconSet = IconSets.ForMac();
+				value.SoundSet = SoundSets.ForMac();
 				value.MenuBar = true;
 				value.TaskbarMagnify = true;
 				value.DesktopWidgets = true;
+				value.ShellLook = Look.PremiumId;
 				break;
 
 			case ShellProfileIds.Windows81:
@@ -807,6 +992,7 @@ internal static class ShellProfileManager
 				value.CharmCompact = false;
 				value.CharmTransparent = false;
 				value.CharmBlur = false;
+				value.ShellLook = Look.ClassicId;
 				break;
 
 			case ShellProfileIds.Windows7:
@@ -844,6 +1030,7 @@ internal static class ShellProfileManager
 				value.CharmCompact = true;
 				value.CharmTransparent = true;
 				value.CharmBlur = true;
+				value.ShellLook = Look.ClassicId;
 				break;
 
 			case ShellProfileIds.Native:
@@ -888,8 +1075,13 @@ internal static class ShellProfileManager
 		return JsonSerializer.Deserialize<ShellProfileOwnedSettings>(json, Json) ?? new ShellProfileOwnedSettings();
 	}
 
-	private static bool OwnedEqual(ShellProfileOwnedSettings left, ShellProfileOwnedSettings right)
+	private static bool OwnedEqual(ShellProfileOwnedSettings left, ShellProfileOwnedSettings right, bool butLook = false)
 	{
+		if (butLook)
+		{
+			right = CloneOwned(right);
+			right.ShellLook = left.ShellLook;
+		}
 		return string.Equals(JsonSerializer.Serialize(left, Json), JsonSerializer.Serialize(right, Json), StringComparison.Ordinal);
 	}
 
@@ -901,7 +1093,7 @@ internal static class ShellProfileManager
 		return DurableStateStore.Commit(StateName, StatePath, json, ValidateStateJson).IsDurable;
 	}
 
-	private static Mutex? AcquireTransactionMutex()
+	private static Mutex? AcquireTransactionMutex(int seconds = 15)
 	{
 		Mutex? mutex = null;
 		try
@@ -909,7 +1101,7 @@ internal static class ShellProfileManager
 			mutex = new Mutex(false, TransactionMutexName);
 			try
 			{
-				if (!mutex.WaitOne(TimeSpan.FromSeconds(15)))
+				if (!mutex.WaitOne(TimeSpan.FromSeconds(seconds)))
 				{
 					mutex.Dispose();
 					return null;
@@ -1026,7 +1218,7 @@ internal static class ShellProfileManager
 	{
 		if (string.Equals(profileId, ShellProfileIds.Custom, StringComparison.OrdinalIgnoreCase))
 		{
-			return "Existing custom setup";
+			return OwnSetup.Name;
 		}
 		foreach (ShellProfileDescriptor profile in Profiles)
 		{

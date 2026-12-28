@@ -230,8 +230,13 @@ public static class TrayHostService
 			return;
 		}
 		// Only needed on Win11, where the classic ToolbarWindow32 tray source no longer exists.
-		if (!Win11TrayReader.IsWin11 || _active || _thread != null)
+		if (!Win11TrayReader.IsWin11)
 		{
+			return;
+		}
+		if (_thread != null)
+		{
+			_again = _stopping;   // asked for again before the last one was gone
 			return;
 		}
 		_uiDispatcher = System.Windows.Application.Current?.Dispatcher;
@@ -243,13 +248,17 @@ public static class TrayHostService
 		_thread.Start();
 	}
 
+	private static volatile bool _stopping, _again;
+
 	public static void Stop()
 	{
 		try
 		{
+			_again = false;
 			nint h = _hwndTray;
 			if (h != IntPtr.Zero)
 			{
+				_stopping = true;
 				PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 			}
 		}
@@ -470,8 +479,14 @@ public static class TrayHostService
 				_keptApart.Clear();
 				_tombs.Clear();
 			}
+			_stopping = false;
 			_thread = null;
 			Logger.Log("TrayHost: stopped; tray handed back to explorer (TaskbarCreated broadcast)");
+			if (_again)
+			{
+				_again = false;
+				_uiDispatcher?.BeginInvoke(new Action(Start));
+			}
 		}
 	}
 

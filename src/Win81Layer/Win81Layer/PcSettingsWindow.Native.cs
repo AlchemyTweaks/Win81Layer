@@ -859,7 +859,7 @@ public sealed partial class PcSettingsWindow
 			return false;
 		}
 		HubRow? r = HubCatalog.Row(id!);
-		return r != null && (UiJournalPages.Contains(r.Page) || id == "power.autolock" || id == "sound.win81");
+		return r != null && (UiJournalPages.Contains(r.Page) || id == "power.autolock" || id == "sound.set");
 	}
 
 	private void JournalUi(string id, string title, string before, string after)

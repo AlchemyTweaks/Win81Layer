@@ -274,6 +274,11 @@ public sealed class WinKeyHook : IDisposable
 
 	public bool DominantMode { get; set; }
 
+	// Windows' own shell is on: every key goes to Windows, except the way out (Ctrl+Alt+Shift+Backspace).
+	private volatile bool _standsBack;
+
+	public bool StandsBack { get { return _standsBack; } set { _standsBack = value; } }
+
 	public bool ReplaceDesktopMenu { get; set; } = true;
 
 	private volatile bool _handleVolumeKeys;
@@ -550,7 +555,7 @@ public sealed class WinKeyHook : IDisposable
 				{
 					_ctrlDown = false;
 				}
-				bool handleVolumeKeys = HandleVolumeKeys;
+				bool handleVolumeKeys = HandleVolumeKeys && !StandsBack;
 				bool flag2 = handleVolumeKeys;
 				if (flag2)
 				{
@@ -598,6 +603,11 @@ public sealed class WinKeyHook : IDisposable
 				{
 					Raise(PanicRestore);
 					return 1;
+				}
+				if (StandsBack)
+				{
+					_winDown = false;
+					return CallNextHookEx(_kbHook, nCode, wParam, lParam);
 				}
 				vkCode = info.vkCode;
 				if ((uint)(vkCode - 91) <= 1u)

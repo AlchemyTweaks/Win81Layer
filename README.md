@@ -69,7 +69,7 @@ To close the shell overlay and return to the normal desktop, press
 
 The launcher has two looks: Premium (floating, rounded, warm dark) and Classic
 (the flat Windows 8.1 style). Switch between them in PC settings, "Appearance",
-"Launcher style". The change applies after the launcher restarts.
+"Shapes and corners". The change applies after the launcher restarts.
 
 In the Premium look the panels and the taskbar are frosted glass. "Appearance"
 and "Desktop & taskbar" in PC settings also offer light glass, a solid colour,
@@ -102,9 +102,12 @@ the Windows 8.1 ones and sets of your own, and back. For a set, put a folder wit
 (square, 256 or larger) or .ico files into `mods\icons`. Names it knows are folder,
 folder-open, documents, downloads, music, pictures, videos, this-pc, bin-empty, bin-full,
 network, user-folder, control-panel, explorer, settings, store, photos, calculator, mail,
-calendar, weather, clock, notepad, terminal, task-manager, remote-desktop and paint. What
-a set does not have keeps its original icon, and so does every other app. With a set there,
-the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
+calendar, weather, clock, notepad, terminal, task-manager, remote-desktop, paint, drive,
+drive-system, drive-usb, drive-optical and drive-network. Any other picture stands for the
+program of that name (chrome.png, spotify.png). What a set does not have keeps its original
+icon. With a set for the Mac (its name starts with Mac or Apple), "Same shape for all programs"
+puts every other program's own logo on the same rounded shape, on the taskbar and in Start.
+With a set there, the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
 from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
 the whole PC, so with a set these change for every account on it. That needs the launcher
 to run as administrator; without it plain folders keep their icon.
@@ -114,13 +117,24 @@ For the folders on the desktop, and those its shortcuts lead to, "Icons on deskt
 hidden desktop.ini, which goes away again with the switch or with "Original" (`--desktop-folders on` after
 `--icon-set <name>` does it from a command). A shortcut to a folder shows it after the next sign-in.
 
+"Sounds" next to it goes between your own Windows sounds, the Windows 8.1 ones and sets of
+your own: a folder with .wav files in `mods\sounds`. Names it knows are beep, information,
+warning, error, notification, message, mail, permission, empty-bin, battery-low and the like;
+"Open folder" shows the place. Your own sound scheme is never written over.
+`Win81Layer.exe --sound-set <name>` does it from a command, with "original" and "81" for the
+other two.
+
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for the seasonal looks or for Dark rest.
 
-The "macOS style" profile puts these together: a slim bar at the top with Start, the
-name of the app in front, the tray and the clock, and a dock below whose icon grows
-under the mouse. It follows light and dark mode. Choosing your earlier profile brings
-everything back as it was. The two bars and the growing icon are also switches of their
+"Style" changes all of this together, with one click: macOS, Windows 8.1, Windows 7 or Windows
+itself. It is in PC settings under "Launcher", on the launcher's tray icon and in the desktop's
+right-click menu. Each style comes back the way you left it, and a setup of your own waits
+under "My own setup". A style with other shapes starts the launcher again by itself.
+
+The macOS style has a slim bar at the top with Start, the name of the app in front, the
+tray and the clock, and a dock below whose icon grows under the mouse. It follows light
+and dark mode. The two bars and the growing icon are also switches of their
 own on the taskbar page.
 
 A maximized window gets the whole screen: the two bars step aside for it, so its own
