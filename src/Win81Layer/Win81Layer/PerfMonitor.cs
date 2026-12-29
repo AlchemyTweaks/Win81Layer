@@ -1,4 +1,7 @@
+#nullable enable
+
 using System;
+using System.Linq;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 
@@ -47,6 +50,34 @@ public sealed class PerfMonitor
 
 	public double UpBytesPerSec { get; private set; }
 
+	// The adapters in use. Listing them asks Windows about every adapter there is (some 5 ms), reading the counters of a known
+	// one takes microseconds: so they are listed again only when the network has changed, and every five minutes.
+	private static NetworkInterface[]? _wires;
+
+	private static long _listedAt;
+
+	private NetworkInterface[]? _counted;
+
+	internal long QaReceived => _prevRecv;
+
+	internal static void NetworkChanged() => _wires = null;
+
+	private static NetworkInterface[] Wires()
+	{
+		NetworkInterface[]? w = _wires;
+		long now = Environment.TickCount64;
+		if (w == null || now - _listedAt > 300000L)
+		{
+			_listedAt = now;
+			w = NetworkInterface.GetAllNetworkInterfaces()
+				.Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)).ToArray();
+			// What goes through a virtual machine's adapter or a VPN goes through the real one as well: counted once.
+			NetworkInterface[] real = w.Where(n => !NetCaps.IsVirtualAdapter(n)).ToArray();
+			_wires = w = real.Length > 0 ? real : w;
+		}
+		return w;
+	}
+
 	[DllImport("kernel32.dll")]
 	private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 
@@ -81,23 +112,26 @@ public sealed class PerfMonitor
 		long sent = 0L;
 		try
 		{
-			NetworkInterface[] allNetworkInterfaces = NetworkInterface.GetAllNetworkInterfaces();
-			foreach (NetworkInterface ni in allNetworkInterfaces)
+			NetworkInterface[] wires = Wires();
+			foreach (NetworkInterface ni in wires)
 			{
-				if (ni.OperationalStatus == OperationalStatus.Up)
+				IPInterfaceStatistics s = ni.GetIPStatistics();
+				recv += s.BytesReceived;
+				sent += s.BytesSent;
+			}
+			if (wires != _counted)
+			{
+				if (_counted != null && !wires.Select(w => w.Id).SequenceEqual(_counted.Select(w => w.Id)))
 				{
-					NetworkInterfaceType networkInterfaceType = ni.NetworkInterfaceType;
-					if ((networkInterfaceType != NetworkInterfaceType.Loopback && networkInterfaceType != NetworkInterfaceType.Tunnel) || 1 == 0)
-					{
-						IPInterfaceStatistics s = ni.GetIPStatistics();
-						recv += s.BytesReceived;
-						sent += s.BytesSent;
-					}
+					_prevTicks = 0L;   // other adapters: their counters have nothing to do with the last ones
 				}
+				_counted = wires;
 			}
 		}
 		catch
 		{
+			_wires = null;   // an adapter has gone
+			_prevTicks = 0L;
 		}
 		long now = Environment.TickCount64;
 		double secs = ((_prevTicks == 0L) ? 1.0 : Math.Max(0.001, (double)(now - _prevTicks) / 1000.0));

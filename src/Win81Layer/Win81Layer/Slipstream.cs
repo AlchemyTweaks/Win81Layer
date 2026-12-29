@@ -265,7 +265,8 @@ internal static class Slipstream
 			}
 		}
 		bool was = Now.Playing;
-		Now.Step(now, front, front || !was || Lives(), was && front && (!Fills(w) || PointerElsewhere() || SurfaceOpen?.Invoke() == true));
+		string busy = !was || !front ? "" : !Fills(w) ? "the game does not fill the screen" : PointerElsewhere() ? "the pointer is on another screen" : SurfaceOpen?.Invoke() == true ? "a panel is open" : "";
+		Now.Step(now, front, front || !was || Lives(), busy.Length > 0);
 		if (Now.Playing && !was)
 		{
 			Enter(now);
@@ -288,7 +289,7 @@ internal static class Slipstream
 			}
 		}
 		SetFront(Now.Playing && front);
-		SetResting(Now.Resting);
+		SetResting(Now.Resting, busy.Length > 0 ? busy : front ? "it was used" : w == 0 ? "no window is in front" : Path.GetFileName(ProcessPaths.Ask(pid) ?? "another program") + " is in front");
 		SlipstreamEase.Watch(now);
 	}
 
@@ -300,7 +301,7 @@ internal static class Slipstream
 			Now.Touch(Environment.TickCount64);
 			if (_resting)
 			{
-				SetResting(false);
+				SetResting(false, "it was used");
 				ShellClock.Current?.Kick();
 			}
 		}
@@ -358,17 +359,25 @@ internal static class Slipstream
 			_asked = 0;
 			return false;
 		}
+		string path = ProgramOf(w, out string name);
+		_askedPath = path;
+		_askedGame = path.Length > 0 && IsGame(new Seen(path, name, fills, fills && WindowsKnows(path), fills && Exclusive(), fills && EngineFilesBeside(path)), added, ListOf(s.SlipNotGames));
+		return _askedGame;
+	}
+
+	internal static string ProgramOf(nint w) => ProgramOf(w, out _);
+
+	// The program of a window; for a Store app the app, not the frame around it.
+	private static string ProgramOf(nint w, out string name)
+	{
 		char[] cls = new char[64];
-		int n = GetClassName(w, cls, cls.Length);
-		string name = new string(cls, 0, Math.Max(0, n));
+		name = new string(cls, 0, Math.Max(0, GetClassName(w, cls, cls.Length)));
+		GetWindowThreadProcessId(w, out uint pid);
 		if (name == "ApplicationFrameWindow" && FindWindowEx(w, 0, "Windows.UI.Core.CoreWindow", null) is nint core && core != 0)
 		{
 			GetWindowThreadProcessId(core, out pid);
 		}
-		string path = ProcessPaths.Ask(pid) ?? "";
-		_askedPath = path;
-		_askedGame = path.Length > 0 && IsGame(new Seen(path, name, fills, fills && WindowsKnows(path), fills && Exclusive(), fills && EngineFilesBeside(path)), added, ListOf(s.SlipNotGames));
-		return _askedGame;
+		return ProcessPaths.Ask(pid) ?? "";
 	}
 
 	// After the lists were changed in PC settings.
@@ -386,6 +395,7 @@ internal static class Slipstream
 		_entered = _easedAt = now;
 		_started = SlipstreamEase.StartOf(_pid);
 		Game = NameOf(_path);
+		_told = 0;
 		LastPath = _path;
 		_hook = SetWinEventHook(3u, 3u, 0, Proc, 0u, 0u, 0u);
 		Logger.Log($"{Name}: {Path.GetFileName(_path)} is in front");
@@ -401,7 +411,7 @@ internal static class Slipstream
 			_hook = 0;
 		}
 		SetFront(false);
-		SetResting(false);
+		SetResting(false, "");
 		long min = Math.Max(0L, (Environment.TickCount64 - _entered) / 60000L);
 		Logger.Log($"{Name}: over after {min} min ({why})");
 		SlipstreamEase.PutBack();
@@ -417,13 +427,20 @@ internal static class Slipstream
 		SlipstreamEase.Finish();
 	}
 
-	private static void SetResting(bool on)
+	private static int _told;
+
+	private static void SetResting(bool on, string why)
 	{
 		if (_resting == on)
 		{
 			return;
 		}
 		_resting = on;
+		if (_told < 40 && (on || why.Length > 0))
+		{
+			_told++;
+			Logger.Log(Name + ": the launcher " + (on ? "rests" : "is awake (" + why + ")"));
+		}
 		try { Rest?.Invoke(on); }
 		catch (Exception ex) { Logger.Log(Name + ": " + ex.Message); }
 	}

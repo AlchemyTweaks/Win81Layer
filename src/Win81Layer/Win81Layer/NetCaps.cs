@@ -30,6 +30,7 @@ internal static class NetCaps
 	// Adapters can be added/removed (USB Wi-Fi, docks) — call on NetworkChange to re-probe on next read.
 	public static void Invalidate()
 	{
+		PerfMonitor.NetworkChanged();
 		lock (Gate)
 		{
 			_cached = false;
@@ -91,7 +92,7 @@ internal static class NetCaps
 
 	// Same virtual-adapter filter used by NetInfo/NetStatus so a VMware/Hyper-V/VPN NIC is never mistaken for real
 	// Wi-Fi/Ethernet hardware.
-	private static bool IsVirtualAdapter(NetworkInterface ni)
+	internal static bool IsVirtualAdapter(NetworkInterface ni)
 	{
 		string d = ((ni.Description ?? string.Empty) + " " + (ni.Name ?? string.Empty)).ToLowerInvariant();
 		return d.Contains("virtual") || d.Contains("vmware") || d.Contains("hyper-v") || d.Contains("vethernet")

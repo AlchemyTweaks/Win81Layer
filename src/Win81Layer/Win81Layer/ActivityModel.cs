@@ -13,7 +13,7 @@ namespace Win81Layer;
 // per reading; runs off the UI thread.
 internal sealed class ActivityModel : IDisposable
 {
-	internal sealed record App(string Key, string Name, string? Path, List<ProcessRow> Rows, List<double> Shares, double Cpu, long Memory, double Io, bool Guarded, bool Window, bool Hung);
+	internal sealed record App(string Key, string Name, string? Path, List<ProcessRow> Rows, List<double> Shares, double Cpu, long Memory, double Io, bool Guarded, bool Window, bool Hung, long NotUsedMs = 0L);
 
 	internal sealed record Reading(List<App> Apps, int Processes, double Cpu, long MemoryUsed, long MemoryAll, double Io, double Down, double Up);
 
@@ -95,11 +95,40 @@ internal sealed class ActivityModel : IDisposable
 		}
 		List<App> apps = groups.Select(g => new App(g.Key, NameOf(g.Key, g.Value.Path), g.Value.Path, g.Value.Rows, g.Value.Shares, g.Value.Shares.Sum(), g.Value.Rows.Sum(r => r.Private), g.Value.Io,
 			g.Value.Path == null || g.Value.Rows.Any(r => r.Pid == (uint)Environment.ProcessId), g.Value.Rows.Any(r => shown.ContainsKey(r.Pid)), g.Value.Rows.Any(r => hung.Contains(r.Pid)))).ToList();
+		Rested(apps, now);
 		try { _net.Update(); } catch { }
 		MemoryFacts m = new MemoryFacts { Size = 64u };
 		GlobalMemoryStatusEx(ref m);
 		return new Reading(apps, count, span > 0.0 ? Math.Clamp(1.0 - idle, 0.0, 1.0) : 0.0, (long)(m.All - m.Free), (long)m.All, io, _net.DownBytesPerSec, _net.UpBytesPerSec);
 	}
+
+	private long _heardAt = long.MinValue / 2;
+
+	// How long each program with something to show has not been used. Background helpers (sync, drivers) are not judged.
+	private void Rested(List<App> apps, long now)
+	{
+		if (now - _heardAt >= 20000L)
+		{
+			_heardAt = now;
+			foreach (string p in AudioSessions.LoudPrograms())
+			{
+				LastUsed.Heard(p, now);
+			}
+		}
+		long file = DateTime.UtcNow.ToFileTimeUtc();
+		for (int i = 0; i < apps.Count; i++)
+		{
+			App a = apps[i];
+			if (a.Path != null && !a.Guarded && (a.Window || LastUsed.Known(a.Path)) && !SlipstreamEase.Kept(ProcessPaths.Stem(a.Path)))
+			{
+				apps[i] = a with { NotUsedMs = LastUsed.NotFor(a.Path, a.Rows.Min(r => r.Started), now, file) };
+			}
+		}
+	}
+
+	internal const long NoteAfterMs = 1800000L, SumAfterMs = 3600000L;
+
+	internal static string NotUsed(long ms) => ms < NoteAfterMs ? "" : ms < 5400000L ? "not used for " + (ms / 300000L * 5L) + " min" : ms < 172800000L ? "not used for " + Math.Round(ms / 3600000.0) + " h" : "not used for " + ms / 86400000L + " days";
 
 	private static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 

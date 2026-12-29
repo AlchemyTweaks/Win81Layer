@@ -675,7 +675,8 @@ internal sealed class ActivityWindow : Window
 			bool open = _open.Contains(a.Key) && a.Rows.Count > 1;
 			row.Open = open;
 			row.Name = a.Name;
-			row.Note = a.Hung ? "Not responding" : a.Rows.Count > 1 ? a.Rows.Count + " processes" : "";
+			string rests = ActivityModel.NotUsed(a.NotUsedMs), many = a.Rows.Count > 1 ? a.Rows.Count + " processes" : "";
+			row.Note = a.Hung ? "Not responding" : many.Length > 0 && rests.Length > 0 ? many + "  ·  " + rests : many + rests;
 			row.CanEnd = !a.Guarded;
 			Numbers(row, a.Memory, a.Cpu, a.Io);
 			row.End = EndText(a.Key, now);
@@ -783,7 +784,10 @@ internal sealed class ActivityWindow : Window
 		{
 			TimeSpan t = TimeSpan.FromMilliseconds(Environment.TickCount64);
 			string eased = Slipstream.Playing ? "  ·  " + Slipstream.Name + " is on for " + Slipstream.Game : "";
-			_foot.Text = _reading.Processes + " processes  ·  on for " + (t.TotalDays >= 1.0 ? $"{(int)t.TotalDays} d {t.Hours} h" : $"{t.Hours} h {t.Minutes} min") + eased;
+			List<ActivityModel.App> idle = _reading.Apps.Where(a => a.NotUsedMs >= ActivityModel.SumAfterMs).ToList();
+			long held = idle.Sum(a => a.Memory);
+			string sits = held < 104857600L ? "" : "  ·  " + ActivityModel.Size(held) + " in " + (idle.Count == 1 ? "a program" : idle.Count + " programs") + " not used for over an hour";
+			_foot.Text = _reading.Processes + " processes  ·  on for " + (t.TotalDays >= 1.0 ? $"{(int)t.TotalDays} d {t.Hours} h" : $"{t.Hours} h {t.Minutes} min") + eased + sits;
 		}
 	}
 

@@ -385,6 +385,7 @@ internal static class FrontWatch
 		_thread = thread;
 		_window = window;
 		_process = process;
+		LastUsed.Front(window);
 		Listen();
 	}
 

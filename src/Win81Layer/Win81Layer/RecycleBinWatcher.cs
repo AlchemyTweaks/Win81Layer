@@ -23,6 +23,13 @@ internal static class RecycleBinWatcher
 	private const int PollSlowMs = 30000;
 	private static bool _fastPoll;        // true once some bin is known not to be watched per-user
 	private static uint _driveMask;       // GetLogicalDrives at Start(): a volume attached later has no watcher
+	// The drives without a watcher: those with no bin of this user yet (Windows makes it with the first file deleted there),
+	// those whose watcher has ended, and those that can be unplugged (a watcher keeps the drive in use, and Windows would not
+	// let it go). Every few seconds a look into the folder itself; asking the shell about all bins takes 5 to 15 ms.
+	private static string[] _blind = Array.Empty<string>();
+	private static string _blindHad = "";
+	private static string _sid = "";
+	private static long _fullAt = long.MinValue / 2;
 	private static int _lastEmpty = -1;   // -1 unknown, 0 has items, 1 empty
 	private static int _pending;          // 0 = idle, 1 = a refresh cycle is in flight (drives the leading-edge response)
 	private static bool _started;
@@ -54,6 +61,7 @@ internal static class RecycleBinWatcher
 				// (<drive>\$Recycle.Bin\<SID>) — the user has full rights there, so FileSystemWatcher fires reliably & fast.
 				string sid = null;
 				try { sid = System.Security.Principal.WindowsIdentity.GetCurrent()?.User?.Value; } catch { }
+				_sid = sid ?? "";
 				bool anyFallback = false;
 				foreach (DriveInfo d in DriveInfo.GetDrives())
 				{
@@ -65,33 +73,30 @@ internal static class RecycleBinWatcher
 						}
 						if (!d.IsReady)
 						{
+							AddBlind(d.Name);
 							anyFallback = true;   // e.g. a BitLocker volume still locked at logon: only the poll sees its bin
 							continue;
 						}
 						string container = Path.Combine(d.RootDirectory.FullName, "$Recycle.Bin");
-						if (!Directory.Exists(container))
+						if (!Directory.Exists(container) || Unpluggable(d.Name))
 						{
+							AddBlind(d.Name);
+							anyFallback = true;
 							continue;
 						}
 						string mine = (sid != null) ? Path.Combine(container, sid) : container;
 						string bin = Directory.Exists(mine) ? mine : container;   // per-user subfolder if present, else the container
-						anyFallback |= (bin == container);
-						FileSystemWatcher w = new FileSystemWatcher(bin)
+						if (bin == container)
 						{
-							IncludeSubdirectories = true,
-							NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-							InternalBufferSize = 16384
-						};
-						w.Created += OnChange;
-						w.Deleted += OnChange;
-						w.Renamed += OnChange;
-						w.Error += OnWatcherError;
-						w.EnableRaisingEvents = true;
-						_watchers.Add(w);
+							anyFallback = true;
+							AddBlind(d.Name);
+						}
+						_watchers.Add(Watch(bin));
 					}
 					catch
 					{
 						anyFallback = true;   // this drive's bin is unwatched, so only the poll covers it
+						AddBlind(d.Name);
 					}
 				}
 				// Reliable backstop: a standard user has no list/traverse rights on the $Recycle.Bin CONTAINER, so the
@@ -103,7 +108,7 @@ internal static class RecycleBinWatcher
 				_fastPoll = fast;
 				_driveMask = GetLogicalDrives();
 				try { _poll = new Timer(delegate { PollTick(); }, null, 1500, period); } catch { }
-				Logger.Log($"RecycleBinWatcher: watching {_watchers.Count} recycle folder(s) + SHQueryRecycleBin backstop poll every {period / 1000}s ({(fast ? "fallback: some bin not watched per-user" : "all bins watched per-user")}).");
+				Logger.Log($"RecycleBinWatcher: watching {_watchers.Count} recycle folder(s) + a look at all of them every {PollSlowMs / 1000} s ({_blind.Length} drive(s) without a watcher, asked every {PollFastMs / 1000} s).");
 			}
 			catch (Exception ex)
 			{
@@ -128,6 +133,9 @@ internal static class RecycleBinWatcher
 			try { _poll?.Dispose(); } catch { }
 			_poll = null;
 			_lastEmpty = -1;
+			_blind = Array.Empty<string>();
+			_blindHad = "";
+			_fullAt = long.MinValue / 2;
 			_pending = 0;
 			_started = false;
 		}
@@ -163,6 +171,7 @@ internal static class RecycleBinWatcher
 			if (!(e.GetException() is InternalBufferOverflowException))
 			{
 				Logger.Log("RecycleBinWatcher: watcher stopped (" + e.GetException()?.Message + ") -> backstop poll every " + (PollFastMs / 1000) + "s");
+				AddBlind(Path.GetPathRoot((sender as FileSystemWatcher)?.Path));
 				_fastPoll = true;
 				_poll?.Change(PollFastMs, PollFastMs);
 			}
@@ -171,22 +180,141 @@ internal static class RecycleBinWatcher
 		Evaluate(forceRefresh: true);
 	}
 
+	private static void AddBlind(string root)
+	{
+		if (!string.IsNullOrEmpty(root) && Array.IndexOf(_blind, root) < 0)
+		{
+			string[] more = new string[_blind.Length + 1];
+			_blind.CopyTo(more, 0);
+			more[^1] = root;
+			_blind = more;
+		}
+	}
+
+	private static FileSystemWatcher Watch(string bin)
+	{
+		FileSystemWatcher w = new FileSystemWatcher(bin)
+		{
+			IncludeSubdirectories = true,
+			NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+			InternalBufferSize = 16384
+		};
+		w.Created += OnChange;
+		w.Deleted += OnChange;
+		w.Renamed += OnChange;
+		w.Error += OnWatcherError;
+		w.EnableRaisingEvents = true;
+		return w;
+	}
+
+	private static bool Unpluggable(string root)
+	{
+		try
+		{
+			using Microsoft.Win32.SafeHandles.SafeFileHandle h = CreateFile(@"\\.\" + root.Substring(0, 2), 0u, 3u, 0, 3u, 0u, 0);
+			byte[] about = new byte[1024];
+			return !h.IsInvalid && DeviceIoControl(h, 0x2D1400u, new byte[12], 12u, about, (uint)about.Length, out uint got, 0) && got > 32u
+				&& BitConverter.ToInt32(about, 28) is 4 or 7 or 12 or 13;   // FireWire, USB, SD, MMC
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+	private static extern uint GetDriveType(string root);
+
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+	private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
+
+	[DllImport("kernel32.dll", SetLastError = true)]
+	private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, byte[] ask, uint asked, byte[] answer, uint room, out uint got, nint later);
+
+	// True when a bin on one of the drives without a watcher has got its first file, or has lost its last. A drive that stays
+	// is watched from the moment it has a bin of this user.
+	private static bool Appeared()
+	{
+		bool any = false;
+		string had = "";
+		foreach (string root in _blind)
+		{
+			string mine = Path.Combine(root, "$Recycle.Bin", _sid);
+			try
+			{
+				if (_sid.Length == 0 || !Directory.Exists(mine))
+				{
+					continue;
+				}
+				if (Unpluggable(root))
+				{
+					using System.Collections.Generic.IEnumerator<string> files = Directory.EnumerateFiles(mine, "$I*").GetEnumerator();
+					had += files.MoveNext() ? root : "";
+					continue;
+				}
+				lock (_gate)
+				{
+					if (!_started)
+					{
+						return false;
+					}
+					for (int i = _watchers.Count - 1; i >= 0; i--)
+					{
+						if (_watchers[i].Path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+						{
+							_watchers[i].Dispose();
+							_watchers.RemoveAt(i);
+						}
+					}
+					_watchers.Add(Watch(mine));
+					_blind = Array.FindAll(_blind, r => r != root);
+				}
+				any = true;
+				Logger.Log("RecycleBinWatcher: " + root + " is watched now, " + _blind.Length + " drive(s) without a watcher");
+			}
+			catch
+			{
+			}
+		}
+		any |= had != _blindHad;
+		_blindHad = had;
+		return any;
+	}
+
 	// Skip a tick while another Evaluate is running (e.g. a slow SHQueryRecycleBin), so poll callbacks cannot pile up on
 	// the lock; the next tick re-checks anyway.
 	private static void PollTick()
 	{
-		if (!_fastPoll)
+		if (Slipstream.Resting)
 		{
-			// A volume attached after Start() (USB disk, dock, BitLocker unlock) has no watcher: poll fast from then on.
-			uint mask = GetLogicalDrives();
-			if (mask != _driveMask)
+			return;   // a game fills the screen: nobody sees the icon
+		}
+		// A volume attached after Start() (USB disk, dock, BitLocker unlock) has no watcher: it is asked often from then on.
+		uint mask = GetLogicalDrives();
+		if (mask != _driveMask)
+		{
+			for (int i = 0; i < 26; i++)
 			{
-				_driveMask = mask;
+				string root = (char)('A' + i) + ":\\";
+				if ((mask & ~_driveMask & (1u << i)) != 0u && GetDriveType(root) == 3u)
+				{
+					AddBlind(root);
+				}
+			}
+			_driveMask = mask;
+			if (!_fastPoll)
+			{
 				_fastPoll = true;
 				Logger.Log("RecycleBinWatcher: volume set changed -> backstop poll every " + (PollFastMs / 1000) + "s");
 				try { _poll?.Change(PollFastMs, PollFastMs); } catch { }
 			}
 		}
+		long now = Environment.TickCount64;
+		if (_fastPoll && !Appeared() && now - _fullAt < PollSlowMs - 500)
+		{
+			return;
+		}
+		_fullAt = now;
 		if (!Monitor.TryEnter(_evalGate))
 		{
 			return;

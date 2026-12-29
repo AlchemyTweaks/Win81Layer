@@ -2488,6 +2488,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		System.Threading.Tasks.Task.Run(delegate
 		{
 			NetState81 net = NetState81.Read();
+			_netAskedAt = Environment.TickCount64;
+			_netKind = net.Kind;
 			try
 			{
 				((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
@@ -2886,6 +2888,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarColorChanged -= ApplyTaskbarColor;
 		DesktopComposition.ModeChanged -= ApplyTaskbarColor;
 		System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetChanged;
+		WatchNet(false);
 		System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetAvail;
 		Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
 		TaskbarSizeChanged -= ApplyTaskbarSize;
@@ -4977,6 +4980,34 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
+	// Windows' own word that the connection is another one, or has lost the Internet (the address may stay the same then).
+	private Windows.Networking.Connectivity.NetworkStatusChangedEventHandler _netStatus;
+
+	private void WatchNet(bool on)
+	{
+		try
+		{
+			if (on && _netStatus == null && !_stopped)
+			{
+				_netStatus = _ => ((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)RefreshNetNow, Array.Empty<object>());
+				Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += _netStatus;
+			}
+			else if (!on && _netStatus != null)
+			{
+				Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged -= _netStatus;
+				_netStatus = null;
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Network watch: " + ex.Message);
+		}
+	}
+
+	private long _netAskedAt = long.MinValue / 2;
+
+	private NetKind _netKind = NetKind.Offline;
+
 	private void RunTrayTelemetry(bool doPerf, bool doSlow)
 	{
 		if (!(doPerf | doSlow) || _trayTelemetryBusy)
@@ -4997,7 +5028,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				netText = "↓" + PerfMonitor.Rate(_perf.DownBytesPerSec) + "  ↑" + PerfMonitor.Rate(_perf.UpBytesPerSec);
 			}
 			(bool present, int percent, bool charging, bool saver) power = (doSlow ? PowerStatus.Read() : default((bool, int, bool, bool)));
-			NetState81 net = doSlow ? NetState81.Read() : null;
+			// The network tells by itself when it changes; only the strength of a radio has to be asked.
+			NetState81 net = null;
+			long asked = Environment.TickCount64;
+			if (doSlow && (asked - _netAskedAt >= 60000L || _netKind is not NetKind.Ethernet))
+			{
+				_netAskedAt = asked;
+				net = NetState81.Read();
+				_netKind = net.Kind;
+				WatchNet(true);
+			}
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
 				try

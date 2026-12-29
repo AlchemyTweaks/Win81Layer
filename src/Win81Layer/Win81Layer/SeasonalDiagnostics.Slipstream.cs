@@ -154,6 +154,12 @@ internal static partial class SeasonalDiagnostics
 			SlipstreamEase.Apply(own);
 			gone = SlipstreamEase.QaRecover();
 			Check("put-back-by-next-start", gone && Now().SequenceEqual(was));
+			uint me2 = (uint)Environment.ProcessId;
+			(uint, bool, uint) before = SlipstreamEase.StateOf(me2);
+			SlipstreamEase.Apply(table.Rows.Where(r => r.Pid == me2).ToList());   // this program has windows
+			(uint, bool, uint) held = SlipstreamEase.StateOf(me2);
+			gone = SlipstreamEase.QaPutBack();
+			Check("windows-stay-quick", held.Item1 == before.Item1 && held.Item2 == before.Item2 && held.Item3 <= 2u && gone && SlipstreamEase.StateOf(me2) == before, before + " -> " + held);
 			ProcessRow one = own.First(r => r.Pid == (uint)mine[0].Id);
 			SlipstreamEase.SetCalm(one.Pid, one.Started, true);
 			bool calm = SlipstreamEase.StateOf(one.Pid) is (0x4000u, true, 5u);
@@ -221,6 +227,26 @@ internal static partial class SeasonalDiagnostics
 			double sum = r.Apps.Sum(a => a.Cpu);
 			Check("reading", r.Processes > 50 && r.Apps.Any(a => a.Key == ActivityModel.WindowsKey && a.Guarded) && self is { Guarded: true } && Math.Abs(sum - r.Cpu) < 0.12 && r.MemoryUsed > 0 && r.MemoryUsed < r.MemoryAll, $"{r.Processes} processes in {r.Apps.Count} programs, busy {r.Cpu:0.00}, sum {sum:0.00}, {ms:0.0} ms, {bytes / 1024} KB");
 		}
+		PerfMonitor meter = new PerfMonitor();
+		System.Diagnostics.Stopwatch first = System.Diagnostics.Stopwatch.StartNew();
+		meter.Update();
+		double listed = first.Elapsed.TotalMilliseconds, best = double.MaxValue;
+		for (int i = 0; i < 10; i++)
+		{
+			System.Diagnostics.Stopwatch each = System.Diagnostics.Stopwatch.StartNew();
+			meter.Update();
+			best = Math.Min(best, each.Elapsed.TotalMilliseconds);
+		}
+		long got = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up && n.NetworkInterfaceType is not (System.Net.NetworkInformation.NetworkInterfaceType.Loopback or System.Net.NetworkInformation.NetworkInterfaceType.Tunnel)).Sum(n => n.GetIPStatistics().BytesReceived);
+		PerfMonitor.NetworkChanged();
+		meter.Update();
+		Check("meter", best < listed && best < 2.0 && meter.DownBytesPerSec >= 0.0 && meter.QaReceived > 0L && meter.QaReceived <= got + 50000000L, $"first {listed:0.0} ms, then {best:0.00} ms");
+		LastUsed.QaClear();
+		long tick = Environment.TickCount64, file = DateTime.UtcNow.ToFileTimeUtc();
+		LastUsed.Note(@"C:\a.exe", tick + 1000);
+		LastUsed.Note(@"C:\b.exe", tick + 2000);
+		Check("last-used", LastUsed.NotFor(@"c:\B.exe", 0, tick + 9000, file) == 0L && LastUsed.NotFor(@"C:\a.exe", 0, tick + 9000, file) == 7000L && LastUsed.NotFor(@"C:\a.exe", file - 20000000L, tick + 9000, file) == 2000L && !LastUsed.Known(@"C:\c.exe")
+			&& ActivityModel.NotUsed(60000) == "" && ActivityModel.NotUsed(2400000) == "not used for 40 min" && ActivityModel.NotUsed(10900000) == "not used for 3 h" && ActivityModel.NotUsed(260000000) == "not used for 3 days");
 		Check("words", ActivityModel.Size(57 * 1048576.0) == "57 MB" && ActivityModel.Size(1.5 * 1073741824.0) == "1.5 GB" && ActivityModel.Size(1048576.0 * 3.25) is "3.3 MB" or "3.2 MB" && ActivityModel.Percent(0.0) == "0 %" && ActivityModel.Percent(0.034) == "3.4 %" && ActivityModel.Percent(0.42) == "42 %" && ActivityModel.Rate(1000.0) == "" && ActivityModel.Rate(2.5 * 1048576.0) == "2.5 MB/s");
 		Check("part-of-windows", ActivityModel.IsPartOfWindows("svchost.exe", win + @"\System32\svchost.exe", 0, win + "\\") && ActivityModel.IsPartOfWindows("x", null, 1, win + "\\") && !ActivityModel.IsPartOfWindows("notepad.exe", win + @"\System32\notepad.exe", 1, win + "\\") && !ActivityModel.IsPartOfWindows("a.exe", @"C:\a.exe", 0, win + "\\") && ActivityModel.IsPartOfWindows("dwm.exe", win + @"\System32\dwm.exe", 1, win + "\\"));
 
@@ -303,7 +329,7 @@ internal static partial class SeasonalDiagnostics
 	private static ActivityModel.Reading[] MadeUp()
 	{
 		uint pid = 1000;
-		ActivityModel.App A(string name, int count, long mb, double cpu, double io = 0.0, bool guarded = false, bool hung = false, bool window = true)
+		ActivityModel.App A(string name, int count, long mb, double cpu, double io = 0.0, bool guarded = false, bool hung = false, bool window = true, double hours = 0.0)
 		{
 			List<ProcessRow> rows = new List<ProcessRow>();
 			List<double> shares = new List<double>();
@@ -313,11 +339,11 @@ internal static partial class SeasonalDiagnostics
 				shares.Add(cpu * (count - i) * 2 / (count * (count + 1)));
 			}
 			string? path = guarded ? null : @"C:\Apps\" + name + ".exe";
-			return new ActivityModel.App(path ?? ActivityModel.WindowsKey, name, path, rows, shares, cpu, mb * 1048576L, io, guarded, window, hung);
+			return new ActivityModel.App(path ?? ActivityModel.WindowsKey, name, path, rows, shares, cpu, mb * 1048576L, io, guarded, window, hung, (long)(hours * 3600000.0));
 		}
 		List<ActivityModel.App> apps = new List<ActivityModel.App>
 		{
-			A("Browser", 4, 1514, 0.034, 2.4 * 1048576.0), A("Windows", 91, 1320, 0.021, 310000.0, guarded: true), A("Notes", 6, 791, 0.004), A("Voice chat", 5, 699, 0.012), A("File sync", 1, 230, 0.0, 640000.0, window: false), A("Editor", 1, 188, 0.0, hung: true), A("Music", 3, 96, 0.006)
+			A("Browser", 4, 1514, 0.034, 2.4 * 1048576.0), A("Windows", 91, 1320, 0.021, 310000.0, guarded: true), A("Notes", 6, 791, 0.004, hours: 3.0), A("Voice chat", 5, 699, 0.012), A("File sync", 1, 230, 0.0, 640000.0, window: false), A("Editor", 1, 188, 0.0, hung: true), A("Music", 3, 96, 0.006)
 		};
 		ActivityModel.Reading R(double cpu, long mb, double io, double down) => new ActivityModel.Reading(apps, 214, cpu, mb * 1048576L, 16252L * 1048576L, io, down, down / 9.0);
 		List<ActivityModel.Reading> all = new List<ActivityModel.Reading>();

@@ -107,6 +107,7 @@ internal static class SlipstreamEase
 		public uint State { get; set; }
 		public uint Memory { get; set; }
 		public bool Lowered { get; set; }   // the priority was changed too
+		public bool Quick { get; set; }     // it has windows, or could listen to the mouse: only its memory was changed
 		public string Path { get; set; } = "";
 	}
 
@@ -233,11 +234,15 @@ internal static class SlipstreamEase
 			{
 				continue;
 			}
-			nint h = OpenProcess(0x1200u, false, r.Pid);   // set and ask information, nothing more
+			nint h = OpenProcess(0x1600u, false, r.Pid);   // set and ask information, nothing more
 			if (h == 0)
 			{
 				continue;
 			}
+			// A program that listens to the mouse or the keyboard is asked by Windows before the game gets the report, so one
+			// that is held back holds the mouse back. Who listens has an object of the window system; the many helpers of today's
+			// programs, which do the work, have none.
+			bool quick = GetGuiResources(h, 1u) > 0u;
 			Throttling t = new Throttling { Version = 1u };
 			uint memory = 5u, priority = GetPriorityClass(h);
 			if (Started(h) != r.Started || priority is 0u or 0x80u or 0x100u || !GetProcessInformation(h, 4, ref t, 12u) || !GetProcessInformation(h, 0, ref memory, 4u))
@@ -245,7 +250,7 @@ internal static class SlipstreamEase
 				CloseHandle(h);   // gone, or someone gave it a high priority on purpose
 				continue;
 			}
-			fresh.Add((new Was { Pid = r.Pid, Started = r.Started, Priority = priority, Control = t.Control, State = t.State, Memory = memory, Lowered = priority is 0x20u or 0x8000u, Path = ProcessPaths.Of(r.Pid, r.Started) ?? "" }, h));
+			fresh.Add((new Was { Pid = r.Pid, Started = r.Started, Priority = priority, Control = t.Control, State = t.State, Memory = memory, Quick = quick, Lowered = !quick && priority is 0x20u or 0x8000u, Path = ProcessPaths.Of(r.Pid, r.Started) ?? "" }, h));
 		}
 		if (fresh.Count == 0)
 		{
@@ -258,7 +263,10 @@ internal static class SlipstreamEase
 		{
 			Throttling eco = new Throttling { Version = 1u, Control = w.Control | 1u, State = w.State | 1u };
 			uint low = Math.Min(w.Memory, 2u);
-			SetProcessInformation(h, 4, ref eco, 12u);
+			if (!w.Quick)
+			{
+				SetProcessInformation(h, 4, ref eco, 12u);
+			}
 			SetProcessInformation(h, 0, ref low, 4u);
 			if (w.Lowered)
 			{
@@ -279,7 +287,10 @@ internal static class SlipstreamEase
 		{
 			Throttling t = new Throttling { Version = 1u, Control = w.Control, State = w.State };
 			uint memory = w.Memory;
-			SetProcessInformation(h, 4, ref t, 12u);
+			if (!w.Quick)
+			{
+				SetProcessInformation(h, 4, ref t, 12u);
+			}
 			SetProcessInformation(h, 0, ref memory, 4u);
 			if (w.Lowered && GetPriorityClass(h) == 0x4000u)
 			{
@@ -648,6 +659,8 @@ internal static class SlipstreamEase
 	}
 
 	private delegate bool EnumProc(nint w, nint l);
+
+	[DllImport("user32.dll")] private static extern uint GetGuiResources(nint process, uint what);
 
 	[DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint pid);
 
