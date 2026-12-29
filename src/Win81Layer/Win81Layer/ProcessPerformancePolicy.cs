@@ -66,6 +66,43 @@ internal static class ProcessPerformancePolicy
 		}
 	}
 
+	// While a game is in front (Slipstream): Windows' efficiency mode for the launcher, except for the thread that answers the
+	// keyboard. Off again the moment the launcher is used.
+	internal static void Rest(bool on)
+	{
+		try
+		{
+			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = ExecutionSpeed, StateMask = on ? ExecutionSpeed : 0u };
+			SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Efficiency mode: " + ex.Message);
+		}
+	}
+
+	// The calling thread never gets efficiency mode, whatever the process has.
+	internal static void AlwaysQuick()
+	{
+		try
+		{
+			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = ExecutionSpeed, StateMask = 0u };
+			SetThreadInformation(GetCurrentThread(), 3, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+		}
+		catch
+		{
+		}
+	}
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GetCurrentProcess();
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GetCurrentThread();
+
+	[DllImport("kernel32.dll", SetLastError = true)]
+	private static extern bool SetThreadInformation(nint thread, int what, ref PROCESS_POWER_THROTTLING_STATE state, uint size);
+
 	internal static string Describe()
 	{
 		try

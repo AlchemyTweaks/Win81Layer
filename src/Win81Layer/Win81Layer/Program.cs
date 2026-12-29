@@ -54,7 +54,7 @@ internal static class Program
 		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
 		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest", "--seasonaliconstest",
 		"--traystatetest", "--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
-		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest"
+		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest"
 	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.

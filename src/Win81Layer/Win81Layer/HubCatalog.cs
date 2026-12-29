@@ -232,6 +232,7 @@ internal static class HubCatalog
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
 			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
+			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
 			new HubPage("taskbar/icons", "App icons beside the clock", "Εικονίδια δίπλα στο ρολόι", 0, '\uE71D', "#008299", "tray notification area icons hidden arrow|εικονίδια ειδοποίηση περιοχή βέλος", "taskbar"),
 			new HubPage("notifications", "Notifications", "Ειδοποιήσεις", 5, '', "#CF2056", "notification toast banners alerts|ειδοποιήσεις μηνύματα"),
 			new HubPage("accessibility", "Accessibility", "Προσβασιμότητα", 5, '', "#0063B1", "ease of access narrator magnifier contrast|ευκολία πρόσβασης αφηγητής μεγεθυντικός αντίθεση"),
@@ -643,6 +644,17 @@ internal static class HubCatalog
 			R("habits.pins", "Learning", "Pins on the taskbar and in Start", "Καρφιτσωμένα στη γραμμή εργασιών και στην Έναρξη", "suggest automatic pins|προτάσεις αυτόματα καρφιτσώματα", Ch),
 			R("habits.arrange", "Arrange", "Arrange everything by use", "Τακτοποίηση όλων με βάση τη χρήση", "order pins most used|σειρά πιο συχνά", Bt),
 			R("habits.forget", "What it knows", "Forget what it learned", "Διαγραφή όσων έμαθε", "delete habits history clear|διαγραφή ιστορικό", Bt),
+
+			// ---- Slipstream
+			R("slipstream.on", "While you play", "Get out of the way of games", "Παραμερισμός για τα παιχνίδια", "slipstream game mode gaming performance fps mouse|παιχνίδια απόδοση ποντίκι", Tg),
+			R("slipstream.ease", "While you play", "Other programs step back", "Τα άλλα προγράμματα κάνουν πίσω", "background programs efficiency mode priority memory ram|πρόγραμμα παρασκήνιο προτεραιότητα μνήμη", Tg),
+			R("slipstream.winkey", "While you play", "The Windows key does nothing", "Το πλήκτρο Windows δεν κάνει τίποτα", "disable windows key game|απενεργοποίηση πλήκτρο windows παιχνίδι", Tg),
+			R("slipstream.close", "Close for a game", "Programs to close when a game starts", "Προγράμματα που κλείνουν όταν ξεκινά παιχνίδι", "free memory ram close background|ελευθέρωση μνήμη κλείσιμο", Bt),
+			R("slipstream.reopen", "Close for a game", "Open them again after the game", "Άνοιγμα ξανά μετά το παιχνίδι", "reopen programs|άνοιγμα ξανά", Tg),
+			R("slipstream.games", "Games", "Add a game", "Προσθήκη παιχνιδιού", "game not found detect|παιχνίδι δεν βρέθηκε", Bt),
+			R("slipstream.lite", "Light mode", "Light mode", "Ελαφριά λειτουργία", "lite battery laptop weak slow pc memory|μπαταρία φορητός αδύναμος υπολογιστής μνήμη", Ch),
+			R("slipstream.activity", "Activity", "Activity", "Δραστηριότητα", "task manager processes memory cpu startup apps end program|διαχείριση εργασιών διεργασίες μνήμη εκκίνηση τερματισμός", Bt),
+			R("slipstream.taskmgr", "Activity", "Open Activity as the Task Manager", "Η Δραστηριότητα ως Διαχείριση Εργασιών", "ctrl shift esc task manager|διαχείριση εργασιών", Tg),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),

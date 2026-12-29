@@ -793,7 +793,7 @@ public static class DesktopComposition
 			{
 				try { await Task.Delay(1500, tok).ConfigureAwait(false); } catch { break; }
 				CompositionProfile p = AppliedProfile;
-				if (p == null || !p.StyleForeignWindows) continue;
+				if (p == null || !p.StyleForeignWindows || Slipstream.Resting) continue;
 				try
 				{
 					EnumWindows(delegate(nint h, nint _)

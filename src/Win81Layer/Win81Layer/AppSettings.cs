@@ -323,6 +323,30 @@ public sealed class AppSettings
 	// The cards on the desktop (Widgets); which ones and where is kept in widgets.json.
 	public bool DesktopWidgets { get; set; } = true;
 
+	// "Task Manager" in the menus and Ctrl+Shift+Esc open the launcher's own Activity window.
+	public bool OwnTaskManager { get; set; } = true;
+
+	// "Auto" (on battery, and on a small PC), "On" or "Off": see Lite.
+	public string LiteMode { get; set; } = "Auto";
+
+	// Slipstream: the launcher rests while a game is in front, and other programs step back for it.
+	public bool Slipstream { get; set; } = true;
+
+	public bool SlipEase { get; set; } = true;
+
+	// The Windows key does nothing while a game is in front.
+	public bool SlipNoWinKey { get; set; }
+
+	// Programs (full paths, "|" between them): games the user added, programs that are not games, programs to close for a game.
+	public string SlipGames { get; set; } = "";
+
+	public string SlipNotGames { get; set; } = "";
+
+	public string SlipClose { get; set; } = "";
+
+	// Closed programs come back when the game ends.
+	public bool SlipReopen { get; set; } = true;
+
 	public bool ClockShowDate { get; set; } = true;
 
 	public bool TaskbarSameOnAllDisplays { get; set; } = true;

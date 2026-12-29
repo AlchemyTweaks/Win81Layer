@@ -1633,6 +1633,15 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginWidgets(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--slipstreamtest"))
+		{
+			// Checks of Slipstream, the light mode and the Activity window. Read-only, like --looktest; it changes only programs
+			// it started itself.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginSlipstream(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--mactest"))
 		{
 			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.
@@ -3650,14 +3659,24 @@ public partial class App : System.Windows.Application
 		{
 			_idleMaintenance?.OnAsleep(locked);
 		};
+		Slipstream.Rest = RestForGame;
+		Slipstream.InFront = delegate(bool on)
+		{
+			if (_winHook != null)
+			{
+				_winHook.NoWinKey = on && SettingsStore.FastSnapshot.SlipNoWinKey;
+			}
+		};
+		Slipstream.SurfaceOpen = AnyShellSurfaceOpen;
+		Slipstream.Begin();
 		_shellClock.ModeChanged = delegate(ShellClock.Mode was, ShellClock.Mode now)
 		{
-			Habits.Away(now != ShellClock.Mode.Active);
+			Habits.Away(now != ShellClock.Mode.Active && now != ShellClock.Mode.Playing);
 			if (now == ShellClock.Mode.Active)
 			{
 				WarmAgain();
 			}
-			else if (was == ShellClock.Mode.Active)
+			else if (was == ShellClock.Mode.Active && now != ShellClock.Mode.Playing)
 			{
 				try { HabitAdvice.Idle(); } catch (Exception ex) { Logger.Log("Habits: " + ex.Message); }
 			}
@@ -3743,6 +3762,7 @@ public partial class App : System.Windows.Application
 			StandsBack = ShellProfileManager.StandsBack(settings)
 		};
 		BootTimeline.Mark("hook ctor");
+		ApplyTaskManagerKeys();
 		// Hot corners: armed by the mouse hook's zone changes instead of a 10 Hz poll; the poll comes back whenever the
 		// mouse hook is not installed.
 		_winHook.HooksInstalled += delegate
@@ -4725,6 +4745,39 @@ public partial class App : System.Windows.Application
 		}
 	}
 
+	// Ctrl+Shift+Esc is what people press when the PC does not answer, so it never depends on this window alone: when the
+	// launcher itself is stuck, Windows' Task Manager opens.
+	internal void ApplyTaskManagerKeys()
+	{
+		if (_winHook == null)
+		{
+			return;
+		}
+		_winHook.TaskManagerKeys = !SettingsStore.FastSnapshot.OwnTaskManager ? null : delegate
+		{
+			DispatcherOperation open = Dispatcher.BeginInvoke(DispatcherPriority.Send, (Action)ActivityWindow.OpenTaskManager);
+			Task.Delay(1500).ContinueWith(delegate
+			{
+				if (open.Status == DispatcherOperationStatus.Pending && open.Abort())
+				{
+					TaskbarContextMenu.Launch("taskmgr.exe");
+				}
+			}, TaskScheduler.Default);
+		};
+	}
+
+	// A game is in front, or is not any more (Slipstream).
+	private void RestForGame(bool on)
+	{
+		_winHook?.RestMouse(on);
+		ProcessPerformancePolicy.Rest(on);
+		_taskbar?.SlipstreamPaceAll();
+		if (on)
+		{
+			_idleMaintenance?.OnPlaying();
+		}
+	}
+
 	private void ScheduleIdleTrim()
 	{
 		ShellActivity.Stamp();   // a surface just closed: the shell was in use
@@ -5211,6 +5264,10 @@ public partial class App : System.Windows.Application
 			return;
 		}
 		_warmTrims = IdleMaintenance.TrimCount;
+		if (Lite.On)
+		{
+			return;
+		}
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
 			if (!AnyShellSurfaceOpen())
@@ -5798,6 +5855,7 @@ public partial class App : System.Windows.Application
 		try { Widgets.Apply(false); } catch { }
 		try { SnapLayouts.Instance?.Dispose(); } catch { }
 		try { _shellClock?.Dispose(); } catch { }
+		try { Slipstream.Stop(); } catch { }
 		try { _idleMaintenance?.Dispose(); } catch { }
 		try
 		{

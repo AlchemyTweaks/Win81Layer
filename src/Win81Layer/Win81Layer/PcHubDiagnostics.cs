@@ -1206,10 +1206,10 @@ internal static partial class PcHubDiagnostics
 		bool shownHere = pw.VisibleEntries().Contains("privacy") || !_index!.Hits.Any((SystemHit h) => h.Target.StartsWith("ms-settings:privacy", StringComparison.OrdinalIgnoreCase));
 		Check("policy-privacy", hidden && shownHere, $"hidden without privacy pages={hidden} shown on this PC={shownHere}");
 		pw.Close();
-		// sidebar on this PC: 20 entries (Recent changes and Touchpad hidden)
+		// sidebar on this PC: 21 entries (Recent changes and Touchpad hidden)
 		PcSettingsWindow sw = NewWindow();
 		List<string> entries = sw.VisibleEntries();
-		Check("sidebar-entries", entries.Count >= 19 && entries.Count <= 20 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
+		Check("sidebar-entries", entries.Count >= 20 && entries.Count <= 21 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
 		sw.Close();
 	}
 

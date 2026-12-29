@@ -17,6 +17,7 @@ internal static class ShellActivity
 	internal static void Stamp()
 	{
 		Interlocked.Exchange(ref _lastMs, Environment.TickCount64);
+		Slipstream.Touched();
 	}
 
 	private static int _startOpened;
@@ -42,6 +43,8 @@ internal sealed class IdleTrimPolicy
 
 	internal const long ShellIdleMs = 300000L;
 
+	internal const long LiteIdleMs = 60000L;
+
 	internal const long MinSpacingMs = 600000L;
 
 	internal const long PressureSpacingMs = 120000L;
@@ -60,6 +63,7 @@ internal sealed class IdleTrimPolicy
 		Idle,
 		Lock,
 		DisplayOff,
+		Playing,
 		Pressure
 	}
 
@@ -77,7 +81,7 @@ internal sealed class IdleTrimPolicy
 
 	internal long LastTrimMs => _lastTrimMs;
 
-	internal Reason Evaluate(long now, long inputIdleMs, long lastShellActivityMs, bool surfaceOpen, bool pressure)
+	internal Reason Evaluate(long now, long inputIdleMs, long lastShellActivityMs, bool surfaceOpen, bool pressure, bool lite = false)
 	{
 		if (lastShellActivityMs != _episodeStamp)
 		{
@@ -96,7 +100,7 @@ internal sealed class IdleTrimPolicy
 		{
 			return Reason.None;
 		}
-		if (inputIdleMs >= InputIdleMs || now - lastShellActivityMs >= ShellIdleMs)
+		if (inputIdleMs >= (lite ? LiteIdleMs : InputIdleMs) || now - lastShellActivityMs >= (lite ? LiteIdleMs : ShellIdleMs))
 		{
 			return Reason.Idle;
 		}
@@ -193,7 +197,7 @@ internal sealed class IdleMaintenance : IDisposable
 		{
 			open = true;
 		}
-		IdleTrimPolicy.Reason r = _policy.Evaluate(now, inputIdleMs, ShellActivity.LastMs, open, MemoryPressure());
+		IdleTrimPolicy.Reason r = _policy.Evaluate(now, inputIdleMs, ShellActivity.LastMs, open, MemoryPressure(), Lite.On);
 		if (r != IdleTrimPolicy.Reason.None)
 		{
 			Trim(r, now, inputIdleMs);
@@ -231,6 +235,16 @@ internal sealed class IdleMaintenance : IDisposable
 		if (r != IdleTrimPolicy.Reason.None)
 		{
 			Trim(r, now, long.MaxValue);
+		}
+	}
+
+	// A game has come to the front (Slipstream): what the launcher does not need now goes back at once.
+	internal void OnPlaying()
+	{
+		long now = Environment.TickCount64;
+		if (_policy.EvaluateAsleep(now, false, IdleTrimPolicy.Reason.Playing) != IdleTrimPolicy.Reason.None)
+		{
+			Trim(IdleTrimPolicy.Reason.Playing, now, long.MaxValue);
 		}
 	}
 

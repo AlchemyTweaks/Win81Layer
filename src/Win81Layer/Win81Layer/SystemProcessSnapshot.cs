@@ -168,6 +168,52 @@ internal sealed unsafe class SystemProcessSnapshot : IDisposable
 		return written;
 	}
 
+	// Every process, as ProcessTable shows it. name: makes (or remembers) the string of an image name.
+	internal void ReadAll(List<ProcessRow> into, Func<uint, long, nint, int, string> name)
+	{
+		if (!_valid)
+		{
+			return;
+		}
+		byte* p = _buf;
+		byte* end = _buf + _size;
+		while (p + ProcessEntrySize <= end)
+		{
+			int threads = *(int*)(p + OffThreadCount);
+			bool still = threads > 0;
+			byte* t = p + ProcessEntrySize;
+			for (int i = 0; still && i < threads && t + ThreadEntrySize <= end; i++, t += ThreadEntrySize)
+			{
+				still = *(int*)(t + OffThreadState) == ThreadStateWaiting && *(int*)(t + OffThreadWaitReason) == WaitReasonSuspended;
+			}
+			uint pid = (uint)(ulong)*(nint*)(p + OffProcessId);
+			long started = *(long*)(p + 32);
+			into.Add(new ProcessRow
+			{
+				Pid = pid,
+				Parent = (uint)(ulong)*(nint*)(p + 88),
+				Session = *(uint*)(p + 100),
+				Name = name(pid, started, *(nint*)(p + OffImageNameBuffer), *(ushort*)(p + OffImageNameLength) / 2),
+				Threads = threads,
+				Handles = *(int*)(p + 96),
+				BasePriority = *(int*)(p + 72),
+				Suspended = still,
+				Started = started,
+				CpuTime = *(long*)(p + 40) + *(long*)(p + 48),
+				Private = *(long*)(p + 8),
+				Commit = *(long*)(p + 200),
+				Read = *(long*)(p + 232),
+				Written = *(long*)(p + 240)
+			});
+			uint next = *(uint*)(p + OffNextEntry);
+			if (next == 0u)
+			{
+				break;
+			}
+			p += next;
+		}
+	}
+
 	// The threads of one process (probe statistics). Returns false when the process is not in the snapshot.
 	internal bool ThreadsOf(uint pid, List<ThreadInfo> into)
 	{

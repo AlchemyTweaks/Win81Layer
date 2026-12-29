@@ -42,6 +42,8 @@ internal static class PowerStatus
 		return (present: present, percent: pct, charging: charging, saver: saver);
 	}
 
+	internal static bool OnBattery => GetSystemPowerStatus(out SYSTEM_POWER_STATUS s) && s.ACLineStatus == 0;
+
 	// Estimated seconds of battery life remaining, or -1 if unknown (Windows reports -1, or the 0xFFFFFFFF sentinel,
 	// while still estimating or when on AC). Kept separate from Read() so its tuple shape (used in many places) is
 	// untouched. Best-effort: any failure returns -1.

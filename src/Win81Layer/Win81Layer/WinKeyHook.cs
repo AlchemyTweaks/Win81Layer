@@ -279,6 +279,22 @@ public sealed class WinKeyHook : IDisposable
 
 	public bool StandsBack { get { return _standsBack; } set { _standsBack = value; } }
 
+	// While a game is in front (Slipstream) the mouse is not hooked at all: every report of the mouse goes through such a hook
+	// first and waits for this program's answer. It is back the moment the launcher is used or another window is in front.
+	internal void RestMouse(bool rest)
+	{
+		_mouseRests = rest;
+		if (_threadId != 0)
+		{
+			PostThreadMessage(_threadId, WM_APP_REHOOK, rest ? 4 : 8, IntPtr.Zero);
+		}
+	}
+
+	private volatile bool _mouseRests;
+
+	// The Windows keys do nothing (a game is in front and the user wants it so).
+	internal volatile bool NoWinKey;
+
 	public bool ReplaceDesktopMenu { get; set; } = true;
 
 	private volatile bool _handleVolumeKeys;
@@ -382,6 +398,9 @@ public sealed class WinKeyHook : IDisposable
 	// When the last right-click on the desktop was released: the menu logs how long it took to appear.
 	internal static long DesktopClickStamp;
 
+	// Ctrl+Shift+Esc (the application opens its own window, or Windows' Task Manager when it does not answer).
+	internal Action? TaskManagerKeys;
+
 	public event Action? VolumeUp;
 
 	public event Action? VolumeDown;
@@ -406,6 +425,7 @@ public sealed class WinKeyHook : IDisposable
 	private void HookThread()
 	{
 		_threadId = GetCurrentThreadId();
+		ProcessPerformancePolicy.AlwaysQuick();
 		_kbHook = SetWindowsHookEx(13, _kbProc, IntPtr.Zero, 0u);
 		_mouseHook = SetWindowsHookEx(14, _mouseProc, IntPtr.Zero, 0u);
 		if (_kbHook == IntPtr.Zero || _mouseHook == IntPtr.Zero)
@@ -446,6 +466,29 @@ public sealed class WinKeyHook : IDisposable
 	// which: 1 keyboard, 2 mouse.
 	private void Rehook(int which)
 	{
+		if (which == 4)
+		{
+			if (_mouseHook != IntPtr.Zero && _mouseRests)
+			{
+				UnhookWindowsHookEx(_mouseHook);
+				_mouseHook = IntPtr.Zero;
+				_hotMask = 0;
+			}
+			return;
+		}
+		if (which == 8)
+		{
+			if (_mouseHook == IntPtr.Zero && !_mouseRests)
+			{
+				_mouseHook = SetWindowsHookEx(14, _mouseProc, IntPtr.Zero, 0u);
+				RaiseHookEvent(_mouseHook != IntPtr.Zero ? HooksInstalled : HookInstallFailed);
+			}
+			return;
+		}
+		if (_mouseRests && (which &= 1) == 0)
+		{
+			return;
+		}
 		Reinstalls++;
 		bool kb = (which & 1) != 0;
 		bool mouse = (which & 2) != 0;
@@ -604,6 +647,11 @@ public sealed class WinKeyHook : IDisposable
 					Raise(PanicRestore);
 					return 1;
 				}
+				if (NoWinKey && info.vkCode is 91 or 92)
+				{
+					_winDown = false;
+					return 1;
+				}
 				if (StandsBack)
 				{
 					_winDown = false;
@@ -649,6 +697,16 @@ public sealed class WinKeyHook : IDisposable
 				}
 				else
 				{
+					if (((info.vkCode == 27) & isDown) && _ctrlDown && !_winDown && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)
+					{
+						Action? own = TaskManagerKeys;
+						if (own == null)
+						{
+							return CallNextHookEx(_kbHook, nCode, wParam, lParam);   // Windows' own
+						}
+						Raise(own);
+						return 1;
+					}
 					if (((info.vkCode == 27) & isDown) && _ctrlDown && !_winDown)
 					{
 						LastTriggerTs = Stopwatch.GetTimestamp();

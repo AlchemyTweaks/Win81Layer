@@ -2621,9 +2621,24 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		Widgets.Fullscreen(_screen.DeviceName, hidden);
 		if (_fastTimer != null)
 		{
-			_fastTimer.Interval = TimeSpan.FromMilliseconds((hidden || _autoHide || _quick) ? 150L : 1000L);
+			_fastTimer.Interval = TimeSpan.FromMilliseconds((hidden || _autoHide || _quick) ? HiddenMs : 1000L);
 		}
 		UpdateFastTimerRun();
+	}
+
+	// How often a hidden bar looks whether it is time to come back; seldom while a game is in front (Slipstream tells it).
+	private static long HiddenMs => Slipstream.Resting ? 1000L : 150L;
+
+	internal void SlipstreamPace()
+	{
+		if (!_stopped && _fastTimer != null && !_quick && (_hiddenForFullscreen || _autoHide))
+		{
+			_fastTimer.Interval = TimeSpan.FromMilliseconds(HiddenMs);
+			if (!Slipstream.Resting)
+			{
+				FastTick();
+			}
+		}
 	}
 
 	// Driven by the shell clock, the fast timer runs only while it has fast work: auto-hide, or a bar hidden under a

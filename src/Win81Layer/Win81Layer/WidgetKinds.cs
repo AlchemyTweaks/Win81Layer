@@ -1047,7 +1047,7 @@ internal sealed class SystemView : WidgetView
 
 	internal override void Menu(ContextMenu m)
 	{
-		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, delegate { TaskbarContextMenu.Launch("taskmgr.exe"); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
 	}
 }
 

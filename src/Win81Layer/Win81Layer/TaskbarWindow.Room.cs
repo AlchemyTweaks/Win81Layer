@@ -242,7 +242,7 @@ public partial class TaskbarWindow
 
 	private void Quicken(bool on)
 	{
-		TimeSpan every = TimeSpan.FromMilliseconds(on ? QuickMs : _autoHide || _hiddenForFullscreen ? 150 : 1000);
+		TimeSpan every = TimeSpan.FromMilliseconds(on ? QuickMs : _autoHide || _hiddenForFullscreen ? HiddenMs : 1000L);
 		if (_quick != on || (on && _fastTimer != null && _fastTimer.Interval != every))
 		{
 			_quick = on;
@@ -323,7 +323,9 @@ public partial class TaskbarWindow
 }
 
 // Tells the bars the moment the window in front begins or stops to fill its screen (a video, F11, a game), or is maximized.
-// Windows sends nothing for that but the window's change of place, so its thread is followed, and nobody else's.
+// Windows sends nothing for that but the window's change of place, so its thread is followed, and nobody else's. The same
+// notice comes for every move of the mouse pointer (a thousand a second), and waking the bars' thread for each took more
+// processor time than all else the shell does: so while the pointer moves the window is looked at 20 times a second instead.
 internal static class FrontWatch
 {
 	private delegate void EventProc(nint hook, uint what, nint window, int item, int child, uint thread, uint time);
@@ -350,6 +352,20 @@ internal static class FrontWatch
 
 	private static (bool Fills, bool Maximized, nint Screen) _state;
 
+	private const int PointerItem = -9;
+
+	private const int PaceMs = 50, StillLooks = 5;
+
+	private static System.Windows.Threading.DispatcherTimer? _pace;
+
+	private static (int X, int Y) _pointer;
+
+	private static int _still;
+
+	private static uint _process;
+
+	internal static long QaNotices;
+
 	// The bars' thread.
 	internal static void Follow(nint window)
 	{
@@ -368,19 +384,56 @@ internal static class FrontWatch
 		Stop();
 		_thread = thread;
 		_window = window;
-		if (thread != 0u && process != (uint)Environment.ProcessId)
+		_process = process;
+		Listen();
+	}
+
+	private static void Listen()
+	{
+		if (_hook == IntPtr.Zero && _thread != 0u && _process != (uint)Environment.ProcessId)
 		{
-			_hook = SetWinEventHook(0x800Bu, 0x800Bu, IntPtr.Zero, Proc, process, thread, 0u);
+			_hook = SetWinEventHook(0x800Bu, 0x800Bu, IntPtr.Zero, Proc, _process, _thread, 0u);
 		}
 	}
 
-	internal static void Stop()
+	private static void Deafen()
 	{
 		if (_hook != IntPtr.Zero)
 		{
 			UnhookWinEvent(_hook);
+			_hook = IntPtr.Zero;
 		}
-		_hook = _window = IntPtr.Zero;
+	}
+
+	private static void PointerMoves()
+	{
+		Deafen();
+		_still = 0;
+		if (_pace == null)
+		{
+			_pace = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input);
+			_pace.Tick += delegate
+			{
+				(int, int) at = WindowUtil.TryGetCursorPos(out int x, out int y) ? (x, y) : _pointer;
+				_still = at == _pointer ? _still + 1 : 0;
+				_pointer = at;
+				if (_still >= StillLooks)
+				{
+					_pace!.Stop();
+					Listen();
+				}
+				LookAgain();
+			};
+		}
+		_pace.Interval = TimeSpan.FromMilliseconds(Slipstream.Resting ? PaceMs * 5 : PaceMs);
+		_pace.Start();
+	}
+
+	internal static void Stop()
+	{
+		_pace?.Stop();
+		Deafen();
+		_window = IntPtr.Zero;
 		_thread = 0u;
 	}
 
@@ -392,11 +445,24 @@ internal static class FrontWatch
 
 	private static void OnEvent(nint hook, uint what, nint window, int item, int child, uint thread, uint time)
 	{
-		if (window != _window || item != 0 || child != 0)
+		QaNotices++;
+		if (item == PointerItem)
 		{
+			if (hook == _hook)   // (what was sent before the hook went still arrives)
+			{
+				PointerMoves();
+			}
 			return;
 		}
-		(bool, bool, nint) now = StateOf(window);
+		if (window == _window && item == 0 && child == 0)
+		{
+			LookAgain();
+		}
+	}
+
+	private static void LookAgain()
+	{
+		(bool, bool, nint) now = StateOf(_window);
 		if (now != _state)
 		{
 			_state = now;

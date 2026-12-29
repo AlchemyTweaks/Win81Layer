@@ -608,13 +608,14 @@ internal static class Widgets
 			{
 				continue;
 			}
-			if (mode == ShellClock.Mode.Asleep)
+			if (mode == ShellClock.Mode.Asleep || IsFull(w.Item))   // nobody sees it
 			{
 				w.Due = now + 5000;
 				w.Late = true;
 				continue;
 			}
-			w.Refresh(now, mode == ShellClock.Mode.Idle);
+			w.Late = false;
+			w.Refresh(now, mode != ShellClock.Mode.Active || Lite.On);
 		}
 		Plan();
 	}
@@ -653,9 +654,24 @@ internal static class Widgets
 	// A game or a film fills this screen, or has left it: a card kept in front steps back for as long.
 	internal static void Fullscreen(string screen, bool on)
 	{
-		if ((on ? FullScreens.Add(screen) : FullScreens.Remove(screen)) && Open.Any(w => w.Item.Front))
+		if (!(on ? FullScreens.Add(screen) : FullScreens.Remove(screen)) || Open.Count == 0)
+		{
+			return;
+		}
+		if (Open.Any(w => w.Item.Front))
 		{
 			Order();
+		}
+		if (!on)
+		{
+			foreach (WidgetWindow w in Open)
+			{
+				if (w.Late && !IsFull(w.Item))
+				{
+					w.Due = 0;   // what it missed under the game or the film
+				}
+			}
+			Plan();
 		}
 	}
 

@@ -1,6 +1,6 @@
 # Win81Layer
 
-A Windows 8.1 style desktop shell for Windows 10 and 11. It runs as a normal
+A Windows 8.1 style desktop shell for Windows 11. It runs as a normal
 user program and draws its own Start screen, taskbar, Windows 7 style Start
 menu, charms bar, app switcher, search, action center and context menus on top
 of the current desktop. It does not replace the Windows shell files and it does
@@ -29,6 +29,12 @@ The app UI only. These are synthetic renders with sample data, not real content.
   7-Zip, and can still open the full Windows menu (or hold Shift)
 - Per user settings, applied without a restart where possible
 - Multi monitor support
+- Slipstream: while a game is in front the shell rests (no hook on the mouse, no
+  refreshing, its memory given back) and the programs in the background step back
+  with Windows' own efficiency mode. All of it is put back when the game ends
+- Activity: a light task manager that opens at once, with Ctrl+Shift+Esc, and
+  the switches for what starts with Windows
+- Light mode, by itself on battery and on a small PC
 - Optional sign-in cover: a small native program shows the desktop and the bar
   until the shell is ready, then fades away
 - Ready sooner after a restart: a task reads the shell's files into memory while
@@ -37,7 +43,7 @@ The app UI only. These are synthetic renders with sample data, not real content.
 
 ## Requirements
 
-- Windows 10 or Windows 11, 64 bit
+- Windows 11, 64 bit
 - .NET 10 SDK to build, or the .NET 10 Desktop Runtime to run a build
 
 ## Build

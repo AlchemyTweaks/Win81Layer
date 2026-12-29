@@ -162,7 +162,7 @@ internal static class DesktopContextMenu
 		ctx.Items.Add(TaskbarContextMenu.Sub("New", 57609, newChildren.ToArray()));
 		ctx.Items.Add(TaskbarContextMenu.Sep());
 		ctx.Items.Add(TaskbarContextMenu.Leaf("Open terminal here", 0xE756, DesktopShell.OpenTerminalHere));
-		ctx.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, () => TaskbarContextMenu.Launch("taskmgr.exe")));
+		ctx.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
 		ctx.Items.Add(TaskbarContextMenu.Leaf("Display settings", 0xE7F4, delegate
 		{
 			TaskbarContextMenu.OpenUri("ms-settings:display");

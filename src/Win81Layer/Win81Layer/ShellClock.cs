@@ -28,7 +28,8 @@ internal sealed class ShellClock : IDisposable
 	{
 		Active,
 		Idle,
-		Asleep
+		Asleep,
+		Playing   // a game is in front (Slipstream): the pace of Idle, and input does not end it
 	}
 
 	internal const long IdleAfterMs = 60000L;
@@ -37,13 +38,19 @@ internal sealed class ShellClock : IDisposable
 
 	// --- pure cadence rules (tested by --perfprobe unit)
 
-	internal static Mode Decide(long inputIdleMs, bool asleep)
+	internal const long IdleAfterLiteMs = 15000L;
+
+	internal static Mode Decide(long inputIdleMs, bool asleep, bool playing = false, bool lite = false)
 	{
 		if (asleep)
 		{
 			return Mode.Asleep;
 		}
-		return inputIdleMs >= IdleAfterMs ? Mode.Idle : Mode.Active;
+		if (playing)
+		{
+			return Mode.Playing;
+		}
+		return inputIdleMs >= (lite ? IdleAfterLiteMs : IdleAfterMs) ? Mode.Idle : Mode.Active;
 	}
 
 	internal static int IntervalMs(Mode m)
@@ -51,7 +58,7 @@ internal sealed class ShellClock : IDisposable
 		return m switch
 		{
 			Mode.Active => 1000,
-			Mode.Idle => 3000,
+			Mode.Idle or Mode.Playing => 3000,
 			_ => 5000
 		};
 	}
@@ -214,7 +221,9 @@ internal sealed class ShellClock : IDisposable
 			_displayOff = false;
 			Logger.Log("Shell clock: input while the display was off; treating the display as on");
 		}
-		Mode m = Decide(idle, _locked || _displayOff);
+		UiStallWatch.Mark("shell clock: " + Slipstream.Name);
+		try { Slipstream.Look(); } catch (Exception ex) { LogFailure(Slipstream.Name, ex); }
+		Mode m = Decide(idle, _locked || _displayOff, Slipstream.Resting, Lite.On);
 		if (m != _mode)
 		{
 			Mode old = _mode;
@@ -243,7 +252,7 @@ internal sealed class ShellClock : IDisposable
 				UiStallWatch.Mark("shell clock: bar refresh");
 				try { RefreshBars?.Invoke(); } catch (Exception ex) { LogFailure("bar refresh", ex); }
 			}
-			else if (m == Mode.Idle)
+			else if (m != Mode.Active)
 			{
 				try { Telemetry?.Invoke(); } catch (Exception ex) { LogFailure("tray telemetry", ex); }
 			}

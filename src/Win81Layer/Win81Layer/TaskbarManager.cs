@@ -282,6 +282,14 @@ public sealed class TaskbarManager
 		}
 	}
 
+	internal void SlipstreamPaceAll()
+	{
+		foreach (TaskbarWindow b in _bars)
+		{
+			try { b.SlipstreamPace(); } catch (Exception ex) { ShellClock.LogFailure("taskbar pace", ex); }
+		}
+	}
+
 	internal void ClockTelemetryAll()
 	{
 		foreach (TaskbarWindow b in _bars)

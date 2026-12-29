@@ -60,10 +60,7 @@ public static class TaskbarContextMenu
 		ApplyTheme(ctx);
 		// Short on purpose: what people open this menu for. Everything about the bar itself (size, place, colour, buttons,
 		// auto-hide) is one click away in Taskbar settings.
-		ctx.Items.Add(Leaf("Task Manager", 0xE9D9, delegate
-		{
-			Launch("taskmgr.exe");
-		}));
+		ctx.Items.Add(Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
 		ctx.Items.Add(Leaf("Show desktop", 0xE7F4, delegate
 		{
 			ShellCmd("ToggleDesktop");

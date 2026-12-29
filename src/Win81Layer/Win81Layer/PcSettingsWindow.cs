@@ -666,7 +666,7 @@ public sealed partial class PcSettingsWindow : Window
 
 	private static ControlTemplate? _plainTextBoxTemplate;
 
-	private static ControlTemplate PlainTextBoxTemplate()
+	internal static ControlTemplate PlainTextBoxTemplate()
 	{
 		if (_plainTextBoxTemplate != null)
 		{
@@ -988,7 +988,7 @@ public sealed partial class PcSettingsWindow : Window
 			return;
 		}
 		List<NavEntry> shown = _entries.Where(e => e.Visible && e.Page != null).ToList();
-		double row = 48.0 + shown.Sum(e => 30.0 + e.Item.Margin.Top) > room ? 28.0 : 30.0;
+		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 26.0, 30.0);
 		foreach (NavEntry e in shown)
 		{
 			if (e.Item.Content is Grid g && g.Height != row)
@@ -1345,6 +1345,7 @@ public sealed partial class PcSettingsWindow : Window
 			"taskbar" => TaskbarPage(),
 			"start" => StartPage(),
 			"habits" => HabitsPage(),
+			"slipstream" => SlipstreamPage(),
 			"taskbar/icons" => TrayIconsPage(),
 			"notifications" => NotificationsPage(),
 			"accessibility" => AccessibilityPage(),
