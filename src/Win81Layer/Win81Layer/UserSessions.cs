@@ -50,13 +50,14 @@ internal static class UserSessions
 		}
 	}
 
-	internal static void Leave(uint session, bool signOut)
+	// False: Windows did not allow it (another user, without administrator rights).
+	internal static bool Leave(uint session, bool signOut)
 	{
 		if (SettingsStore.ReadOnlyDiagnostics)
 		{
-			return;
+			return false;
 		}
-		_ = signOut ? WTSLogoffSession(0, session, false) : WTSDisconnectSession(0, session, false);
+		return signOut ? WTSLogoffSession(0, session, false) : WTSDisconnectSession(0, session, false);
 	}
 
 	[DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(uint pid, out uint session);

@@ -93,7 +93,9 @@ internal sealed class ProcessesPage : ActivityPage
 
 	private readonly double _allMemory = Math.Max(1.0, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
 
-	private uint _show;
+	private uint _show;   // the process somebody asked for, until it is found
+
+	private int _showFor;
 
 	private bool _asTree = true;
 
@@ -207,7 +209,6 @@ internal sealed class ProcessesPage : ActivityPage
 
 	internal override void Enter()
 	{
-		_model.Net.Wanted = true;
 		_sheet.Focusable.Focus();
 		Tick();
 	}
@@ -218,14 +219,20 @@ internal sealed class ProcessesPage : ActivityPage
 
 	internal override void Tick()
 	{
-		bool gpu = Has(C.Gpu, C.GpuMemory) || _pane.IsVisible, net = Has(C.Net), objects = Has(C.Users, C.Gdis);
-		Ask(() => _model.Read(gpu, net, objects), Take);
+		bool gpu = Has(C.Gpu, C.GpuMemory) || _pane.IsVisible, net = Has(C.Net) && (!Slipstream.Playing || W.IsActive), objects = Has(C.Users, C.Gdis), eco = Has(C.Eco);
+		_model.Net.Wanted = net;   // (it listens to every packet: not behind a game)
+		Ask(() => _model.Read(gpu, net, objects, eco), Take);
 	}
 
 	internal void Take(ProcessModel.Sample s)
 	{
 		_model.Take(s);
 		Fill();
+		if (_show != 0u && !s.Unfinished && --_showFor <= 0)
+		{
+			W.Say("The process " + _show + " has ended.");
+			_show = 0u;
+		}
 		_pane.Tick();
 		W.TellFoot();
 		if (s.Unfinished)
@@ -249,6 +256,11 @@ internal sealed class ProcessesPage : ActivityPage
 		}
 		if (_show != 0u && _model.All.Values.FirstOrDefault(p => p.Row.Pid == _show && !p.Gone) is Proc wanted)
 		{
+			if (!Fits(wanted) && Wanted.Length > 0 && IsVisible)
+			{
+				W.Search("");   // (it comes here again)
+				return;
+			}
 			_show = 0u;
 			Dictionary<uint, Proc> by = ByPid();
 			for (Proc? up = _model.ParentOf(wanted, by); up != null; up = _model.ParentOf(up, by))
@@ -281,7 +293,7 @@ internal sealed class ProcessesPage : ActivityPage
 		C by = (C)_sheet.Sort;
 		bool tree = _asTree && Wanted.Length == 0 && _mine.IsChecked != true;
 		List<Proc> sorted = ActivityWindow.Ordered(_model.All.Values.Where(Fits), _sheet.Up, p => Value(p, by), p => p.Row.Pid.ToString("D10"));
-		if (_sheet.Steady && !tree)
+		if (_sheet.Steady)
 		{
 			sorted = sorted.OrderBy(p => _source.IndexOf(p.Key) is int i && i >= 0 ? i : int.MaxValue).ToList();
 		}
@@ -329,13 +341,14 @@ internal sealed class ProcessesPage : ActivityPage
 			_source.Places[_source.Lines[i].P.Key] = i;
 		}
 		_sheet.Tree = tree;
-		_sheet.Forget(k => k is not ValueTuple<uint, long> key || !_model.All.ContainsKey(key));
+		_sheet.Forget(k => k is not ValueTuple<uint, long> key || !_source.Places.ContainsKey(key));   // (also those a search hides: nothing happens to what is not seen)
 		_sheet.Refresh();
 	}
 
 	internal void ShowPid(uint pid)
 	{
 		_show = pid;
+		_showFor = 2;
 		if (_mine.IsChecked == true)
 		{
 			_mine.IsChecked = false;
@@ -449,7 +462,7 @@ internal sealed class ProcessesPage : ActivityPage
 			W.Say(never[0].Launcher ? "This is the launcher itself. It can be started again from the menu of its bar." : never[0].Name + " cannot be ended: Windows would stop with it.");
 			return;
 		}
-		string who = them.Count == 1 ? them[0].Name : them.Count + " processes";
+		string who = them.Count == 1 ? them[0].Name : them.Count + " processes", names = Names(them);
 		void Now()
 		{
 			int n = them.Count(ProcessActs.End);
@@ -457,16 +470,40 @@ internal sealed class ProcessesPage : ActivityPage
 			W.Say(n == them.Count ? who + (them.Count == 1 ? " was ended." : " were ended.") : n == 0 ? "Windows did not let " + who + " be ended." : n + " of " + them.Count + " were ended.");
 			Tick();
 		}
-		W.Confirm(windows.Count > 0 ? windows[0].Name + " is part of Windows. Something may stop working until the next start." : "End " + who + "? What is not saved there is lost.", "End", Now);
+		W.Confirm("End " + names + "? What is not saved there is lost." + (windows.Count > 0 ? " " + Names(windows) + (windows.Count == 1 ? " is" : " are") + " part of Windows: something may stop working until the next start." : ""), them.Count == 1 ? "End" : "End all " + them.Count, Now);
 	}
 
-	private void Each(string done, Func<Proc, bool> act)
+	// "a.exe", "a.exe and b.exe", "a.exe, b.exe, c.exe and 4 more"
+	internal static string Names(List<Proc> them) => Names(them.Select(p => p.Name));
+
+	internal static string Names(IEnumerable<string> them)
 	{
-		List<Proc> them = Chosen.Where(p => !p.Gone).ToList();
-		int n = them.Count(act);
-		W.Say(n == them.Count ? done : n == 0 ? "Windows did not allow it." : "Done for " + n + " of " + them.Count + ".");
-		Logger.Log("Activity: " + done + " (" + n + " of " + them.Count + ": " + string.Join(", ", them.Take(8).Select(p => p.Name)) + ")");
-		Tick();
+		List<(string Name, int Count)> l = them.GroupBy(p => p).Select(g => (g.Key, g.Count())).ToList();
+		string One((string Name, int Count) x) => x.Count == 1 ? x.Name : x.Name + " (" + x.Count + ")";
+		int left = l.Skip(3).Sum(x => x.Count);
+		return l.Count == 1 ? One(l[0]) : left > 0 ? string.Join(", ", l.Take(3).Select(One)) + " and " + left + " more" : string.Join(", ", l.Take(l.Count - 1).Select(One)) + " and " + One(l[^1]);
+	}
+
+	// them: the ones the question or the menu was about, whatever has been chosen since. Not on the UI thread: a big program
+	// takes a while to give memory back.
+	private void Each(List<Proc> them, string done, Func<Proc, bool> act)
+	{
+		them = them.Where(p => !p.Gone).ToList();
+		if (them.Count == 0)
+		{
+			W.Say("It has ended.");
+			return;
+		}
+		Task.Run(delegate
+		{
+			int n = them.Count(act);
+			Logger.Log("Activity: " + done + " (" + n + " of " + them.Count + ": " + string.Join(", ", them.Take(8).Select(p => p.Name)) + ")");
+			W.Dispatcher.BeginInvoke((Action)delegate
+			{
+				W.Say(n == them.Count ? done : n == 0 ? "Windows did not allow it." : "Done for " + n + " of " + them.Count + ".");
+				Tick();
+			});
+		});
 	}
 
 	internal ContextMenu? Menu()
@@ -486,20 +523,20 @@ internal sealed class ProcessesPage : ActivityPage
 		}
 		m.Items.Add(TaskbarContextMenu.Leaf(one ? "End" : "End all " + them.Count, 0xE711, delegate { EndThem(false); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("End with all it started", delegate { EndThem(true); }, !never));
-		m.Items.Add(TaskbarContextMenu.Leaf("Restart", delegate { Again(p); }, one && !never && p.Facts.Path != null && !p.Facts.Windows));
+		m.Items.Add(TaskbarContextMenu.Leaf("Restart", delegate { Again(p); }, one && !never && p.Facts.Path != null && !p.Facts.Windows && p.Facts.Package.Length == 0 && p.Services.Length == 0));
 		bool still = them.All(x => x.Row.Suspended);
 		m.Items.Add(TaskbarContextMenu.Leaf(still ? "Let it go on" : "Suspend", delegate { Hold(them, !still); }, still || !never));
 		m.Items.Add(TaskbarContextMenu.Sep());
 		uint now = ProcessActs.PriorityOf(p);
-		m.Items.Add(TaskbarContextMenu.Sub("Priority", ProcessActs.Priorities.Select(x => (object)Checked(x.Name, one && now == x.Class, delegate { SetPriority(x.Name, x.Class); })).ToArray()));
+		m.Items.Add(TaskbarContextMenu.Sub("Priority", ProcessActs.Priorities.Select(x => (object)Checked(x.Name, one && now == x.Class, delegate { SetPriority(them, x.Name, x.Class); })).ToArray()));
 		if (one)
 		{
 			MenuItem cores = TaskbarContextMenu.Sub("Processors", Cores(p));
 			m.Items.Add(cores);
 		}
-		bool eco = them.All(x => x.Eco);
-		m.Items.Add(Checked("Efficiency mode", eco, delegate { Each(eco ? "Efficiency mode is off." : "Efficiency mode is on.", x => { SlipstreamEase.SetCalm(x.Row.Pid, x.Row.Started, !eco); return true; }); }));
-		m.Items.Add(TaskbarContextMenu.Leaf("Give back unused memory", delegate { Each("It gave back the memory it was not using.", ProcessActs.Trim); }));
+		bool eco = them.Take(64).All(x => SlipstreamEase.StateOf(x.Row.Pid).Eco);
+		m.Items.Add(Checked("Efficiency mode", eco, delegate { Each(them, eco ? "Efficiency mode is off." : "Efficiency mode is on.", x => { SlipstreamEase.SetCalm(x.Row.Pid, x.Row.Started, !eco); return SlipstreamEase.StateOf(x.Row.Pid).Eco != eco; }); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Give back unused memory", delegate { Each(them, "It gave back the memory it was not using.", ProcessActs.Trim); }));
 		m.Items.Add(TaskbarContextMenu.Sep());
 		if (one)
 		{
@@ -530,7 +567,7 @@ internal sealed class ProcessesPage : ActivityPage
 
 	private void Hold(List<Proc> them, bool on)
 	{
-		void Now() => Each(on ? "Suspended: it stands still until you let it go on." : "It goes on.", x => ProcessActs.Suspend(x, on));
+		void Now() => Each(them, on ? "Suspended: it stands still until you let it go on." : "It goes on.", x => ProcessActs.Suspend(x, on));
 		Proc? part = on ? them.FirstOrDefault(x => ProcessActs.CareOf(x) != ProcessActs.Care.None) : null;
 		if (part != null)
 		{
@@ -542,12 +579,12 @@ internal sealed class ProcessesPage : ActivityPage
 		}
 	}
 
-	private void SetPriority(string name, uint cls)
+	private void SetPriority(List<Proc> them, string name, uint cls)
 	{
-		void Now() => Each("Priority: " + name.ToLowerInvariant() + ".", x => ProcessActs.SetPriority(x, cls));
+		void Now() => Each(them, "Priority: " + name.ToLowerInvariant() + ".", x => ProcessActs.SetPriority(x, cls));
 		if (cls == 0x100u)
 		{
-			W.Confirm("At realtime priority a busy program can leave nothing for the mouse and the keyboard.", "Realtime", Now);
+			W.Confirm("At realtime priority a busy program can leave nothing for the mouse and the keyboard. It is about " + Names(them) + ".", "Realtime", Now);
 		}
 		else
 		{
@@ -560,7 +597,7 @@ internal sealed class ProcessesPage : ActivityPage
 		(ulong mine, ulong all) = ProcessActs.Processors(p);
 		List<object> items = new List<object>();
 		ulong set = mine;
-		items.Add(TaskbarContextMenu.Leaf("All", delegate { Each("It may use every processor.", x => ProcessActs.SetProcessors(x, all)); }, all != 0uL));
+		items.Add(TaskbarContextMenu.Leaf("All", delegate { Each(new List<Proc> { p }, "It may use every processor.", x => ProcessActs.SetProcessors(x, all)); }, all != 0uL));
 		items.Add(TaskbarContextMenu.Sep());
 		for (int i = 0; i < 64; i++)
 		{
@@ -596,7 +633,18 @@ internal sealed class ProcessesPage : ActivityPage
 				return;
 			}
 			Logger.Log("Activity: restarted " + p.Name);
-			ShellLaunch.Run(delegate { Process.Start(new ProcessStartInfo(path, args) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) ?? "" })?.Dispose(); });
+			ShellLaunch.Run(delegate
+			{
+				try
+				{
+					Process.Start(new ProcessStartInfo(path, args) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) ?? "" })?.Dispose();
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("Activity: it did not open again: " + ex.Message);
+					W.Dispatcher.BeginInvoke((Action)delegate { W.Say(p.Name + " was ended, but it did not open again: " + ex.Message); });
+				}
+			});
 			Tick();
 		});
 	}

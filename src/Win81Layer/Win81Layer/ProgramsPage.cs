@@ -476,6 +476,10 @@ internal sealed class ProgramsPage : ActivityPage
 		long now = Environment.TickCount64;
 		if (r.End == "End now")
 		{
+			if (_ending.TryGetValue(r.Key, out (long Since, bool Now) e) && now - e.Since < 700L)
+			{
+				return;   // the second half of a double click, not a second decision
+			}
 			_ending.Remove(r.Key);
 			int ended = rows.Count(p => SlipstreamEase.End(p.Pid, p.Started));
 			Logger.Log($"Activity: {r.Name} ended ({ended} of {rows.Count} processes)");
@@ -552,13 +556,16 @@ internal sealed class ProgramsPage : ActivityPage
 
 	internal override bool OnKey(KeyEventArgs e)
 	{
-		if (W.Typing || _list.SelectedItem is not ActivityRow r)
+		if (W.Typing || !_list.IsKeyboardFocusWithin || Keyboard.FocusedElement is ButtonBase || _list.SelectedItem is not ActivityRow r)
 		{
 			return false;
 		}
 		if (e.Key == Key.Delete)
 		{
-			EndClicked(r);
+			if (!e.IsRepeat)
+			{
+				EndClicked(r);
+			}
 			return true;
 		}
 		if (e.Key == Key.Enter || (e.Key is Key.Right or Key.Left && (e.Key == Key.Right) != r.Open))
@@ -588,6 +595,8 @@ internal sealed class SignInPage : ActivityPage
 	private List<StartupItems.Item> _items = new List<StartupItems.Item>();
 
 	private Dictionary<string, long> _uses = new Dictionary<string, long>();
+
+	private readonly Dictionary<string, ImageSource?> _icons = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 
 	internal SignInPage(ActivityWindow w) : base(w)
 	{
@@ -641,11 +650,18 @@ internal sealed class SignInPage : ActivityPage
 			row.Children.Add(icon);
 			if (it.Path is string p)
 			{
-				Task.Run(delegate
+				if (_icons.TryGetValue(p, out ImageSource? had))
 				{
-					ImageSource? i = AppInventory.LoadIcon(p, 32);
-					Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate { icon.Source = i; });
-				});
+					icon.Source = had;
+				}
+				else
+				{
+					Task.Run(delegate
+					{
+						ImageSource? i = AppInventory.LoadIcon(p, 32);
+						Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate { icon.Source = _icons[p] = i; });
+					});
+				}
 			}
 			StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 			text.Children.Add(W.Text(it.Name, 13.5, Pal.Ink));
@@ -663,7 +679,12 @@ internal sealed class SignInPage : ActivityPage
 				{
 					t.IsChecked = !on;
 					W.Say("Windows asks for administrator rights to change " + it.Name + ". Its own Task Manager can do it.");
+					return;
 				}
+				// (a search makes the rows again from the list)
+				StartupItems.Item now = it with { Enabled = on };
+				_items = _items.Select(x => x == it ? now : x).ToList();
+				it = now;
 			};
 			Grid.SetColumn(t, 2);
 			row.Children.Add(t);
@@ -675,7 +696,7 @@ internal sealed class SignInPage : ActivityPage
 		}
 		if (items.Count == 0)
 		{
-			TextBlock none = W.Text("No program starts with Windows.", 13.5, Pal.Ink2);
+			TextBlock none = W.Text(_items.Count == 0 ? "No program starts with Windows." : "No program here is called that.", 13.5, Pal.Ink2);
 			none.Margin = new Thickness(12.0, 14.0, 12.0, 14.0);
 			card.Children.Add(none);
 		}

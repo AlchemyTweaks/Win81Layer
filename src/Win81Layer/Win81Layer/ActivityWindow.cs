@@ -199,7 +199,10 @@ internal sealed class ActivityWindow : Window
 		Show();
 	}
 
-	internal static void Show(string? page = null)
+	internal static void Show(string? page = null) => Show(page, null);
+
+	// like: the window it takes the place of (its place, its state, and in front only if that one was).
+	private static void Show(string? page, (Rect At, WindowState State, bool Active)? like)
 	{
 		try
 		{
@@ -217,7 +220,20 @@ internal sealed class ActivityWindow : Window
 				w.Left = s.Left / k + (s.Width / k - w.Width) / 2.0;
 				w.Top = s.Top / k + (s.Height / k - w.Height) / 2.0;
 				w.ContentRendered += delegate { Logger.Log($"Activity: open in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms"); };
+				if (like is { } was)
+				{
+					w.ShowActivated = was.Active;
+					if (was.At.Width > 0.0)
+					{
+						(w.Left, w.Top, w.Width, w.Height) = (was.At.Left, was.At.Top, was.At.Width, was.At.Height);
+					}
+				}
 				((Window)w).Show();
+				if (like != null)
+				{
+					w.WindowState = like.Value.State;
+					return;
+				}
 			}
 			else if (page != null)
 			{
@@ -243,8 +259,8 @@ internal sealed class ActivityWindow : Window
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
 		string[] size = (Kept("size") ?? "").Split('x');
-		Width = size.Length == 2 && double.TryParse(size[0], out double wide) ? Math.Clamp(wide, 640.0, 4000.0) : 1040.0;
-		Height = size.Length == 2 && double.TryParse(size[1], out double high) ? Math.Clamp(high, 420.0, 4000.0) : 700.0;
+		Width = size.Length == 2 && double.TryParse(size[0], out double wide) && double.IsFinite(wide) ? Math.Clamp(wide, 640.0, 4000.0) : 1040.0;
+		Height = size.Length == 2 && double.TryParse(size[1], out double high) && double.IsFinite(high) ? Math.Clamp(high, 420.0, 4000.0) : 700.0;
 		MinWidth = 640.0;
 		MinHeight = 420.0;
 		UseLayoutRounding = true;
@@ -299,8 +315,10 @@ internal sealed class ActivityWindow : Window
 			Awake(WindowState != WindowState.Minimized);
 			_big.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
 		};
+		ShellTheme.Changed += Recolour;
 		Closed += delegate
 		{
+			ShellTheme.Changed -= Recolour;
 			if (WindowState == WindowState.Normal && ActualWidth > 0.0)
 			{
 				Keep("size", ActualWidth.ToString("0") + "x" + ActualHeight.ToString("0"));
@@ -318,6 +336,34 @@ internal sealed class ActivityWindow : Window
 			SaveKept();
 		};
 	}
+
+	// Light or dark was switched: the window is made again in the new colours, at the same place and page. While it records,
+	// it stays as it is: nobody wants to lose that for a colour.
+	private void Recolour(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+	{
+		if (Over || _live != this || HubPalette.Compute().Dark == _pal.Dark || _pages.OfType<LivePage>().Any(p => p.Running))
+		{
+			return;
+		}
+		(string page, Rect at, WindowState state, bool active) = (Kinds[_on].Name, WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds, WindowState, IsActive);
+		Close();
+		Show(page, (at, state, active));
+	});
+
+	internal static ActivityWindow? QaLive
+	{
+		get => _live;
+		set
+		{
+			_live = value;
+			if (value != null)
+			{
+				value.Closed += delegate { _live = null; };
+			}
+		}
+	}
+
+	internal (string Page, bool Dark) QaNow => (Kinds[_on].Name, _pal.Dark);
 
 	private bool _awake;
 
@@ -345,7 +391,7 @@ internal sealed class ActivityWindow : Window
 
 	private void Pace()
 	{
-		double s = double.TryParse(Kept("speed"), out double v) ? v : 2.0;
+		double s = double.TryParse(Kept("speed"), out double v) && v is >= 0.0 and <= 60.0 ? v : 2.0;
 		_timer.Stop();
 		if (s > 0.0)
 		{
@@ -589,7 +635,7 @@ internal sealed class ActivityWindow : Window
 		Button more = RailItem(0xE712, "Options", "How often it reads, always on top", null);
 		more.Click += delegate { Options(more); };
 		Button native = RailItem(0xE8A7, "Task Manager", "Opens the one of Windows", delegate { TaskbarContextMenu.Launch("taskmgr.exe"); });
-		Button run = RailItem(0xE710, "Run new task", "Opens a program by its name", delegate { TaskbarContextMenu.ShellCmd("FileRun"); });
+		Button run = RailItem(0xE710, "Run new task", "Opens a program by its name", TaskbarContextMenu.RunDialog);
 		foreach (Button b in new[] { more, native, run })
 		{
 			DockPanel.SetDock(b, Dock.Bottom);
@@ -994,7 +1040,7 @@ internal sealed class ActivityWindow : Window
 		}
 		else if (e.Key == Key.F5)
 		{
-			Page?.Tick();
+			Page?.Fresh();
 		}
 		else if (ctrl && e.Key == Key.F)
 		{

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace Win81Layer;
@@ -99,7 +100,9 @@ internal sealed class GpuMeter : IDisposable
 
 	private readonly nint _engine, _memory, _shared, _processMemory;
 
-	internal readonly List<Card> Cards = new List<Card>();
+	internal List<Card> Cards { get; private set; } = new List<Card>();   // (a new list when they change: the screen may be reading the old one)
+
+	private long _listed;
 
 	internal readonly Dictionary<uint, (double Busy, long Memory)> ByProcess = new Dictionary<uint, (double, long)>();
 
@@ -113,6 +116,13 @@ internal sealed class GpuMeter : IDisposable
 		_memory = _pdh.Add(@"\GPU Adapter Memory(*)\Dedicated Usage");
 		_shared = _pdh.Add(@"\GPU Adapter Memory(*)\Shared Usage");
 		_processMemory = _pdh.Add(@"\GPU Process Memory(*)\Dedicated Usage");
+		List();
+	}
+
+	private void List()
+	{
+		_listed = Environment.TickCount64;
+		List<Card> found = new List<Card>();
 		try
 		{
 			using RegistryKey? root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\DirectX");
@@ -122,12 +132,16 @@ internal sealed class GpuMeter : IDisposable
 				if (k?.GetValue("Description") is string name && k.GetValue("AdapterLuid") is long luid && k.GetValue("DedicatedVideoMemory") is var own && Convert.ToInt64(own ?? 0L) is long memory && memory > 0L)
 				{
 					long v = Convert.ToInt64(k.GetValue("DriverVersion") ?? 0L);
-					Cards.Add(new Card { Luid = (ulong)luid, Name = name, Memory = memory, Shared = Convert.ToInt64(k.GetValue("SharedSystemMemory") ?? 0L), Driver = v == 0L ? "" : $"{(v >> 48) & 0xFFFF}.{(v >> 32) & 0xFFFF}.{(v >> 16) & 0xFFFF}.{v & 0xFFFF}" });
+					found.Add(new Card { Luid = (ulong)luid, Name = name, Memory = memory, Shared = Convert.ToInt64(k.GetValue("SharedSystemMemory") ?? 0L), Driver = v == 0L ? "" : $"{(v >> 48) & 0xFFFF}.{(v >> 32) & 0xFFFF}.{(v >> 16) & 0xFFFF}.{v & 0xFFFF}" });
 				}
 			}
 		}
 		catch
 		{
+		}
+		if (found.Count > 0)
+		{
+			Cards = found;
 		}
 	}
 
@@ -205,6 +219,10 @@ internal sealed class GpuMeter : IDisposable
 			ByProcess.TryGetValue(pid, out (double Busy, long Memory) p);
 			ByProcess[pid] = (p.Busy, p.Memory + (long)v);
 		});
+		if (_all.Count > 0 && Environment.TickCount64 - _listed > 15000L && !_all.Keys.Any(k => Cards.Any(c => c.Luid == k.Item1)))
+		{
+			List();   // the driver was started again: the cards have new numbers
+		}
 		foreach (Card c in Cards)
 		{
 			c.Busy = 0.0;
@@ -271,21 +289,28 @@ internal sealed class NetMeter : IDisposable
 
 	private readonly object _gate = new object();
 
-	private bool _wanted;
+	private volatile bool _wanted;
 
 	// Only between Wanted = true and Wanted = false a session can run.
 	internal bool Wanted
 	{
 		set
 		{
-			lock (_gate)
+			_wanted = value;
+			if (!value)
 			{
-				_wanted = value;
-				if (!value)
+				// not on the UI thread: a reading may just be starting it
+				ThreadPool.UnsafeQueueUserWorkItem(delegate
 				{
-					_session?.Dispose();
-					_session = null;
-				}
+					lock (_gate)
+					{
+						if (!_wanted)
+						{
+							_session?.Dispose();
+							_session = null;
+						}
+					}
+				}, null);
 			}
 		}
 	}
@@ -294,8 +319,17 @@ internal sealed class NetMeter : IDisposable
 	{
 		lock (_gate)
 		{
+			if (_session is { Ended: true })
+			{
+				_session.Dispose();
+				_session = null;
+			}
 			if (_session == null && _wanted)
 			{
+				lock (_sum)
+				{
+					_sum.Clear();   // (of the last time)
+				}
 				_session = EventSession.Start(EventSession.MeterName, new[] { (EventSession.Network, 0x30uL) }, On, 64, out _);
 				_at = Environment.TickCount64;
 			}
@@ -374,9 +408,11 @@ internal sealed unsafe class PcMeter : IDisposable
 
 	internal string Sticks = "";
 
-	internal readonly List<Disk> Disks = new List<Disk>();
+	internal List<Disk> Disks { get; private set; } = new List<Disk>();   // (new lists when something comes or goes: the screen may be reading the old ones)
 
-	internal readonly List<Wire> Wires = new List<Wire>();
+	private uint _letters;
+
+	internal List<Wire> Wires { get; private set; } = new List<Wire>();
 
 	internal readonly GpuMeter Gpu = new GpuMeter();
 
@@ -500,12 +536,13 @@ internal sealed unsafe class PcMeter : IDisposable
 	private void FindDisks()
 	{
 		Dictionary<int, string> letters = new Dictionary<int, string>();
-		uint mask = GetLogicalDrives();
+		List<Disk> found = new List<Disk>();
+		uint mask = _letters = GetLogicalDrives();
 		byte* o = stackalloc byte[1024];
 		for (int i = 0; i < 26; i++)
 		{
 			string root = (char)('A' + i) + ":";
-			if ((mask >> i & 1u) == 0u || GetDriveType(root + "\\") != 3u)
+			if ((mask >> i & 1u) == 0u || GetDriveType(root + "\\") is not (2u or 3u))
 			{
 				continue;
 			}
@@ -545,18 +582,29 @@ internal sealed unsafe class PcMeter : IDisposable
 				d.Size = *(long*)(o + 24);
 			}
 			CloseHandle(h);
-			Disks.Add(d);
+			if (Disks.FirstOrDefault(x => x.Number == n && x.Name == d.Name && x.Size == d.Size) is Disk same)
+			{
+				same.Letters = d.Letters;
+				d = same;
+			}
+			found.Add(d);
 		}
+		Disks = found;
 	}
 
 	private void ReadDisks()
 	{
+		if (GetLogicalDrives() != _letters)
+		{
+			FindDisks();   // a drive was plugged in or pulled out
+		}
 		byte* o = stackalloc byte[88];
 		foreach (Disk d in Disks)
 		{
 			nint h = OpenDevice(@"\\.\PhysicalDrive" + d.Number);
 			if (h == -1)
 			{
+				_letters = 0u;   // look again next time
 				continue;
 			}
 			if (DeviceIoControl(h, 0x70020u, null, 0, o, 88, out int got, 0) && got >= 72)
@@ -592,14 +640,15 @@ internal sealed unsafe class PcMeter : IDisposable
 		if (_wiresListed == 0L || now - _wiresListed > 15000L)
 		{
 			_wiresListed = now;
-			_cards = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && !NetCaps.IsFilter(n.Name) && (!NetCaps.IsVirtualAdapter(n) || Moved(n))).ToArray();
-			Wires.RemoveAll(w => _cards.All(c => c.Id != w.Id));
+			NetworkInterface[] all = NetworkInterface.GetAllNetworkInterfaces();
+			_cards = all.Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && !NetCaps.IsFilter(n.Name, all) && (!NetCaps.IsVirtualAdapter(n) || Moved(n))).ToArray();
+			List<Wire> wires = Wires.Where(w => _cards.Any(c => c.Id == w.Id)).ToList();
 			foreach (NetworkInterface c in _cards)
 			{
-				Wire? w = Wires.FirstOrDefault(x => x.Id == c.Id);
+				Wire? w = wires.FirstOrDefault(x => x.Id == c.Id);
 				if (w == null)
 				{
-					Wires.Add(w = new Wire { Id = c.Id });
+					wires.Add(w = new Wire { Id = c.Id });
 				}
 				w.Name = c.Name;
 				w.Card = c.Description;
@@ -615,6 +664,7 @@ internal sealed unsafe class PcMeter : IDisposable
 				{
 				}
 			}
+			Wires = wires;
 		}
 		double secs = _wireAt == 0L ? 0.0 : Math.Max(0.05, (now - _wireAt) / 1000.0);
 		_wireAt = now;
@@ -645,12 +695,27 @@ internal sealed unsafe class PcMeter : IDisposable
 
 	private void ReadCpu()
 	{
-		int n = Logical;
-		byte* b = stackalloc byte[48 * Math.Min(n, 64)];
-		n = Math.Min(n, 64);
-		if (NtQuerySystemInformation(8, b, 48 * n, out _) != 0)
+		// more than 64 processors come in groups, each asked by itself
+		ushort groups = Math.Max((ushort)1, GetActiveProcessorGroupCount());
+		int n = 0;
+		for (ushort g = 0; g < groups; g++)
+		{
+			n += (int)GetActiveProcessorCount(g);
+		}
+		if (n is < 1 or > 1024)
 		{
 			return;
+		}
+		byte* b = stackalloc byte[48 * n];
+		for (ushort g = 0, at = 0; g < groups; g++)
+		{
+			int here = (int)GetActiveProcessorCount(g);
+			ushort group = g;
+			if (at + here > n || NtQuerySystemInformationEx(8, &group, 2, b + 48 * at, 48 * here, out _) != 0)
+			{
+				return;
+			}
+			at += (ushort)here;
 		}
 		bool first = _idle.Length != n;
 		if (first)
@@ -730,6 +795,9 @@ internal sealed unsafe class PcMeter : IDisposable
 	[DllImport("kernel32.dll")] private static extern int GetSystemFirmwareTable(uint provider, uint table, byte* into, int size);
 	[DllImport("kernel32.dll", EntryPoint = "K32GetPerformanceInfo")] private static extern bool GetPerformanceInfo(long* into, int size);
 	[DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int what, byte* into, int size, out int got);
+	[DllImport("ntdll.dll")] private static extern int NtQuerySystemInformationEx(int what, void* about, int aboutSize, byte* into, int size, out int got);
+	[DllImport("kernel32.dll")] private static extern ushort GetActiveProcessorGroupCount();
+	[DllImport("kernel32.dll")] private static extern uint GetActiveProcessorCount(ushort group);
 }
 
 // Who talks to whom.

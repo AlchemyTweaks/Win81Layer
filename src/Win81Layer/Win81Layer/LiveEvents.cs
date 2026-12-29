@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 
 namespace Win81Layer;
@@ -53,19 +54,60 @@ internal sealed class LiveEvents : IDisposable
 
 	private readonly Dictionary<ulong, long> _open = new Dictionary<ulong, long>();          // work without an answer yet, by request
 
-	private readonly Dictionary<ulong, string> _files = new Dictionary<ulong, string>();     // what an open file is called
+	// Names by the address of the object. Windows does not say when each of them ends, so the ones nobody asked for in a long
+	// time go when there are too many, and the ones in use stay.
+	private sealed class NameBook
+	{
+		private const int Many = 60000;
 
-	private readonly Dictionary<ulong, string> _byKey = new Dictionary<ulong, string>();
+		private Dictionary<ulong, string> _new = new Dictionary<ulong, string>(), _old = new Dictionary<ulong, string>();
 
-	private readonly Dictionary<ulong, string> _keys = new Dictionary<ulong, string>();      // what an open registry key is called
+		internal void Set(ulong at, string name)
+		{
+			if (_new.Count >= Many)
+			{
+				(_old, _new) = (_new, new Dictionary<ulong, string>());
+			}
+			_new[at] = name;
+		}
+
+		internal string? Of(ulong at)
+		{
+			if (_new.TryGetValue(at, out string? name))
+			{
+				return name;
+			}
+			if (_old.Remove(at, out name))
+			{
+				Set(at, name);
+			}
+			return name;
+		}
+
+		internal void Remove(ulong at)
+		{
+			_new.Remove(at);
+			_old.Remove(at);
+		}
+
+		internal void Clear() => (_new, _old) = (new Dictionary<ulong, string>(), new Dictionary<ulong, string>());
+	}
+
+	private readonly NameBook _files = new NameBook(), _byKey = new NameBook(), _keys = new NameBook();   // open files, files by their key, open registry keys
 
 	private readonly Dictionary<string, string> _same = new Dictionary<string, string>(StringComparer.Ordinal);   // one copy of each path
+
+	private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _sameBySpan;
+
+	private char[] _build = new char[4096];   // a path is put together here first: most of them are there already
+
+	internal LiveEvents() => _sameBySpan = _same.GetAlternateLookup<ReadOnlySpan<char>>();
 
 	private readonly KernelNames _words = new KernelNames();
 
 	private readonly uint _self = (uint)Environment.ProcessId;
 
-	internal bool Running => _session != null;
+	internal bool Running => _session is { Ended: false };
 
 	internal long Next { get { lock (_gate) { return _next; } } }
 
@@ -74,14 +116,26 @@ internal sealed class LiveEvents : IDisposable
 
 	internal void Push() => _session?.Push();
 
-	internal long Lost => _session?.CountLost() ?? 0L;
+	private long _lost;
+
+	internal long Lost => _session is EventSession s ? _lost = s.CountLost() : _lost;
 
 	// 0, or why not: 5 without administrator rights. everything: also the many small questions about files.
 	internal int Start(bool everything)
 	{
-		if (_session != null)
+		if (Running)
 		{
 			return 0;
+		}
+		Stop();
+		_lost = 0L;
+		lock (_gate)
+		{
+			// the addresses of what was closed in the meantime belong to something else now
+			_files.Clear();
+			_byKey.Clear();
+			_keys.Clear();
+			_open.Clear();
 		}
 		List<(Guid, ulong)> what = new List<(Guid, ulong)>
 		{
@@ -96,11 +150,11 @@ internal sealed class LiveEvents : IDisposable
 
 	internal void Stop()
 	{
-		_session?.Dispose();
-		_session = null;
-		lock (_gate)
+		if (_session is EventSession s)
 		{
-			_open.Clear();
+			_lost = s.CountLost();
+			_session = null;
+			s.Dispose();
 		}
 	}
 
@@ -155,11 +209,19 @@ internal sealed class LiveEvents : IDisposable
 
 	internal void Know(IEnumerable<(ulong Object, bool Key, string Name)> names)
 	{
-		lock (_gate)
+		// a few at a time: the events and the screen wait for nobody
+		foreach ((ulong Object, bool Key, string Name)[] some in names.Chunk(256))
 		{
-			foreach ((ulong at, bool key, string name) in names)
+			lock (_gate)
 			{
-				(key ? _keys : _files).TryAdd(at, key ? KeyName(name) : FileName(name));
+				foreach ((ulong at, bool key, string name) in some)
+				{
+					NameBook book = key ? _keys : _files;
+					if (book.Of(at) == null)
+					{
+						book.Set(at, key ? KeyName(name) : FileName(name));
+					}
+				}
 			}
 		}
 	}
@@ -204,6 +266,21 @@ internal sealed class LiveEvents : IDisposable
 		return path;
 	}
 
+	private string One(ReadOnlySpan<char> path) => _sameBySpan.TryGetValue(path, out string? had) ? had : One(path.ToString());
+
+	private string One(string a, string between, ReadOnlySpan<char> b)
+	{
+		int n = a.Length + between.Length + b.Length;
+		if (n > _build.Length)
+		{
+			return One(string.Concat(a, between, b));
+		}
+		a.CopyTo(_build);
+		between.CopyTo(_build.AsSpan(a.Length));
+		b.CopyTo(_build.AsSpan(a.Length + between.Length));
+		return One(_build.AsSpan(0, n));
+	}
+
 	private void On(ref EventSession.Record r)
 	{
 		lock (_gate)
@@ -236,8 +313,7 @@ internal sealed class LiveEvents : IDisposable
 		{
 			case 10:   // a file gets its name
 				key = r.U64();
-				Trim(_byKey);
-				_byKey[key] = FileName(r.Text());
+				_byKey.Set(key, FileName(r.Text()));
 				return;
 			case 11:
 				_byKey.Remove(r.U64());
@@ -266,8 +342,7 @@ internal sealed class LiveEvents : IDisposable
 				if (!old) { r.Skip(4); }
 				r.Skip(12);
 				e.Path = FileName(r.Text());
-				Trim(_files);
-				_files[file] = e.Path;
+				_files.Set(file, e.Path);
 				if (r.Id == 30)
 				{
 					return;   // the same request again, for a file that is new
@@ -300,8 +375,8 @@ internal sealed class LiveEvents : IDisposable
 				if (r.Id == 27)
 				{
 					string from = NameOf(file, key);
-					e.Path = from.Length > 0 && from != to ? One(from + "  →  " + to) : to;
-					_files[file] = to;
+					e.Path = from.Length > 0 && from != to ? One(from, "  →  ", to) : to;
+					_files.Set(file, to);
 				}
 				else
 				{
@@ -334,7 +409,7 @@ internal sealed class LiveEvents : IDisposable
 				r.Skip(12);
 				ReadOnlySpan<char> mask = r.Text();
 				string folder = NameOf(file, key);
-				e.Path = mask.Length == 0 || mask is "*" ? folder : One(folder + "\\" + mask.ToString());
+				e.Path = mask.Length == 0 || mask is "*" ? folder : One(folder, "\\", mask);
 				e.Op = r.Id == 20 ? LiveOp.QueryDirectory : LiveOp.NotifyDirectory;
 				break;
 			case 14:
@@ -351,15 +426,7 @@ internal sealed class LiveEvents : IDisposable
 		}
 	}
 
-	private string NameOf(ulong file, ulong key) => _files.TryGetValue(file, out string? a) ? a : _byKey.TryGetValue(key, out string? b) ? b : "";
-
-	private static void Trim(Dictionary<ulong, string> d)
-	{
-		if (d.Count > 120000)
-		{
-			d.Clear();
-		}
-	}
+	private string NameOf(ulong file, ulong key) => _files.Of(file) ?? _byKey.Of(key) ?? "";
 
 	private void OnKey(ref EventSession.Record r)
 	{
@@ -374,12 +441,11 @@ internal sealed class LiveEvents : IDisposable
 			e.Status = r.U32();
 			r.Skip(4);
 			ReadOnlySpan<char> root = r.Text(), rest = r.Text();
-			string full = root.Length > 0 ? KeyName(root.ToString()) : parent != 0uL && _keys.TryGetValue(parent, out string? known) ? known : "";
-			e.Path = rest.Length == 0 ? full : rest[0] == '\\' ? KeyName(rest.ToString()) : One((full.Length > 0 ? full : "…") + "\\" + rest.ToString());
+			string full = root.Length > 0 ? KeyName(root) : (parent != 0uL ? _keys.Of(parent) : null) ?? "";
+			e.Path = rest.Length == 0 ? full : rest[0] == '\\' ? KeyName(rest) : One(full.Length > 0 ? full : "…", "\\", rest);
 			if (key != 0uL && e.Status == 0u)
 			{
-				Trim(_keys);
-				_keys[key] = e.Path;
+				_keys.Set(key, e.Path);
 			}
 			e.Op = r.Id == 1 ? LiveOp.RegCreateKey : LiveOp.RegOpenKey;
 		}
@@ -394,11 +460,11 @@ internal sealed class LiveEvents : IDisposable
 				e.Size = i == numbers - 1 ? v : e.Size;
 			}
 			ReadOnlySpan<char> name = r.Text();
-			string at = name.Length > 0 ? KeyName(name.ToString()) : _keys.TryGetValue(key, out string? known) ? known : "";
+			string at = name.Length > 0 ? KeyName(name) : _keys.Of(key) ?? "";
 			if (r.Id is 5 or 6 or 7)
 			{
 				ReadOnlySpan<char> value = r.Text();
-				at = One((at.Length > 0 ? at : "…") + "\\" + (value.Length > 0 ? value.ToString() : "(Default)"));
+				at = One(at.Length > 0 ? at : "…", "\\", value.Length > 0 ? value : "(Default)");
 			}
 			if (r.Id == 13)
 			{
@@ -511,9 +577,9 @@ internal sealed class LiveEvents : IDisposable
 
 	// ---- words
 
-	private string FileName(ReadOnlySpan<char> name) => One(_words.File(name));
+	private string FileName(ReadOnlySpan<char> name) => _words.File(name, _build, out int n) ? One(_build.AsSpan(0, n)) : One(_words.File(name));
 
-	private string KeyName(string name) => One(_words.Key(name));
+	private string KeyName(ReadOnlySpan<char> name) => _words.Key(name, _build, out int n) ? One(_build.AsSpan(0, n)) : One(_words.Key(name.ToString()));
 
 	private static readonly string[] Names =
 	{

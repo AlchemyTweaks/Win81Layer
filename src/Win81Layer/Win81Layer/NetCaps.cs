@@ -96,6 +96,9 @@ internal static class NetCaps
 	// same traffic: that is the same wire again.
 	internal static bool IsFilter(string? name) => name is { Length: > 5 } && name[^5] == '-' && char.IsAsciiDigit(name[^4]) && char.IsAsciiDigit(name[^3]) && char.IsAsciiDigit(name[^2]) && char.IsAsciiDigit(name[^1]);
 
+	// The same, only when the adapter it sits on is there too ("Office-2024" can be a name somebody gave).
+	internal static bool IsFilter(string? name, NetworkInterface[] all) => IsFilter(name) && Array.Exists(all, o => o.Name is { Length: > 0 } on && on.Length < name!.Length - 5 && name[on.Length] == '-' && name.StartsWith(on, StringComparison.Ordinal));
+
 	internal static bool IsVirtualAdapter(NetworkInterface ni)
 	{
 		string d = ((ni.Description ?? string.Empty) + " " + (ni.Name ?? string.Empty)).ToLowerInvariant();

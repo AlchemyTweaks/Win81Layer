@@ -48,11 +48,15 @@ internal sealed class Proc
 
 	internal void Remember()
 	{
-		foreach ((float[] past, double v) in new[] { (PastCpu, Cpu), (PastMemory, (double)Row.Private), (PastIo, Io), (PastGpu, Gpu) })
+		static void Put(float[] past, double v)
 		{
 			Array.Copy(past, 1, past, 0, past.Length - 1);
 			past[^1] = (float)v;
 		}
+		Put(PastCpu, Cpu);
+		Put(PastMemory, Row.Private);
+		Put(PastIo, Io);
+		Put(PastGpu, Gpu);
 		PastCount = Math.Min(PastCpu.Length, PastCount + 1);
 	}
 
@@ -100,8 +104,8 @@ internal sealed class ProcessModel : IDisposable
 
 	internal double Idle;
 
-	// gpu, objects: only when a column shows them
-	internal Sample? Read(bool gpu, bool net, bool objects)
+	// gpu, objects, eco: only when a column shows them (for the last two every process is opened: 16 ms each on a full PC)
+	internal Sample? Read(bool gpu, bool net, bool objects, bool eco = false)
 	{
 		if (!_table.Refresh())
 		{
@@ -122,11 +126,15 @@ internal sealed class ProcessModel : IDisposable
 				s.Unfinished = true;
 				continue;
 			}
-			s.Facts[key] = _facts.GetOrAdd(key, _ => ProcessFacts.Ask(r));
-			if (r.Pid > 4u)
+			if (!_facts.TryGetValue(key, out ProcFacts? f))
+			{
+				_facts[key] = f = ProcessFacts.Ask(r);
+			}
+			s.Facts[key] = f;
+			if (r.Pid > 4u && (objects || eco))
 			{
 				(int u, int g) = objects ? ProcessFacts.Objects(r.Pid) : (0, 0);
-				s.More[r.Pid] = (SlipstreamEase.StateOf(r.Pid).Eco, u, g);
+				s.More[r.Pid] = (eco && SlipstreamEase.StateOf(r.Pid).Eco, u, g);
 			}
 		}
 		foreach ((uint, long) k in _facts.Keys)
@@ -354,7 +362,14 @@ internal static unsafe class ProcessFacts
 		}
 	}
 
-	internal static (string About, string Company, string Version) About(string path) => Files.GetOrAdd(path, static p =>
+	// A program can be replaced by a newer one while we run: what is kept belongs to the file of that moment.
+	internal static string Stamp(string path)
+	{
+		try { return path + "|" + File.GetLastWriteTimeUtc(path).Ticks; }
+		catch { return path + "|"; }
+	}
+
+	internal static (string About, string Company, string Version) About(string path) => Files.GetOrAdd(Stamp(path), static (_, p) =>
 	{
 		try
 		{
@@ -365,7 +380,7 @@ internal static unsafe class ProcessFacts
 		{
 			return ("", "", "");
 		}
-	});
+	}, path);
 
 	internal static (int Users, int Gdis) Objects(uint pid)
 	{
@@ -457,7 +472,12 @@ internal static class ProcessActs
 	internal static bool SetPriority(Proc p, uint cls)
 	{
 		nint h = CareOf(p) == Care.Never && !p.Launcher ? 0 : Open(p, 0x0200u);
+		uint was = h == 0 ? 0u : GetPriorityClass(h);
 		bool ok = h != 0 && SetPriorityClass(h, cls) && GetPriorityClass(h) == cls;
+		if (!ok && was != 0u && GetPriorityClass(h) != was)
+		{
+			SetPriorityClass(h, was);   // (without administrator rights Windows makes High out of Realtime and says nothing)
+		}
 		CloseHandle(h);
 		return ok;
 	}
@@ -510,7 +530,15 @@ internal static class ProcessActs
 		string dir = Path.Combine(Path.GetTempPath(), "Win81Layer dumps");
 		Directory.CreateDirectory(dir);
 		string file = Path.Combine(dir, Path.GetFileNameWithoutExtension(p.Row.Name) + $" {DateTime.Now:yyyy-MM-dd HH.mm.ss}.dmp");
-		return HangDump.Write((int)p.Row.Pid, file, whole ? 0x1806u : 0x1000u, out _, out error) ? file : null;
+		uint kind = whole ? 0x1806u : 0x1000u;
+		if (!p.Launcher)
+		{
+			return HangDump.Write((int)p.Row.Pid, file, kind, out _, out error) ? file : null;
+		}
+		string said = "";
+		bool ok = Inspector.AskEach(60000, l => said = l.Length > 1 ? l[1] : "", default, "dump", p.Row.Pid.ToString(), kind.ToString(), file).GetAwaiter().GetResult() && said.Length == 0 && File.Exists(file);
+		error = said;
+		return ok ? file : null;
 	}
 
 	[DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint pid);

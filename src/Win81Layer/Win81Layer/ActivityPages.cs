@@ -36,6 +36,9 @@ internal abstract class ActivityPage : Grid
 
 	internal virtual void Tick() { }
 
+	// F5: also what is otherwise read only once.
+	internal virtual void Fresh() => Tick();
+
 	internal virtual string Foot => "";
 
 	internal virtual bool OnKey(KeyEventArgs e) => false;
@@ -248,6 +251,9 @@ internal class ListSource<T> : SheetSource where T : class
 
 	internal override double Heat(int row, int column) => Heats?.Invoke(Rows[row], column) ?? 0.0;
 
+	// The same rows as they stood, the new ones at the end: nothing changes places under the mouse.
+	internal List<T> AsItWas(List<T> rows) => rows.OrderBy(r => IndexOf(_key(r)) is int i && i >= 0 ? i : int.MaxValue).ToList();
+
 	internal T? One(object? key) => key != null && IndexOf(key) is int i && i >= 0 ? Rows[i] : null;
 }
 
@@ -279,7 +285,7 @@ internal sealed class ConnectionsPage : ActivityPage
 			new SheetColumn(C.LocalPort, "Port", 56.0, true), new SheetColumn(C.Remote, "Other side", 176.0), new SheetColumn(C.RemotePort, "Port there", 78.0, true), new SheetColumn(C.State, "State", 100.0)
 		}, "Connections") { Up = true };
 		Keep(_sheet, "connections");
-		_sheet.Sorted = Fill;
+		_sheet.Sorted = delegate { _sheet.Release(); Fill(); };
 		_sheet.Menu = Menu;
 		_sheet.Opened = delegate { if (Chosen() is Row r) { W.ShowProcess(r.L.Pid); } };
 		SetRow(_sheet, 1);
@@ -298,7 +304,8 @@ internal sealed class ConnectionsPage : ActivityPage
 
 	internal override void Tick() => Ask(NetTable.Read, delegate(List<NetTable.Line> lines)
 	{
-		_all = lines.Select(l => new Row(l, W.NameOf(l.Pid, out string? path), path)).ToList();
+		// (one program can hold the same address several times: one line says it)
+		_all = lines.DistinctBy(l => l.Key).Select(l => new Row(l, W.NameOf(l.Pid, out string? path), path)).ToList();
 		Fill();
 		W.TellFoot();
 	});
@@ -312,7 +319,8 @@ internal sealed class ConnectionsPage : ActivityPage
 		{
 			q = q.Where(r => r.Program.Contains(Wanted, StringComparison.CurrentCultureIgnoreCase) || r.L.Remote.Contains(Wanted) || r.L.Local.Contains(Wanted) || r.L.Pid.ToString() == Wanted || r.L.LocalPort.ToString() == Wanted || r.L.RemotePort.ToString() == Wanted);
 		}
-		_rows.Set(ActivityWindow.Ordered(q, _sheet.Up, r => (C)_sheet.Sort switch { C.Pid => r.L.Pid, C.LocalPort => r.L.LocalPort, C.RemotePort => r.L.RemotePort, _ => (IComparable)Cell(r, _sheet.Sort) }, r => r.L.Key));
+		List<Row> l = ActivityWindow.Ordered(q, _sheet.Up, r => (C)_sheet.Sort switch { C.Pid => r.L.Pid, C.LocalPort => r.L.LocalPort, C.RemotePort => r.L.RemotePort, _ => (IComparable)Cell(r, _sheet.Sort) }, r => r.L.Key);
+		_rows.Set(_sheet.Steady ? _rows.AsItWas(l) : l);
 		_sheet.Forget(k => _rows.IndexOf(k) < 0);
 		_sheet.Refresh();
 	}
@@ -329,9 +337,12 @@ internal sealed class ConnectionsPage : ActivityPage
 		{
 			m.Items.Add(TaskbarContextMenu.Leaf("Close the connection", 0xE711, delegate
 			{
-				uint e = NetTable.Close(r.L);
-				W.Say(e == 0u ? "The connection of " + r.Program + " was closed." : e is 5u or 317u ? "Windows asks for administrator rights to close a connection." : "Windows did not close it (" + e + ").");
-				Tick();
+				W.Confirm("Close the connection of " + r.Program + " with " + r.L.Remote + ", port " + r.L.RemotePort + "? What it is sending or receiving stops.", "Close it", delegate
+				{
+					uint e = NetTable.Close(r.L);
+					W.Say(e == 0u ? "The connection of " + r.Program + " was closed." : e is 5u or 317u ? "Windows asks for administrator rights to close a connection." : "Windows did not close it (" + e + ").");
+					Tick();
+				});
 			}));
 		}
 		m.Items.Add(TaskbarContextMenu.Sep());
@@ -377,7 +388,7 @@ internal sealed class ServicesPage : ActivityPage
 			new SheetColumn(C.About, "What it does", 200.0, stretch: true), new SheetColumn(C.Group, "Group", 160.0, first: false), new SheetColumn(C.Path, "Command", 300.0, first: false)
 		}, "Services") { Sort = (int)C.Title, Up = true };
 		Keep(_sheet, "services");
-		_sheet.Sorted = Fill;
+		_sheet.Sorted = delegate { _sheet.Release(); Fill(); };
 		_sheet.Chosen = Mark;
 		_sheet.Menu = Menu;
 		_sheet.Opened = delegate { if (Chosen()?.Pid is uint p and > 0u) { W.ShowProcess(p); } };
@@ -390,10 +401,21 @@ internal sealed class ServicesPage : ActivityPage
 
 	private ServiceTable.Service? Chosen() => _rows.One(_sheet.Focused);
 
-	internal override void Enter() => Tick();
+	internal override void Enter() => Fresh();
+
+	// How a service starts can have been changed somewhere else.
+	internal override void Fresh()
+	{
+		ServiceTable.Forget();
+		Tick();
+	}
 
 	internal override void Tick() => Ask(ServiceTable.Read, delegate(List<ServiceTable.Service> l)
 	{
+		if (_all.SequenceEqual(l))
+		{
+			return;   // as almost always: nothing to sort and draw again
+		}
 		_all = l;
 		Fill();
 		Mark();
@@ -415,7 +437,8 @@ internal sealed class ServicesPage : ActivityPage
 		{
 			q = q.Where(s => s.Title.Contains(Wanted, StringComparison.CurrentCultureIgnoreCase) || s.Name.Contains(Wanted, StringComparison.OrdinalIgnoreCase) || s.About.Contains(Wanted, StringComparison.CurrentCultureIgnoreCase) || s.Pid.ToString() == Wanted);
 		}
-		_rows.Set(ActivityWindow.Ordered(q, _sheet.Up, s => (C)_sheet.Sort == C.Pid ? s.Pid : (IComparable)Cell(s, _sheet.Sort), s => s.Name));
+		List<ServiceTable.Service> l = ActivityWindow.Ordered(q, _sheet.Up, s => (C)_sheet.Sort == C.Pid ? s.Pid : (IComparable)Cell(s, _sheet.Sort), s => s.Name);
+		_rows.Set(_sheet.Steady ? _rows.AsItWas(l) : l);
 		_sheet.Forget(k => _rows.IndexOf(k) < 0);
 		_sheet.Refresh();
 	}
@@ -440,13 +463,19 @@ internal sealed class ServicesPage : ActivityPage
 			Task.Run(async delegate
 			{
 				string? wrong = SettingsStore.ReadOnlyDiagnostics ? "tests change nothing" : ServiceTable.Do(s.Name, start);
-				for (int i = 0; again && wrong == null && i < 100; i++)
+				bool open = !again;
+				for (int i = 0; !open && wrong == null; i++)
 				{
+					if (i == 100)
+					{
+						wrong = s.Title + " did not stop in time, so it was not started again. Look at its state.";
+						break;
+					}
 					await Task.Delay(150);
 					if (ServiceTable.Read().Find(x => x.Name == s.Name)?.State == 1)
 					{
 						wrong = ServiceTable.Do(s.Name, true);
-						break;
+						open = true;
 					}
 				}
 				Logger.Log($"Activity: service {s.Name}: {(start ? "start" : again ? "restart" : "stop")}: {wrong ?? "done"}");
@@ -457,9 +486,9 @@ internal sealed class ServicesPage : ActivityPage
 				});
 			});
 		}
-		if (!start && s.Path.TrimStart('"').StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase))
+		if (!start && (s.Path.Length == 0 || s.Path.TrimStart('"').StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase)))
 		{
-			W.Confirm(s.Title + " is part of Windows. Something you use may need it.", again ? "Restart it" : "Stop it", Now);
+			W.Confirm(s.Title + (s.Path.Length == 0 ? " may be" : " is") + " part of Windows. Something you use may need it.", again ? "Restart it" : "Stop it", Now);
 		}
 		else
 		{
@@ -560,9 +589,17 @@ internal sealed class UsersPage : ActivityPage
 		{
 			m.Items.Add(TaskbarContextMenu.Leaf("Lock", 0xE72E, delegate { UserSessions.Lock(); }));
 		}
-		m.Items.Add(TaskbarContextMenu.Leaf("Disconnect", delegate { W.Confirm("The programs of " + r.S.User + " keep running; the screen goes back to the sign-in.", "Disconnect", () => UserSessions.Leave(r.S.Id, false)); }));
-		m.Items.Add(TaskbarContextMenu.Leaf("Sign out", delegate { W.Confirm("Everything " + r.S.User + " has open is closed. What is not saved is lost.", "Sign out", () => UserSessions.Leave(r.S.Id, true)); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Disconnect", delegate { W.Confirm("The programs of " + r.S.User + " keep running; the screen goes back to the sign-in.", "Disconnect", () => Leave(r, false)); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Sign out", delegate { W.Confirm("Everything " + r.S.User + " has open is closed. What is not saved is lost.", "Sign out", () => Leave(r, true)); }));
 		return m;
+	}
+
+	private void Leave(Row r, bool signOut)
+	{
+		if (!UserSessions.Leave(r.S.Id, signOut))
+		{
+			W.Say("Windows did not allow it for " + r.S.User + ".");
+		}
 	}
 
 	internal override void End() => _table.Dispose();

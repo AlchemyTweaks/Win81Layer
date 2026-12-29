@@ -74,6 +74,10 @@ internal sealed class LivePage : ActivityPage
 
 	private long _lost, _lostAt;
 
+	private int _skipped;
+
+	private bool _more;   // the rest of a long recording is looked through at the next quiet moment
+
 	internal LivePage(ActivityWindow w) : base(w)
 	{
 		DockPanel d = Tools();
@@ -104,7 +108,7 @@ internal sealed class LivePage : ActivityPage
 		_only.ToolTip = "Show every process again";
 		_only.Visibility = Visibility.Collapsed;
 		Tool(d, 0xE74E, "Save what is shown (CSV)", Save, right: true);
-		Tool(d, 0xE74D, "Clear", delegate { _live.Clear(); _source!.Shown.Clear(); _next = _live.Next; _sheet!.Refresh(); W.TellFoot(); }, right: true);
+		Tool(d, 0xE74D, "Clear", delegate { _live.Clear(); _source!.Shown.Clear(); _next = _live.Next; _sheet!.Select(null, false); _sheet.Refresh(); W.TellFoot(); }, right: true);
 
 		_source = new Source(this);
 		_sheet = new Sheet(Pal, _source, new[]
@@ -125,6 +129,10 @@ internal sealed class LivePage : ActivityPage
 		Children.Add(_hint);
 		_timer.Tick += delegate
 		{
+			if (Slipstream.Playing && !W.IsActive && ++_skipped % 5 != 0)
+			{
+				return;   // behind a game nobody reads along; nothing is lost
+			}
 			Pull();
 			if (_live.Running)
 			{
@@ -155,6 +163,7 @@ internal sealed class LivePage : ActivityPage
 			_live.Stop();
 			_timer.Stop();
 			Pull();
+			W.Soon(delegate { Pull(); });   // the last ones are still on their way
 			SetWord(_go, "Start");
 			Logger.Log($"Live events: stopped, {_live.Next:N0} seen");
 		}
@@ -189,8 +198,20 @@ internal sealed class LivePage : ActivityPage
 		// the files that were open before: what they are called
 		Task.Run(async delegate
 		{
-			List<string[]> l = await Inspector.Ask(15000, "objects");
-			_live.Know(l.Where(x => x.Length == 3 && x[0] is "F" or "K").Select(x => (ulong.TryParse(x[1], System.Globalization.NumberStyles.HexNumber, null, out ulong at) ? at : 0uL, x[0] == "K", x[2])));
+			List<(ulong, bool, string)> some = new List<(ulong, bool, string)>(256);
+			await Inspector.AskEach(15000, delegate(string[] x)
+			{
+				if (x.Length == 3 && x[0] is "F" or "K" && ulong.TryParse(x[1], System.Globalization.NumberStyles.HexNumber, null, out ulong at))
+				{
+					some.Add((at, x[0] == "K", x[2]));
+					if (some.Count == 256)
+					{
+						_live.Know(some);
+						some.Clear();
+					}
+				}
+			}, default, "objects");
+			_live.Know(some);
 		});
 	}
 
@@ -259,8 +280,12 @@ internal sealed class LivePage : ActivityPage
 		Pull();
 	}
 
-	private void Pull()
+	// whole: to the end at once (tests). Otherwise a recording of a quarter of a million lines is gone through in slices, and
+	// the window goes on answering.
+	private void Pull(bool whole = false)
 	{
+		long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+		bool more = false;
 		bool end = _sheet.AtEnd, failed = _failed.IsChecked == true;
 		long young = DateTime.UtcNow.ToFileTimeUtc() - 10000000L;
 		int n;
@@ -290,6 +315,23 @@ internal sealed class LivePage : ActivityPage
 			{
 				break;
 			}
+			if (!whole && System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds > 12.0)
+			{
+				more = true;
+				break;
+			}
+		}
+		if (more && !_more)
+		{
+			_more = true;
+			Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, (Action)delegate
+			{
+				_more = false;
+				if (!W.Over)
+				{
+					Pull();
+				}
+			});
 		}
 		long from = _live.From;
 		int old = _source.Shown.BinarySearch(from);
@@ -297,6 +339,14 @@ internal sealed class LivePage : ActivityPage
 		if (old > 0)
 		{
 			_source.Shown.RemoveRange(0, old);
+			if (!end)
+			{
+				_sheet.Dropped(old);
+			}
+		}
+		if (!more)
+		{
+			_sheet.Forget(k => _source.IndexOf(k) < 0);
 		}
 		_sheet.Refresh(end && _sheet.Selected.Count == 0);
 		if (Environment.TickCount64 - _lostAt > 2000L)
@@ -313,16 +363,18 @@ internal sealed class LivePage : ActivityPage
 	{
 		if (!_names.TryGetValue(pid, out string? name))
 		{
-			name = pid == 0u ? "Idle" : pid == 4u ? "System" : pid == uint.MaxValue ? "" : Path.GetFileName(ProcessPaths.Ask(pid) ?? "");
-			_names[pid] = name;
+			_names[pid] = name = Found(pid);
 		}
 		return name;
 	}
 
-	private string TextOf(in LiveEvent e, C c) => c switch
+	private static string Found(uint pid) => pid == 0u ? "Idle" : pid == 4u ? "System" : pid == uint.MaxValue ? "" : Path.GetFileName(ProcessPaths.Ask(pid) ?? "");
+
+	private string TextOf(in LiveEvent e, C c) => c == C.Program ? NameOf(e.Pid) : Words(e, c);
+
+	private static string Words(in LiveEvent e, C c) => c switch
 	{
 		C.Time => DateTime.FromFileTime(e.Time).ToString("HH:mm:ss.ffff"),
-		C.Program => NameOf(e.Pid),
 		C.Pid => e.Pid == uint.MaxValue ? "" : e.Pid.ToString(),
 		C.What => LiveEvents.NameOf(e.Op),
 		C.Path => !string.IsNullOrEmpty(e.Path) ? e.Path : e.Kind is EventKind.Files or EventKind.Registry ? "(open since before the recording)" : "",
@@ -370,21 +422,46 @@ internal sealed class LivePage : ActivityPage
 		{
 			return;
 		}
-		string text = _sheet.TextOf(Enumerable.Range(0, _source.Shown.Count), ',', true), file = f.FileName;
-		int count = _source.Shown.Count;
+		string file = f.FileName;
+		W.Say("Saving " + _source.Shown.Count.ToString("N0") + " lines…");
+		SaveTo(file, W.Say);
+	}
+
+	// Line by line and off the UI thread: a full recording is a file of 40 MB.
+	private void SaveTo(string file, Action<string> say)
+	{
+		long[] shown = _source.Shown.ToArray();
+		int count = shown.Length;
+		List<SheetColumn> columns = _sheet.Columns.Where(c => c.Shown).ToList();
+		(string, C)[] heads = columns.Select(c => (c.Title, (C)c.Kind)).ToArray();
+		Dictionary<uint, string> names = new Dictionary<uint, string>(_names);
 		Task.Run(delegate
 		{
 			string said;
 			try
 			{
-				File.WriteAllText(file, text, new UTF8Encoding(true));
+				string between = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ListSeparator;   // what Excel expects on this PC
+				using StreamWriter o = new StreamWriter(file, false, new UTF8Encoding(true), 65536);
+				o.WriteLine(string.Join(between, heads.Select(h => Sheet.Csv(h.Item1))));
+				foreach (long n in shown)
+				{
+					if (_live.Get(n, out LiveEvent e))
+					{
+						for (int i = 0; i < heads.Length; i++)
+						{
+							o.Write(i == 0 ? "" : between);
+							o.Write(Sheet.Csv(heads[i].Item2 == C.Program ? names.TryGetValue(e.Pid, out string? had) ? had : names[e.Pid] = Found(e.Pid) : Words(e, heads[i].Item2)));
+						}
+						o.WriteLine();
+					}
+				}
 				said = count.ToString("N0") + " lines saved: " + file;
 			}
 			catch (Exception ex)
 			{
 				said = "It was not saved: " + ex.Message;
 			}
-			W.Dispatcher.BeginInvoke((Action)delegate { W.Say(said); });
+			W.Dispatcher.BeginInvoke((Action)delegate { say(said); });
 		});
 	}
 
@@ -408,9 +485,11 @@ internal sealed class LivePage : ActivityPage
 
 	internal LiveEvents QaLive => _live;
 
+	internal void QaSave(string file, Action<string> say) => SaveTo(file, say);
+
 	internal string QaPull(int most)
 	{
-		Pull();
+		Pull(whole: true);
 		int n = _source.Shown.Count;
 		return _sheet.TextOf(Enumerable.Range(Math.Max(0, n - most), Math.Min(most, n)), '\t', false);
 	}
@@ -436,6 +515,10 @@ internal sealed class FindPage : ActivityPage
 	private string _asked = "";
 
 	private int _turn;
+
+	private string _note = "";
+
+	private System.Threading.CancellationTokenSource? _asking;
 
 	private readonly DispatcherTimer _wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
@@ -478,7 +561,7 @@ internal sealed class FindPage : ActivityPage
 
 	internal override bool OnKey(KeyEventArgs e)
 	{
-		if (e.Key == Key.Enter && !_sheet.HasKeys)
+		if (e.Key == Key.Enter && W.Typing)
 		{
 			_wait.Stop();
 			Go(true);
@@ -496,12 +579,21 @@ internal sealed class FindPage : ActivityPage
 		}
 		_asked = want;
 		int turn = ++_turn;
+		_asking?.Cancel();   // the search before this one
+		System.Threading.CancellationToken stop = (_asking = new System.Threading.CancellationTokenSource()).Token;
+		_note = "";
 		_all.Clear();
 		Fill();
+		W.TellFoot();
 		Hint("Looking through every program…");
 		Task.Run(async delegate
 		{
-			List<string[]> l = await Inspector.Ask(25000, "find", want);
+			List<string[]> l = await Inspector.Ask(25000, stop, "find", want);
+			string end = l.Count > 0 && l[^1] is [".", string how] ? how : "late";
+			if (stop.IsCancellationRequested)
+			{
+				return;
+			}
 			await W.Dispatcher.BeginInvoke((Action)delegate
 			{
 				if (turn != _turn || W.Over)
@@ -509,7 +601,9 @@ internal sealed class FindPage : ActivityPage
 					return;
 				}
 				_all = l.Where(x => x.Length == 4).Select(x => { uint pid = uint.Parse(x[0]); string name = W.NameOf(pid, out string? path); return new Row(pid, name, path, x[1], x[2], x[3]); }).ToList();
-				Hint(_all.Count == 0 ? "No program that can be looked into has it in use." : "");
+				// "nobody has it" is said only when everybody was asked
+				_note = end == "more" ? "  ·  only the first " + Inspector.MostFound.ToString("N0") + ": write more of the name" : end == "late" ? "  ·  not every program could be looked through in time" : "";
+				Hint(_all.Count > 0 ? "" : end == "all" ? "No program that can be looked into has it in use." : "It could not look through every program in time, so this says nothing yet. Try Look again.");
 				Fill();
 				W.TellFoot();
 			});
@@ -540,7 +634,13 @@ internal sealed class FindPage : ActivityPage
 		return m;
 	}
 
-	internal override string Foot => _all.Count == 0 ? "" : _all.Select(r => r.Pid).Distinct().Count() + " programs  ·  " + _all.Count.ToString("N0") + " places";
+	internal override string Foot => _all.Count == 0 ? "" : _all.Select(r => r.Pid).Distinct().Count() + " programs  ·  " + _all.Count.ToString("N0") + " places" + _note;
+
+	internal override void End()
+	{
+		_wait.Stop();
+		_asking?.Cancel();
+	}
 
 	internal int QaCount => _all.Count;
 }

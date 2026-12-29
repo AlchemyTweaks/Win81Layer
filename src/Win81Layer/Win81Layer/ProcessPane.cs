@@ -76,7 +76,11 @@ internal sealed class ProcessPane : Grid
 
 	private readonly SystemProcessSnapshot _snap = new SystemProcessSnapshot();
 
-	private bool _snapBusy;
+	private bool _snapBusy, _done;
+
+	private System.Threading.CancellationTokenSource? _asking;   // the helper at work for what is shown
+
+	private long _askedAt = long.MinValue / 2;
 
 	private readonly ActivityLine[] _lines = new ActivityLine[4];
 
@@ -153,6 +157,8 @@ internal sealed class ProcessPane : Grid
 	private void Fill()
 	{
 		int turn = ++_turn;
+		_asking?.Cancel();
+		_asking = null;
 		_sheet = null;
 		_threads = null;
 		_filter = null;
@@ -258,10 +264,15 @@ internal sealed class ProcessPane : Grid
 		_body.Child = new ScrollViewer { Template = PcSettingsWindow.HubScrollViewerTemplate, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Content = g };
 		if (f.Path is string path && made != null)
 		{
-			Task.Run(delegate
+			Task.Run(async delegate
 			{
+				await Task.Delay(350);   // (it reads the whole file: not for a row that is only passed)
+				if (turn != _turn)
+				{
+					return;
+				}
 				string who = Signer.Of(path);
-				Dispatcher.BeginInvoke((Action)delegate
+				_ = Dispatcher.BeginInvoke((Action)delegate
 				{
 					if (turn == _turn && who.Length > 0)
 					{
@@ -370,10 +381,17 @@ internal sealed class ProcessPane : Grid
 		Task.Run(delegate
 		{
 			List<SystemProcessSnapshot.ThreadInfo> l = new List<SystemProcessSnapshot.ThreadInfo>();
-			bool ok = _snap.Refresh() && _snap.ThreadsOf(p.Row.Pid, l);
+			bool ok = false;
+			try { ok = _snap.Refresh() && _snap.ThreadsOf(p.Row.Pid, l); }
+			catch (Exception ex) { Logger.Log("Activity: threads: " + ex.Message); }
 			Dispatcher.BeginInvoke((Action)delegate
 			{
 				_snapBusy = false;
+				if (_done)
+				{
+					_snap.Dispose();   // the window was closed while it was being filled
+					return;
+				}
 				if (!ok || turn != _turn || _threads == null)
 				{
 					return;
@@ -426,9 +444,18 @@ internal sealed class ProcessPane : Grid
 		{
 			_body.Child = Hint("Reading…");
 		}
+		// going through the list with the arrow keys: only the row where it stops is looked into
+		System.Threading.CancellationTokenSource asking = _asking = new System.Threading.CancellationTokenSource();
+		bool passing = Environment.TickCount64 - _askedAt < 500L;
+		_askedAt = Environment.TickCount64;
 		Task.Run(async delegate
 		{
-			List<string[]> lines = await Inspector.Ask(10000, what, p.Row.Pid.ToString());
+			if (passing)
+			{
+				try { await Task.Delay(280, asking.Token); }
+				catch (OperationCanceledException) { return; }
+			}
+			List<string[]> lines = await Inspector.Ask(10000, asking.Token, what, p.Row.Pid.ToString());
 			await Dispatcher.BeginInvoke((Action)delegate
 			{
 				if (turn != _turn || _w.Over)
@@ -533,7 +560,7 @@ internal sealed class ProcessPane : Grid
 		int turn = _turn;
 		Task.Run(delegate
 		{
-			List<NetTable.Line> all = NetTable.Read().Where(l => l.Pid == p.Row.Pid).ToList();
+			List<NetTable.Line> all = NetTable.Read().Where(l => l.Pid == p.Row.Pid).DistinctBy(l => l.Key).ToList();
 			Dispatcher.BeginInvoke((Action)delegate
 			{
 				if (turn != _turn || _tab != Tab.Connections)
@@ -575,7 +602,16 @@ internal sealed class ProcessPane : Grid
 
 	internal int QaRows => _sheet?.Source.Count ?? 0;
 
-	internal void Done() => _snap.Dispose();
+	internal void Done()
+	{
+		_done = true;
+		_turn++;
+		_asking?.Cancel();
+		if (!_snapBusy)
+		{
+			_snap.Dispose();
+		}
+	}
 
 	[DllImport("kernel32.dll")] private static extern nint OpenThread(uint access, bool inherit, uint tid);
 	[DllImport("kernel32.dll")] private static extern uint GetProcessIdOfThread(nint h);

@@ -30,7 +30,7 @@ internal static partial class SeasonalDiagnostics
 			try
 			{
 				Directory.CreateDirectory(outDir);
-				code = what is "dark" or "light" ? RunActivityWindow(outDir, what == "dark") : RunActivity(outDir);
+				code = what switch { "dark" or "light" => RunActivityWindow(outDir, what == "dark"), "rough" => RunActivityRough(outDir), "leaks" => RunActivityLeaks(outDir, args.Length > at + 3 ? args[at + 3] : null), "numbers" => RunActivityNumbers(outDir), _ => RunActivity(outDir) };
 			}
 			catch (Exception ex)
 			{
@@ -317,7 +317,8 @@ internal static partial class SeasonalDiagnostics
 					n.Check("live-registry", its.Any(e => e.Kind == EventKind.Registry && (e.Path ?? "").Contains(@"Control Panel\Mouse", StringComparison.OrdinalIgnoreCase)), its.Count(e => e.Kind == EventKind.Registry) + " of ours; " + its.Where(e => e.Kind == EventKind.Registry).Select(e => e.Path).FirstOrDefault(p => (p ?? "").Contains("Mouse")));
 					n.Check("live-network", its.Any(e => e.Kind == EventKind.Network && (e.Path ?? "").Contains(port.ToString())), string.Join(" | ", its.Where(e => e.Kind == EventKind.Network).Take(3).Select(e => LiveEvents.NameOf(e.Op) + " " + e.Path)));
 					n.Check("live-programs", ours.Count >= 3 && its.Any(e => e.Op == LiveOp.ProcessExit), ours.Count + " processes");
-					int unnamed = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry && string.IsNullOrEmpty(e.Path)), wide = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry);
+					// (what System writes behind files that were closed long ago has no name anywhere)
+					int unnamed = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry && e.Pid != 4u && string.IsNullOrEmpty(e.Path)), wide = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry && e.Pid != 4u);
 					n.Check("live-names", unnamed < wide * 0.1, $"{all.Take(got).Count(e => e.Pid == 4u)} of System; {unnamed} of {wide} without a name; {got} events, lost {live.Lost}");
 					using Process self = Process.GetCurrentProcess();
 					TimeSpan c0 = self.TotalProcessorTime;

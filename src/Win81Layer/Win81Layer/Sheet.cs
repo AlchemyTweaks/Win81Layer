@@ -101,6 +101,8 @@ internal sealed class Sheet : Grid
 
 	private readonly Body _body;
 
+	private readonly Border _hover;   // under the rows, so that the mouse passing over them does not draw them again
+
 	private readonly Head _head;
 
 	private readonly ScrollBar _down, _side;
@@ -144,10 +146,14 @@ internal sealed class Sheet : Grid
 		_head = new Head(this);
 		_body = new Body(this);
 		SetRow(_body, 1);
+		_hover = new Border { Height = RowHeight - 1.0, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0.0, 0.0, 12.0, 0.0), Background = pal.RowHover, CornerRadius = new CornerRadius(Look.Premium ? 6.0 : 0.0), IsHitTestVisible = false, Visibility = Visibility.Hidden, RenderTransform = new TranslateTransform() };
+		SetRow(_hover, 1);
+		ClipToBounds = true;
 		_down = Bar(true);
 		SetRow(_down, 1);
 		_side = Bar(false);
 		SetRow(_side, 2);
+		Children.Add(_hover);
 		Children.Add(_head);
 		Children.Add(_body);
 		Children.Add(_down);
@@ -210,11 +216,14 @@ internal sealed class Sheet : Grid
 		{
 			if (_focus != null && gone(_focus))
 			{
-				_focus = _anchor = null;
+				_focus = _anchor = _selected.FirstOrDefault();
 			}
 			Chosen?.Invoke();
 		}
 	}
+
+	// Rows left at the top of a list that is being read: what is on the screen stays where it is.
+	internal void Dropped(int rows) => _top = Math.Max(0.0, _top - rows * RowHeight);
 
 	internal void Show(int row)
 	{
@@ -241,17 +250,19 @@ internal sealed class Sheet : Grid
 	{
 		StringBuilder b = new StringBuilder();
 		List<SheetColumn> shown = Columns.Where(c => c.Shown).ToList();
-		string Cell(string s) => between == ',' ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
 		if (heads)
 		{
-			b.AppendJoin(between, shown.Select(c => Cell(c.Title))).Append("\r\n");
+			b.AppendJoin(between, shown.Select(c => c.Title)).Append("\r\n");
 		}
 		foreach (int r in rows)
 		{
-			b.AppendJoin(between, shown.Select(c => Cell(Source.Text(r, c.Kind)))).Append("\r\n");
+			b.AppendJoin(between, shown.Select(c => Source.Text(r, c.Kind))).Append("\r\n");
 		}
 		return b.ToString();
 	}
+
+	// One cell of a CSV file. A text that begins like a formula would be reckoned by Excel: a mark before it keeps it a text.
+	internal static string Csv(string s) => "\"" + (s.Length > 1 && s[0] is '=' or '+' or '-' or '@' && !double.TryParse(s, out _) ? "'" : "") + s.Replace("\"", "\"\"") + "\"";
 
 	internal void Copy()
 	{
@@ -278,7 +289,8 @@ internal sealed class Sheet : Grid
 					SheetColumn? c = Of(int.Parse(kw[0], CultureInfo.InvariantCulture));
 					if (c != null && !order.Contains(c))
 					{
-						c.Width = Math.Clamp(double.Parse(kw[1], CultureInfo.InvariantCulture), 36.0, 1600.0);
+						double wide = double.Parse(kw[1], CultureInfo.InvariantCulture);
+						c.Width = double.IsNaN(wide) ? c.Usual : Math.Clamp(wide, 36.0, 1600.0);
 						order.Add(c);
 					}
 				}
@@ -399,7 +411,11 @@ internal sealed class Sheet : Grid
 		}
 	}
 
-	private void Redraw() => _body.InvalidateVisual();
+	private void Redraw()
+	{
+		_body.InvalidateVisual();
+		_body.Over();
+	}
 
 	private void Scroll(double by)
 	{
@@ -536,10 +552,6 @@ internal sealed class Sheet : Grid
 				{
 					dc.DrawRoundedRectangle(_s._pal.Pressed, null, all, radius, radius);
 				}
-				else if (i == _hover)
-				{
-					dc.DrawRoundedRectangle(_s._pal.RowHover, null, all, radius, radius);
-				}
 			}
 			if (w > leadWidth)
 			{
@@ -630,6 +642,17 @@ internal sealed class Sheet : Grid
 			return y >= 0.0 && i >= 0 && i < _s.Source.Count ? i : -1;
 		}
 
+		// The mark under the mouse, at its row.
+		internal void Over()
+		{
+			bool on = _hover >= 0 && _hover < _s.Source.Count && !_s._selected.Contains(_s.Source.Key(_hover));
+			_s._hover.Visibility = on ? Visibility.Visible : Visibility.Hidden;
+			if (on)
+			{
+				((TranslateTransform)_s._hover.RenderTransform).Y = _hover * RowHeight - _s._top + 0.5;
+			}
+		}
+
 		protected override void OnMouseMove(MouseEventArgs e)
 		{
 			_s._moved = Environment.TickCount64;
@@ -637,14 +660,14 @@ internal sealed class Sheet : Grid
 			if (now != _hover)
 			{
 				_hover = now;
-				InvalidateVisual();
+				Over();
 			}
 		}
 
 		protected override void OnMouseLeave(MouseEventArgs e)
 		{
 			_hover = -1;
-			InvalidateVisual();
+			Over();
 		}
 
 		protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -681,6 +704,11 @@ internal sealed class Sheet : Grid
 				if (!_s._selected.Contains(key))
 				{
 					_s.Select(key, false);
+				}
+				else if (!key.Equals(_s._focus))
+				{
+					_s._focus = key;   // the menu is about the row under the mouse
+					_s.Chosen?.Invoke();
 				}
 				return;
 			}
@@ -722,8 +750,22 @@ internal sealed class Sheet : Grid
 				case Key.End: to = count - 1; break;
 				case Key.Enter when at >= 0: _s.Opened?.Invoke(at); e.Handled = true; return;
 				case Key.Left or Key.Right when at >= 0 && _s.Source.Branch(at) == (e.Key == Key.Left ? 2 : 1): _s.Branched?.Invoke(at); e.Handled = true; return;
+				case Key.Left or Key.Right:
+					// to the one it belongs to; never out of the list
+					e.Handled = true;
+					if (e.Key == Key.Left && at >= 0 && _s.Source.Depth(at) is int deep && deep > 0)
+					{
+						to = at - 1;
+						while (to > 0 && _s.Source.Depth(to) >= deep)
+						{
+							to--;
+						}
+						break;
+					}
+					return;
 				case Key.C when ctrl: _s.Copy(); e.Handled = true; return;
 				case Key.A when ctrl && count <= 20000:
+					_s._selected.Clear();
 					for (int i = 0; i < count; i++)
 					{
 						_s._selected.Add(_s.Source.Key(i));
@@ -770,7 +812,7 @@ internal sealed class Sheet : Grid
 	// Room for the arrows of a tree.
 	internal bool Tree { set { if (_branches != value) { _branches = value; Redraw(); } } }
 
-	private void Take(int row, ModifierKeys keys)
+	internal void Take(int row, ModifierKeys keys)
 	{
 		object key = Source.Key(row);
 		int from = _anchor == null ? -1 : Source.IndexOf(_anchor);
@@ -789,6 +831,14 @@ internal sealed class Sheet : Grid
 				_selected.Add(key);
 			}
 			_anchor = key;
+			if (!_selected.Contains(key))
+			{
+				// what the menus and buttons work on is always one that is marked
+				_focus = _selected.OrderBy(k => Math.Abs(Source.IndexOf(k) - row)).FirstOrDefault();
+				Redraw();
+				Chosen?.Invoke();
+				return;
+			}
 		}
 		else
 		{

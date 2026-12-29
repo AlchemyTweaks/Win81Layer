@@ -22,13 +22,27 @@ internal static class Inspector
 	// ---- asking
 
 	// The lines the helper wrote, each split at its tabs. Empty when it could not look, or took too long.
-	internal static async Task<List<string[]>> Ask(int limitMs, params string[] what)
+	internal static Task<List<string[]>> Ask(int limitMs, params string[] what) => Ask(limitMs, CancellationToken.None, what);
+
+	// stop: nobody waits for the answer any more. The helper ends then.
+	internal static async Task<List<string[]>> Ask(int limitMs, CancellationToken stop, params string[] what)
 	{
 		List<string[]> lines = new List<string[]>();
+		await AskEach(limitMs, lines.Add, stop, what).ConfigureAwait(false);
+		return lines;
+	}
+
+	// The same, line by line as they come, on a thread of the pool. False: it did not get to the end.
+	internal static async Task<bool> AskEach(int limitMs, Action<string[]> each, CancellationToken stop, params string[] what)
+	{
+		if (stop.IsCancellationRequested)
+		{
+			return false;
+		}
 		string? exe = Environment.ProcessPath;
 		if (exe == null || !Path.GetFileName(exe).Equals("Win81Layer.exe", StringComparison.OrdinalIgnoreCase))
 		{
-			return lines;
+			return false;
 		}
 		ProcessStartInfo info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8, WorkingDirectory = AppContext.BaseDirectory };
 		info.ArgumentList.Add(Switch);
@@ -39,25 +53,30 @@ internal static class Inspector
 		try
 		{
 			using Process p = Process.Start(info)!;
-			using CancellationTokenSource late = new CancellationTokenSource(limitMs);
+			using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(stop);
+			late.CancelAfter(limitMs);
 			try
 			{
 				while (await p.StandardOutput.ReadLineAsync(late.Token).ConfigureAwait(false) is string line)
 				{
-					lines.Add(line.Split('\t'));
+					each(line.Split('\t'));
 				}
+				return true;
 			}
 			catch (OperationCanceledException)
 			{
 				p.Kill();   // (this one process, by its handle)
-				Logger.Log("Inspect: " + what[0] + " took too long");
+				if (!stop.IsCancellationRequested)
+				{
+					Logger.Log("Inspect: " + what[0] + " took too long");
+				}
 			}
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("Inspect: " + ex.Message);
 		}
-		return lines;
+		return false;
 	}
 
 	// ---- the helper. It never starts the shell: every way through it ends here.
@@ -82,6 +101,7 @@ internal static class Inspector
 				case "threads": Threads(pid); return 0;
 				case "find": Find(first); return 0;
 				case "objects": Objects(); return 0;
+				case "dump": return at + 4 < args.Length && uint.TryParse(args[at + 3], out uint kind) ? Dump(pid, kind, args[at + 4]) : 2;
 				case "close": return at + 4 < args.Length && ulong.TryParse(args[at + 3], out ulong handle) ? Close(pid, handle, args[at + 4]) : 2;
 				default: return 2;
 			}
@@ -423,11 +443,13 @@ internal static class Inspector
 		}
 	}
 
-	private delegate void Each(uint pid, ulong at, ulong handle, string type, string name);
+	// False: enough.
+	private delegate bool Each(uint pid, ulong at, ulong handle, string type, string name);
 
 	// The handles of these types in every program, with their names. The same open file is often in many programs: it is
 	// asked once, which matters most for a pipe that does not answer.
-	private static unsafe void ForAll(HashSet<string> wanted, Each each)
+	// False: there was no time for all of them.
+	private static unsafe bool ForAll(HashSet<string> wanted, Each each)
 	{
 		Dictionary<int, string> types = Types();
 		int size = 1 << 24;
@@ -436,17 +458,31 @@ internal static class Inspector
 		uint self = (uint)Environment.ProcessId;
 		try
 		{
-			while (NtQuerySystemInformation(64, b, size, out _) == unchecked((int)0xC0000004) && size < 1 << 29)
+			int status;
+			while ((status = NtQuerySystemInformation(64, b, size, out _)) == unchecked((int)0xC0000004) && size < 1 << 29)
 			{
 				NativeMemory.Free(b);
 				size *= 2;
 				b = (byte*)NativeMemory.Alloc((nuint)size);
 			}
-			long count = *(long*)b;
+			if (status != 0)
+			{
+				return false;
+			}
+			long count = *(long*)b, told = 0L;
 			Stopwatch sw = Stopwatch.StartNew();
 			Dictionary<ulong, string> names = new Dictionary<ulong, string>();
-			for (long i = 0; i < count && sw.ElapsedMilliseconds < 12000; i++)
+			for (long i = 0; i < count; i++)
 			{
+				if (sw.ElapsedMilliseconds > 12000)
+				{
+					return false;
+				}
+				if (sw.ElapsedMilliseconds - told > 500)
+				{
+					told = sw.ElapsedMilliseconds;
+					_out.Flush();   // what was found is not lost if it takes too long
+				}
 				byte* e = b + 16 + i * 40;
 				string type = types.GetValueOrDefault(*(ushort*)(e + 30), "");
 				uint pid = (uint)*(ulong*)(e + 8);
@@ -457,7 +493,10 @@ internal static class Inspector
 				ulong at = *(ulong*)e, value = *(ulong*)(e + 16);
 				if (at != 0uL && names.TryGetValue(at, out string? had))
 				{
-					each(pid, at, value, type, had);
+					if (!each(pid, at, value, type, had))
+					{
+						return true;
+					}
 					continue;
 				}
 				if (!open.TryGetValue(pid, out nint h))
@@ -472,9 +511,13 @@ internal static class Inspector
 						CloseHandle(mine);
 					}
 					names[at] = name ?? "";
-					each(pid, at, value, type, name ?? "");
+					if (!each(pid, at, value, type, name ?? ""))
+					{
+						return true;
+					}
 				}
 			}
+			return true;
 		}
 		finally
 		{
@@ -491,9 +534,13 @@ internal static class Inspector
 			{
 				Say(type == "File" ? "F" : "K", at.ToString("X"), name);
 			}
+			return true;
 		});
 	}
 
+	internal const int MostFound = 3000;
+
+	// The last line says how it ended: "." and "all", "more" (there are more than anybody reads) or "late" (no time for all).
 	private static void Find(string text)
 	{
 		if (text.Trim().Length < 2)
@@ -517,23 +564,36 @@ internal static class Inspector
 			});
 		});
 		HashSet<(uint, string)> had = new HashSet<(uint, string)>();
-		ForAll(new HashSet<string> { "File", "Key", "Section", "Mutant", "Event", "Semaphore", "Directory", "Job" }, delegate(uint pid, ulong at, ulong handle, string type, string raw)
+		int found = 0;
+		bool whole = ForAll(new HashSet<string> { "File", "Key", "Section", "Mutant", "Event", "Semaphore", "Directory", "Job" }, delegate(uint pid, ulong at, ulong handle, string type, string raw)
 		{
 			string name = type == "File" ? Words.File(raw) : type == "Key" ? Words.Key(raw) : raw;
 			if (name.Contains(text, StringComparison.OrdinalIgnoreCase))
 			{
 				had.Add((pid, name));
 				Say(pid.ToString(), type, "0x" + handle.ToString("X"), name);
+				found++;
 			}
+			return found < MostFound;
 		});
-		modules.Wait(15000);
+		whole &= modules.Wait(9000);
 		foreach ((uint pid, string path) in loaded)
 		{
-			if (had.Add((pid, path)))
+			if (found < MostFound && had.Add((pid, path)))
 			{
+				found++;
 				Say(pid.ToString(), "Module", "", path);
 			}
 		}
+		Say(".", found >= MostFound ? "more" : whole ? "all" : "late");
+	}
+
+	// The launcher cannot write down its own memory while it stands still: this process does it.
+	private static int Dump(uint pid, uint kind, string file)
+	{
+		bool ok = HangDump.Write((int)pid, file, kind, out _, out string error);
+		Say(ok ? "ok" : "!", error);
+		return ok ? 0 : 1;
 	}
 
 	// Takes one handle away from a program, if it still is what the user saw.
@@ -585,6 +645,48 @@ internal sealed class KernelNames
 
 	private readonly string _me = @"\REGISTRY\USER\" + (System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "-");
 
+	private readonly string _classes;
+
+	internal KernelNames() => _classes = _me + "_Classes";
+
+	private static bool Put(string head, ReadOnlySpan<char> rest, Span<char> into, out int n)
+	{
+		n = head.Length + rest.Length;
+		if (n > into.Length)
+		{
+			return false;
+		}
+		head.CopyTo(into);
+		rest.CopyTo(into.Slice(head.Length));
+		return true;
+	}
+
+	// The same two without a new string: false when it does not fit.
+	internal bool File(ReadOnlySpan<char> name, Span<char> into, out int n)
+	{
+		foreach ((string device, string letter) in _drives)
+		{
+			if (name.Length > device.Length && name[device.Length] == '\\' && name.StartsWith(device, StringComparison.OrdinalIgnoreCase))
+			{
+				return Put(letter, name.Slice(device.Length), into, out n);
+			}
+		}
+		n = 0;
+		return name.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase) ? false : Put("", name, into, out n);
+	}
+
+	internal bool Key(ReadOnlySpan<char> name, Span<char> into, out int n)
+	{
+		(string head, int skip) = KeyHead(name);
+		return Put(head, name.Slice(skip), into, out n);
+	}
+
+	private (string Head, int Skip) KeyHead(ReadOnlySpan<char> name) =>
+		name.StartsWith(@"\REGISTRY\MACHINE", StringComparison.OrdinalIgnoreCase) ? ("HKLM", 17)
+		: name.StartsWith(_classes, StringComparison.OrdinalIgnoreCase) ? (@"HKCU\Software\Classes", _classes.Length)
+		: name.StartsWith(_me, StringComparison.OrdinalIgnoreCase) ? ("HKCU", _me.Length)
+		: name.StartsWith(@"\REGISTRY\USER", StringComparison.OrdinalIgnoreCase) ? ("HKU", 14) : ("", 0);
+
 	internal string File(ReadOnlySpan<char> name)
 	{
 		foreach ((string device, string letter) in _drives)
@@ -599,19 +701,8 @@ internal sealed class KernelNames
 
 	internal string Key(string name)
 	{
-		if (name.StartsWith(@"\REGISTRY\MACHINE", StringComparison.OrdinalIgnoreCase))
-		{
-			return "HKLM" + name.Substring(17);
-		}
-		if (name.StartsWith(_me + "_Classes", StringComparison.OrdinalIgnoreCase))
-		{
-			return @"HKCU\Software\Classes" + name.Substring(_me.Length + 8);
-		}
-		if (name.StartsWith(_me, StringComparison.OrdinalIgnoreCase))
-		{
-			return "HKCU" + name.Substring(_me.Length);
-		}
-		return name.StartsWith(@"\REGISTRY\USER", StringComparison.OrdinalIgnoreCase) ? "HKU" + name.Substring(14) : name;
+		(string head, int skip) = KeyHead(name);
+		return skip == 0 ? name : string.Concat(head, name.AsSpan(skip));
 	}
 
 	private static (string, string)[] Drives()

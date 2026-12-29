@@ -69,8 +69,8 @@ public sealed class PerfMonitor
 		if (w == null || now - _listedAt > 300000L)
 		{
 			_listedAt = now;
-			w = NetworkInterface.GetAllNetworkInterfaces()
-				.Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && !NetCaps.IsFilter(n.Name)).ToArray();
+			NetworkInterface[] all = NetworkInterface.GetAllNetworkInterfaces();
+			w = all.Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && !NetCaps.IsFilter(n.Name, all)).ToArray();
 			// What goes through a virtual machine's adapter or a VPN goes through the real one as well: counted once.
 			NetworkInterface[] real = w.Where(n => !NetCaps.IsVirtualAdapter(n)).ToArray();
 			_wires = w = real.Length > 0 ? real : w;

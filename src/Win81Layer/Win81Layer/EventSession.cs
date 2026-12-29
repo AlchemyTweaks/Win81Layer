@@ -95,13 +95,16 @@ internal sealed unsafe class EventSession : IDisposable
 
 	private Thread? _thread;
 
-	private int _stopped;
+	private int _stopped, _closing, _ended;
+
+	// Windows hands nothing over any more: it was stopped, by us or by somebody else.
+	internal bool Ended => Volatile.Read(ref _ended) != 0;
 
 	internal long Lost;   // events Windows could not hand over
 
 	private EventSession(string name, Handler handler)
 	{
-		_name = name;
+		_name = SettingsStore.ReadOnlyDiagnostics ? name + " " + Environment.ProcessId : name;   // (a test leaves the running launcher's alone)
 		_handler = handler;
 	}
 
@@ -168,6 +171,7 @@ internal sealed unsafe class EventSession : IDisposable
 		{
 			ulong h = trace;
 			ProcessTrace(&h, 1u, null, null);
+			Volatile.Write(ref _ended, 1);
 		}) { IsBackground = true, Name = "Events", Priority = ThreadPriority.AboveNormal };
 		_thread.Start();
 		return 0;
@@ -221,7 +225,7 @@ internal sealed unsafe class EventSession : IDisposable
 	{
 		byte* p = stackalloc byte[Size];
 		Fill(p, _name, 64);
-		if (_session != 0uL && Volatile.Read(ref _stopped) == 0)
+		if (_session != 0uL && Volatile.Read(ref _closing) == 0)
 		{
 			ControlTrace(_session, null, p, 3u);
 		}
@@ -241,7 +245,7 @@ internal sealed unsafe class EventSession : IDisposable
 
 	public void Dispose()
 	{
-		if (Interlocked.Exchange(ref _stopped, 1) != 0)
+		if (Interlocked.Exchange(ref _closing, 1) != 0)
 		{
 			return;
 		}
@@ -252,24 +256,30 @@ internal sealed unsafe class EventSession : IDisposable
 			ControlTrace(_session, null, p, 1u);
 			Mark(false);
 		}
-		if (_trace != 0uL)
-		{
-			CloseTrace(_trace);
-		}
 		Thread? t = _thread;
 		GCHandle self = _self;
+		ulong trace = _trace;
 		if (t != null)
 		{
-			// the last buffer may still be on its way through the handler
+			// what happened until now is still handed over; then the thread ends by itself
 			ThreadPool.UnsafeQueueUserWorkItem(delegate
 			{
+				t.Join(3000);
+				Volatile.Write(ref _stopped, 1);
+				CloseTrace(trace);
 				if (t.Join(10000) && self.IsAllocated)
 				{
 					self.Free();
 				}
 			}, null);
+			return;
 		}
-		else if (self.IsAllocated)
+		Volatile.Write(ref _stopped, 1);
+		if (trace != 0uL)
+		{
+			CloseTrace(trace);
+		}
+		if (self.IsAllocated)
 		{
 			self.Free();
 		}

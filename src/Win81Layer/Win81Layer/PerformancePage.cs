@@ -154,7 +154,8 @@ internal sealed class PerformancePage : ActivityPage
 		{
 			Put("net" + n.Id, n.Name, "↓ " + PerfMonitor.Rate(n.DownRate) + "  ↑ " + PerfMonitor.Rate(n.UpRate), n.DownRate + n.UpRate, 0.0, ("moved", n.DownRate, n.UpRate));
 		}
-		foreach (string gone in _parts.Where(p => p.Id.StartsWith("net", StringComparison.Ordinal) && pc.Wires.All(n => "net" + n.Id != p.Id)).Select(p => p.Id).ToList())
+		// what was pulled out, and a card its driver no longer has
+		foreach (string gone in _parts.Where(p => p.Id.StartsWith("net", StringComparison.Ordinal) ? pc.Wires.All(n => "net" + n.Id != p.Id) : p.Id.StartsWith("disk", StringComparison.Ordinal) ? pc.Disks.All(d => "disk" + d.Number != p.Id) : p.Id.StartsWith("gpu", StringComparison.Ordinal) && int.TryParse(p.Id.AsSpan(3), out int card) && card >= pc.Gpu.Cards.Count).Select(p => p.Id).ToList())
 		{
 			Part p = _parts.First(x => x.Id == gone);
 			_parts.Remove(p);
@@ -191,7 +192,7 @@ internal sealed class PerformancePage : ActivityPage
 		s.Children.Add(p.Value);
 		SetColumn(s, 1);
 		g.Children.Add(s);
-		p.Button = W.Soft(g, name, delegate { _on = id; Draw(); }, wide: true);
+		p.Button = W.Soft(g, name, delegate { _wanted = null; _on = id; Draw(); }, wide: true);
 		p.Button.Height = 56.0;
 		p.Button.Margin = new Thickness(4.0, 0.0, 6.0, 2.0);
 		return p;
@@ -199,14 +200,26 @@ internal sealed class PerformancePage : ActivityPage
 
 	internal void Choose(string id)
 	{
-		_on = _parts.Any(p => p.Id == id) ? id : _on;
+		_wanted = id;
 		Draw();
+	}
+
+	private string? _wanted;   // what a tile or a menu asked for, maybe before the first reading; "net" is the first network
+
+	private void Wanted4()
+	{
+		if (_wanted != null && _parts.Count > 0)
+		{
+			_on = (_parts.FirstOrDefault(p => p.Id == _wanted) ?? _parts.FirstOrDefault(p => p.Id.StartsWith(_wanted.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9'), StringComparison.Ordinal)))?.Id ?? _on;
+			_wanted = null;
+		}
 	}
 
 	// ---- the part that is chosen
 
 	private void Draw()
 	{
+		Wanted4();
 		Part? p = _parts.FirstOrDefault(x => x.Id == _on) ?? _parts.FirstOrDefault();
 		if (p == null || _pc == null)
 		{
@@ -402,6 +415,8 @@ internal sealed class PerformancePage : ActivityPage
 	internal override string Foot => _pc == null ? "" : _pc.Processes.ToString("N0") + " processes  ·  the last two minutes at most";
 
 	internal override void End() => _pc?.Dispose();
+
+	internal string QaOn => _on;
 
 	internal string QaParts => string.Join(" | ", _parts.Select(p => p.Id + "=" + p.Value.Text));
 
