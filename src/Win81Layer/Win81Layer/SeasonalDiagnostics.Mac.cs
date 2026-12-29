@@ -117,6 +117,10 @@ internal static partial class SeasonalDiagnostics
 		AppSettings two = new AppSettings { MenuBar = true, TaskbarEnabled = true };
 		Check("makes-room", TaskbarWindow.MakesRoom(BarRole.Menu, two) && TaskbarWindow.MakesRoom(BarRole.Dock, two) && !TaskbarWindow.MakesRoom(BarRole.Whole, two) && !TaskbarWindow.MakesRoom(BarRole.Dock, new AppSettings { TaskbarEnabled = true })
 			&& !TaskbarWindow.MakesRoom(BarRole.Menu, new AppSettings { MenuBar = true, TaskbarEnabled = true, BarsMakeRoom = false }));
+		// a menu bar that stays: it never hides for a maximized window, the dock still does, and the window ends under it
+		AppSettings stays = new AppSettings { MenuBar = true, TaskbarEnabled = true, MenuBarStays = true };
+		Check("menu-bar-stays", !TaskbarWindow.MakesRoom(BarRole.Menu, stays) && TaskbarWindow.MakesRoom(BarRole.Dock, stays) && ScreenRoom.On(stays) && !new AppSettings().MenuBarStays
+			&& ScreenRoom.Fit(Out(freeArea), freeArea, below) == Out(below) && !Fills(W(Out(below))));
 		// the edges the mouse is noticed at: the very top and bottom of both screens, also pushed past them, and nowhere else
 		int[] edges = HotCorners.EdgesFor(new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080), on }, new System.Drawing.Rectangle(0, 0, 3840, 1080), "Bottom");
 		bool Edge(int x, int y) => HotCorners.ZoneMask(x, y, edges) != 0;

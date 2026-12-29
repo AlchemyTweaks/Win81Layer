@@ -3429,9 +3429,21 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
+	// "Always show this bar" was changed, on the settings page or in the bar's own menu.
+	internal static void KeepMenuBar(bool stays)
+	{
+		SettingsStore.Update(delegate(AppSettings x) { x.MenuBarStays = stays; });
+		RaiseAutoHideChanged();
+		TaskbarWorkArea.NudgeWindows();
+	}
+
 	private void ApplyAutoHide()
 	{
 		ReadHiding();
+		if (_role == BarRole.Menu)
+		{
+			InvalidateTaskbarContextMenu();
+		}
 		if (_fastTimer != null)
 		{
 			// Auto-hide needs 150ms responsiveness; with it off the fast timer is only a low-cost fullscreen/recovery

@@ -2072,7 +2072,7 @@ public sealed partial class PcSettingsWindow : Window
 			{
 				System.Windows.Forms.Screen screen = System.Windows.Forms.Screen.FromHandle(hwnd);
 				System.Drawing.Rectangle mon = screen.Bounds;
-				System.Drawing.Rectangle wa = ScreenRoom.On(SettingsStore.Current) ? mon : TaskbarWorkArea.Current(screen);
+				System.Drawing.Rectangle wa = ScreenRoom.On(SettingsStore.Current) ? ScreenRoom.RoomOf(screen) : TaskbarWorkArea.Current(screen);
 				MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
 				mmi.ptMaxPosition.X = wa.Left - mon.Left;
 				mmi.ptMaxPosition.Y = wa.Top - mon.Top;

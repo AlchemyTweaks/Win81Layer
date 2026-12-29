@@ -608,6 +608,7 @@ internal static class HubCatalog
 			R("taskbar.size", "Taskbar", "Taskbar size", "Μέγεθος γραμμής εργασιών", "small medium large|μικρό μεσαίο μεγάλο", Ch),
 			R("taskbar.menubar", "Taskbar", "Menu bar and dock", "Γραμμή μενού και dock", "macos mac top bar two bars dock menu|πάνω γραμμή μενού dock δύο γραμμές", Tg),
 			R("taskbar.makeroom", "Taskbar", "Maximized windows get the whole screen", "Τα μεγιστοποιημένα παράθυρα παίρνουν όλη την οθόνη", "hide menu bar dock maximize macos room|απόκρυψη μπάρα γραμμή μενού μεγιστοποίηση", Tg),
+			R("taskbar.menubarstays", "Taskbar", "Always show the menu bar", "Η πάνω μπάρα μένει μόνιμα", "keep pin top bar menu bar permanent macos|μόνιμη πάνω μπάρα γραμμή μενού σταθερή", Tg),
 			R("taskbar.magnify", "Taskbar", "Icons grow under the mouse", "Τα εικονίδια μεγαλώνουν κάτω από το ποντίκι", "magnification zoom dock macos hover|μεγέθυνση ζουμ", Tg),
 			R("taskbar.logo", "Taskbar", "Start logo", "Λογότυπο Έναρξης", "start button logo icon sign apple macos windows flag orb|κουμπί έναρξης εικονίδιο σήμα μήλο λογότυπο", Ch),
 			R("taskbar.logofolder", "Taskbar", "Your own Start logos", "Δικά σας λογότυπα Έναρξης", "logos folder svg png picture|φάκελος λογότυπα εικόνα", Bt),

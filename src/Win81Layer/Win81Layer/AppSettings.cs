@@ -314,6 +314,9 @@ public sealed class AppSettings
 	// The menu bar and the dock step aside for a maximized window, until the mouse rests on their edge of the screen.
 	public bool BarsMakeRoom { get; set; } = true;
 
+	// The menu bar stays then all the same: such a window begins below it. (Under a fullscreen one it always goes.)
+	public bool MenuBarStays { get; set; }
+
 	// How large the launcher's pointers are (PointerSize): "" by the screen. And the base size it has set in Windows for
 	// that, 0 when Windows' own is in use.
 	public string PointerSize { get; set; } = "";

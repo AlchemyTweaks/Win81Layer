@@ -70,6 +70,11 @@ public static class TaskbarContextMenu
 			Leaf("Stacked", 0xE90E, delegate { ShellCmd("TileHorizontally"); }),
 			Leaf("Cascade", 0xE8C4, delegate { ShellCmd("CascadeWindows"); })));
 		ctx.Items.Add(Sep());
+		if (owner is { Role: BarRole.Menu } && ScreenRoom.On(SettingsStore.FastSnapshot))
+		{
+			ctx.Items.Add(Check("Always show this bar", SettingsStore.FastSnapshot.MenuBarStays, TaskbarWindow.KeepMenuBar));
+			ctx.Items.Add(Sep());
+		}
 		ctx.Items.Add(SystemToolsSub());
 		ctx.Items.Add(Leaf("Settings", 0xE713, delegate
 		{

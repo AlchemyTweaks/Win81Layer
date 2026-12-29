@@ -83,7 +83,7 @@ public partial class TaskbarWindow
 
 	// ----- the bars of the macOS style make room for a maximized window
 
-	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s);
+	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s) && !(role == BarRole.Menu && s.MenuBarStays);
 
 	// Whether this bar does; and whether the mouse is watched closely now: while it rests on the edge of a hidden bar, or a
 	// bar that has come back lies over a window.
@@ -100,11 +100,11 @@ public partial class TaskbarWindow
 	{
 		AppSettings s = SettingsStore.Load();
 		_autoHide = s.TaskbarAutoHide && _role != BarRole.Menu;
-		_roomGiven = MakesRoom(_role, s);
-		_makesRoom = _roomGiven && !_autoHide;   // (a dock that always hides goes by its own rule)
+		_roomGiven = _role != BarRole.Whole && ScreenRoom.On(s);
+		_makesRoom = MakesRoom(_role, s) && !_autoHide;   // (a dock that always hides goes by its own rule)
 		if (_role == BarRole.Menu)
 		{
-			HotCorners.WatchEdges(_makesRoom ? s.TaskbarPosition : null);
+			HotCorners.WatchEdges(_roomGiven ? s.TaskbarPosition : null);
 		}
 	}
 

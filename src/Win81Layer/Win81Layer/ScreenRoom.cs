@@ -45,6 +45,12 @@ internal static class ScreenRoom
 
 	internal static bool On(AppSettings s) => s.BarsMakeRoom && TaskbarWindow.WantsMenuBar(s);
 
+	// What a maximized window gets of a screen: all of it, or all below a menu bar that stays.
+	internal static Rectangle RoomOf(System.Windows.Forms.Screen screen) => Under(screen.Bounds, SettingsStore.FastSnapshot.MenuBarStays ? TaskbarWorkArea.TopOf(screen) : 0);
+
+	// The strip at the top of a screen that belongs to the menu bar now.
+	private static int StripOf(Rectangle bounds) => SettingsStore.FastSnapshot.MenuBarStays && System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds) is { } screen ? TaskbarWorkArea.TopOf(screen) : Strips.GetValueOrDefault(bounds);
+
 	// Whether a maximized window is on this screen, wherever it lies among the others. One look answers for all screens.
 	internal static bool IsTaken(Rectangle screen, bool fresh)
 	{
@@ -105,7 +111,7 @@ internal static class ScreenRoom
 			}
 			if (IsZoomed(window))
 			{
-				if (Windows.TryGetValue(window, out Stretched? s) && r.Box.Contains(bounds))
+				if (Windows.TryGetValue(window, out Stretched? s) && r.Box.Contains(Under(bounds, StripOf(bounds))))
 				{
 					s.Tries = 0;   // a slow one has got there after all
 				}
@@ -134,7 +140,7 @@ internal static class ScreenRoom
 			{
 				Strips.Remove(screen.Bounds);
 			}
-			TaskbarWorkArea.Open(screen.Bounds, taken ? Strips.GetValueOrDefault(screen.Bounds) : null);
+			TaskbarWorkArea.Open(screen.Bounds, taken ? StripOf(screen.Bounds) : null);
 		}
 		Uppermost.Clear();
 		foreach ((nint window, Rectangle at, Rectangle bounds) in maximized)
@@ -142,7 +148,7 @@ internal static class ScreenRoom
 			// (the ones behind are left as they are while the menu bar has been called: it goes in a moment)
 			if (Taken.Contains(bounds) && (Uppermost.TryAdd(bounds, window) || !Strips.ContainsKey(bounds)))
 			{
-				Stretch(window, at, TaskbarWorkArea.StandingOf(bounds) ?? bounds, Under(bounds, Strips.GetValueOrDefault(bounds)), now);
+				Stretch(window, at, TaskbarWorkArea.StandingOf(bounds) ?? bounds, Under(bounds, StripOf(bounds)), now);
 			}
 		}
 		foreach (nint gone in Windows.Keys.Where(w => !IsZoomed(w)).ToArray())

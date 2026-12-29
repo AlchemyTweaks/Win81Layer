@@ -490,6 +490,7 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseAutoHideChanged();
 			TaskbarWorkArea.NudgeWindows();
 		}, "With the menu bar and the dock. They come back when the mouse rests on the top or the bottom edge of the screen, when Start opens, and when no window is maximized any more.", secondary: "The menu bar and the dock step aside for them"));
+		pg.Add(ToggleRow("taskbar.menubarstays", s.MenuBarStays, TaskbarWindow.KeepMenuBar, "Maximized windows begin below the menu bar, and only the dock steps aside for them. A video or a game in fullscreen still gets the whole screen.", secondary: "Only a fullscreen window covers it"));
 		if (Look.Premium)
 		{
 			pg.Add(ToggleRow("taskbar.magnify", s.TaskbarMagnify, delegate(bool on)
