@@ -92,6 +92,10 @@ internal static class NetCaps
 
 	// Same virtual-adapter filter used by NetInfo/NetStatus so a VMware/Hyper-V/VPN NIC is never mistaken for real
 	// Wi-Fi/Ethernet hardware.
+	// .NET also lists every filter that sits on an adapter ("Ethernet-QoS Packet Scheduler-0000") as an adapter with the
+	// same traffic: that is the same wire again.
+	internal static bool IsFilter(string? name) => name is { Length: > 5 } && name[^5] == '-' && char.IsAsciiDigit(name[^4]) && char.IsAsciiDigit(name[^3]) && char.IsAsciiDigit(name[^2]) && char.IsAsciiDigit(name[^1]);
+
 	internal static bool IsVirtualAdapter(NetworkInterface ni)
 	{
 		string d = ((ni.Description ?? string.Empty) + " " + (ni.Name ?? string.Empty)).ToLowerInvariant();

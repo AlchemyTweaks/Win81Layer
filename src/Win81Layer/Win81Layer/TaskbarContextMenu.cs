@@ -1191,7 +1191,7 @@ public static class TaskbarContextMenu
 		return ShellTheme.IsLight;   // single source of truth (cached + change-signalled)
 	}
 
-	private static void ShellCmd(string method)
+	internal static void ShellCmd(string method)
 	{
 		ShellLaunch.Run(delegate
 		{

@@ -203,7 +203,13 @@ internal sealed unsafe class SystemProcessSnapshot : IDisposable
 				Private = *(long*)(p + 8),
 				Commit = *(long*)(p + 200),
 				Read = *(long*)(p + 232),
-				Written = *(long*)(p + 240)
+				Written = *(long*)(p + 240),
+				WorkingSet = *(long*)(p + 144),
+				PeakWorkingSet = *(long*)(p + 136),
+				Reads = *(long*)(p + 208),
+				Writes = *(long*)(p + 216),
+				Cycles = *(long*)(p + 24),
+				Faults = *(uint*)(p + 128)
 			});
 			uint next = *(uint*)(p + OffNextEntry);
 			if (next == 0u)

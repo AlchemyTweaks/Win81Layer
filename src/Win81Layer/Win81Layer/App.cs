@@ -1642,6 +1642,15 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginSlipstream(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--activitytest"))
+		{
+			// Checks of the readings and pages of the Activity window, off the screens. Read-only, like --slipstreamtest; it
+			// ends, suspends and takes files only from programs it started itself.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginActivity(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--mactest"))
 		{
 			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.

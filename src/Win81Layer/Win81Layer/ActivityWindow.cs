@@ -2,13 +2,10 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -23,174 +20,171 @@ using System.Windows.Threading;
 
 namespace Win81Layer;
 
-// One line of the list: a program with all its processes, or one process of an opened program.
-internal sealed class ActivityRow : INotifyPropertyChanged
-{
-	public event PropertyChangedEventHandler? PropertyChanged;
-
-	internal string Key = "";
-
-	internal ActivityModel.App? App;
-
-	internal ProcessRow One;   // of a single process
-
-	internal bool Child;
-
-	internal long Memory;
-
-	internal double CpuShare, IoRate;
-
-	private string _name = "", _note = "", _cpu = "", _mem = "", _io = "", _end = "End";
-
-	private ImageSource? _icon;
-
-	private bool _open, _canEnd;
-
-	public string Name { get => _name; set => Set(ref _name, value, nameof(Name)); }
-
-	public string Note { get => _note; set { if (Set(ref _note, value, nameof(Note))) { Tell(nameof(NoteShown)); } } }
-
-	public Visibility NoteShown => _note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-	public string Cpu { get => _cpu; set => Set(ref _cpu, value, nameof(Cpu)); }
-
-	public string Mem { get => _mem; set => Set(ref _mem, value, nameof(Mem)); }
-
-	public string Io { get => _io; set => Set(ref _io, value, nameof(Io)); }
-
-	public string End { get => _end; set => Set(ref _end, value, nameof(End)); }
-
-	public ImageSource? Icon { get => _icon; set => Set(ref _icon, value, nameof(Icon)); }
-
-	public bool Open { get => _open; set { if (Set(ref _open, value, nameof(Open))) { Tell(nameof(Turn)); } } }
-
-	public double Turn => _open ? 90.0 : 0.0;
-
-	public bool CanEnd { get => _canEnd; set => Set(ref _canEnd, value, nameof(CanEnd)); }
-
-	public Visibility Many => App != null && App.Rows.Count > 1 ? Visibility.Visible : Visibility.Hidden;
-
-	public Thickness Inset => new Thickness(Child ? 26.0 : 0.0, 0.0, 0.0, 0.0);
-
-	public double Height => Child ? 28.0 : 40.0;
-
-	internal void Tell(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
-
-	private bool Set<T>(ref T field, T value, string name)
-	{
-		if (EqualityComparer<T>.Default.Equals(field, value))
-		{
-			return false;
-		}
-		field = value;
-		Tell(name);
-		return true;
-	}
-
-	public override string ToString() => Name + ", " + Mem + ", " + Cpu;
-}
-
-// A small line of the last two minutes.
+// A line of the last two minutes, small or large, with a thin second one if there is one.
 internal sealed class ActivityLine : FrameworkElement
 {
-	private readonly double[] _points = new double[60];
+	private float[] _points = new float[60];
+
+	private float[]? _second;
 
 	private int _count;
 
-	internal Pen? Line;
+	internal Pen? Line, Thin;
 
-	internal Brush? Under;
+	internal Brush? Under, Lines;
 
-	internal double Top = 1.0;   // the value at the upper edge; 0: the highest one shown
+	internal double Top = 1.0;   // the value at the upper edge; 0: a round one above the highest shown
+
+	internal double Upper { get; private set; } = 1.0;
 
 	internal void Add(double value)
 	{
 		Array.Copy(_points, 1, _points, 0, _points.Length - 1);
-		_points[_points.Length - 1] = value;
-		_count = Math.Min(_points.Length, _count + 1);
+		_points[^1] = (float)value;
+		Show(_points, Math.Min(_points.Length, _count + 1));
+	}
+
+	internal void Show(float[] points, int count, float[]? second = null)
+	{
+		_points = points;
+		_second = second;
+		_count = count;
+		Upper = Top > 0.0 ? Top : Above(Math.Max(points.Max(), second?.Max() ?? 0f));
 		InvalidateVisual();
+	}
+
+	// 1, 2 or 5 and noughts, counted in KB, MB or GB
+	internal static double Above(double v)
+	{
+		double unit = 1024.0;
+		while (v > unit * 1000.0)
+		{
+			unit *= 1024.0;
+		}
+		foreach (double step in new[] { 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0 })
+		{
+			if (v <= unit * step)
+			{
+				return unit * step;
+			}
+		}
+		return v;
 	}
 
 	protected override void OnRender(DrawingContext dc)
 	{
 		double w = ActualWidth, h = ActualHeight;
-		if (_count < 2 || w < 8.0 || h < 4.0)
+		if (w < 8.0 || h < 4.0)
 		{
 			return;
 		}
-		double top = Top > 0.0 ? Top : Math.Max(1.0, _points.Max());
-		StreamGeometry line = new StreamGeometry(), under = new StreamGeometry();
-		using (StreamGeometryContext a = line.Open())
-		using (StreamGeometryContext b = under.Open())
+		if (Lines != null)
 		{
-			Point At(int i) => new Point(w - (_points.Length - 1 - i) * w / (_points.Length - 1), h - 1.0 - Math.Clamp(_points[i] / top, 0.0, 1.0) * (h - 2.0));
-			int first = _points.Length - _count;
-			a.BeginFigure(At(first), false, false);
-			b.BeginFigure(new Point(At(first).X, h), true, true);
-			b.LineTo(At(first), false, false);
-			for (int i = first + 1; i < _points.Length; i++)
+			for (int i = 1; i < 4; i++)
 			{
-				a.LineTo(At(i), true, true);
-				b.LineTo(At(i), false, false);
+				dc.DrawRectangle(Lines, null, new Rect(0.0, Math.Round(h * i / 4.0), w, 1.0));
 			}
-			b.LineTo(new Point(w, h), false, false);
 		}
-		line.Freeze();
-		under.Freeze();
-		dc.DrawGeometry(Under, null, under);
-		dc.DrawGeometry(null, Line, line);
+		if (_count < 2)
+		{
+			return;
+		}
+		Point At(float[] of, int i) => new Point(w - (of.Length - 1 - i) * w / (of.Length - 1), h - 1.0 - Math.Clamp(of[i] / Upper, 0.0, 1.0) * (h - 2.0));
+		StreamGeometry Along(float[] of, bool filled)
+		{
+			StreamGeometry g = new StreamGeometry();
+			using (StreamGeometryContext c = g.Open())
+			{
+				int first = of.Length - _count;
+				c.BeginFigure(filled ? new Point(At(of, first).X, h) : At(of, first), filled, filled);
+				for (int i = filled ? first : first + 1; i < of.Length; i++)
+				{
+					c.LineTo(At(of, i), !filled, true);
+				}
+				if (filled)
+				{
+					c.LineTo(new Point(w, h), false, false);
+				}
+			}
+			g.Freeze();
+			return g;
+		}
+		dc.DrawGeometry(Under, null, Along(_points, true));
+		if (_second != null)
+		{
+			dc.DrawGeometry(null, Thin ?? Line, Along(_second, false));
+		}
+		dc.DrawGeometry(null, Line, Along(_points, false));
 	}
 }
 
 // "Activity": what runs and what it takes, in place of Windows' Task Manager (which stays one click away). It lives in the
-// launcher, so there is no program to start; it reads every two seconds while it is on screen and not at all otherwise.
+// launcher, so there is no program to start. The window is a list of pages at the left and the open one beside it; only that
+// page reads, and nothing reads while the window is not on screen.
 internal sealed class ActivityWindow : Window
 {
+	private sealed record PageKind(string Name, int Glyph, string About, Func<ActivityWindow, ActivityPage> Make);
+
+	private static readonly PageKind[] Kinds =
+	{
+		new PageKind("Programs", 0xE71D, "What runs and what it takes", w => new ProgramsPage(w)),
+		new PageKind("Processes", 0xE8FD, "Every process, who started it and what is inside", w => new ProcessesPage(w)),
+		new PageKind("Performance", 0xE9D9, "Processor, memory, disks, network and graphics", w => new PerformancePage(w)),
+		new PageKind("Live events", 0xE945, "What programs do with files, the registry and the network, as it happens", w => new LivePage(w)),
+		new PageKind("Connections", 0xE774, "Who talks to whom", w => new ConnectionsPage(w)),
+		new PageKind("Services", 0xE90F, "The programs behind the scenes", w => new ServicesPage(w)),
+		new PageKind("At sign-in", 0xE7E8, "What starts together with Windows", w => new SignInPage(w)),
+		new PageKind("Users", 0xE716, "Who is signed in", w => new UsersPage(w)),
+		new PageKind("Find", 0xE8E5, "Which program uses a file, a folder, a DLL or a registry key", w => new FindPage(w))
+	};
+
 	private static ActivityWindow? _live;
 
-	private HubPalette _pal;
+	private readonly HubPalette _pal;
 
-	private readonly ActivityModel _model = new ActivityModel();
+	private readonly ActivityPage?[] _pages = new ActivityPage?[Kinds.Length];
 
-	private readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2.0) };
+	private readonly Button[] _rail = new Button[Kinds.Length];
 
-	private readonly ObservableCollection<ActivityRow> _rows = new ObservableCollection<ActivityRow>();
-
-	private readonly HashSet<string> _open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-	private readonly Dictionary<string, (long Since, bool Now)> _ending = new Dictionary<string, (long, bool)>(StringComparer.OrdinalIgnoreCase);
+	private readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Background);
 
 	private readonly Dictionary<string, ImageSource?> _icons = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 
-	private readonly TextBlock[] _tileValues = new TextBlock[4];
+	private readonly ProcessTable _table = new ProcessTable();
 
-	private readonly ActivityLine[] _tileLines = new ActivityLine[4];
+	private readonly Dictionary<uint, ProcessRow> _byPid = new Dictionary<uint, ProcessRow>();
 
-	private readonly TextBlock[] _heads = new TextBlock[4];
+	private readonly List<TextBlock> _railWords = new List<TextBlock>();
 
-	private ListBox _list = null!;
+	private long _tableAt = long.MinValue / 2;
 
 	private TextBox _search = null!;
 
-	private TextBlock _cue = null!, _foot = null!;
+	private TextBlock _cue = null!, _foot = null!, _big = null!;
 
-	private Grid _body = null!, _running = null!;
+	private Grid _host = null!;
 
-	private FrameworkElement? _signIn;
+	private Border _ask = null!;
 
-	private readonly Button[] _tabs = new Button[2];
+	private ColumnDefinition _railColumn = null!;
 
-	private ActivityModel.Reading? _reading;
+	private FrameworkElement? _liveDot;
 
-	private string _sort = "memory";
+	private DispatcherTimer? _said, _asked;
 
-	private bool _up, _busy, _closed;
+	private int _on = -1, _skipped;
 
-	private long _moved = long.MinValue / 2;
+	private bool _iconsDue;
 
-	private static readonly FontFamily Ui = new FontFamily("Segoe UI"), Semi = new FontFamily("Segoe UI Semibold"), Glyphs = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+	internal static readonly FontFamily Ui = new FontFamily("Segoe UI"), Semi = new FontFamily("Segoe UI Semibold"), Glyphs = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-	private static readonly string[] Columns = { "name", "memory", "cpu", "io" };
+	internal HubPalette Palette => _pal;
+
+	internal bool Over { get; private set; }
+
+	internal bool Typing => _search.IsKeyboardFocused;
+
+	private ActivityPage? Page => _on < 0 ? null : _pages[_on];
 
 	// ---- opening
 
@@ -202,37 +196,38 @@ internal sealed class ActivityWindow : Window
 			TaskbarContextMenu.Launch("taskmgr.exe");
 			return;
 		}
-		Show(signIn: false);
+		Show();
 	}
 
-	internal static void Show(bool signIn)
+	internal static void Show(string? page = null)
 	{
 		try
 		{
 			long t0 = Stopwatch.GetTimestamp();
 			if (_live == null)
 			{
-				ActivityWindow w = new ActivityWindow();
+				ActivityWindow w = new ActivityWindow(page);
 				_live = w;
 				w.Closed += delegate { _live = null; };
 				System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
 				double k = MonitorDpi.ScaleFor(s);
 				w.WindowStartupLocation = WindowStartupLocation.Manual;
+				w.Width = Math.Min(w.Width, s.Width / k - 40.0);
 				w.Height = Math.Min(w.Height, s.Height / k - 40.0);
 				w.Left = s.Left / k + (s.Width / k - w.Width) / 2.0;
 				w.Top = s.Top / k + (s.Height / k - w.Height) / 2.0;
 				w.ContentRendered += delegate { Logger.Log($"Activity: open in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms"); };
 				((Window)w).Show();
 			}
+			else if (page != null)
+			{
+				_live.Open(page);
+			}
 			if (_live.WindowState == WindowState.Minimized)
 			{
 				_live.WindowState = WindowState.Normal;
 			}
 			_live.Activate();
-			if (signIn)
-			{
-				_live.Choose(1);
-			}
 		}
 		catch (Exception ex)
 		{
@@ -241,19 +236,21 @@ internal sealed class ActivityWindow : Window
 		}
 	}
 
-	internal ActivityWindow()
+	internal ActivityWindow(string? page = null)
 	{
 		_pal = HubPalette.Compute();
 		Title = "Activity";
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
-		Width = 760.0;
-		Height = 640.0;
-		MinWidth = 600.0;
-		MinHeight = 400.0;
+		string[] size = (Kept("size") ?? "").Split('x');
+		Width = size.Length == 2 && double.TryParse(size[0], out double wide) ? Math.Clamp(wide, 640.0, 4000.0) : 1040.0;
+		Height = size.Length == 2 && double.TryParse(size[1], out double high) ? Math.Clamp(high, 420.0, 4000.0) : 700.0;
+		MinWidth = 640.0;
+		MinHeight = 420.0;
 		UseLayoutRounding = true;
 		FontFamily = Ui;
 		FontSize = 13.5;
+		Topmost = Kept("ontop") == "1";
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 48.0, ResizeBorderThickness = new Thickness(5.0), GlassFrameThickness = new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0), CornerRadius = default, UseAeroCaptionButtons = false });
 		Background = _pal.Page;
@@ -262,50 +259,178 @@ internal sealed class ActivityWindow : Window
 		Resources["Hub.ScrollThumbHover"] = _pal.ScrollThumbHover;
 		Resources["MenuAccent"] = _pal.ToggleOn;
 		Resources["Metro81.TextSelection"] = _pal.ToggleOn;
+		Resources["Act.Hover"] = _pal.RowHover;
+		Resources["Act.Selected"] = _pal.Pressed;
+		Resources["Act.Ink"] = _pal.Ink;
+		Resources["Act.Ink2"] = _pal.Ink2;
+		Resources["Act.Card"] = _pal.Card;
+		Resources["Act.Edge"] = _pal.CardBorder;
 		Content = Build();
-		SourceInitialized += delegate { Look.RoundWindow(new WindowInteropHelper(this).Handle); };
+		SourceInitialized += delegate
+		{
+			nint h = new WindowInteropHelper(this).Handle;
+			Look.RoundWindow(h);
+			HwndSource.FromHwnd(h)?.AddHook(PcSettingsWindow.FillsTheRoom);
+		};
 		PreviewKeyDown += OnKey;
 		PreviewTextInput += delegate(object _, TextCompositionEventArgs e)
 		{
-			if (!_search.IsKeyboardFocused && _running.IsVisible && e.Text.Length > 0 && !char.IsControl(e.Text[0]) && e.Text != " ")
+			if (!Typing && e.Text.Length > 0 && !char.IsControl(e.Text[0]) && e.Text != " ")
 			{
 				_search.Focus();
 			}
 		};
-		_timer.Tick += delegate { Read(); };
-		Loaded += delegate
+		SizeChanged += delegate { Narrow(); };
+		_timer.Tick += delegate
 		{
-			Read();
-			_timer.Start();
+			// during a game, behind it, a third as often
+			if (!Slipstream.Playing || IsActive || ++_skipped % 3 == 0)
+			{
+				Page?.Tick();
+			}
 		};
+		Pace();
+		string first = page ?? Kept("page") ?? Kinds[0].Name;
+		int at = Math.Max(0, Array.FindIndex(Kinds, k => k.Name == first));
+		Choose(at, enter: false);
+		Loaded += delegate { Awake(true); };
 		StateChanged += delegate
 		{
-			if (WindowState == WindowState.Minimized)
-			{
-				_timer.Stop();
-			}
-			else if (!_timer.IsEnabled && !_closed)
-			{
-				Read();
-				_timer.Start();
-			}
+			Awake(WindowState != WindowState.Minimized);
+			_big.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
 		};
 		Closed += delegate
 		{
-			_closed = true;
-			_timer.Stop();
-			if (!_busy)
+			if (WindowState == WindowState.Normal && ActualWidth > 0.0)
 			{
-				_model.Dispose();
+				Keep("size", ActualWidth.ToString("0") + "x" + ActualHeight.ToString("0"));
+			}
+			Over = true;
+			Awake(false);
+			foreach (ActivityPage? p in _pages)
+			{
+				if (p is { Reading: false })
+				{
+					p.End();   // one that is reading ends itself when it is done
+				}
+			}
+			_table.Dispose();
+			SaveKept();
+		};
+	}
+
+	private bool _awake;
+
+	private void Awake(bool on)
+	{
+		on &= !Over;
+		if (on == _awake)
+		{
+			return;
+		}
+		_awake = on;
+		if (on)
+		{
+			Page?.Enter();
+			Pace();
+		}
+		else
+		{
+			_timer.Stop();
+			Page?.Leave();
+		}
+	}
+
+	// ---- how often
+
+	private void Pace()
+	{
+		double s = double.TryParse(Kept("speed"), out double v) ? v : 2.0;
+		_timer.Stop();
+		if (s > 0.0)
+		{
+			_timer.Interval = TimeSpan.FromSeconds(s);
+			if (_awake)
+			{
+				_timer.Start();
+			}
+		}
+	}
+
+	internal void Soon(Action act)
+	{
+		DispatcherTimer t = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+		t.Tick += delegate
+		{
+			t.Stop();
+			if (!Over)
+			{
+				act();
 			}
 		};
+		t.Start();
+	}
+
+	// ---- what is kept: the columns of the tables, the open page and the like, in one setting
+
+	private static Dictionary<string, string>? _kept;
+
+	private static DispatcherTimer? _keep;
+
+	private static Dictionary<string, string> AllKept()
+	{
+		if (_kept == null)
+		{
+			_kept = new Dictionary<string, string>();
+			foreach (string line in (SettingsStore.FastSnapshot.ActivityKept ?? "").Split('\n'))
+			{
+				int i = line.IndexOf('=');
+				if (i > 0)
+				{
+					_kept[line.Substring(0, i)] = line.Substring(i + 1);
+				}
+			}
+		}
+		return _kept;
+	}
+
+	internal static string? Kept(string id) => AllKept().GetValueOrDefault(id);
+
+	internal static void Keep(string id, string? value)
+	{
+		Dictionary<string, string> all = AllKept();
+		if (value == null ? !all.Remove(id) : all.TryGetValue(id, out string? had) && had == value)
+		{
+			return;
+		}
+		if (value != null)
+		{
+			all[id] = value;
+		}
+		if (_keep == null)
+		{
+			_keep = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1.5) };
+			_keep.Tick += delegate { SaveKept(); };
+		}
+		_keep.Stop();
+		_keep.Start();
+	}
+
+	private static void SaveKept()
+	{
+		if (_keep is { IsEnabled: true })
+		{
+			_keep.Stop();
+			string text = string.Join('\n', AllKept().OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Key + "=" + k.Value));
+			HubSettings.Update(s => s.ActivityKept = text);
+		}
 	}
 
 	// ---- the window
 
-	private TextBlock Text(string text, double size, Brush ink, FontFamily? font = null) => new TextBlock { Text = text, FontSize = size, Foreground = ink, FontFamily = font ?? Ui, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+	internal TextBlock Text(string text, double size, Brush ink, FontFamily? font = null) => new TextBlock { Text = text, FontSize = size, Foreground = ink, FontFamily = font ?? Ui, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
-	private Button Bare(object content, string name, Action click, ControlTemplate template, double width, double height)
+	internal Button Bare(object content, string name, Action click, ControlTemplate template, double width, double height)
 	{
 		Button b = new Button { Content = content, Template = template, Width = width, Height = height, Foreground = _pal.Ink2, Focusable = true, Cursor = Cursors.Arrow };
 		b.SetResourceReference(FocusVisualStyleProperty, "Metro81.Focus");
@@ -315,37 +440,117 @@ internal sealed class ActivityWindow : Window
 		return b;
 	}
 
+	private const string Ns = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
+
+	private static ControlTemplate? _softTemplate, _chipTemplate;
+
+	private static bool _templatesRound;
+
+	private static void Templates()
+	{
+		if (_softTemplate != null && _templatesRound == Look.Premium)
+		{
+			return;
+		}
+		_templatesRound = Look.Premium;
+		string radius = Look.Premium ? "7" : "0", chip = Look.Premium ? "14" : "0";
+		_softTemplate = (ControlTemplate)XamlReader.Parse("<ControlTemplate " + Ns + " TargetType=\"Button\"><Border Background=\"{TemplateBinding Background}\" CornerRadius=\"" + radius + "\"><Border x:Name=\"B\" Background=\"Transparent\" CornerRadius=\"" + radius + "\" Padding=\"{TemplateBinding Padding}\">"
+			+ "<ContentPresenter x:Name=\"C\" HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\" VerticalAlignment=\"Stretch\" /></Border></Border><ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Hover}\" /></Trigger>"
+			+ "<Trigger Property=\"IsPressed\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /></Trigger><Trigger Property=\"IsEnabled\" Value=\"False\"><Setter TargetName=\"C\" Property=\"Opacity\" Value=\"0.4\" /></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+		_chipTemplate = (ControlTemplate)XamlReader.Parse("<ControlTemplate " + Ns + " TargetType=\"ToggleButton\"><Border x:Name=\"B\" Background=\"Transparent\" BorderBrush=\"{DynamicResource Act.Edge}\" BorderThickness=\"1\" CornerRadius=\"" + chip + "\" Padding=\"12,0,12,1\"><ContentPresenter VerticalAlignment=\"Center\" /></Border>"
+			+ "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Hover}\" /></Trigger><Trigger Property=\"IsChecked\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /><Setter Property=\"Foreground\" Value=\"{DynamicResource Act.Ink}\" /></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+	}
+
+	// A button that is only its words or its sign until the mouse is over it.
+	internal Button Soft(object content, string name, Action act, bool wide = false)
+	{
+		Templates();
+		Button b = Bare(content, name, act, _softTemplate!, double.NaN, double.NaN);
+		b.Background = Brushes.Transparent;
+		b.Padding = wide ? default : new Thickness(content is TextBlock { FontFamily: FontFamily f } && f == Glyphs ? 0.0 : 10.0, 0.0, content is TextBlock { FontFamily: FontFamily f2 } && f2 == Glyphs ? 0.0 : 10.0, 0.0);
+		b.HorizontalContentAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+		return b;
+	}
+
+	// A word that is on or off. Only a click of the user calls set.
+	internal ToggleButton Chip(string text, bool on, Action<bool> set)
+	{
+		Templates();
+		ToggleButton b = new ToggleButton { Content = new TextBlock { Text = text, FontSize = 12.5, FontFamily = Ui }, Template = _chipTemplate, IsChecked = on, Height = 28.0, Margin = new Thickness(0.0, 0.0, 6.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+		b.SetResourceReference(ForegroundProperty, "Act.Ink2");
+		b.Style = ChipStyle();
+		b.SetResourceReference(FocusVisualStyleProperty, "Metro81.Focus");
+		AutomationProperties.SetName(b, text);
+		b.Click += delegate { set(b.IsChecked == true); };
+		return b;
+	}
+
+	private static Style? _chipStyle;
+
+	private static Style ChipStyle() => _chipStyle ??= new Style(typeof(ToggleButton));   // none of the program's own
+
+	internal ActivityLine Curve(double top)
+	{
+		Color c = (_pal.SliderFill as SolidColorBrush)?.Color ?? _pal.AccentColor;
+		Pen pen = new Pen(new SolidColorBrush(c), 1.5) { LineJoin = PenLineJoin.Round }, thin = new Pen(new SolidColorBrush(Color.FromArgb(0x90, c.R, c.G, c.B)), 1.0) { LineJoin = PenLineJoin.Round };
+		pen.Freeze();
+		thin.Freeze();
+		SolidColorBrush under = new SolidColorBrush(Color.FromArgb(0x22, c.R, c.G, c.B));
+		under.Freeze();
+		return new ActivityLine { Line = pen, Thin = thin, Under = under, Top = top };
+	}
+
+	internal (Border, TextBlock, ActivityLine) Tile(string name, double top)
+	{
+		Grid g = new Grid { Margin = new Thickness(12.0, 9.0, 12.0, 9.0) };
+		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		g.RowDefinitions.Add(new RowDefinition());
+		g.Children.Add(Text(name, 12.0, _pal.Ink2));
+		TextBlock value = Text("", 15.0, _pal.Ink, Semi);
+		Grid.SetRow(value, 1);
+		g.Children.Add(value);
+		ActivityLine line = Curve(top);
+		line.Margin = new Thickness(0.0, 5.0, 0.0, 0.0);
+		Grid.SetRow(line, 2);
+		g.Children.Add(line);
+		return (new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 0.0, 4.0, 0.0), Child = g }, value, line);
+	}
+
 	private Grid Build()
 	{
 		Grid all = new Grid();
-		foreach (double h in new[] { 48.0, 92.0, 44.0 })
-		{
-			all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(h) });
-		}
+		all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48.0) });
 		all.RowDefinitions.Add(new RowDefinition());
-		all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40.0) });
+		all.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34.0) });
+		_railColumn = new ColumnDefinition { Width = new GridLength(184.0) };
+		all.ColumnDefinitions.Add(_railColumn);
+		all.ColumnDefinitions.Add(new ColumnDefinition());
 
 		Grid top = new Grid();
+		Grid.SetColumnSpan(top, 2);
 		TextBlock title = Text("Activity", 16.0, _pal.Ink, Semi);
 		title.Margin = new Thickness(20.0, 0.0, 0.0, 0.0);
 		title.HorizontalAlignment = HorizontalAlignment.Left;
 		title.IsHitTestVisible = false;
 		top.Children.Add(title);
-		Grid field = new Grid { Width = 240.0, Height = 30.0 };
+		Grid field = new Grid { Width = 300.0, Height = 30.0 };
 		field.Children.Add(new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.ControlRadius });
 		TextBlock lens = Text("\uE721", 13.0, _pal.Ink2, Glyphs);
 		lens.Margin = new Thickness(10.0, 0.0, 0.0, 0.0);
 		lens.HorizontalAlignment = HorizontalAlignment.Left;
 		lens.IsHitTestVisible = false;
 		_cue = Text("Search", 13.5, _pal.Ink2);
-		_cue.Margin = new Thickness(33.0, 0.0, 0.0, 1.0);
+		_cue.Margin = new Thickness(33.0, 0.0, 8.0, 1.0);
 		_cue.IsHitTestVisible = false;
 		_search = new TextBox { Background = Brushes.Transparent, BorderThickness = default, Foreground = _pal.Ink, CaretBrush = _pal.Ink, MinHeight = 0.0, Margin = new Thickness(29.0, 0.0, 8.0, 1.0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 13.5, Template = PcSettingsWindow.PlainTextBoxTemplate(), FocusVisualStyle = null };
 		AutomationProperties.SetName(_search, "Search");
 		_search.TextChanged += delegate
 		{
 			_cue.Visibility = _search.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
-			Fill();
+			Page?.Look4(_search.Text);
+			TellFoot();
 		};
 		WindowChrome.SetIsHitTestVisibleInChrome(field, true);
 		field.Children.Add(_search);
@@ -353,408 +558,244 @@ internal sealed class ActivityWindow : Window
 		field.Children.Add(_cue);
 		top.Children.Add(field);
 		StackPanel caption = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-		foreach ((string glyph, string name, Action act) in new (string, string, Action)[] { ("\uE921", "Minimize", () => WindowState = WindowState.Minimized), ("\uE8BB", "Close", Close) })
+		foreach ((string glyph, string name, Action act) in new (string, string, Action)[] { ("\uE921", "Minimize", () => WindowState = WindowState.Minimized), ("\uE922", "Maximize", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized), ("\uE8BB", "Close", Close) })
 		{
 			TextBlock g = Text(glyph, 10.0, _pal.Ink, Glyphs);
 			g.HorizontalAlignment = HorizontalAlignment.Center;
+			if (name == "Maximize")
+			{
+				_big = g;
+			}
 			caption.Children.Add(Bare(g, name, act, _pal.CaptionTemplate(name == "Close"), 46.0, 32.0));
 		}
 		top.Children.Add(caption);
 		all.Children.Add(top);
 
-		UniformGrid tiles = new UniformGrid { Rows = 1, Margin = new Thickness(16.0, 4.0, 16.0, 0.0) };
-		string[] names = { "Processor", "Memory", "Read and written", "Network" };
-		for (int i = 0; i < 4; i++)
-		{
-			tiles.Children.Add(Tile(i, names[i]));
-		}
-		Grid.SetRow(tiles, 1);
-		all.Children.Add(tiles);
-
-		DockPanel bar = new DockPanel { Margin = new Thickness(20.0, 8.0, 20.0, 0.0), LastChildFill = false };
-		for (int i = 0; i < 2; i++)
+		DockPanel rail = new DockPanel { LastChildFill = false, Margin = new Thickness(10.0, 4.0, 10.0, 8.0) };
+		Grid.SetRow(rail, 1);
+		Grid.SetRowSpan(rail, 3);
+		for (int i = 0; i < Kinds.Length; i++)
 		{
 			int which = i;
-			_tabs[i] = Bare(Text(i == 0 ? "Running" : "At sign-in", 14.0, _pal.Ink, Semi), i == 0 ? "Running" : "At sign-in", () => Choose(which), _pal.PlainTemplate, double.NaN, 32.0);
-			_tabs[i].Margin = new Thickness(0.0, 0.0, 18.0, 0.0);
-			_tabs[i].Cursor = Cursors.Hand;
-			DockPanel.SetDock(_tabs[i], Dock.Left);
-			bar.Children.Add(_tabs[i]);
+			_rail[i] = RailItem(Kinds[i].Glyph, Kinds[i].Name, Kinds[i].About, () => Choose(which));
+			DockPanel.SetDock(_rail[i], Dock.Top);
+			rail.Children.Add(_rail[i]);
+			if (Kinds[i].Name == "Live events")
+			{
+				_liveDot = new System.Windows.Shapes.Ellipse { Width = 7.0, Height = 7.0, Fill = _pal.Error, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(23.0, 7.0, 0.0, 0.0), Visibility = Visibility.Collapsed };
+				((Grid)_rail[i].Content).Children.Add(_liveDot);
+			}
 		}
-		Button native = Bare(Text("Windows' Task Manager", 13.0, _pal.Link), "Windows' Task Manager", delegate { TaskbarContextMenu.Launch("taskmgr.exe"); }, _pal.PlainTemplate, double.NaN, 32.0);
-		native.Cursor = Cursors.Hand;
-		DockPanel.SetDock(native, Dock.Right);
-		bar.Children.Add(native);
-		Grid.SetRow(bar, 2);
-		all.Children.Add(bar);
+		Button more = RailItem(0xE712, "Options", "How often it reads, always on top", null);
+		more.Click += delegate { Options(more); };
+		Button native = RailItem(0xE8A7, "Task Manager", "Opens the one of Windows", delegate { TaskbarContextMenu.Launch("taskmgr.exe"); });
+		Button run = RailItem(0xE710, "Run new task", "Opens a program by its name", delegate { TaskbarContextMenu.ShellCmd("FileRun"); });
+		foreach (Button b in new[] { more, native, run })
+		{
+			DockPanel.SetDock(b, Dock.Bottom);
+			rail.Children.Add(b);
+		}
+		all.Children.Add(rail);
 
-		_body = new Grid { Margin = new Thickness(12.0, 0.0, 12.0, 0.0) };
-		_running = Running();
-		_body.Children.Add(_running);
-		Grid.SetRow(_body, 3);
-		all.Children.Add(_body);
-
+		_host = new Grid { Margin = new Thickness(0.0, 4.0, 8.0, 0.0) };
+		Grid.SetRow(_host, 1);
+		Grid.SetColumn(_host, 1);
+		all.Children.Add(_host);
+		_ask = new Border { Visibility = Visibility.Collapsed, Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 8.0, 16.0, 0.0), Padding = new Thickness(14.0, 8.0, 8.0, 8.0) };
+		Grid.SetRow(_ask, 2);
+		Grid.SetColumn(_ask, 1);
+		all.Children.Add(_ask);
 		_foot = Text("", 12.5, _pal.Ink2);
-		_foot.Margin = new Thickness(20.0, 0.0, 20.0, 0.0);
-		Grid.SetRow(_foot, 4);
+		_foot.Margin = new Thickness(8.0, 0.0, 16.0, 0.0);
+		Grid.SetRow(_foot, 3);
+		Grid.SetColumn(_foot, 1);
 		all.Children.Add(_foot);
-		MarkTabs(0);
 		return all;
 	}
 
-	private Border Tile(int i, string name)
-	{
-		Grid g = new Grid { Margin = new Thickness(12.0, 9.0, 12.0, 9.0) };
-		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-		g.RowDefinitions.Add(new RowDefinition());
-		g.Children.Add(Text(name, 12.0, _pal.Ink2));
-		_tileValues[i] = Text("", 15.0, _pal.Ink, Semi);
-		Grid.SetRow(_tileValues[i], 1);
-		g.Children.Add(_tileValues[i]);
-		Color c = (_pal.SliderFill as SolidColorBrush)?.Color ?? _pal.AccentColor;
-		Pen pen = new Pen(new SolidColorBrush(c), 1.5) { LineJoin = PenLineJoin.Round };
-		pen.Freeze();
-		SolidColorBrush under = new SolidColorBrush(Color.FromArgb(0x22, c.R, c.G, c.B));
-		under.Freeze();
-		_tileLines[i] = new ActivityLine { Line = pen, Under = under, Top = i < 2 ? 1.0 : 0.0, Margin = new Thickness(0.0, 5.0, 0.0, 0.0) };
-		Grid.SetRow(_tileLines[i], 2);
-		g.Children.Add(_tileLines[i]);
-		return new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 0.0, 4.0, 0.0), Child = g };
-	}
-
-	private Grid Running()
+	private Button RailItem(int glyph, string name, string about, Action? act)
 	{
 		Grid g = new Grid();
-		g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26.0) });
-		g.RowDefinitions.Add(new RowDefinition());
-		Grid head = new Grid { Margin = new Thickness(8.0, 0.0, 16.0, 0.0) };
-		string[] names = { "Program", "Memory", "Processor", "Read/written" };
-		double[] widths = { 0.0, 84.0, 80.0, 92.0, 78.0 };
-		for (int i = 0; i < 5; i++)
+		TextBlock sign = Text(char.ConvertFromUtf32(glyph), 15.0, _pal.Ink2, Glyphs), word = Text(name, 13.5, _pal.Ink2);
+		sign.Margin = new Thickness(9.0, 0.0, 0.0, 0.0);
+		sign.HorizontalAlignment = HorizontalAlignment.Left;
+		word.Margin = new Thickness(38.0, 0.0, 6.0, 1.0);
+		g.Children.Add(sign);
+		g.Children.Add(word);
+		_railWords.Add(word);
+		Button b = Soft(g, name, act ?? delegate { }, wide: true);
+		b.Height = 34.0;
+		b.Margin = new Thickness(0.0, 0.0, 0.0, 2.0);
+		b.ToolTip = about;
+		ToolTipService.SetPlacement(b, PlacementMode.Right);
+		ToolTipService.SetInitialShowDelay(b, 700);
+		return b;
+	}
+
+	private void Narrow()
+	{
+		bool small = ActualWidth < 860.0;
+		_railColumn.Width = new GridLength(small ? 56.0 : 184.0);
+		foreach (TextBlock t in _railWords)
 		{
-			head.ColumnDefinitions.Add(new ColumnDefinition { Width = i == 0 ? new GridLength(1.0, GridUnitType.Star) : new GridLength(widths[i]) });
+			t.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
 		}
-		for (int i = 0; i < 4; i++)
+	}
+
+	internal void MarkRail()
+	{
+		for (int i = 0; i < _rail.Length; i++)
 		{
-			string column = Columns[i];
-			_heads[i] = Text(names[i], 12.0, _pal.Ink2);
-			Button b = Bare(_heads[i], "Sort by " + names[i], () => SortBy(column), _pal.PlainTemplate, double.NaN, 26.0);
-			b.HorizontalAlignment = i == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-			b.Margin = new Thickness(i == 0 ? 52.0 : 0.0, 0.0, 0.0, 0.0);
-			Grid.SetColumn(b, i);
-			head.Children.Add(b);
-		}
-		g.Children.Add(head);
-		_list = new ListBox
-		{
-			ItemsSource = _rows,
-			Template = ListTemplate,
-			ItemTemplate = RowTemplate(),
-			ItemContainerStyle = ContainerStyle(),
-			Background = Brushes.Transparent,
-			BorderThickness = default,
-			HorizontalContentAlignment = HorizontalAlignment.Stretch
-		};
-		VirtualizingPanel.SetIsVirtualizing(_list, true);
-		VirtualizingPanel.SetVirtualizationMode(_list, VirtualizationMode.Recycling);
-		VirtualizingPanel.SetScrollUnit(_list, ScrollUnit.Pixel);
-		AutomationProperties.SetName(_list, "Running programs");
-		_list.PreviewMouseMove += delegate { _moved = Environment.TickCount64; };
-		_list.MouseDoubleClick += delegate { Toggle(_list.SelectedItem as ActivityRow); };
-		_list.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(delegate(object _, RoutedEventArgs e)
-		{
-			if (e.OriginalSource is Button { DataContext: ActivityRow r } b)
+			_rail[i].Background = i == _on ? _pal.Pressed : Brushes.Transparent;
+			foreach (TextBlock t in ((Grid)_rail[i].Content).Children.OfType<TextBlock>())
 			{
-				if (b.Name == "Arrow")
-				{
-					Toggle(r);
-				}
-				else
-				{
-					EndClicked(r);
-				}
+				t.Foreground = i == _on ? _pal.Ink : _pal.Ink2;
 			}
-		}));
-		_list.PreviewMouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
+		}
+		if (_liveDot != null)
 		{
-			if ((e.OriginalSource as FrameworkElement)?.DataContext is ActivityRow r)
-			{
-				_list.SelectedItem = r;
-				MenuFor(r);
-				e.Handled = true;
-			}
-		};
-		Grid.SetRow(_list, 1);
-		g.Children.Add(_list);
-		MarkHeads();
-		return g;
-	}
-
-	private const string Ns = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
-
-	private static ControlTemplate? _listTemplate;
-
-	private static ControlTemplate ListTemplate
-	{
-		get
-		{
-			if (_listTemplate == null)
-			{
-				ControlTemplate t = new ControlTemplate(typeof(ListBox));
-				FrameworkElementFactory sv = new FrameworkElementFactory(typeof(ScrollViewer), "ScrollHost");
-				sv.SetValue(Control.TemplateProperty, PcSettingsWindow.HubScrollViewerTemplate);
-				sv.SetValue(ScrollViewer.CanContentScrollProperty, true);
-				sv.SetValue(UIElement.FocusableProperty, false);
-				sv.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
-				sv.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
-				sv.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
-				t.VisualTree = sv;
-				t.Seal();
-				_listTemplate = t;
-			}
-			return _listTemplate;
+			_liveDot.Visibility = _pages.OfType<LivePage>().Any(p => p.Running) ? Visibility.Visible : Visibility.Collapsed;
 		}
 	}
 
-	private Style ContainerStyle()
+	private void Options(Button at)
 	{
-		Resources["Act.Hover"] = _pal.RowHover;
-		Resources["Act.Selected"] = _pal.Pressed;
-		Resources["Act.Ink2"] = _pal.Ink2;
-		Resources["Act.Ink"] = _pal.Ink;
-		Resources["Act.Card"] = _pal.Card;
-		Resources["Act.Edge"] = _pal.CardBorder;
-		string radius = Look.Premium ? "8" : "0";
-		return (Style)XamlReader.Parse("<Style " + Ns + " TargetType=\"ListBoxItem\"><Setter Property=\"FocusVisualStyle\" Value=\"{x:Null}\" /><Setter Property=\"HorizontalContentAlignment\" Value=\"Stretch\" /><Setter Property=\"Template\"><Setter.Value><ControlTemplate TargetType=\"ListBoxItem\">"
-			+ "<Border x:Name=\"Bd\" Background=\"Transparent\" CornerRadius=\"" + radius + "\" Margin=\"0,0,12,0\"><ContentPresenter /></Border>"
-			+ "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Act.Hover}\" /></Trigger>"
-			+ "<Trigger Property=\"IsSelected\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
-	}
-
-	private static DataTemplate RowTemplate()
-	{
-		string radius = Look.Premium ? "6" : "0";
-		string flat = "<Button.Template><ControlTemplate TargetType=\"Button\"><Border x:Name=\"B\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\" BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"" + radius + "\"><ContentPresenter HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" /></Border>"
-			+ "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>";
-		string number(string path, int column) => "<TextBlock Grid.Column=\"" + column + "\" Text=\"{Binding " + path + "}\" HorizontalAlignment=\"Right\" VerticalAlignment=\"Center\" Foreground=\"{DynamicResource Act.Ink}\" />";
-		return (DataTemplate)XamlReader.Parse("<DataTemplate " + Ns + "><Grid Height=\"{Binding Height}\" Margin=\"8,0,4,0\" Background=\"Transparent\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"84\" /><ColumnDefinition Width=\"80\" /><ColumnDefinition Width=\"92\" /><ColumnDefinition Width=\"78\" /></Grid.ColumnDefinitions>"
-			+ "<DockPanel Margin=\"{Binding Inset}\"><Button x:Name=\"Arrow\" Visibility=\"{Binding Many}\" Width=\"18\" Height=\"24\" Focusable=\"False\" Background=\"Transparent\" BorderThickness=\"0\" AutomationProperties.Name=\"Show its processes\">" + flat
-			+ "<TextBlock Text=\"&#xE76C;\" FontFamily=\"Segoe Fluent Icons, Segoe MDL2 Assets\" FontSize=\"9\" Foreground=\"{DynamicResource Act.Ink2}\" RenderTransformOrigin=\"0.5,0.5\"><TextBlock.RenderTransform><RotateTransform Angle=\"{Binding Turn}\" /></TextBlock.RenderTransform></TextBlock></Button>"
-			+ "<Image Source=\"{Binding Icon}\" Width=\"20\" Height=\"20\" Margin=\"4,0,10,0\" RenderOptions.BitmapScalingMode=\"HighQuality\" />"
-			+ "<StackPanel VerticalAlignment=\"Center\"><TextBlock Text=\"{Binding Name}\" Foreground=\"{DynamicResource Act.Ink}\" TextTrimming=\"CharacterEllipsis\" /><TextBlock Text=\"{Binding Note}\" Visibility=\"{Binding NoteShown}\" FontSize=\"11.5\" Foreground=\"{DynamicResource Act.Ink2}\" TextTrimming=\"CharacterEllipsis\" /></StackPanel></DockPanel>"
-			+ number("Mem", 1) + number("Cpu", 2) + number("Io", 3)
-			+ "<Button x:Name=\"EndIt\" Grid.Column=\"4\" Content=\"{Binding End}\" Focusable=\"False\" Height=\"24\" Width=\"66\" HorizontalAlignment=\"Right\" FontSize=\"12\" Visibility=\"Hidden\" Foreground=\"{DynamicResource Act.Ink}\" Background=\"{DynamicResource Act.Card}\" BorderBrush=\"{DynamicResource Act.Edge}\" BorderThickness=\"1\">" + flat + "</Button></Grid>"
-			+ "<DataTemplate.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding=\"{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}\" Value=\"True\" /><Condition Binding=\"{Binding CanEnd}\" Value=\"True\" /></MultiDataTrigger.Conditions><Setter TargetName=\"EndIt\" Property=\"Visibility\" Value=\"Visible\" /></MultiDataTrigger>"
-			+ "<MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding=\"{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}\" Value=\"True\" /><Condition Binding=\"{Binding CanEnd}\" Value=\"True\" /></MultiDataTrigger.Conditions><Setter TargetName=\"EndIt\" Property=\"Visibility\" Value=\"Visible\" /></MultiDataTrigger></DataTemplate.Triggers></DataTemplate>");
-	}
-
-	private void MarkTabs(int on)
-	{
-		for (int i = 0; i < 2; i++)
+		ContextMenu m = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"], PlacementTarget = at };
+		TaskbarContextMenu.ApplyTheme(m);
+		string now = Kept("speed") ?? "2";
+		foreach ((string name, string value) in new[] { ("Read every second", "1"), ("Every 2 seconds", "2"), ("Every 5 seconds", "5"), ("Only with F5", "0") })
 		{
-			((TextBlock)_tabs[i].Content).Foreground = i == on ? _pal.Ink : _pal.Ink2;
-			_tabs[i].Opacity = i == on ? 1.0 : 0.8;
+			MenuItem i = TaskbarContextMenu.Leaf(name, delegate { Keep("speed", value == "2" ? null : value); Pace(); });
+			i.IsCheckable = true;
+			i.IsChecked = now == value;
+			m.Items.Add(i);
 		}
+		m.Items.Add(TaskbarContextMenu.Sep());
+		MenuItem top = TaskbarContextMenu.Leaf("Always on top", delegate { Topmost = !Topmost; Keep("ontop", Topmost ? "1" : null); });
+		top.IsCheckable = true;
+		top.IsChecked = Topmost;
+		m.Items.Add(top);
+		m.IsOpen = true;
 	}
 
-	private void Choose(int which)
-	{
-		MarkTabs(which);
-		_running.Visibility = which == 0 ? Visibility.Visible : Visibility.Collapsed;
-		if (_signIn != null)
-		{
-			_body.Children.Remove(_signIn);
-			_signIn = null;
-		}
-		if (which == 1)
-		{
-			_signIn = SignIn(StartupItems.Read());
-			_body.Children.Add(_signIn);
-		}
-		Foot();
-	}
+	// ---- the pages
 
-	// ---- reading and showing
-
-	private void Read()
+	private void Choose(int which, bool enter = true)
 	{
-		if (_busy || _closed)
+		if (which == _on)
 		{
 			return;
 		}
-		_busy = true;
-		Task.Run(delegate
+		if (Page is ActivityPage old)
 		{
-			ActivityModel.Reading? r = null;
-			try { r = _model.Read(); }
-			catch (Exception ex) { Logger.Log("Activity: " + ex.Message); }
-			Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			if (_awake)
 			{
-				_busy = false;
-				if (_closed)
-				{
-					_model.Dispose();
-				}
-				else if (r != null)
-				{
-					Take(r);
-				}
-			});
-		});
-	}
-
-	private void Take(ActivityModel.Reading r)
-	{
-		bool first = _reading == null;
-		_reading = r;
-		_tileValues[0].Text = first ? "" : (r.Cpu * 100.0).ToString("0") + " %";
-		_tileValues[1].Text = (r.MemoryUsed / 1073741824.0).ToString("0.0") + " of " + (r.MemoryAll / 1073741824.0).ToString("0.0") + " GB";
-		_tileValues[2].Text = first ? "" : PerfMonitor.Rate(r.Io);
-		_tileValues[3].Text = first ? "" : "↓ " + PerfMonitor.Rate(r.Down) + "  ↑ " + PerfMonitor.Rate(r.Up);
-		if (!first)
-		{
-			_tileLines[0].Add(r.Cpu);
-			_tileLines[2].Add(r.Io);
-			_tileLines[3].Add(r.Down + r.Up);
-		}
-		_tileLines[1].Add((double)r.MemoryUsed / Math.Max(1L, r.MemoryAll));
-		Fill();
-		if (first && _timer.IsEnabled)
-		{
-			// what the processor does is known only from the second reading on
-			DispatcherTimer soon = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
-			soon.Tick += delegate { soon.Stop(); Read(); };
-			soon.Start();
-		}
-	}
-
-	private static double Sorted(ActivityModel.App a, string by) => by switch { "cpu" => a.Cpu, "io" => a.Io, _ => a.Memory };
-
-	private void SortBy(string column)
-	{
-		_up = _sort == column ? !_up : column == "name";
-		_sort = column;
-		_moved = long.MinValue / 2;
-		MarkHeads();
-		Fill();
-	}
-
-	private void MarkHeads()
-	{
-		string[] names = { "Program", "Memory", "Processor", "Read/written" };
-		for (int i = 0; i < 4; i++)
-		{
-			bool on = Columns[i] == _sort;
-			_heads[i].Text = on ? names[i] + (_up ? " ↑" : " ↓") : names[i];
-			_heads[i].Foreground = on ? _pal.Ink : _pal.Ink2;
-		}
-	}
-
-	private void Fill()
-	{
-		if (_reading == null)
-		{
-			return;
-		}
-		string want = _search.Text.Trim();
-		IEnumerable<ActivityModel.App> apps = _reading.Apps.Where(a => want.Length == 0 || a.Name.Contains(want, StringComparison.CurrentCultureIgnoreCase) || a.Rows.Any(r => r.Name.Contains(want, StringComparison.OrdinalIgnoreCase)));
-		apps = _sort == "name" ? (_up ? apps.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase) : apps.OrderByDescending(a => a.Name, StringComparer.CurrentCultureIgnoreCase)) : _up ? apps.OrderBy(a => Sorted(a, _sort)) : apps.OrderByDescending(a => Sorted(a, _sort));
-		List<ActivityModel.App> list = apps.ToList();
-		if (_list.IsMouseOver && Environment.TickCount64 - _moved < 4000)
-		{
-			// nothing changes places under the mouse
-			Dictionary<string, int> place = _rows.Where(r => !r.Child).Select((r, i) => (r.Key, i)).ToDictionary(x => x.Key, x => x.i, StringComparer.OrdinalIgnoreCase);
-			list = list.OrderBy(a => place.TryGetValue(a.Key, out int i) ? i : int.MaxValue).ToList();
-		}
-		long now = Environment.TickCount64;
-		int at = 0;
-		foreach (ActivityModel.App a in list)
-		{
-			ActivityRow row = Put(a.Key, at++, a);
-			bool open = _open.Contains(a.Key) && a.Rows.Count > 1;
-			row.Open = open;
-			row.Name = a.Name;
-			string rests = ActivityModel.NotUsed(a.NotUsedMs), many = a.Rows.Count > 1 ? a.Rows.Count + " processes" : "";
-			row.Note = a.Hung ? "Not responding" : many.Length > 0 && rests.Length > 0 ? many + "  ·  " + rests : many + rests;
-			row.CanEnd = !a.Guarded;
-			Numbers(row, a.Memory, a.Cpu, a.Io);
-			row.End = EndText(a.Key, now);
-			if (row.Icon == null)
-			{
-				Picture(row, a);
+				old.Leave();
 			}
-			if (open)
+			old.Visibility = Visibility.Collapsed;
+		}
+		CloseAsk();
+		_on = which;
+		ActivityPage p = _pages[which] ??= Kinds[which].Make(this);
+		if (p.Parent == null)
+		{
+			_host.Children.Add(p);
+		}
+		p.Visibility = Visibility.Visible;
+		_cue.Text = p.Cue;
+		_search.Text = p.Want;
+		MarkRail();
+		TellFoot();
+		if (Kinds[which].Name != "Find")
+		{
+			Keep("page", which == 0 ? null : Kinds[which].Name);
+		}
+		if (enter && _awake)
+		{
+			p.Enter();
+		}
+	}
+
+	internal ActivityPage Open(string name)
+	{
+		Choose(Math.Max(0, Array.FindIndex(Kinds, k => k.Name == name)));
+		if (name == "Find")
+		{
+			_search.Focus();
+		}
+		return Page!;
+	}
+
+	internal void ShowProcess(uint pid) => ((ProcessesPage)Open("Processes")).ShowPid(pid);
+
+	internal void ShowEvents(uint pid, string name) => ((LivePage)Open("Live events")).OnlyOf(pid, name);
+
+	internal void ShowPart(string id) => ((PerformancePage)Open("Performance")).Choose(id);
+
+	internal void FindFile(string path)
+	{
+		Open("Find");
+		Search(path);
+	}
+
+	internal void Search(string text) => _search.Text = text;
+
+	// ---- what the pages ask of it
+
+	internal List<ProcessRow> Table()
+	{
+		if (Environment.TickCount64 - _tableAt > 1000L && !Over && _table.Refresh())
+		{
+			_tableAt = Environment.TickCount64;
+			_byPid.Clear();
+			foreach (ProcessRow r in _table.Rows)
 			{
-				foreach ((ProcessRow p, double share) in a.Rows.Zip(a.Shares).OrderByDescending(x => x.First.Private))
-				{
-					string key = "pid:" + p.Pid + ":" + p.Started;
-					ActivityRow one = Put(key, at++, null);
-					one.Child = true;
-					one.One = p;
-					one.Name = p.Name + "  ·  " + p.Pid;
-					one.CanEnd = !a.Guarded;
-					one.End = EndText(key, now);
-					Numbers(one, p.Private, share, 0.0);
-				}
+				_byPid[r.Pid] = r;
 			}
 		}
-		while (_rows.Count > at)
+		return _table.Rows;
+	}
+
+	internal string NameOf(uint pid, out string? path)
+	{
+		path = null;
+		Table();
+		if (pid == 0u || !_byPid.TryGetValue(pid, out ProcessRow r))
 		{
-			_rows.RemoveAt(_rows.Count - 1);
+			return "(ended)";
 		}
-		Foot();
+		path = ProcessPaths.Of(pid, r.Started);
+		return r.Name;
 	}
 
-	private static void Numbers(ActivityRow row, long memory, double cpu, double io)
+	// How much memory each program has, by where it lies. Not from the UI thread.
+	internal Dictionary<string, long> Uses()
 	{
-		row.Memory = memory;
-		row.CpuShare = cpu;
-		row.IoRate = io;
-		row.Mem = ActivityModel.Size(memory);
-		row.Cpu = ActivityModel.Percent(cpu);
-		row.Io = ActivityModel.Rate(io);
-	}
-
-	// The row of this key at this place: moved there, or new.
-	private ActivityRow Put(string key, int at, ActivityModel.App? app)
-	{
-		for (int i = at; i < _rows.Count; i++)
+		Dictionary<string, long> d = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+		using ProcessTable t = new ProcessTable();
+		t.Refresh();
+		foreach (ProcessRow r in t.Rows)
 		{
-			if (string.Equals(_rows[i].Key, key, StringComparison.OrdinalIgnoreCase))
+			if (ProcessPaths.Of(r.Pid, r.Started) is string path)
 			{
-				if (i != at)
-				{
-					_rows.Move(i, at);
-				}
-				ActivityRow had = _rows[at];
-				bool many = had.App?.Rows.Count > 1;
-				had.App = app;
-				if (many != (app?.Rows.Count > 1))
-				{
-					had.Tell(nameof(ActivityRow.Many));
-				}
-				return had;
+				d[path] = d.GetValueOrDefault(path) + r.Private;
 			}
 		}
-		ActivityRow row = new ActivityRow { Key = key, App = app, Child = app == null };
-		_rows.Insert(at, row);
-		return row;
+		return d;
 	}
 
-	private void Picture(ActivityRow row, ActivityModel.App a)
+	// The icon of a program, or none yet: it is read in the background, and the page is told when it is there.
+	internal ImageSource? IconOf(string? path)
 	{
-		if (a.Path == null)
+		if (string.IsNullOrEmpty(path) || _icons.TryGetValue(path, out ImageSource? had) && had == null)
 		{
-			return;
+			return null;
 		}
-		if (_icons.TryGetValue(a.Path, out ImageSource? had))
+		if (_icons.TryGetValue(path, out had))
 		{
-			row.Icon = had;
-			return;
+			return had;
 		}
-		_icons[a.Path] = null;
-		string path = a.Path;
+		_icons[path] = null;
 		int px = (int)Math.Ceiling(20.0 * VisualTreeHelper.GetDpi(this).DpiScaleX);
 		Task.Run(delegate
 		{
@@ -762,161 +803,187 @@ internal sealed class ActivityWindow : Window
 			Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 			{
 				_icons[path] = icon;
-				foreach (ActivityRow r in _rows)
+				if (icon != null && !_iconsDue && !Over)
 				{
-					if (r.App?.Path == path)
+					// many come together: one drawing for all
+					_iconsDue = true;
+					Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, (Action)delegate
 					{
-						r.Icon = icon;
-					}
+						_iconsDue = false;
+						if (!Over)
+						{
+							Page?.IconsCame();
+						}
+					});
 				}
+			});
+		});
+		return null;
+	}
+
+	internal static List<T> Ordered<T>(IEnumerable<T> q, bool up, Func<T, IComparable> by, Func<T, string> then)
+	{
+		(T Item, IComparable Key, string Then)[] all = q.Select(x => (x, by(x), then(x))).ToArray();
+		StringComparer words = StringComparer.CurrentCultureIgnoreCase;
+		Array.Sort(all, delegate((T Item, IComparable Key, string Then) a, (T Item, IComparable Key, string Then) b)
+		{
+			int c;
+			if (a.Key is string s && b.Key is string t)
+			{
+				if (s.Length == 0 != (t.Length == 0))
+				{
+					return s.Length == 0 ? 1 : -1;   // what says nothing comes last either way
+				}
+				c = words.Compare(s, t);
+			}
+			else
+			{
+				c = a.Key.CompareTo(b.Key);
+			}
+			return c != 0 ? up ? c : -c : string.CompareOrdinal(a.Then, b.Then);
+		});
+		return all.Select(x => x.Item).ToList();
+	}
+
+	internal static void GoTo(IEnumerable<uint> pids)
+	{
+		nint w = ActivityModel.WindowOf(pids);
+		if (w != 0)
+		{
+			SwitchToThisWindow(w, true);
+		}
+	}
+
+	internal static void SearchOnline(string text)
+	{
+		if (SearchView.Target("\"" + text.Trim() + "\"", 0) is string link && !SettingsStore.ReadOnlyDiagnostics)
+		{
+			Browsers.Open(Browsers.Default(), link);
+		}
+	}
+
+	private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+
+	// Taking a file or key away from a program that has it open: never from Windows itself, and asked first.
+	internal void CloseHandleOf(uint pid, string program, string handle, string name, Action then)
+	{
+		Table();
+		if (!_byPid.TryGetValue(pid, out ProcessRow r) || pid == (uint)Environment.ProcessId || ActivityModel.IsPartOfWindows(r.Name, ProcessPaths.Of(pid, r.Started), r.Session, WindowsDir))
+		{
+			Say("It belongs to " + (pid == (uint)Environment.ProcessId ? "the launcher itself" : "a part of Windows") + " and stays open.");
+			return;
+		}
+		if (!long.TryParse(handle.Replace("0x", ""), System.Globalization.NumberStyles.HexNumber, null, out long h))
+		{
+			return;
+		}
+		Confirm(program + " does not expect to lose this. It may stop working or lose what is not saved.", "Close it", delegate
+		{
+			Task.Run(async delegate
+			{
+				List<string[]> l = await Inspector.Ask(8000, "close", pid.ToString(), h.ToString(), name);
+				bool ok = l.Count > 0 && l[0][0] == "ok";
+				Logger.Log($"Activity: handle {handle} of {program} closed: {ok}");
+				await Dispatcher.BeginInvoke((Action)delegate
+				{
+					Say(ok ? "It is closed." : l.Count > 0 && l[0].Length > 1 ? l[0][1] : "Windows did not allow it.");
+					then();
+				});
 			});
 		});
 	}
 
-	private void Foot()
+	// ---- the line at the bottom
+
+	internal void TellFoot()
 	{
-		if (_signIn != null)
+		if (_said == null && _foot != null)
 		{
-			_foot.Text = "A program that is off here is still installed and opens as always. Windows only does not start it with you.";
-			return;
-		}
-		if (_reading != null)
-		{
-			TimeSpan t = TimeSpan.FromMilliseconds(Environment.TickCount64);
-			string eased = Slipstream.Playing ? "  ·  " + Slipstream.Name + " is on for " + Slipstream.Game : "";
-			List<ActivityModel.App> idle = _reading.Apps.Where(a => a.NotUsedMs >= ActivityModel.SumAfterMs).ToList();
-			long held = idle.Sum(a => a.Memory);
-			string sits = held < 104857600L ? "" : "  ·  " + ActivityModel.Size(held) + " in " + (idle.Count == 1 ? "a program" : idle.Count + " programs") + " not used for over an hour";
-			_foot.Text = _reading.Processes + " processes  ·  on for " + (t.TotalDays >= 1.0 ? $"{(int)t.TotalDays} d {t.Hours} h" : $"{t.Hours} h {t.Minutes} min") + eased + sits;
+			_foot.Foreground = _pal.Ink2;
+			_foot.Text = Page?.Foot ?? "";
 		}
 	}
 
-	// ---- acting
-
-	private void Toggle(ActivityRow? r)
+	// A few words, for a few seconds.
+	internal void Say(string text)
 	{
-		if (r?.App != null && r.App.Rows.Count > 1)
+		_said?.Stop();
+		_said = null;
+		if (text.Length == 0 || Over)
 		{
-			if (!_open.Remove(r.Key))
+			TellFoot();
+			return;
+		}
+		_foot.Foreground = _pal.Ink;
+		_foot.Text = text;
+		_said = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7.0) };
+		_said.Tick += delegate
+		{
+			_said?.Stop();
+			_said = null;
+			TellFoot();
+		};
+		_said.Start();
+	}
+
+	private IInputElement? _before;
+
+	internal void Confirm(string text, string yes, Action act)
+	{
+		CloseAsk();
+		_before = Keyboard.FocusedElement;
+		DockPanel d = new DockPanel();
+		Button no = Soft(Text("Cancel", 13.0, _pal.Ink), "Cancel", CloseAsk), go = Soft(Text(yes, 13.0, _pal.Ink, Semi), yes, delegate
+		{
+			CloseAsk();
+			act();
+		});
+		no.Height = go.Height = 30.0;
+		go.Background = _pal.Pressed;
+		go.Margin = new Thickness(12.0, 0.0, 4.0, 0.0);
+		DockPanel.SetDock(no, Dock.Right);
+		DockPanel.SetDock(go, Dock.Right);
+		d.Children.Add(no);
+		d.Children.Add(go);
+		TextBlock t = Text(text, 13.0, _pal.Ink);
+		t.TextWrapping = TextWrapping.Wrap;
+		d.Children.Add(t);
+		_ask.Child = d;
+		_ask.Visibility = Visibility.Visible;
+		go.Focus();
+		_asked = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20.0) };
+		_asked.Tick += delegate { CloseAsk(); };
+		_asked.Start();
+	}
+
+	private void CloseAsk()
+	{
+		_asked?.Stop();
+		_asked = null;
+		if (_ask.Child != null)
+		{
+			bool had = _ask.IsKeyboardFocusWithin;
+			_ask.Child = null;
+			_ask.Visibility = Visibility.Collapsed;
+			if (had)
 			{
-				_open.Add(r.Key);
+				_before?.Focus();
 			}
-			_moved = Environment.TickCount64;
-			Fill();
 		}
 	}
 
-	private string EndText(string key, long now)
-	{
-		if (!_ending.TryGetValue(key, out (long Since, bool Now) e))
-		{
-			return "End";
-		}
-		if (now - e.Since > 12000L)
-		{
-			_ending.Remove(key);
-			return "End";
-		}
-		return e.Now || now - e.Since > 3500L ? "End now" : "Closing…";
-	}
-
-	// The first click asks the program to close, as its own X does; one without a window, or one that stays, is ended by a
-	// second click.
-	private void EndClicked(ActivityRow r)
-	{
-		if (!r.CanEnd)
-		{
-			return;
-		}
-		List<ProcessRow> rows = r.App?.Rows ?? new List<ProcessRow> { r.One };
-		long now = Environment.TickCount64;
-		if (r.End == "End now")
-		{
-			_ending.Remove(r.Key);
-			int ended = rows.Count(p => SlipstreamEase.End(p.Pid, p.Started));
-			Logger.Log($"Activity: {r.Name} ended ({ended} of {rows.Count} processes)");
-			if (ended == 0)
-			{
-				_foot.Text = "Windows did not let " + r.Name + " be ended.";
-			}
-			Read();
-			return;
-		}
-		bool asked = r.App != null && SlipstreamEase.AskToClose(rows.Select(p => p.Pid));
-		_ending[r.Key] = (now, !asked);
-		r.End = EndText(r.Key, now);
-	}
-
-	private void MenuFor(ActivityRow r)
-	{
-		ContextMenu m = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"], PlacementTarget = _list };
-		TaskbarContextMenu.ApplyTheme(m);
-		List<ProcessRow> rows = r.App?.Rows ?? new List<ProcessRow> { r.One };
-		string? path = r.App?.Path ?? ProcessPaths.Of(r.One.Pid, r.One.Started);
-		if (r.App is { Window: true, Guarded: false })
-		{
-			m.Items.Add(TaskbarContextMenu.Leaf("Go to it", 0xE8A7, delegate
-			{
-				nint w = ActivityModel.WindowOf(rows.Select(p => p.Pid));
-				if (w != 0)
-				{
-					SwitchToThisWindow(w, true);
-				}
-			}));
-		}
-		if (r.CanEnd)
-		{
-			m.Items.Add(TaskbarContextMenu.Leaf(r.End == "End now" ? "End now" : "End", 0xE711, delegate { EndClicked(r); }));
-			bool eco = rows.All(p => SlipstreamEase.StateOf(p.Pid).Eco);
-			MenuItem calm = TaskbarContextMenu.Leaf("Efficiency mode", delegate
-			{
-				foreach (ProcessRow p in rows)
-				{
-					SlipstreamEase.SetCalm(p.Pid, p.Started, !eco);
-				}
-			});
-			calm.IsCheckable = true;
-			calm.IsChecked = eco;
-			m.Items.Add(calm);
-		}
-		if (r.App is { Guarded: false } && path != null)
-		{
-			AppSettings s = SettingsStore.FastSnapshot;
-			m.Items.Add(TaskbarContextMenu.Sep());
-			bool closes = Slipstream.ListOf(s.SlipClose).Contains(path, StringComparer.OrdinalIgnoreCase), game = Slipstream.ListOf(s.SlipGames).Contains(path, StringComparer.OrdinalIgnoreCase);
-			MenuItem close = TaskbarContextMenu.Leaf("Close it when a game starts", delegate { HubSettings.Update(x => x.SlipClose = Slipstream.WithPath(x.SlipClose, path, !closes)); });
-			close.IsCheckable = true;
-			close.IsChecked = closes;
-			m.Items.Add(close);
-			MenuItem play = TaskbarContextMenu.Leaf("This is a game", delegate
-			{
-				HubSettings.Update(delegate(AppSettings x)
-				{
-					x.SlipGames = Slipstream.WithPath(x.SlipGames, path, !game);
-					x.SlipNotGames = Slipstream.WithPath(x.SlipNotGames, path, false);
-				});
-				Slipstream.Forget();
-			});
-			play.IsCheckable = true;
-			play.IsChecked = game;
-			m.Items.Add(play);
-		}
-		if (path != null)
-		{
-			m.Items.Add(TaskbarContextMenu.Sep());
-			m.Items.Add(TaskbarContextMenu.Leaf("Open file location", 0xE838, delegate { ShellLaunch.Run(delegate { FileShell.RevealInExplorer(path); }); }));
-		}
-		if (m.Items.Count > 0)
-		{
-			m.IsOpen = true;
-		}
-	}
+	// ---- keys
 
 	private void OnKey(object sender, KeyEventArgs e)
 	{
+		bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
 		if (e.Key == Key.Escape)
 		{
-			if (_search.Text.Length > 0)
+			if (_ask.Child != null)
+			{
+				CloseAsk();
+			}
+			else if (_search.Text.Length > 0)
 			{
 				_search.Text = "";
 			}
@@ -924,131 +991,82 @@ internal sealed class ActivityWindow : Window
 			{
 				Close();
 			}
-			e.Handled = true;
 		}
 		else if (e.Key == Key.F5)
 		{
-			Read();
-			e.Handled = true;
+			Page?.Tick();
 		}
-		else if (!_search.IsKeyboardFocused && _list.SelectedItem is ActivityRow r)
+		else if (ctrl && e.Key == Key.F)
 		{
-			if (e.Key == Key.Delete)
-			{
-				EndClicked(r);
-				e.Handled = true;
-			}
-			else if (e.Key is Key.Enter or Key.Right or Key.Left && (e.Key == Key.Enter || (e.Key == Key.Right) != r.Open))
-			{
-				Toggle(r);
-				e.Handled = true;
-			}
+			_search.Focus();
+			_search.SelectAll();
 		}
-	}
-
-	// ---- at sign-in
-
-	private ScrollViewer SignIn(List<StartupItems.Item> items)
-	{
-		StackPanel card = new StackPanel();
-		Dictionary<string, long> uses = _reading?.Apps.Where(a => a.Path != null).GroupBy(a => a.Path!, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Sum(a => a.Memory), StringComparer.OrdinalIgnoreCase) ?? new Dictionary<string, long>();
-		foreach (StartupItems.Item item in items)
+		else if (ctrl && e.Key >= Key.D1 && e.Key < Key.D1 + Kinds.Length)
 		{
-			StartupItems.Item it = item;
-			Grid row = new Grid { Height = 48.0, Margin = new Thickness(12.0, 0.0, 12.0, 0.0) };
-			row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34.0) });
-			row.ColumnDefinitions.Add(new ColumnDefinition());
-			row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-			Image icon = new Image { Width = 20.0, Height = 20.0, HorizontalAlignment = HorizontalAlignment.Left };
-			RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
-			row.Children.Add(icon);
-			if (it.Path is string p)
-			{
-				Task.Run(delegate
-				{
-					ImageSource? i = AppInventory.LoadIcon(p, 32);
-					Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate { icon.Source = i; });
-				});
-			}
-			StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-			text.Children.Add(Text(it.Name, 13.5, _pal.Ink));
-			string who = it.Kind is StartupItems.Kind.AllRun or StartupItems.Kind.AllRun32 or StartupItems.Kind.AllFolder ? "For everyone on this PC" : "For you";
-			text.Children.Add(Text(it.Path != null && uses.TryGetValue(it.Path, out long mem) ? who + "  ·  uses " + ActivityModel.Size(mem) + " now" : who, 11.5, _pal.Ink2));
-			Grid.SetColumn(text, 1);
-			row.Children.Add(text);
-			ToggleButton t = new ToggleButton { IsChecked = it.Enabled, Width = 40.0, Height = 28.0, VerticalAlignment = VerticalAlignment.Center };
-			t.SetResourceReference(StyleProperty, "Metro81.ToggleSwitch.Compact");
-			AutomationProperties.SetName(t, it.Name);
-			t.Click += delegate
-			{
-				bool on = t.IsChecked == true;
-				if (!StartupItems.Set(it, on))
-				{
-					t.IsChecked = !on;
-					_foot.Text = "Windows asks for administrator rights to change " + it.Name + ". Its own Task Manager can do it.";
-				}
-			};
-			Grid.SetColumn(t, 2);
-			row.Children.Add(t);
-			if (card.Children.Count > 0)
-			{
-				card.Children.Add(new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(46.0, 0.0, 12.0, 0.0) });
-			}
-			card.Children.Add(row);
+			Choose(e.Key - Key.D1);
 		}
-		if (items.Count == 0)
+		else if (ctrl && e.Key == Key.Tab)
 		{
-			TextBlock none = Text("No program starts with Windows.", 13.5, _pal.Ink2);
-			none.Margin = new Thickness(12.0, 14.0, 12.0, 14.0);
-			card.Children.Add(none);
+			Choose((_on + ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? Kinds.Length - 1 : 1)) % Kinds.Length);
 		}
-		return new ScrollViewer
+		else if (_ask.IsKeyboardFocusWithin || Page?.OnKey(e) != true)
 		{
-			Template = PcSettingsWindow.HubScrollViewerTemplate,
-			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-			Focusable = false,
-			Content = new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(8.0, 4.0, 14.0, 12.0), VerticalAlignment = VerticalAlignment.Top, Child = card }
-		};
+			return;
+		}
+		e.Handled = true;
 	}
 
 	// ---- tests
 
-	internal int QaRows => _rows.Count;
+	internal static readonly string[] QaPages = Kinds.Select(k => k.Name).ToArray();
+
+	internal T QaPage<T>(string name) where T : ActivityPage => (T)Open(name);
+
+	internal string QaFoot => _foot.Text;
+
+	internal static void QaForget() => _kept = null;
 
 	internal string QaSearch(string text)
 	{
 		_search.Text = text;
-		return string.Join(", ", _rows.Select(r => r.Name));
+		return (Page as ProgramsPage)?.QaNames ?? "";
 	}
 
-	internal static FrameworkElement QaPicture(ActivityModel.Reading[] readings, List<StartupItems.Item>? items, string? open, out int rows)
+	internal static FrameworkElement QaPicture(ActivityModel.Reading[] readings, List<StartupItems.Item>? items, string? open, double width, double height, out int rows)
 	{
-		ActivityWindow w = new ActivityWindow();
-		foreach (ActivityModel.Reading r in readings)
+		ActivityWindow w = new ActivityWindow(items == null ? "Programs" : "At sign-in");
+		if (items == null)
 		{
-			w.Take(r);
+			ProgramsPage p = (ProgramsPage)w.Page!;
+			foreach (ActivityModel.Reading r in readings)
+			{
+				p.Take(r);
+			}
+			if (open != null)
+			{
+				p.QaOpen(open);
+			}
+			rows = p.QaRows;
 		}
-		if (open != null)
+		else
 		{
-			w._open.Add(open);
-			w.Fill();
+			((SignInPage)w.Page!).Put(items);
+			rows = items.Count;
 		}
-		if (items != null)
+		return w.QaTakeOut(width, height);
+	}
+
+	// What the window shows, without the window.
+	internal FrameworkElement QaTakeOut(double width, double height)
+	{
+		FrameworkElement root = (FrameworkElement)Content;
+		Content = null;
+		foreach (object key in Resources.Keys)
 		{
-			w.MarkTabs(1);
-			w._running.Visibility = Visibility.Collapsed;
-			w._signIn = w.SignIn(items);
-			w._body.Children.Add(w._signIn);
-			w.Foot();
+			root.Resources[key] = Resources[key];
 		}
-		rows = w._rows.Count;
-		FrameworkElement root = (FrameworkElement)w.Content;
-		w.Content = null;
-		foreach (object key in w.Resources.Keys)
-		{
-			root.Resources[key] = w.Resources[key];
-		}
-		return new Border { Background = w._pal.Page, Width = 760.0, Height = 640.0, Child = root };
+		TextOptions.SetTextFormattingMode(root, TextFormattingMode.Display);
+		return new Border { Background = _pal.Page, Width = width, Height = height, Child = root };
 	}
 
 	[DllImport("user32.dll")] private static extern void SwitchToThisWindow(nint w, bool alt);

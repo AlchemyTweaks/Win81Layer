@@ -28,6 +28,10 @@ internal struct ProcessRow
 	public long Commit;
 
 	public long Read, Written;   // bytes, all files and devices
+
+	public long WorkingSet, PeakWorkingSet, Reads, Writes, Cycles;
+
+	public uint Faults;
 }
 
 // Every process of the PC in one call to Windows (about a millisecond), without opening any of them. Names are kept between
@@ -95,9 +99,39 @@ internal static class ProcessPaths
 		return path;
 	}
 
-	internal static string? Ask(uint pid)
+	// Windows tells the file of any process without the process being opened: a microsecond each, where opening one for the
+	// first time takes most of a millisecond.
+	internal static string? Ask(uint pid) => pid <= 4u ? null : Told(pid) ?? Opened(pid);
+
+	private static KernelNames? _drives;
+
+	private static long _drivesAt;
+
+	private static unsafe string? Told(uint pid)
 	{
-		nint h = pid <= 4u ? 0 : OpenProcess(0x1000u, false, pid);
+		const int room = 2048;
+		byte* b = stackalloc byte[24 + room];
+		*(ulong*)b = pid;
+		*(uint*)(b + 8) = (uint)room << 16;   // nothing in it yet, this much fits
+		*(byte**)(b + 16) = b + 24;
+		if (NtQuerySystemInformation(88, b, 24, out _) != 0 || *(ushort*)(b + 8) == 0)
+		{
+			return null;
+		}
+		long now = Environment.TickCount64;
+		KernelNames? drives = _drives;
+		if (drives == null || now - _drivesAt > 60000L)
+		{
+			_drives = drives = new KernelNames();   // (a drive may have come or gone)
+			_drivesAt = now;
+		}
+		string path = drives.File(new ReadOnlySpan<char>(b + 24, *(ushort*)(b + 8) / 2));
+		return path.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase) || path.Length < 4 ? null : path;
+	}
+
+	internal static string? Opened(uint pid)
+	{
+		nint h = OpenProcess(0x1000u, false, pid);
 		if (h == 0)
 		{
 			return null;
@@ -120,6 +154,8 @@ internal static class ProcessPaths
 		try { return Path.GetFileNameWithoutExtension(path ?? "").ToLowerInvariant(); }
 		catch { return ""; }
 	}
+
+	[DllImport("ntdll.dll")] private static extern unsafe int NtQuerySystemInformation(int what, byte* into, int bytes, out int got);
 
 	[DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint pid);
 

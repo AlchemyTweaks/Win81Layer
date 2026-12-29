@@ -2064,7 +2064,9 @@ public sealed partial class PcSettingsWindow : Window
 
 	// A borderless window maximizes onto the work area (the launcher's taskbar stays visible), or over the whole screen when
 	// the bars step aside for it.
-	private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+	private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) => FillsTheRoom(hwnd, msg, wParam, lParam, ref handled);
+
+	internal static nint FillsTheRoom(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
 	{
 		if (msg == 0x0024)
 		{

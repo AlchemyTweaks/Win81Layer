@@ -48,7 +48,8 @@ internal sealed class ActivityModel : IDisposable
 		return session == 0u || Parts.Contains(name) || path.Contains(@"\SystemApps\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\ImmersiveControlPanel\", StringComparison.OrdinalIgnoreCase);
 	}
 
-	internal Reading? Read()
+	// quick: the programs at once, without what takes long to ask; that comes with the next look.
+	internal Reading? Read(bool quick = false)
 	{
 		if (!_table.Refresh())
 		{
@@ -93,10 +94,13 @@ internal sealed class ActivityModel : IDisposable
 		{
 			_last.Remove(gone);
 		}
-		List<App> apps = groups.Select(g => new App(g.Key, NameOf(g.Key, g.Value.Path), g.Value.Path, g.Value.Rows, g.Value.Shares, g.Value.Shares.Sum(), g.Value.Rows.Sum(r => r.Private), g.Value.Io,
+		List<App> apps = groups.Select(g => new App(g.Key, NameOf(g.Key, g.Value.Path, quick && Environment.TickCount64 - now > 100L), g.Value.Path, g.Value.Rows, g.Value.Shares, g.Value.Shares.Sum(), g.Value.Rows.Sum(r => r.Private), g.Value.Io,
 			g.Value.Path == null || g.Value.Rows.Any(r => r.Pid == (uint)Environment.ProcessId), g.Value.Rows.Any(r => shown.ContainsKey(r.Pid)), g.Value.Rows.Any(r => hung.Contains(r.Pid)))).ToList();
-		Rested(apps, now);
-		try { _net.Update(); } catch { }
+		if (!quick)
+		{
+			Rested(apps, now);
+			try { _net.Update(); } catch { }
+		}
 		MemoryFacts m = new MemoryFacts { Size = 64u };
 		GlobalMemoryStatusEx(ref m);
 		return new Reading(apps, count, span > 0.0 ? Math.Clamp(1.0 - idle, 0.0, 1.0) : 0.0, (long)(m.All - m.Free), (long)m.All, io, _net.DownBytesPerSec, _net.UpBytesPerSec);
@@ -132,7 +136,8 @@ internal sealed class ActivityModel : IDisposable
 
 	private static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-	internal static string NameOf(string key, string? path)
+	// now: without reading the file, if it has not been read before
+	internal static string NameOf(string key, string? path, bool now = false)
 	{
 		if (key == WindowsKey)
 		{
@@ -148,6 +153,10 @@ internal sealed class ActivityModel : IDisposable
 			{
 				return had;
 			}
+		}
+		if (now)
+		{
+			return ProcessPaths.Stem(path ?? key);
 		}
 		string name = Slipstream.NameOf(path ?? key);
 		lock (Names)
@@ -176,6 +185,13 @@ internal sealed class ActivityModel : IDisposable
 			return true;
 		}, 0);
 		return (shown, hung);
+	}
+
+	internal static void Shown(HashSet<uint> shown, HashSet<uint> hung)
+	{
+		(Dictionary<uint, bool> s, HashSet<uint> h) = Windows();
+		shown.UnionWith(s.Keys);
+		hung.UnionWith(h);
 	}
 
 	internal static nint WindowOf(IEnumerable<uint> pids)

@@ -258,26 +258,27 @@ internal static partial class SeasonalDiagnostics
 			{
 				ShellTheme.ForceForTest(night);
 				string at = night ? "dark" : "light";
-				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), null, @"C:\Apps\Browser.exe", out int shown), 760, 640), Path.Combine(outDir, "activity-" + at + ".png"));
+				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), null, @"C:\Apps\Browser.exe", 1040, 700, out int shown), 1040, 700), Path.Combine(outDir, "activity-" + at + ".png"));
 				Check("activity-" + at, shown == 7 + 4, shown + " rows");
-				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), MadeUpStarts(), null, out _), 760, 640), Path.Combine(outDir, "activity-signin-" + at + ".png"));
+				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), MadeUpStarts(), null, 760, 640, out _), 760, 640), Path.Combine(outDir, "activity-signin-" + at + ".png"));
 			}
 			ShellTheme.ForceForTest(true);
 			using Process own = Process.GetCurrentProcess();
 			long before = own.PrivateMemorySize64;
 			Stopwatch sw = Stopwatch.StartNew();
-			ActivityWindow w = new ActivityWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000.0, Top = -6000.0, ShowActivated = false, ShowInTaskbar = false };
+			ActivityWindow w = new ActivityWindow("Programs") { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000.0, Top = -6000.0, ShowActivated = false, ShowInTaskbar = false };
 			bool drawn = false;
 			w.ContentRendered += delegate { drawn = true; };
-			w.Show();
+			((Window)w).Show();
+			ProgramsPage programs = w.QaPage<ProgramsPage>("Programs");
 			Until(() => drawn, 5000);
 			double open = sw.Elapsed.TotalMilliseconds;
-			Until(() => w.QaRows > 5, 5000);
+			Until(() => programs.QaRows > 5, 5000);
 			double filled = sw.Elapsed.TotalMilliseconds;
 			Until(() => false, 4500);
 			own.Refresh();
 			long grew = own.PrivateMemorySize64 - before;
-			int rowsLive = w.QaRows;
+			int rowsLive = programs.QaRows;
 			string only = w.QaSearch("dwm");
 			Check("activity-live", rowsLive > 5 && only == "Windows", $"window {open:0} ms, filled {filled:0} ms, {rowsLive} rows, +{grew / 1048576} MB; 'dwm' finds {only}");
 			w.Close();

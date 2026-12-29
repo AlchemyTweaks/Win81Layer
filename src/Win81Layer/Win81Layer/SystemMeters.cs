@@ -1,0 +1,964 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32;
+
+namespace Win81Layer;
+
+// Windows' performance counters, by their English names in every language.
+internal sealed unsafe class Pdh : IDisposable
+{
+	internal delegate void Each(ReadOnlySpan<char> instance, double value);
+
+	private nint _query;
+
+	private byte* _buf;
+
+	private int _size;
+
+	internal Pdh() => PdhOpenQuery(null, 0, out _query);
+
+	internal nint Add(string path) => _query != 0 && PdhAddEnglishCounter(_query, path, 0, out nint c) == 0 ? c : 0;
+
+	internal bool Collect() => _query != 0 && PdhCollectQueryData(_query) == 0;
+
+	internal double Value(nint counter)
+	{
+		long* v = stackalloc long[2];
+		return counter != 0 && PdhGetFormattedCounterValue(counter, 0x8200u, 0, v) == 0 && *(uint*)v is 0u or 1u ? *(double*)(v + 1) : 0.0;
+	}
+
+	internal void All(nint counter, Each each)
+	{
+		if (counter == 0)
+		{
+			return;
+		}
+		int size = _size;
+		uint r = PdhGetFormattedCounterArray(counter, 0x8200u, ref size, out int count, _buf);
+		if (r == 0x800007D2u)
+		{
+			NativeMemory.Free(_buf);
+			_size = size + 16384;
+			_buf = (byte*)NativeMemory.Alloc((nuint)_size);
+			size = _size;
+			r = PdhGetFormattedCounterArray(counter, 0x8200u, ref size, out count, _buf);
+		}
+		for (int i = 0; r == 0u && i < count; i++)
+		{
+			byte* e = _buf + i * 24;
+			if (*(uint*)(e + 8) is 0u or 1u)
+			{
+				each(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(*(char**)e), *(double*)(e + 16));
+			}
+		}
+	}
+
+	public void Dispose()
+	{
+		if (_query != 0)
+		{
+			PdhCloseQuery(_query);
+			_query = 0;
+		}
+		NativeMemory.Free(_buf);
+		_buf = null;
+		_size = 0;
+	}
+
+	[DllImport("pdh.dll", EntryPoint = "PdhOpenQueryW", CharSet = CharSet.Unicode)] private static extern uint PdhOpenQuery(string? source, nint user, out nint query);
+	[DllImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", CharSet = CharSet.Unicode)] private static extern uint PdhAddEnglishCounter(nint query, string path, nint user, out nint counter);
+	[DllImport("pdh.dll")] private static extern uint PdhCollectQueryData(nint query);
+	[DllImport("pdh.dll")] private static extern uint PdhGetFormattedCounterValue(nint counter, uint format, nint type, long* value);
+	[DllImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")] private static extern uint PdhGetFormattedCounterArray(nint counter, uint format, ref int size, out int count, byte* into);
+	[DllImport("pdh.dll")] private static extern uint PdhCloseQuery(nint query);
+}
+
+// The graphics cards: how busy each is, and with what each process keeps it busy.
+internal sealed class GpuMeter : IDisposable
+{
+	internal sealed class Card
+	{
+		internal ulong Luid;
+		internal string Name = "", Driver = "";
+		internal long Memory, Shared;                 // what there is
+		internal long Used, SharedUsed;
+		internal double Busy;                         // the busiest of its engines, as Windows' Task Manager counts it
+		internal readonly Dictionary<string, double> Engines = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+		internal double Celsius, Watts;               // 0: the driver does not say
+	}
+
+	private readonly Pdh _pdh = new Pdh();
+
+	private readonly nint _engine, _memory, _shared, _processMemory;
+
+	internal readonly List<Card> Cards = new List<Card>();
+
+	internal readonly Dictionary<uint, (double Busy, long Memory)> ByProcess = new Dictionary<uint, (double, long)>();
+
+	private readonly Dictionary<(uint, ulong, int), double> _perEngine = new Dictionary<(uint, ulong, int), double>();
+
+	private readonly Dictionary<(ulong, int), (double Sum, string Kind)> _all = new Dictionary<(ulong, int), (double, string)>();
+
+	internal GpuMeter()
+	{
+		_engine = _pdh.Add(@"\GPU Engine(*)\Utilization Percentage");
+		_memory = _pdh.Add(@"\GPU Adapter Memory(*)\Dedicated Usage");
+		_shared = _pdh.Add(@"\GPU Adapter Memory(*)\Shared Usage");
+		_processMemory = _pdh.Add(@"\GPU Process Memory(*)\Dedicated Usage");
+		try
+		{
+			using RegistryKey? root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\DirectX");
+			foreach (string sub in root?.GetSubKeyNames() ?? Array.Empty<string>())
+			{
+				using RegistryKey? k = root!.OpenSubKey(sub);
+				if (k?.GetValue("Description") is string name && k.GetValue("AdapterLuid") is long luid && k.GetValue("DedicatedVideoMemory") is var own && Convert.ToInt64(own ?? 0L) is long memory && memory > 0L)
+				{
+					long v = Convert.ToInt64(k.GetValue("DriverVersion") ?? 0L);
+					Cards.Add(new Card { Luid = (ulong)luid, Name = name, Memory = memory, Shared = Convert.ToInt64(k.GetValue("SharedSystemMemory") ?? 0L), Driver = v == 0L ? "" : $"{(v >> 48) & 0xFFFF}.{(v >> 32) & 0xFFFF}.{(v >> 16) & 0xFFFF}.{v & 0xFFFF}" });
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static ulong Hex(ReadOnlySpan<char> s, string after, out int end)
+	{
+		int at = s.IndexOf(after);
+		end = -1;
+		if (at < 0)
+		{
+			return 0uL;
+		}
+		at += after.Length;
+		int stop = at;
+		while (stop < s.Length && char.IsAsciiHexDigit(s[stop]))
+		{
+			stop++;
+		}
+		end = stop;
+		return ulong.TryParse(s.Slice(at, stop - at), NumberStyles.HexNumber, null, out ulong v) ? v : 0uL;
+	}
+
+	// "pid_1234_luid_0x00000000_0x000150C0_phys_0_eng_0_engtype_3D"
+	internal static (uint Pid, ulong Luid, int Engine, string Kind) Parse(ReadOnlySpan<char> s)
+	{
+		uint pid = 0u;
+		if (s.StartsWith("pid_"))
+		{
+			ReadOnlySpan<char> p = s.Slice(4);
+			int e = p.IndexOf('_');
+			uint.TryParse(e < 0 ? p : p.Slice(0, e), out pid);
+		}
+		ulong high = Hex(s, "luid_0x", out int at), low = at > 0 ? Hex(s.Slice(at), "_0x", out _) : 0uL;
+		int engine = -1, i = s.IndexOf("_eng_");
+		string kind = "";
+		if (i >= 0)
+		{
+			ReadOnlySpan<char> n = s.Slice(i + 5);
+			int e = n.IndexOf('_');
+			int.TryParse(e < 0 ? n : n.Slice(0, e), out engine);
+			int k = n.IndexOf("engtype_");
+			kind = k >= 0 ? n.Slice(k + 8).ToString() : "";
+		}
+		return (pid, high << 32 | low, engine, kind);
+	}
+
+	internal void Read()
+	{
+		if (!_pdh.Collect())
+		{
+			return;
+		}
+		ByProcess.Clear();
+		_perEngine.Clear();
+		_all.Clear();
+		_pdh.All(_engine, delegate(ReadOnlySpan<char> name, double v)
+		{
+			(uint pid, ulong luid, int engine, string kind) = Parse(name);
+			_all.TryGetValue((luid, engine), out (double Sum, string Kind) a);
+			_all[(luid, engine)] = (a.Sum + v, kind);
+			if (v > 0.0)
+			{
+				// (an engine can be there twice for one process)
+				_perEngine.TryGetValue((pid, luid, engine), out double had);
+				_perEngine[(pid, luid, engine)] = had + v;
+			}
+		});
+		foreach (((uint pid, _, _), double v) in _perEngine)
+		{
+			ByProcess.TryGetValue(pid, out (double Busy, long Memory) p);
+			ByProcess[pid] = (Math.Max(p.Busy, Math.Min(1.0, v / 100.0)), p.Memory);
+		}
+		_pdh.All(_processMemory, delegate(ReadOnlySpan<char> name, double v)
+		{
+			uint pid = Parse(name).Pid;
+			ByProcess.TryGetValue(pid, out (double Busy, long Memory) p);
+			ByProcess[pid] = (p.Busy, p.Memory + (long)v);
+		});
+		foreach (Card c in Cards)
+		{
+			c.Busy = 0.0;
+			c.Used = c.SharedUsed = 0L;
+			c.Engines.Clear();
+			foreach (((ulong luid, _), (double sum, string kind)) in _all)
+			{
+				if (luid == c.Luid)
+				{
+					double share = Math.Clamp(sum / 100.0, 0.0, 1.0);
+					c.Busy = Math.Max(c.Busy, share);
+					string k = kind.Length == 0 ? "Other" : kind;
+					c.Engines[k] = Math.Max(c.Engines.GetValueOrDefault(k), share);
+				}
+			}
+			Temperature(c);
+		}
+		_pdh.All(_memory, delegate(ReadOnlySpan<char> name, double v) { ulong l = Parse(name).Luid; foreach (Card c in Cards) { c.Used += c.Luid == l ? (long)v : 0L; } });
+		_pdh.All(_shared, delegate(ReadOnlySpan<char> name, double v) { ulong l = Parse(name).Luid; foreach (Card c in Cards) { c.SharedUsed += c.Luid == l ? (long)v : 0L; } });
+	}
+
+	private static unsafe void Temperature(Card c)
+	{
+		ulong* open = stackalloc ulong[2];
+		open[0] = c.Luid;
+		open[1] = 0uL;
+		if (D3DKMTOpenAdapterFromLuid(open) != 0)
+		{
+			return;
+		}
+		uint adapter = (uint)open[1];
+		byte* perf = stackalloc byte[64];
+		new Span<byte>(perf, 64).Clear();
+		byte* q = stackalloc byte[24];
+		*(uint*)q = adapter;
+		*(uint*)(q + 4) = 62u;            // how the card does
+		*(byte**)(q + 8) = perf;
+		*(uint*)(q + 16) = 64u;
+		if (D3DKMTQueryAdapterInfo(q) == 0)
+		{
+			// ordinal, memory clock, its limits (2), bandwidths (2), fan, power (tenths of a percent), temperature (tenths of a degree)
+			uint t = *(uint*)(perf + 56);
+			c.Celsius = t is > 0u and < 1500u ? t / 10.0 : 0.0;
+		}
+		D3DKMTCloseAdapter(&adapter);
+	}
+
+	public void Dispose() => _pdh.Dispose();
+
+	[DllImport("gdi32.dll")] private static extern unsafe int D3DKMTOpenAdapterFromLuid(ulong* open);
+	[DllImport("gdi32.dll")] private static extern unsafe int D3DKMTQueryAdapterInfo(byte* query);
+	[DllImport("gdi32.dll")] private static extern unsafe int D3DKMTCloseAdapter(uint* adapter);
+}
+
+// Bytes to and from the network by process. Windows says it only to a tracing session, so this one runs while the window
+// that shows it is open (with administrator rights).
+internal sealed class NetMeter : IDisposable
+{
+	private readonly Dictionary<uint, (long Down, long Up)> _sum = new Dictionary<uint, (long, long)>();
+
+	private EventSession? _session;
+
+	private long _at;
+
+	private readonly object _gate = new object();
+
+	private bool _wanted;
+
+	// Only between Wanted = true and Wanted = false a session can run.
+	internal bool Wanted
+	{
+		set
+		{
+			lock (_gate)
+			{
+				_wanted = value;
+				if (!value)
+				{
+					_session?.Dispose();
+					_session = null;
+				}
+			}
+		}
+	}
+
+	internal bool Start()
+	{
+		lock (_gate)
+		{
+			if (_session == null && _wanted)
+			{
+				_session = EventSession.Start(EventSession.MeterName, new[] { (EventSession.Network, 0x30uL) }, On, 64, out _);
+				_at = Environment.TickCount64;
+			}
+			return _session != null;
+		}
+	}
+
+	private void On(ref EventSession.Record r)
+	{
+		bool up = r.Id is 10 or 26 or 42 or 58, down = r.Id is 11 or 27 or 43 or 59;
+		if (r.Provider != EventSession.Network || !(up || down))
+		{
+			return;
+		}
+		uint pid = r.U32(), size = r.U32();
+		lock (_sum)
+		{
+			_sum.TryGetValue(pid, out (long Down, long Up) s);
+			_sum[pid] = (s.Down + (down ? size : 0u), s.Up + (up ? size : 0u));
+		}
+	}
+
+	// Bytes a second since the last call.
+	internal Dictionary<uint, double> Take()
+	{
+		Dictionary<uint, double> d = new Dictionary<uint, double>();
+		long now = Environment.TickCount64;
+		double secs = Math.Max(0.2, (now - _at) / 1000.0);
+		_at = now;
+		lock (_sum)
+		{
+			foreach ((uint pid, (long down, long up)) in _sum)
+			{
+				d[pid] = (down + up) / secs;
+			}
+			_sum.Clear();
+		}
+		return d;
+	}
+
+	public void Dispose() => Wanted = false;
+}
+
+// What the Performance page shows, read by one thread at a time.
+internal sealed unsafe class PcMeter : IDisposable
+{
+	internal sealed class Disk
+	{
+		internal int Number;
+		internal string Name = "", Letters = "", Kind = "";
+		internal long Size;
+		internal double Busy, ReadRate, WriteRate, AnswerMs, Queue;
+		internal long[] Last = new long[8];
+	}
+
+	internal sealed class Wire
+	{
+		internal string Id = "", Name = "", Card = "", Kind = "", Address4 = "", Address6 = "";
+		internal long Speed, Down, Up;
+		internal double DownRate, UpRate;
+	}
+
+	internal double Cpu, Kernel, Mhz, BaseMhz;
+
+	internal double[] Cores = Array.Empty<double>();
+
+	internal string CpuName = "";
+
+	internal int Sockets, Physical, Logical, L1, L2, L3;
+
+	internal string Virtual = "";   // whether virtual machines can run
+
+	internal int Processes, Threads, Handles;
+
+	internal long All, Used, Installed, Committed, CommitLimit, Cached, Paged, NonPaged, Compressed, Modified, Standby, Free;
+
+	internal string Sticks = "";
+
+	internal readonly List<Disk> Disks = new List<Disk>();
+
+	internal readonly List<Wire> Wires = new List<Wire>();
+
+	internal readonly GpuMeter Gpu = new GpuMeter();
+
+	private readonly Pdh _pdh = new Pdh();
+
+	private readonly nint _speed, _modified, _standby1, _standby2, _standby3, _free;
+
+	private long[] _idle = Array.Empty<long>(), _kernel = Array.Empty<long>(), _user = Array.Empty<long>();
+
+	private long _wireAt, _wiresListed;
+
+	private NetworkInterface[] _cards = Array.Empty<NetworkInterface>();
+
+	internal PcMeter()
+	{
+		_speed = _pdh.Add(@"\Processor Information(_Total)\% Processor Performance");
+		_modified = _pdh.Add(@"\Memory\Modified Page List Bytes");
+		_standby1 = _pdh.Add(@"\Memory\Standby Cache Normal Priority Bytes");
+		_standby2 = _pdh.Add(@"\Memory\Standby Cache Reserve Bytes");
+		_standby3 = _pdh.Add(@"\Memory\Standby Cache Core Bytes");
+		_free = _pdh.Add(@"\Memory\Free & Zero Page List Bytes");
+		About();
+		FindDisks();
+	}
+
+	private void About()
+	{
+		Logical = Environment.ProcessorCount;
+		try
+		{
+			using RegistryKey? k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+			CpuName = System.Text.RegularExpressions.Regex.Replace(k?.GetValue("ProcessorNameString") as string ?? "", @"\((R|TM)\)|\bCPU\b|@.*$|\d+-Core Processor", " ");
+			CpuName = System.Text.RegularExpressions.Regex.Replace(CpuName, @"\s+", " ").Trim();
+			BaseMhz = Convert.ToDouble(k?.GetValue("~MHz") ?? 0);
+		}
+		catch
+		{
+		}
+		int size = 0;
+		GetLogicalProcessorInformationEx(0xFFFF, null, ref size);
+		byte* b = (byte*)NativeMemory.Alloc((nuint)Math.Max(size, 64));
+		if (size > 0 && GetLogicalProcessorInformationEx(0xFFFF, b, ref size))
+		{
+			for (byte* p = b; p < b + size; p += *(int*)(p + 4))
+			{
+				switch (*(int*)p)
+				{
+					case 0: Physical++; break;
+					case 3: Sockets++; break;
+					case 2:
+						int bytes = *(int*)(p + 12);
+						switch (p[8]) { case 1: L1 += bytes; break; case 2: L2 += bytes; break; case 3: L3 += bytes; break; }
+						break;
+				}
+				if (*(int*)(p + 4) <= 0)
+				{
+					break;
+				}
+			}
+		}
+		NativeMemory.Free(b);
+		// with Hyper-V running, Windows itself is a guest and no longer sees the switch of the firmware
+		bool guest = System.Runtime.Intrinsics.X86.X86Base.IsSupported && (System.Runtime.Intrinsics.X86.X86Base.CpuId(1, 0).Ecx & int.MinValue) != 0;
+		Virtual = guest ? "on, Hyper-V runs" : IsProcessorFeaturePresent(21u) ? "possible" : "off in the firmware";
+		if (GetPhysicallyInstalledSystemMemory(out long kb))
+		{
+			Installed = kb * 1024L;
+		}
+		Sticks = ReadSticks();
+	}
+
+	// "2 of 4 slots  ·  DDR4 3200 MHz", from what the PC's firmware says
+	private static string ReadSticks()
+	{
+		int size = GetSystemFirmwareTable(0x52534D42u, 0u, null, 0);
+		if (size <= 8)
+		{
+			return "";
+		}
+		byte[] t = new byte[size];
+		fixed (byte* p = t)
+		{
+			if (GetSystemFirmwareTable(0x52534D42u, 0u, p, size) != size)
+			{
+				return "";
+			}
+		}
+		return SticksOf(t.AsSpan(8));
+	}
+
+	internal static string SticksOf(ReadOnlySpan<byte> t)
+	{
+		int slots = 0, used = 0, speed = 0, kind = 0;
+		for (int i = 0; i + 4 <= t.Length && t[i + 1] >= 4;)
+		{
+			int length = t[i + 1];
+			if (t[i] == 17 && i + length <= t.Length)
+			{
+				slots++;
+				if (length > 0x16 && (t[i + 12] | t[i + 13]) != 0)
+				{
+					used++;
+					int now = length > 0x21 ? t[i + 0x20] | t[i + 0x21] << 8 : 0;
+					speed = Math.Max(speed, now != 0 ? now : t[i + 0x15] | t[i + 0x16] << 8);
+					kind = t[i + 0x12];
+				}
+			}
+			i += length;
+			while (i + 1 < t.Length && (t[i] != 0 || t[i + 1] != 0))
+			{
+				i++;
+			}
+			i += 2;
+		}
+		string k = kind switch { 24 => "DDR3", 26 => "DDR4", 27 => "LPDDR", 28 => "LPDDR2", 29 => "LPDDR3", 30 => "LPDDR4", 34 => "DDR5", 35 => "LPDDR5", _ => "" };
+		return slots == 0 ? "" : used + " of " + slots + " slots" + (speed > 0 ? "  ·  " + (k + " " + speed + " MT/s").Trim() : "");
+	}
+
+	private static nint OpenDevice(string path) => CreateFile(path, 0u, 3u, 0, 3u, 0u, 0);
+
+	private void FindDisks()
+	{
+		Dictionary<int, string> letters = new Dictionary<int, string>();
+		uint mask = GetLogicalDrives();
+		byte* o = stackalloc byte[1024];
+		for (int i = 0; i < 26; i++)
+		{
+			string root = (char)('A' + i) + ":";
+			if ((mask >> i & 1u) == 0u || GetDriveType(root + "\\") != 3u)
+			{
+				continue;
+			}
+			nint h = OpenDevice(@"\\.\" + root);
+			if (h != -1)
+			{
+				if (DeviceIoControl(h, 0x2D1080u, null, 0, o, 12, out _, 0) && *(int*)o == 7)
+				{
+					int n = *(int*)(o + 4);
+					letters[n] = letters.TryGetValue(n, out string? had) ? had + " " + root : root;
+				}
+				CloseHandle(h);
+			}
+		}
+		for (int n = 0; n < 32; n++)
+		{
+			nint h = OpenDevice(@"\\.\PhysicalDrive" + n);
+			if (h == -1)
+			{
+				continue;
+			}
+			Disk d = new Disk { Number = n, Letters = letters.GetValueOrDefault(n, "") };
+			uint* q = stackalloc uint[3];
+			q[0] = q[1] = q[2] = 0u;
+			int bus = 0;
+			if (DeviceIoControl(h, 0x2D1400u, q, 12, o, 1024, out int got, 0) && got > 32)
+			{
+				string At(int offset) { int f = *(int*)(o + offset); return f > 0 && f < got ? Marshal.PtrToStringAnsi((nint)(o + f))?.Trim() ?? "" : ""; }
+				d.Name = (At(12) + " " + At(16)).Trim();
+				bus = *(int*)(o + 28);
+			}
+			q[0] = 7u;
+			bool turns = DeviceIoControl(h, 0x2D1400u, q, 12, o, 12, out got, 0) && got >= 9 && o[8] != 0;
+			d.Kind = bus == 17 ? "SSD (NVMe)" : bus == 7 ? "USB" : turns ? "Hard disk" : "SSD";
+			if (DeviceIoControl(h, 0x700A0u, null, 0, o, 256, out got, 0) && got >= 32)
+			{
+				d.Size = *(long*)(o + 24);
+			}
+			CloseHandle(h);
+			Disks.Add(d);
+		}
+	}
+
+	private void ReadDisks()
+	{
+		byte* o = stackalloc byte[88];
+		foreach (Disk d in Disks)
+		{
+			nint h = OpenDevice(@"\\.\PhysicalDrive" + d.Number);
+			if (h == -1)
+			{
+				continue;
+			}
+			if (DeviceIoControl(h, 0x70020u, null, 0, o, 88, out int got, 0) && got >= 72)
+			{
+				// bytes read, written, time reading, writing, idle, number of reads, writes, the time of asking
+				long[] now = { *(long*)o, *(long*)(o + 8), *(long*)(o + 16), *(long*)(o + 24), *(long*)(o + 32), *(uint*)(o + 40), *(uint*)(o + 44), *(long*)(o + 56) };
+				long[] was = d.Last;
+				double span = now[7] - was[7];
+				if (was[7] != 0L && span > 0.0)
+				{
+					d.Busy = Math.Clamp(1.0 - (now[4] - was[4]) / span, 0.0, 1.0);
+					d.ReadRate = Math.Max(0.0, (now[0] - was[0]) * 1e7 / span);
+					d.WriteRate = Math.Max(0.0, (now[1] - was[1]) * 1e7 / span);
+					double count = now[5] - was[5] + now[6] - was[6];
+					d.AnswerMs = count > 0.0 ? Math.Max(0.0, (now[2] - was[2] + now[3] - was[3]) / count / 10000.0) : 0.0;
+				}
+				d.Queue = *(uint*)(o + 48);
+				d.Last = now;
+			}
+			CloseHandle(h);
+		}
+	}
+
+	private static bool Moved(NetworkInterface n)
+	{
+		try { return n.GetIPStatistics() is { } s && s.BytesReceived > 0L && s.BytesSent > 0L; }
+		catch { return false; }
+	}
+
+	private void ReadWires()
+	{
+		long now = Environment.TickCount64;
+		if (_wiresListed == 0L || now - _wiresListed > 15000L)
+		{
+			_wiresListed = now;
+			_cards = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && !NetCaps.IsFilter(n.Name) && (!NetCaps.IsVirtualAdapter(n) || Moved(n))).ToArray();
+			Wires.RemoveAll(w => _cards.All(c => c.Id != w.Id));
+			foreach (NetworkInterface c in _cards)
+			{
+				Wire? w = Wires.FirstOrDefault(x => x.Id == c.Id);
+				if (w == null)
+				{
+					Wires.Add(w = new Wire { Id = c.Id });
+				}
+				w.Name = c.Name;
+				w.Card = c.Description;
+				w.Speed = c.Speed;
+				w.Kind = c.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? "Wi-Fi" : "Ethernet";
+				string of(System.Net.Sockets.AddressFamily f) => string.Join(", ", c.GetIPProperties().UnicastAddresses.Where(a => a.Address.AddressFamily == f).Select(a => a.Address.ToString()).Take(2));
+				try
+				{
+					w.Address4 = of(System.Net.Sockets.AddressFamily.InterNetwork);
+					w.Address6 = of(System.Net.Sockets.AddressFamily.InterNetworkV6);
+				}
+				catch
+				{
+				}
+			}
+		}
+		double secs = _wireAt == 0L ? 0.0 : Math.Max(0.05, (now - _wireAt) / 1000.0);
+		_wireAt = now;
+		foreach (NetworkInterface c in _cards)
+		{
+			Wire? w = Wires.FirstOrDefault(x => x.Id == c.Id);
+			if (w == null)
+			{
+				continue;
+			}
+			try
+			{
+				IPInterfaceStatistics s = c.GetIPStatistics();
+				if (secs > 0.0 && w.Down > 0L)
+				{
+					w.DownRate = Math.Max(0.0, (s.BytesReceived - w.Down) / secs);
+					w.UpRate = Math.Max(0.0, (s.BytesSent - w.Up) / secs);
+				}
+				w.Down = s.BytesReceived;
+				w.Up = s.BytesSent;
+			}
+			catch
+			{
+				_wiresListed = 0L;
+			}
+		}
+	}
+
+	private void ReadCpu()
+	{
+		int n = Logical;
+		byte* b = stackalloc byte[48 * Math.Min(n, 64)];
+		n = Math.Min(n, 64);
+		if (NtQuerySystemInformation(8, b, 48 * n, out _) != 0)
+		{
+			return;
+		}
+		bool first = _idle.Length != n;
+		if (first)
+		{
+			_idle = new long[n];
+			_kernel = new long[n];
+			_user = new long[n];
+			Cores = new double[n];
+		}
+		double idle = 0.0, all = 0.0, kernel = 0.0;
+		for (int i = 0; i < n; i++)
+		{
+			long id = *(long*)(b + 48 * i), k = *(long*)(b + 48 * i + 8), u = *(long*)(b + 48 * i + 16);
+			double di = id - _idle[i], total = k - _kernel[i] + (u - _user[i]);   // (kernel time contains the idle time)
+			if (!first && total > 0.0)
+			{
+				Cores[i] = Math.Clamp(1.0 - di / total, 0.0, 1.0);
+				idle += di;
+				all += total;
+				kernel += Math.Max(0.0, k - _kernel[i] - di);
+			}
+			(_idle[i], _kernel[i], _user[i]) = (id, k, u);
+		}
+		if (all > 0.0)
+		{
+			Cpu = Math.Clamp(1.0 - idle / all, 0.0, 1.0);
+			Kernel = Math.Clamp(kernel / all, 0.0, 1.0);
+		}
+	}
+
+	internal void Read()
+	{
+		ReadCpu();
+		bool pdh = _pdh.Collect();
+		if (pdh)
+		{
+			double p = _pdh.Value(_speed);
+			Mhz = p > 0.0 ? BaseMhz * p / 100.0 : BaseMhz;
+			Modified = (long)_pdh.Value(_modified);
+			Standby = (long)(_pdh.Value(_standby1) + _pdh.Value(_standby2) + _pdh.Value(_standby3));
+			Free = (long)_pdh.Value(_free);
+		}
+		long* perf = stackalloc long[14];
+		*(int*)perf = 104;
+		if (GetPerformanceInfo(perf, 104))
+		{
+			long page = perf[10];
+			Committed = perf[1] * page;
+			CommitLimit = perf[2] * page;
+			All = perf[4] * page;
+			Used = (perf[4] - perf[5]) * page;
+			Cached = perf[6] * page;
+			Paged = perf[8] * page;
+			NonPaged = perf[9] * page;
+			int* counts = (int*)(perf + 11);
+			(Handles, Processes, Threads) = (counts[0], counts[1], counts[2]);
+		}
+		ReadDisks();
+		ReadWires();
+		Gpu.Read();
+	}
+
+	public void Dispose()
+	{
+		_pdh.Dispose();
+		Gpu.Dispose();
+	}
+
+	[DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)] private static extern nint CreateFile(string path, uint access, uint share, nint security, uint how, uint flags, nint template);
+	[DllImport("kernel32.dll")] private static extern bool DeviceIoControl(nint h, uint code, void* into, int intoSize, void* from, int fromSize, out int got, nint overlapped);
+	[DllImport("kernel32.dll")] private static extern bool CloseHandle(nint h);
+	[DllImport("kernel32.dll")] private static extern uint GetLogicalDrives();
+	[DllImport("kernel32.dll", EntryPoint = "GetDriveTypeW", CharSet = CharSet.Unicode)] private static extern uint GetDriveType(string root);
+	[DllImport("kernel32.dll")] private static extern bool GetLogicalProcessorInformationEx(int relation, byte* into, ref int size);
+	[DllImport("kernel32.dll")] private static extern bool IsProcessorFeaturePresent(uint feature);
+	[DllImport("kernel32.dll")] private static extern bool GetPhysicallyInstalledSystemMemory(out long kb);
+	[DllImport("kernel32.dll")] private static extern int GetSystemFirmwareTable(uint provider, uint table, byte* into, int size);
+	[DllImport("kernel32.dll", EntryPoint = "K32GetPerformanceInfo")] private static extern bool GetPerformanceInfo(long* into, int size);
+	[DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int what, byte* into, int size, out int got);
+}
+
+// Who talks to whom.
+internal static unsafe class NetTable
+{
+	internal sealed record Line(string Protocol, string Local, int LocalPort, string Remote, int RemotePort, string State, uint Pid, bool Six, uint LocalRaw, uint RemoteRaw)
+	{
+		internal string Key => Protocol + Local + ":" + LocalPort + ">" + Remote + ":" + RemotePort + "/" + Pid;
+	}
+
+	private static readonly string[] States = { "", "Closed", "Listening", "Connecting", "Being asked", "Connected", "Closing (1)", "Closing (2)", "Other side closed", "Closing", "Last word", "Just closed", "Deleted" };
+
+	internal static List<Line> Read()
+	{
+		List<Line> all = new List<Line>();
+		Table(all, true, 2);
+		Table(all, true, 23);
+		Table(all, false, 2);
+		Table(all, false, 23);
+		return all;
+	}
+
+	private static void Table(List<Line> into, bool tcp, int family)
+	{
+		int size = 65536;
+		byte* b = (byte*)NativeMemory.Alloc((nuint)size);
+		try
+		{
+			uint r;
+			int tries = 0;
+			while ((r = tcp ? GetExtendedTcpTable(b, ref size, false, family, 5, 0u) : GetExtendedUdpTable(b, ref size, false, family, 1, 0u)) == 122u && tries++ < 5)
+			{
+				NativeMemory.Free(b);
+				size += 16384;
+				b = (byte*)NativeMemory.Alloc((nuint)size);
+			}
+			if (r != 0u)
+			{
+				return;
+			}
+			bool six = family == 23;
+			int count = *(int*)b, step = tcp ? (six ? 56 : 24) : six ? 28 : 12;
+			for (int i = 0; i < count; i++)
+			{
+				byte* e = b + 4 + i * step;
+				string Ip(byte* p) => six ? new System.Net.IPAddress(new ReadOnlySpan<byte>(p, 16)).ToString() : new System.Net.IPAddress(new ReadOnlySpan<byte>(p, 4)).ToString();
+				int Port(byte* p) => p[0] << 8 | p[1];
+				if (tcp && !six)
+				{
+					int state = *(int*)e;
+					bool listens = state == 2;
+					into.Add(new Line("TCP", Ip(e + 4), Port(e + 8), listens ? "" : Ip(e + 12), listens ? 0 : Port(e + 16), States[Math.Clamp(state, 0, 12)], *(uint*)(e + 20), false, *(uint*)(e + 4), *(uint*)(e + 12)));
+				}
+				else if (tcp)
+				{
+					int state = *(int*)(e + 48);
+					bool listens = state == 2;
+					into.Add(new Line("TCP 6", Ip(e), Port(e + 20), listens ? "" : Ip(e + 24), listens ? 0 : Port(e + 44), States[Math.Clamp(state, 0, 12)], *(uint*)(e + 52), true, 0u, 0u));
+				}
+				else
+				{
+					into.Add(six ? new Line("UDP 6", Ip(e), Port(e + 20), "", 0, "", *(uint*)(e + 24), true, 0u, 0u) : new Line("UDP", Ip(e), Port(e + 4), "", 0, "", *(uint*)(e + 8), false, 0u, 0u));
+				}
+			}
+		}
+		finally
+		{
+			NativeMemory.Free(b);
+		}
+	}
+
+	// Windows closes only TCP over IPv4 this way. 0: done.
+	internal static uint Close(Line l)
+	{
+		if (l.Protocol != "TCP" || l.RemotePort == 0)
+		{
+			return 50u;
+		}
+		uint* row = stackalloc uint[5];
+		row[0] = 12u;
+		row[1] = l.LocalRaw;
+		row[2] = (uint)((l.LocalPort & 0xFF) << 8 | l.LocalPort >> 8);
+		row[3] = l.RemoteRaw;
+		row[4] = (uint)((l.RemotePort & 0xFF) << 8 | l.RemotePort >> 8);
+		return SetTcpEntry(row);
+	}
+
+	[DllImport("iphlpapi.dll")] private static extern uint GetExtendedTcpTable(byte* into, ref int size, bool order, int family, int kind, uint reserved);
+	[DllImport("iphlpapi.dll")] private static extern uint GetExtendedUdpTable(byte* into, ref int size, bool order, int family, int kind, uint reserved);
+	[DllImport("iphlpapi.dll")] private static extern uint SetTcpEntry(uint* row);
+}
+
+// The services of Windows and of the programs.
+internal static unsafe class ServiceTable
+{
+	internal sealed record Service(string Name, string Title, int State, uint Pid, string Start, string Group, string Path, string About, int Accepts)
+	{
+		internal string StateName => State switch { 1 => "Stopped", 2 => "Starting", 3 => "Stopping", 4 => "Running", 5 => "Continuing", 6 => "Pausing", 7 => "Paused", _ => "" };
+	}
+
+	// Name and process of the services that run.
+	internal static Dictionary<uint, List<string>> Hosted()
+	{
+		Dictionary<uint, List<string>> d = new Dictionary<uint, List<string>>();
+		foreach ((string name, string title, int state, uint pid, int accepts) in List(1u))
+		{
+			if (pid != 0u)
+			{
+				(d.TryGetValue(pid, out List<string>? l) ? l : d[pid] = new List<string>()).Add(title.Length > 0 ? title : name);
+			}
+		}
+		return d;
+	}
+
+	private static List<(string Name, string Title, int State, uint Pid, int Accepts)> List(uint which)
+	{
+		List<(string, string, int, uint, int)> all = new List<(string, string, int, uint, int)>();
+		nint scm = OpenSCManager(null, null, 4u);
+		if (scm == 0)
+		{
+			return all;
+		}
+		int size = 262144;
+		byte* b = (byte*)NativeMemory.Alloc((nuint)size);
+		int resume = 0;
+		for (int round = 0; round < 8; round++)
+		{
+			bool done = EnumServicesStatusEx(scm, 0, 0x30u, which, b, size, out int need, out int count, ref resume, null);
+			for (int i = 0; i < count; i++)
+			{
+				byte* e = b + i * 56;
+				all.Add((new string(*(char**)e), new string(*(char**)(e + 8)), *(int*)(e + 20), *(uint*)(e + 44), *(int*)(e + 24)));
+			}
+			if (done || count == 0)
+			{
+				break;
+			}
+		}
+		NativeMemory.Free(b);
+		CloseServiceHandle(scm);
+		return all;
+	}
+
+	private static readonly Dictionary<string, (string Start, string Group, string Path, string About)> Known = new Dictionary<string, (string, string, string, string)>(StringComparer.OrdinalIgnoreCase);
+
+	internal static void Forget() { lock (Known) { Known.Clear(); } }
+
+	internal static List<Service> Read()
+	{
+		List<Service> all = new List<Service>();
+		nint scm = 0;
+		foreach ((string name, string title, int state, uint pid, int accepts) in List(3u))
+		{
+			(string Start, string Group, string Path, string About) c;
+			bool had;
+			lock (Known)
+			{
+				had = Known.TryGetValue(name, out c);
+			}
+			if (!had)
+			{
+				scm = scm == 0 ? OpenSCManager(null, null, 1u) : scm;
+				c = Config(scm, name);
+				lock (Known)
+				{
+					Known[name] = c;
+				}
+			}
+			all.Add(new Service(name, title, state, pid, c.Start, c.Group, c.Path, c.About, accepts));
+		}
+		if (scm != 0)
+		{
+			CloseServiceHandle(scm);
+		}
+		return all;
+	}
+
+	private static (string, string, string, string) Config(nint scm, string name)
+	{
+		nint s = OpenService(scm, name, 1u);
+		if (s == 0)
+		{
+			return ("", "", "", "");
+		}
+		byte* b = stackalloc byte[8192];
+		string start = "", path = "", group = "", about = "";
+		if (QueryServiceConfig(s, b, 8192, out _))
+		{
+			path = new string(*(char**)(b + 16));
+			start = *(int*)(b + 4) switch { 2 => "Automatic", 3 => "By hand", 4 => "Off", _ => "With Windows" };
+			int k = path.IndexOf(" -k ", StringComparison.OrdinalIgnoreCase);
+			group = k > 0 ? path.Substring(k + 4).Split(' ')[0] : "";
+		}
+		if (start == "Automatic" && QueryServiceConfig2(s, 3, b, 8192, out _) && *(int*)b != 0)
+		{
+			start = "Automatic (later)";
+		}
+		if (QueryServiceConfig2(s, 1, b, 8192, out _) && *(char**)b != null)
+		{
+			about = new string(*(char**)b);
+		}
+		CloseServiceHandle(s);
+		return (start, group, path, about);
+	}
+
+	// Null: done, or on its way. Otherwise what Windows said.
+	internal static string? Do(string name, bool start)
+	{
+		nint scm = OpenSCManager(null, null, 1u), s = scm == 0 ? 0 : OpenService(scm, name, start ? 0x10u : 0x20u);
+		int error = s == 0 ? Marshal.GetLastWin32Error() : 0;
+		if (s != 0)
+		{
+			byte* status = stackalloc byte[28];
+			error = (start ? StartService(s, 0, 0) : ControlService(s, 1u, status)) ? 0 : Marshal.GetLastWin32Error();
+			CloseServiceHandle(s);
+		}
+		if (scm != 0)
+		{
+			CloseServiceHandle(scm);
+		}
+		return error == 0 ? null : new System.ComponentModel.Win32Exception(error).Message;
+	}
+
+	[DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint OpenSCManager(string? machine, string? database, uint access);
+	[DllImport("advapi32.dll", EntryPoint = "OpenServiceW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint OpenService(nint scm, string name, uint access);
+	[DllImport("advapi32.dll")] private static extern bool CloseServiceHandle(nint h);
+	[DllImport("advapi32.dll", EntryPoint = "EnumServicesStatusExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool EnumServicesStatusEx(nint scm, int level, uint type, uint state, byte* into, int size, out int need, out int count, ref int resume, string? group);
+	[DllImport("advapi32.dll", EntryPoint = "QueryServiceConfigW", SetLastError = true)] private static extern bool QueryServiceConfig(nint s, byte* into, int size, out int need);
+	[DllImport("advapi32.dll", EntryPoint = "QueryServiceConfig2W", SetLastError = true)] private static extern bool QueryServiceConfig2(nint s, int what, byte* into, int size, out int need);
+	[DllImport("advapi32.dll", EntryPoint = "StartServiceW", SetLastError = true)] private static extern bool StartService(nint s, int count, nint args);
+	[DllImport("advapi32.dll", SetLastError = true)] private static extern bool ControlService(nint s, uint what, byte* status);
+}

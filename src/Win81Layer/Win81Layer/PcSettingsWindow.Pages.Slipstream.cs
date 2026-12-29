@@ -124,7 +124,7 @@ public partial class PcSettingsWindow
 			secondary: Lite.Reason switch { Lite.Why.Battery => "On now: the PC runs on battery", Lite.Why.SmallPc => "On now: this PC has little memory or few cores", Lite.Why.Chosen => "On now", _ => "Off now" }));
 
 		pg.Header("Activity");
-		pg.Add(ButtonRow("slipstream.activity", "Open", delegate { ActivityWindow.Show(signIn: false); }, "What runs, what it takes, and what starts with Windows"));
+		pg.Add(ButtonRow("slipstream.activity", "Open", delegate { ActivityWindow.Show(); }, "What runs, what it takes, and what starts with Windows"));
 		pg.Add(ToggleRow("slipstream.taskmgr", s.OwnTaskManager, delegate(bool v)
 		{
 			HubSettings.Update(x => x.OwnTaskManager = v);

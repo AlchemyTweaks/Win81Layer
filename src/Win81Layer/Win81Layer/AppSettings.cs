@@ -329,6 +329,9 @@ public sealed class AppSettings
 	// "Task Manager" in the menus and Ctrl+Shift+Esc open the launcher's own Activity window.
 	public bool OwnTaskManager { get; set; } = true;
 
+	// What the Activity window keeps: its columns, the open page, its size. One "name=value" per line.
+	public string ActivityKept { get; set; } = "";
+
 	// "Auto" (on battery, and on a small PC), "On" or "Off": see Lite.
 	public string LiteMode { get; set; } = "Auto";
 

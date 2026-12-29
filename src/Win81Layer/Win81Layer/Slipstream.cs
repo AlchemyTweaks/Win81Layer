@@ -224,6 +224,10 @@ internal static class Slipstream
 	internal static void Begin()
 	{
 		SlipstreamEase.Recover();
+		if (!SettingsStore.ReadOnlyDiagnostics)
+		{
+			System.Threading.Tasks.Task.Run(EventSession.StopLeftOver);
+		}
 	}
 
 	// Once per tick of the shell clock, and at once when another window comes to the front during a game.
