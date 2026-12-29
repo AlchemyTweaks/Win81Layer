@@ -10,14 +10,14 @@ internal static class Program
 	[STAThread]
 	public static void Main(string[] args)
 	{
+		if (Array.IndexOf(args, Inspector.Switch) >= 0)
+		{
+			Environment.ExitCode = Inspector.Run(args);   // the helper of the Activity window: it looks, answers and ends (first: what it looks for can be any word)
+			return;
+		}
 		if (Array.IndexOf(args, WarmStart.Switch) >= 0)
 		{
 			Environment.ExitCode = WarmStart.Run(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"));
-			return;
-		}
-		if (Array.IndexOf(args, Inspector.Switch) >= 0)
-		{
-			Environment.ExitCode = Inspector.Run(args);   // the helper of the Activity window: it looks, answers and ends
 			return;
 		}
 		BootTimeline.Mark("main");
@@ -59,7 +59,7 @@ internal static class Program
 		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
 		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest", "--seasonaliconstest",
 		"--traystatetest", "--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
-		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest"
+		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest"
 	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.

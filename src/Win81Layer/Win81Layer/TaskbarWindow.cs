@@ -35,7 +35,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private sealed record TaskSpec(string Key, nint Rep, string Title, List<nint> Members, bool ShowLabel);
 
 	// ReadStartedMs: when the read began (Environment.TickCount64), so an app level the user set after it is kept.
-	private sealed record AudioFlyoutSnapshot(List<AudioDevice> Outputs, List<AudioDevice> Inputs, List<AudioSessionVm> Sessions, long EnumerateMs, long ReadStartedMs);
+	private sealed record AudioFlyoutSnapshot(List<AudioDevice> Outputs, List<AudioDevice> Inputs, List<AudioSessionVm> Sessions, long EnumerateMs, long ReadStartedMs, SpeakerProfiles.State? Speakers = null);
 
 	private sealed record NetworkFlyoutSnapshot(NetState81 State, NetInfo.LocalNet Local, string? PublicIp, long EnumerateMs);
 
@@ -7174,14 +7174,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		long readStartedMs = Environment.TickCount64;
 		try
 		{
+			SpeakerProfiles.IWorld speakers = SpeakerWorld;
 			AudioFlyoutSnapshot snapshot = await Task.Run(delegate
 			{
 				Stopwatch sw = Stopwatch.StartNew();
 				List<AudioDevice> outputs = AudioDevices.Enumerate(capture: false);
 				List<AudioDevice> inputs = AudioDevices.Enumerate(capture: true);
 				List<AudioSessionVm> sessions = AudioSessions.Enumerate();
+				SpeakerProfiles.State? profile = ReadSpeakers(speakers);
 				sw.Stop();
-				return new AudioFlyoutSnapshot(outputs, inputs, sessions, sw.ElapsedMilliseconds, readStartedMs);
+				return new AudioFlyoutSnapshot(outputs, inputs, sessions, sw.ElapsedMilliseconds, readStartedMs, profile);
 			});
 			if (token != _volumeRefreshToken || !VolumePopup.IsOpen || _stopped)
 			{
@@ -7235,6 +7237,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_volumeOutputCount = snapshot.Outputs.Count;
 		_volumeInputCount = snapshot.Inputs.Count;
 		_volumeInventoryMs = snapshot.EnumerateMs;
+		s_speakers = snapshot.Speakers;
+		ShowSpeakers(snapshot.Speakers);
 		ApplyVolumeFlyoutLayout(animate: false);
 	}
 
@@ -7270,19 +7274,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			s.Toggle();
 		}
-	}
-
-	// Map an output device name to the best authentic mmres endpoint semantic.
-	private static string OutputAudioSemantic(string name)
-	{
-		string n = (name ?? "").ToLowerInvariant();
-		if (n.Contains("headphone")) return "AudioDevice.Headphones";
-		if (n.Contains("headset")) return "AudioDevice.Headset";
-		// a monitor's speakers: HDMI / DisplayPort audio (the GPU vendors' "High Definition Audio" endpoints carry the
-		// monitor's name, e.g. "LG HDR 4K (NVIDIA High Definition Audio)")
-		if (n.Contains("hdmi") || n.Contains("display") || n.Contains("nvidia high definition audio") || n.Contains("amd high definition audio")) return "AudioDevice.Hdmi";
-		if (n.Contains("digital") || n.Contains("spdif") || n.Contains("optical")) return "AudioDevice.Digital";
-		return "AudioDevice.Speakers";
 	}
 
 	// ---- the volume flyout's rows ----
@@ -7353,7 +7344,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private static string DeviceListSignature(List<AudioDevice> devices)
 	{
-		return string.Join("|", devices.Select(d => d.Id + "\u0001" + d.Name + "\u0001" + (d.IsDefault ? "1" : "0")));
+		return string.Join("|", devices.Select(d => d.Id + "\u0001" + d.Name + "\u0001" + (d.IsDefault ? "1" : "0") + SoundIcons.Of(d, input: false)));
 	}
 
 	private void BuildDeviceRows(StackPanel panel, List<AudioDevice> devices, bool capture)
@@ -7400,7 +7391,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8.0) });
 		content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 		content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24.0) });
-		FrameworkElement icon = DeviceGlyph(capture ? "mic" : OutputAudioSemantic(d?.Name ?? string.Empty), 16.0);
+		FrameworkElement icon = SoundIcons.Draw(d == null ? (capture ? "mic" : "speakers") : SoundIcons.Of(d, capture), 24.0, "TB.Ink");
 		Grid.SetColumn(icon, 0);
 		content.Children.Add(icon);
 		bool isDefault = d?.IsDefault == true;
@@ -7452,6 +7443,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		DeviceRowState state = new DeviceRowState { Device = d, Name = name, Tick = tick, Default = isDefault };
 		row.Tag = state;
 		row.ToolTip = isDefault ? d.Name + " (default)" : "Use " + d.Name;
+		row.MouseRightButtonUp += (_, e) =>
+		{
+			e.Handled = true;
+			CloseVolumeFlyout(animate: true);
+			(System.Windows.Application.Current as App)?.OpenPcSettings("sound");   // (its icon is chosen there)
+		};
 		System.Windows.Automation.AutomationProperties.SetName(row, d.Name);
 		System.Windows.Automation.AutomationProperties.SetItemStatus(row, isDefault ? "Default device" : string.Empty);
 		row.Click += async delegate
@@ -7459,62 +7456,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			await SwitchDefaultDeviceAsync(row, capture);
 		};
 		return row;
-	}
-
-	// The 16 DIP line glyph of a device: a speaker, headphones (also a headset), a monitor (HDMI or a display) or a
-	// microphone, in the flyout ink.
-	private static FrameworkElement DeviceGlyph(string semantic, double size)
-	{
-		switch (semantic)
-		{
-		case "mic":
-			return LineGlyph(MicGlyphData, size);
-		case "AudioDevice.Headphones":
-		case "AudioDevice.Headset":
-			return LineGlyph(HeadphonesGlyphData, size);
-		case "AudioDevice.Hdmi":
-			return InkTinted(ActionCenter.CreateMetroIcon("project", size));
-		default:
-			return LineGlyph(SpeakerGlyphData, size);
-		}
-	}
-
-	// The Action Center's speaker drawn as a line (the device rows' glyphs are all strokes; the master row keeps the filled
-	// speaker of the panel's volume slider).
-	private const string SpeakerGlyphData = "M 3,9.2 L 6.8,9.2 L 11.4,5 L 11.4,19 L 6.8,14.8 L 3,14.8 Z M 14.8,9.3 C 16.2,10.8 16.2,13.2 14.8,14.7 M 17.6,6.7 C 20.3,9.8 20.3,14.2 17.6,17.3";
-
-	private const string MicGlyphData = "M12,3 C10.3,3 9,4.3 9,6 L9,12 C9,13.7 10.3,15 12,15 C13.7,15 15,13.7 15,12 L15,6 C15,4.3 13.7,3 12,3 Z M6,11 C6,14.3 8.7,17 12,17 C15.3,17 18,14.3 18,11 M12,17 L12,21 M8.5,21 L15.5,21";
-
-	private const string HeadphonesGlyphData = "M4,14 L4,12 C4,7.6 7.6,4 12,4 C16.4,4 20,7.6 20,12 L20,14 M4,14 L7,14 L7,20 L4,20 Z M20,14 L17,14 L17,20 L20,20 Z";
-
-	// A stroke glyph on the 24-unit grid (1.6 stroke, round caps and joins) in TB.Ink, at the given size.
-	private static FrameworkElement LineGlyph(string data, double size)
-	{
-		Geometry geometry = Geometry.Parse(data);
-		geometry.Freeze();
-		System.Windows.Shapes.Path path = new System.Windows.Shapes.Path
-		{
-			Data = geometry,
-			StrokeThickness = 1.6,
-			StrokeStartLineCap = PenLineCap.Round,
-			StrokeEndLineCap = PenLineCap.Round,
-			StrokeLineJoin = PenLineJoin.Round
-		};
-		path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TB.Ink");
-		Canvas canvas = new Canvas { Width = 24.0, Height = 24.0, SnapsToDevicePixels = true };
-		canvas.Children.Add(path);
-		return new Viewbox
-		{
-			Width = size,
-			Height = size,
-			Stretch = Stretch.Uniform,
-			SnapsToDevicePixels = true,
-			UseLayoutRounding = true,
-			IsHitTestVisible = false,
-			HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-			VerticalAlignment = VerticalAlignment.Center,
-			Child = canvas
-		};
 	}
 
 	// An Action Center vector glyph (white strokes and fills) re-inked with TB.Ink, so it follows Dark rest's soft ink.
@@ -7752,6 +7693,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_volumeEntering = false;
 		_volumeEnterPending = null;
 		ResetFlyoutContent(VolumeContent, VolumeFlyoutSlide);
+		_speakerSaid = "";
 		// a message never outlives the flyout: the next open starts with the plain footer
 		SetVolumeError(null);
 	}
@@ -7802,6 +7744,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		(double width, double maxHeight) = TrayFlyoutBox();
 		VolumeFlyoutRoot.Width = widthDiu ?? width;
 		_volumeMaxHeightDip = maxHeightDiu ?? maxHeight;
+		ShowSpeakers(SettingsStore.FastSnapshot.SpeakerButtons ? s_speakers : null);
 		ApplyVolumeFlyoutLayout(animate: false, edge);
 	}
 
@@ -7843,7 +7786,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TurnChevron(InputChevronTurn, DisclosureAngle(side, inputsOpen), animate);
 		TurnChevron(AppsChevronTurn, DisclosureAngle(side, appsOpen), animate);
 
-		double natural = VolumeBodyNaturalDip(outputs, inputs, apps, inputsOpen, appsOpen);
+		double natural = VolumeBodyNaturalDip(outputs, inputs, apps, inputsOpen, appsOpen) + SpeakersDip();
 		double max = _volumeMaxHeightDip;
 		bool clamped = !double.IsNaN(max) && !double.IsInfinity(max) && natural + VolumeFixedDip > max + 0.01;
 		double body = clamped ? Math.Max(32.0, max - VolumeFixedDip) : natural;
@@ -7866,15 +7809,24 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// the device being switched to), "Input devices" over the open list.
 	private void UpdateInputExpanderLabel(bool inputsOpen)
 	{
-		string? name = DefaultInputName();
+		AudioDevice? now = DefaultInput();
+		string? name = now?.Name;
+		string kind = now == null || inputsOpen ? "mic" : SoundIcons.Of(now, input: true);
+		if (!Equals(InputExpanderIcon.Tag, kind))
+		{
+			InputExpanderIcon.Tag = kind;
+			InputExpanderIcon.Content = SoundIcons.Draw(kind, 24.0, "TB.Ink");
+		}
 		InputExpanderName.Text = inputsOpen ? "Input devices" : (name ?? "No input device");
 		InputExpanderName.SetResourceReference(TextBlock.ForegroundProperty, name == null && !inputsOpen ? "TB.FlyoutSecondaryInk" : "TB.Ink");
 	}
 
-	private string? DefaultInputName()
+	private string? DefaultInputName() => DefaultInput()?.Name;
+
+	private AudioDevice? DefaultInput()
 	{
-		return InputList.Children.OfType<System.Windows.Controls.Button>().Select(b => b.Tag as DeviceRowState).FirstOrDefault(s => s?.Default == true)?.Device.Name
-			?? (_volumeInputs.FirstOrDefault(d => d.IsDefault) ?? _volumeInputs.FirstOrDefault())?.Name;
+		return InputList.Children.OfType<System.Windows.Controls.Button>().Select(b => b.Tag as DeviceRowState).FirstOrDefault(s => s?.Default == true)?.Device
+			?? _volumeInputs.FirstOrDefault(d => d.IsDefault) ?? _volumeInputs.FirstOrDefault();
 	}
 
 	// The list of a disclosure group before its row (the list opens away from a bottom, left or right bar) or after it (top).
@@ -9601,7 +9553,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			UpdateMasterVolumeVisuals();
 			List<AudioDevice> outputs = new List<AudioDevice>
 			{
-				new AudioDevice { Id = "qa-output", Name = "RAZER AKOUSTIKA (Realtek(R) Audio)", IsDefault = true }
+				new AudioDevice { Id = "qa-output", Name = "MY HEADPHONES (Realtek(R) Audio)", IsDefault = true, Plug = 3 }
 			};
 			List<AudioDevice> inputs = new List<AudioDevice>
 			{
@@ -9626,7 +9578,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			Stopwatch build = Stopwatch.StartNew();
 			VolumeFlyoutRoot.Width = widthDiu;
 			_volumeMaxHeightDip = maxHeightDiu;
-			ApplyAudioSnapshot(new AudioFlyoutSnapshot(outputs, inputs, sessions, 0L, Environment.TickCount64));
+			ApplyAudioSnapshot(new AudioFlyoutSnapshot(outputs, inputs, sessions, 0L, Environment.TickCount64, QaSpeakers));
 			ApplyVolumeFlyoutLayout(animate: false, side);
 			build.Stop();
 			SetVolumeError(null);

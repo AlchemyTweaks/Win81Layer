@@ -51,7 +51,9 @@ public static class AudioDevices
 					{
 						Id = id,
 						Name = (FriendlyName(dev) ?? id),
-						IsDefault = (id == defId)
+						IsDefault = (id == defId),
+						Plug = PlugOf(dev),
+						Bus = BusOf(dev)
 					});
 				}
 			}
@@ -63,7 +65,14 @@ public static class AudioDevices
 		return result;
 	}
 
-	private static string? FriendlyName(IMMDevice dev)
+	private static string? FriendlyName(IMMDevice dev) => Read(dev, PKEY_Device_FriendlyName) as string;
+
+	// The form factor of the endpoint (speakers 1, line 2, headphones 3, microphone 4, headset 5, optical 8, display 9).
+	internal static int PlugOf(IMMDevice dev) => Read(dev, new AUDIO_PROPERTYKEY { fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid = 0 }) is int form ? form : -1;
+
+	internal static string BusOf(IMMDevice dev) => Read(dev, new AUDIO_PROPERTYKEY { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 24 }) as string ?? "";
+
+	private static object? Read(IMMDevice dev, AUDIO_PROPERTYKEY key)
 	{
 		try
 		{
@@ -71,14 +80,13 @@ public static class AudioDevices
 			{
 				return null;
 			}
-			AUDIO_PROPERTYKEY key = PKEY_Device_FriendlyName;
 			if (store.GetValue(ref key, out var pv) != 0)
 			{
 				return null;
 			}
 			try
 			{
-				return (pv.vt == 31 && pv.p != IntPtr.Zero) ? Marshal.PtrToStringUni(pv.p) : null;
+				return pv.vt == 31 && pv.p != IntPtr.Zero ? Marshal.PtrToStringUni(pv.p) : pv.vt == 19 ? (object)(int)pv.p.ToInt64() : null;
 			}
 			finally
 			{

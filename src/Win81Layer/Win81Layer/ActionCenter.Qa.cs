@@ -75,7 +75,7 @@ public sealed partial class ActionCenter
 		return (held == places.Length && still && follows && low && high && late && fresh, $"held={held}/{places.Length} knobStays={still} follows={follows} ends={low}/{high} lateReadingIgnored={late} readsWhenFresh={fresh}");
 	}
 
-	internal static ActionCenterQaMetrics QaRenderMetro(string outPath, ActionCenterQaDevice device, bool currentTheme = false, double maxHeightDip = double.PositiveInfinity, double widthDip = PanelWidthDip)
+	internal static ActionCenterQaMetrics QaRenderMetro(string outPath, ActionCenterQaDevice device, bool currentTheme = false, double maxHeightDip = double.PositiveInfinity, double widthDip = PanelWidthDip, List<AudioDevice>? outputs = null, Action<ActionCenter>? then = null)
 	{
 		Stopwatch total = Stopwatch.StartNew();
 		Stopwatch build = Stopwatch.StartNew();
@@ -117,6 +117,7 @@ public sealed partial class ActionCenter
 		{
 			panel.ApplyMetroPalette(blue, cyan);
 		}
+		panel.ShowOutputs(outputs);
 		double width = widthDip;
 		double height = panel.LayoutPanel(width, maxHeightDip);
 		panel.Width = width;
@@ -391,6 +392,7 @@ public sealed partial class ActionCenter
 			IdleRenderingHookInactive = !SmoothScroll.IsVerticalActive(panel._tileScroll),
 			Screenshot = outPath
 		};
+		then?.Invoke(panel);
 		panel.Close();
 		return metrics;
 	}

@@ -146,7 +146,8 @@ public sealed partial class ActionCenter
 		bool RadioReadable,
 		bool WifiOn,
 		bool BluetoothOn,
-		bool AirplaneOn);
+		bool AirplaneOn,
+		List<AudioDevice>? Outputs = null);
 
 	// The flyouts' slider (TaskbarWindow's MetroSlider style): an 8 DIP track, the filled part up to a 10x24 thumb. The whole
 	// row is hit-testable and a drag works without mouse capture.
@@ -684,6 +685,7 @@ public sealed partial class ActionCenter
 			try { _audio.SetVolume((float)(e.NewValue / 100.0)); } catch { }
 		};
 		_sliderHost.Children.Add(volumeRow);
+		BuildOutputs();
 
 		_brightness = new MetroSlider { Value = 50.0 };
 		_brightnessValueText = CreateSliderValue("50");
@@ -1084,7 +1086,7 @@ public sealed partial class ActionCenter
 
 	private int SliderRowCount()
 	{
-		return _brightnessAvailable ? 2 : 1;
+		return (_brightnessAvailable ? 2 : 1) + (OutputsShown ? 1 : 0);
 	}
 
 	// Lays the content out for a panel of the given width and returns its height: 71 + T + 40n DIP, or less when maxHeightDip
@@ -1095,6 +1097,7 @@ public sealed partial class ActionCenter
 		ArrangeMetroTiles();
 		int sliders = SliderRowCount();
 		_brightnessRow.Visibility = _brightnessAvailable ? Visibility.Visible : Visibility.Collapsed;
+		ShowOutputs(null);
 		double tileBlock = TileBlockDip(_visibleTileRows);
 		double natural = ContentHeightDip(_visibleTileRows, sliders);
 		double viewport = tileBlock;
@@ -1546,8 +1549,9 @@ public sealed partial class ActionCenter
 				AudioController audio = new AudioController();
 				return (audio.GetVolume(), audio.GetMute(), SafeGetBrightness(), PowerStatus.Read(), NetState81.Read());
 			}, token);
+			Task<List<AudioDevice>> outputsTask = Task.Run(() => AudioDevices.Enumerate(capture: false), token);
 			Task<(bool readable, bool wifi, bool bluetooth, bool airplane)> radioTask = ReadMetroRadiosAsync();
-			await Task.WhenAll(basicTask, radioTask);
+			await Task.WhenAll(basicTask, radioTask, outputsTask);
 			token.ThrowIfCancellationRequested();
 			var basic = await basicTask;
 			var radios = await radioTask;
@@ -1561,7 +1565,8 @@ public sealed partial class ActionCenter
 				radios.readable,
 				radios.wifi,
 				radios.bluetooth,
-				radios.airplane);
+				radios.airplane,
+				await outputsTask);
 			if (generation != _runtimeGeneration || token.IsCancellationRequested || !base.IsVisible) return;
 			ApplyMetroRuntimeSnapshot(snapshot);
 		}
@@ -1626,6 +1631,7 @@ public sealed partial class ActionCenter
 		_bluetoothStatus = _btOn ? "On" : "Off";
 		_airplaneStatus = _airplaneOn ? "On" : "Off";
 		double before = _contentHeight;
+		ShowOutputs(snapshot.Outputs);
 		ArrangeMetroTiles();
 		double natural = ContentHeightDip(_visibleTileRows, SliderRowCount());
 		// compared with the natural height the panel was laid out for (a panel clamped to a short work area is not re-placed

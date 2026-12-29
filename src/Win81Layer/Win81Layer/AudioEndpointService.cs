@@ -553,7 +553,7 @@ internal sealed class AudioEndpointService
 					continue;
 				}
 				dev.GetId(out string id);
-				list.Add(new AudioEndpointInfo(id, AudioDevices.FriendlyNameOf(dev) ?? id, id == console, id == comms));
+				list.Add(new AudioEndpointInfo(id, AudioDevices.FriendlyNameOf(dev) ?? id, id == console, id == comms, AudioDevices.PlugOf(dev), AudioDevices.BusOf(dev)));
 			}
 		}
 		catch (Exception ex)

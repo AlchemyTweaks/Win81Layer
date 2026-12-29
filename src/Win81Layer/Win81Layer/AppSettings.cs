@@ -317,6 +317,22 @@ public sealed class AppSettings
 	// The menu bar stays then all the same: such a window begins below it. (Under a fullscreen one it always goes.)
 	public bool MenuBarStays { get; set; }
 
+	// The two profiles of the speakers in the volume flyout (SpeakerProfiles): whether they are there, what is written under
+	// them about the knobs on the speakers, which output it is, and how everything was before the first one.
+	public bool SpeakerButtons { get; set; }
+
+	public string SoundIcons { get; set; } = "";   // the icon chosen for a sound device: "device=kind|device=kind"
+
+	public string? SpeakerMusicNote { get; set; }
+
+	public string? SpeakerMoviesNote { get; set; }
+
+	public string SpeakerLanguage { get; set; } = "";   // "" English, "el" Greek
+
+	public string SpeakerDevice { get; set; } = "";
+
+	public string SpeakerBefore { get; set; } = "";
+
 	// How large the launcher's pointers are (PointerSize): "" by the screen. And the base size it has set in Windows for
 	// that, 0 when Windows' own is in use.
 	public string PointerSize { get; set; } = "";

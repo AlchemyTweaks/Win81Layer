@@ -1651,6 +1651,14 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginActivity(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--speakerstest"))
+		{
+			// Checks of the speakers' profiles on made outputs, and pictures. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			SeasonalDiagnostics.BeginSpeakers(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--mactest"))
 		{
 			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.
@@ -1829,7 +1837,8 @@ public partial class App : System.Windows.Application
 		bool seasonalRestore = e.Args.Contains("--seasonal-restore");
 		bool iconSet = e.Args.Contains("--icon-set");
 		bool soundSet = e.Args.Contains("--sound-set");
-		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet || soundSet;
+		bool speakers = e.Args.Contains("--speakers");
+		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet || soundSet || speakers;
 		// Safety net: unconditionally resume any native host a PRIOR unclean exit may have left suspended (no-op if none).
 		// Skip for mutex-free diagnostic CLIs: they must not resume hosts intentionally suspended by the live shell.
 		// The isolated taskbar runtime test replaces the live shell, so it must recover stale suspension first.
@@ -1995,6 +2004,23 @@ public partial class App : System.Windows.Application
 				{
 					// original, 81 or the name of a set in mods\sounds
 					SoundSets.ChooseFromOutside(e.Args.SkipWhile(a => a != "--sound-set").Skip(1).FirstOrDefault());
+				}
+				else if (speakers)
+				{
+					// on, off, status, music, movies, restore; round <file> tries them all and leaves everything as it was
+					string[] said = e.Args.SkipWhile(a => a != "--speakers").Skip(1).ToArray();
+					if (said.FirstOrDefault() == "round" && said.Length > 1)
+					{
+						SeasonalDiagnostics.SpeakersRound(said[1], said.Contains("far"));
+					}
+					else if (said.FirstOrDefault() == "icon" && said.Length > 2)
+					{
+						Logger.Log("Sound icon: " + SoundIcons.FromOutside(said[1], said[2]));
+					}
+					else
+					{
+						SpeakerProfiles.FromOutside(said.FirstOrDefault());
+					}
 				}
 				else if (restoreNativeShell)
 				{

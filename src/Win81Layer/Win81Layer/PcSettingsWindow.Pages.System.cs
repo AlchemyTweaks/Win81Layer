@@ -605,6 +605,19 @@ public sealed partial class PcSettingsWindow
 			}
 		}, "On the output device above"));
 		pg.Add(LinkRow("sound.playback", "Default device, format and enhancements"));
+		pg.Header("Speaker profiles");
+		AppSettings speakers = SettingsStore.Load();
+		pg.Add(ToggleRow("sound.speakers", speakers.SpeakerButtons, on => SettingsStore.Update(x => x.SpeakerButtons = on), "For the output called Speakers of the Realtek driver: 24 bit at 44.1 kHz for music and video, at 48 kHz for movies, enhancements off, full volume, and the output of everything but calls. While OBS records or streams nothing is changed.", secondary: "Music and movies with one click in the volume flyout"));
+		FrameworkElement music = NoteField("sound.speakermusic", () => SpeakerProfiles.NoteOf(SpeakerProfiles.Kind.Music, SettingsStore.FastSnapshot), t => SettingsStore.Update(x => x.SpeakerMusicNote = t), out Action musicAgain);
+		FrameworkElement movies = NoteField("sound.speakermovies", () => SpeakerProfiles.NoteOf(SpeakerProfiles.Kind.Movies, SettingsStore.FastSnapshot), t => SettingsStore.Update(x => x.SpeakerMoviesNote = t), out Action moviesAgain);
+		pg.Add(SegmentedRow("sound.speakerlanguage", new[] { "English", "Ελληνικά" }, speakers.SpeakerLanguage == "el" ? 1 : 0, delegate(int i)
+		{
+			SettingsStore.Update(x => x.SpeakerLanguage = i == 1 ? "el" : "");
+			musicAgain();   // (the usual reminders are in that language too)
+			moviesAgain();
+		}));
+		pg.Add(music);
+		pg.Add(movies);
 		pg.Header("Input");
 		(FrameworkElement inputs, Action refreshIn) = DeviceList("sound.input", capture: true, null);
 		pg.Add(inputs);
@@ -676,6 +689,40 @@ public sealed partial class PcSettingsWindow
 		return sv;
 	}
 
+	// A line of text of the user's own, the whole width of the card. Kept when the field is left or with Enter.
+	private FrameworkElement NoteField(string id, Func<string> read, Action<string> keep, out Action again)
+	{
+		TextBox box = FieldBox(double.NaN);
+		string text = read();
+		box.Text = text;
+		box.MaxLength = 200;
+		box.Margin = new Thickness(0.0, 6.0, 0.0, 0.0);
+		AutomationProperties.SetName(box, HubCatalog.Title(id));
+		void Keep()
+		{
+			if (box.Text.Trim() != text)
+			{
+				text = box.Text.Trim();
+				keep(text);
+			}
+		}
+		again = delegate { Keep(); box.Text = text = read(); };
+		box.LostKeyboardFocus += delegate { Keep(); };
+		box.Unloaded += delegate { Keep(); };
+		box.KeyDown += delegate(object _, KeyEventArgs e)
+		{
+			if (e.Key == Key.Enter)
+			{
+				Keep();
+				e.Handled = true;
+			}
+		};
+		StackPanel all = new StackPanel();
+		all.Children.Add(Label(HubCatalog.Title(id)));
+		all.Children.Add(box);
+		return CustomRow(id, all);
+	}
+
 	// The device list of one direction: a radio row per device, the default checked; a pick sets it (console and
 	// multimedia roles). refresh() reads the devices again (a device came or went) and updates the rows in place.
 	private (FrameworkElement Row, Action Refresh) DeviceList(string rowId, bool capture, Action<AudioEndpointInfo[]>? arrived)
@@ -721,7 +768,7 @@ public sealed partial class PcSettingsWindow
 						list.Children.Add(Separator());
 					}
 					string id = d.Id;
-					RadioButton rb = DeviceRadio(d.Name, group, k.Same(id, selected), capture);
+					RadioButton rb = DeviceRadio(d.Name, group, k.Same(id, selected), capture, new AudioDevice { Id = d.Id, Name = d.Name, Plug = d.Plug, Bus = d.Bus });
 					rb.Checked += delegate
 					{
 						if (!quiet && b.Committed != null)
@@ -765,16 +812,22 @@ public sealed partial class PcSettingsWindow
 		return (wrap, Refresh);
 	}
 
-	private RadioButton DeviceRadio(string name, string group, bool isChecked, bool capture)
+	private RadioButton DeviceRadio(string name, string group, bool isChecked, bool capture, AudioDevice? device = null)
 	{
 		Grid g = new Grid { Height = RowH };
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		if (device != null)
+		{
+			g.Children.Add(DeviceIcon(device, capture));
+		}
 		TextBlock label = Label(name);
-		label.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
+		label.Margin = new Thickness(device != null ? 8.0 : 12.0, 0.0, 12.0, 0.0);
+		Grid.SetColumn(label, 1);
 		g.Children.Add(label);
 		TextBlock check = new TextBlock { Text = "", FontFamily = Glyphs, FontSize = 14.0, Foreground = _pal.Link, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 14.0, 0.0) };
-		Grid.SetColumn(check, 1);
+		Grid.SetColumn(check, 2);
 		g.Children.Add(check);
 		RadioButton rb = new RadioButton
 		{
@@ -792,6 +845,54 @@ public sealed partial class PcSettingsWindow
 		rb.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
 		AutomationProperties.SetName(rb, (capture ? "Input device: " : "Output device: ") + name);
 		return rb;
+	}
+
+	// The drawing of the device; a click shows all of them to choose from.
+	private Button DeviceIcon(AudioDevice device, bool capture)
+	{
+		Button b = new Button { Style = BareButton, Width = 36.0, Height = 32.0, Margin = new Thickness(6.0, 0.0, 0.0, 0.0), Cursor = Cursors.Hand };
+		void Show()
+		{
+			string kind = SoundIcons.Of(device, capture);
+			b.Content = SoundIcons.Draw(kind, 24.0, _pal.Ink);
+			b.ToolTip = SoundIcons.NameOf(kind) + ". Click for another icon.";
+		}
+		Show();
+		AutomationProperties.SetName(b, "Icon of " + device.Name);
+		b.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
+		b.Click += delegate
+		{
+			ContextMenu m = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, Style = (Style)Application.Current.Resources["Win81ContextMenu"], MaxHeight = 560.0 };
+			TaskbarContextMenu.ApplyTheme(m);
+			void Take(string? kind)
+			{
+				SoundIcons.Choose(device.Id, kind);
+				Show();
+			}
+			string now = SoundIcons.Of(device, capture);
+			bool own = SoundIcons.Chosen(SettingsStore.FastSnapshot.SoundIcons, device.Id) != null;
+			MenuItem auto = TaskbarContextMenu.Leaf("Automatic", delegate { Take(null); });
+			auto.IsCheckable = true;
+			auto.IsChecked = !own;
+			m.Items.Add(auto);
+			m.Items.Add(TaskbarContextMenu.Leaf("Own picture\u2026", delegate
+			{
+				Microsoft.Win32.OpenFileDialog pick = new Microsoft.Win32.OpenFileDialog { Title = "Picture for " + device.Name, Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.gif" };
+				if (pick.ShowDialog(this) == true)
+				{
+					Take("file:" + pick.FileName);
+				}
+			}));
+			m.Items.Add(TaskbarContextMenu.Sep());
+			foreach (SoundIcons.Kind k in SoundIcons.All.Where(k => k.Input == capture || k.Id is "headset" or "blackshark" or "virtual" or "interface"))
+			{
+				MenuItem one = TaskbarContextMenu.Leaf(own && now == k.Id ? k.Name + "  \u2713" : k.Name, delegate { Take(k.Id); });
+				one.Icon = SoundIcons.Draw(k.Id, 20.0, "M.Fg");
+				m.Items.Add(one);
+			}
+			m.IsOpen = true;
+		};
+		return b;
 	}
 
 	private ControlTemplate? _deviceTemplate;

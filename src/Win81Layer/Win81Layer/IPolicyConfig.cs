@@ -8,16 +8,16 @@ namespace Win81Layer;
 internal interface IPolicyConfig
 {
 	[PreserveSig]
-	int GetMixFormat();
+	int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, out nint format);
 
 	[PreserveSig]
-	int GetDeviceFormat();
+	int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, [MarshalAs(UnmanagedType.Bool)] bool original, out nint format);
 
 	[PreserveSig]
 	int ResetDeviceFormat();
 
 	[PreserveSig]
-	int SetDeviceFormat();
+	int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, nint deviceFormat, nint mixFormat);
 
 	[PreserveSig]
 	int GetProcessingPeriod();
@@ -32,10 +32,10 @@ internal interface IPolicyConfig
 	int SetShareMode();
 
 	[PreserveSig]
-	int GetPropertyValue();
+	int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, [MarshalAs(UnmanagedType.Bool)] bool effects, ref AUDIO_PROPERTYKEY key, out AUDIO_PROPVARIANT value);
 
 	[PreserveSig]
-	int SetPropertyValue();
+	int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, [MarshalAs(UnmanagedType.Bool)] bool effects, ref AUDIO_PROPERTYKEY key, ref AUDIO_PROPVARIANT value);
 
 	[PreserveSig]
 	int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int role);

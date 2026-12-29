@@ -233,7 +233,7 @@ internal sealed record MonitorInfo(string Name, int Width, int Height, int Hz, b
 
 internal sealed record PowerPlanInfo(Guid Id, string Name);
 
-internal sealed record AudioEndpointInfo(string Id, string Name, bool IsDefault, bool IsDefaultComms);
+internal sealed record AudioEndpointInfo(string Id, string Name, bool IsDefault, bool IsDefaultComms, int Plug = -1, string Bus = "");
 
 internal sealed record AppVolumeInfo(string Key, string Name, int Volume, bool Muted);
 
