@@ -168,17 +168,31 @@ internal static partial class SeasonalDiagnostics
 			Whose("start");
 			for (int round = 1; round <= 2; round++)
 			{
-				ActivityWindow w = new ActivityWindow("Programs") { WindowStartupLocation = WindowStartupLocation.Manual, Width = 900.0, Height = 600.0, Left = work.Right - 910.0, Top = work.Bottom - 610.0, ShowActivated = false, ShowInTaskbar = false };
+				bool hub = pages.StartsWith("hub", StringComparison.Ordinal);
+				Window w = hub ? new PcSettingsWindow(null!) { ShowActivated = false, ShowInTaskbar = false } : new ActivityWindow("Programs") { ShowActivated = false, ShowInTaskbar = false };
+				w.WindowStartupLocation = WindowStartupLocation.Manual;
+				(w.Width, w.Height, w.Left, w.Top) = (900.0, 600.0, work.Right - 910.0, work.Bottom - 610.0);
+				if (w is PcSettingsWindow first)
+				{
+					first.OpenCategory("home");
+				}
 				if (how == "soft")
 				{
 					w.SourceInitialized += delegate { ((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(w)).CompositionTarget.RenderMode = System.Windows.Interop.RenderMode.SoftwareOnly; };
 				}
-				((Window)w).Show();
-				Until(() => false, 3000);
-				foreach (string p in pages.Split(',', StringSplitOptions.RemoveEmptyEntries))
+				w.Show();
+				Until(() => false, hub ? 1500 : 3000);
+				foreach (string p in pages.Split(',', StringSplitOptions.RemoveEmptyEntries).Skip(hub ? 1 : 0))
 				{
-					w.Open(p);
-					Until(() => false, 1500);
+					if (w is PcSettingsWindow set)
+					{
+						set.OpenCategory(p);
+					}
+					else
+					{
+						((ActivityWindow)w).Open(p);
+					}
+					Until(() => false, hub ? 700 : 1500);
 				}
 				Say("open " + round);
 				w.Close();

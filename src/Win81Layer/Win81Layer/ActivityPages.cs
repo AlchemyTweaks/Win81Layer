@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -88,7 +89,49 @@ internal abstract class ActivityPage : Grid
 
 	protected virtual void Searched() { }
 
-	private bool _reading;
+	private bool _reading, _ahead;
+
+	private Task? _work;
+
+	private Action? _came;
+
+	// The window is about to be shown: what this page shows first is read now, so that it is there with the first drawing.
+	protected virtual bool ReadsAhead => false;
+
+	internal void Ahead()
+	{
+		if (ReadsAhead)
+		{
+			_ahead = true;
+			Tick();
+			if (_work?.Wait(10) == true)   // (3 ms; one that takes longer comes when it comes)
+			{
+				Came();
+			}
+		}
+	}
+
+	// The reading a page begins with, unless it was begun ahead.
+	protected void First()
+	{
+		if (!_ahead)
+		{
+			Tick();
+		}
+		_ahead = false;
+	}
+
+	private void Came()
+	{
+		if (Interlocked.Exchange(ref _came, null) is Action show)
+		{
+			show();
+			Listed = true;
+		}
+	}
+
+	// What was read is on the page.
+	internal bool Listed { get; private set; }
 
 	// Off the UI thread, one at a time; what comes back is given to take on the UI thread, if the page is still there.
 	protected void Ask<T>(Func<T?> read, Action<T> take) where T : class
@@ -98,12 +141,14 @@ internal abstract class ActivityPage : Grid
 			return;
 		}
 		_reading = true;
-		Task.Run(delegate
+		_work = Task.Run(delegate
 		{
 			T? r = null;
+			ActivityWindow.QaMark?.Invoke("ask");
 			try { r = read(); }
 			catch (Exception ex) { Logger.Log("Activity: " + GetType().Name + ": " + ex.Message); }
-			W.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			ActivityWindow.QaMark?.Invoke("came");
+			Volatile.Write(ref _came, delegate
 			{
 				_reading = false;
 				if (W.Over)
@@ -115,6 +160,7 @@ internal abstract class ActivityPage : Grid
 					take(r);
 				}
 			});
+			W.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)Came);
 		});
 	}
 
@@ -300,7 +346,9 @@ internal sealed class ConnectionsPage : ActivityPage
 
 	private Row? Chosen() => _rows.One(_sheet.Focused);
 
-	internal override void Enter() => Tick();
+	internal override void Enter() => First();
+
+	protected override bool ReadsAhead => true;
 
 	internal override void Tick() => Ask(NetTable.Read, delegate(List<NetTable.Line> lines)
 	{

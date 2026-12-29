@@ -845,7 +845,8 @@ internal sealed class SystemSearchIndex
 
     // Nothing asked for the index for 5 minutes and neither the Windows 7 menu nor PC settings is open (inUse): it is given
     // back (a couple of MB of managed memory while the shell idles). The next open loads the disk cache again off the UI
-    // thread and the menu fills in place when it arrives. true when it was released.
+    // thread and the menu fills in place when it arrives. true when it was released. When PC settings closes it goes at once
+    // (nowMs that much later), together with the rest of what the window took.
     internal static bool MaybeRelease(long nowMs, bool inUse)
     {
         if (inUse || Volatile.Read(ref s_working) != 0 || Volatile.Read(ref s_current) == null)
@@ -859,7 +860,7 @@ internal sealed class SystemSearchIndex
         Volatile.Write(ref s_current, null);
         Interlocked.Increment(ref s_revision);
         Volatile.Write(ref s_started, 0);
-        Logger.Log("Win7 Start: system index released after 5 min unused");
+        Logger.Log("Win7 Start: system index released");
         return true;
     }
 

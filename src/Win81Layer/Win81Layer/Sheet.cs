@@ -117,7 +117,7 @@ internal sealed class Sheet : Grid
 
 	private readonly Typeface _face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
-	private readonly Dictionary<(string, int, int), FormattedText> _texts = new Dictionary<(string, int, int), FormattedText>();
+	private readonly Dictionary<(string, int, int), OneLine> _texts = new Dictionary<(string, int, int), OneLine>();
 
 	private readonly Brush _heatInk, _good, _came, _went;
 
@@ -426,10 +426,10 @@ internal sealed class Sheet : Grid
 
 	// ---- drawing
 
-	private FormattedText Words(string text, double width, SheetTone tone)
+	private OneLine Words(string text, double width, SheetTone tone)
 	{
 		(string, int, int) key = (text, (int)width, (int)tone);
-		if (_texts.TryGetValue(key, out FormattedText? had))
+		if (_texts.TryGetValue(key, out OneLine? had))
 		{
 			return had;
 		}
@@ -439,13 +439,7 @@ internal sealed class Sheet : Grid
 		}
 		Brush ink = tone switch { SheetTone.Quiet => _pal.Ink2, SheetTone.Bad => _pal.Error, SheetTone.Good => _good, _ => _pal.Ink };
 		// (a line far too long for any screen is cut before it is laid out)
-		FormattedText t = new FormattedText(text.Length > 600 ? text.Substring(0, 600) : text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, _face, 12.5, ink, null, TextFormattingMode.Display, _dpi);
-		if (t.WidthIncludingTrailingWhitespace > width)
-		{
-			t.MaxTextWidth = Math.Max(8.0, width);
-			t.MaxLineCount = 1;
-			t.Trimming = TextTrimming.CharacterEllipsis;
-		}
+		OneLine t = new OneLine(text.Length > 600 ? text.Substring(0, 600) : text, _face, 12.5, ink, _dpi, Math.Max(8.0, width));
 		_texts[key] = t;
 		return t;
 	}
@@ -456,9 +450,9 @@ internal sealed class Sheet : Grid
 		{
 			return;
 		}
-		FormattedText t = Words(text, width, tone);
-		double at = right ? x + width - Math.Min(width, t.WidthIncludingTrailingWhitespace) : x;
-		dc.DrawText(t, new Point(Math.Round(at), Math.Round(y + (height - t.Height) / 2.0)));
+		OneLine t = Words(text, width, tone);
+		double at = right ? x + width - Math.Min(width, t.Width) : x;
+		t.Draw(dc, Math.Round(at), Math.Round(y + (height - t.Height) / 2.0));
 	}
 
 	protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -795,7 +789,7 @@ internal sealed class Sheet : Grid
 			{
 				string text = _s.Source.Text(row, c.Kind);
 				double room = width - 2.0 * Pad - (c == _s.Columns[0] ? Inward(_s.Source.Depth(row)) + (_s._branches ? Arrow : 0.0) + (_s.Source.Icons ? Pic : 0.0) : 0.0);
-				if (text.Length > 0 && _s._texts.TryGetValue((text, (int)room, (int)_s.Source.Tone(row, c.Kind)), out FormattedText? t) && t.Trimming != TextTrimming.None && !double.IsInfinity(t.MaxTextWidth) && t.MaxTextWidth > 0.0)
+				if (text.Length > 0 && _s._texts.TryGetValue((text, (int)room, (int)_s.Source.Tone(row, c.Kind)), out OneLine? t) && t.Cut)
 				{
 					ToolTip = new TextBlock { Text = text.Length > 1200 ? text.Substring(0, 1200) + "…" : text, TextWrapping = TextWrapping.Wrap, MaxWidth = 560.0 };
 					return;
@@ -1002,9 +996,9 @@ internal sealed class Sheet : Grid
 			{
 				string t = _s.Source.Text(i, c.Kind);
 				double lead = c == _s.Columns[0] ? Inward(_s.Source.Depth(i)) + (_s._branches ? Arrow : 0.0) + (_s.Source.Icons ? Pic : 0.0) : 0.0;
-				most = Math.Max(most, lead + _s.Words(t, 5000.0, SheetTone.Ink).WidthIncludingTrailingWhitespace);
+				most = Math.Max(most, lead + _s.Words(t, 5000.0, SheetTone.Ink).Width);
 			}
-			c.Width = Math.Clamp(Math.Ceiling(Math.Max(most, _s.Words(c.Title + "  ↓", 5000.0, SheetTone.Ink).WidthIncludingTrailingWhitespace)) + 2.0 * Pad + 2.0, 36.0, 1600.0);
+			c.Width = Math.Clamp(Math.Ceiling(Math.Max(most, _s.Words(c.Title + "  ↓", 5000.0, SheetTone.Ink).Width)) + 2.0 * Pad + 2.0, 36.0, 1600.0);
 			_s.After();
 		}
 

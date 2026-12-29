@@ -47,9 +47,10 @@ internal sealed class AboutWindow : Window
 		UseLayoutRounding = true;
 		FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		Background = _pal.Page;
+		bool glass = WindowGlass.On && !_pal.HighContrast;
+		Background = glass ? WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2) : _pal.Page;
 		Foreground = _pal.Ink;
-		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0), CornerRadius = default, UseAeroCaptionButtons = false });
+		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = WindowGlass.Frame(glass), CornerRadius = default, UseAeroCaptionButtons = false });
 		_facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104.0) });
 		_facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(222.0) });
 		StackPanel all = new StackPanel();
@@ -80,7 +81,15 @@ internal sealed class AboutWindow : Window
 				Close();
 			}
 		};
-		SourceInitialized += delegate { Look.RoundWindow(new WindowInteropHelper(this).Handle); };
+		SourceInitialized += delegate
+		{
+			nint h = new WindowInteropHelper(this).Handle;
+			Look.RoundWindow(h);
+			if (glass)
+			{
+				WindowGlass.Put(h, _pal.Dark);
+			}
+		};
 	}
 
 	// A screen on its foot, or a laptop, with the desktop picture of this PC on it.

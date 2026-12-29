@@ -41,25 +41,110 @@ public class RimBorder : Border
 		}
 	}
 
-	// Loaded comes after the popup got its place and before its first frame, so the screen still shows what is behind it.
+	// Loaded comes before the popup's first frame, so the screen still shows what is behind it. It can also come before the popup
+	// got its place: then this waits until the call that opens it is through, which is still before that frame.
 	private static void OnOpened(object sender, RoutedEventArgs e)
 	{
 		RimBorder b = (RimBorder)sender;
-		if (!GlassBack.On || PresentationSource.FromVisual(b)?.CompositionTarget is not CompositionTarget target)
+		if (PresentationSource.FromVisual(b) is System.Windows.Interop.HwndSource source && !IsWindowVisible(source.Handle))
+		{
+			b.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, (Action)delegate { if (b.IsLoaded) { Placed(b); } });
+			return;
+		}
+		Placed(b);
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool IsWindowVisible(nint window);
+
+	private static void Placed(RimBorder b)
+	{
+		if (!(GlassBack.On || PanelShadow.On) || PresentationSource.FromVisual(b)?.CompositionTarget is not CompositionTarget target)
 		{
 			b.SetGlass(null, default);
 			return;
 		}
 		Matrix m = target.TransformToDevice;
-		Point at = b.PointToScreen(default);
+		Point at = b.Resting(m);
 		b.TakeGlass(new System.Drawing.Rectangle((int)Math.Round(at.X), (int)Math.Round(at.Y), (int)Math.Round(b.ActualWidth * m.M11), (int)Math.Round(b.ActualHeight * m.M22)));
 	}
 
-	private static void OnClosed(object sender, RoutedEventArgs e) => ((RimBorder)sender).SetGlass(null, default);
+	private static void OnClosed(object sender, RoutedEventArgs e)
+	{
+		if (sender is RimBorder { IsVisible: false } b)
+		{
+			b.SetGlass(null, default);
+		}
+	}
+
+	// Where it is on the screen once its entrance (a few pixels of sliding) is over.
+	private Point Resting(Matrix m)
+	{
+		Point at = PointToScreen(default);
+		for (DependencyObject? d = this; d != null; d = VisualTreeHelper.GetParent(d))
+		{
+			if (d is UIElement { RenderTransform: TranslateTransform t })
+			{
+				at.Offset(-t.X * m.M11, -t.Y * m.M22);
+			}
+		}
+		return at;
+	}
 
 	// For the windows that stay alive between openings (Start, the Action Center): called just before they show, with the
 	// panel's place in device pixels.
-	internal void TakeGlass(System.Drawing.Rectangle place) => SetGlass(GlassBack.Behind(place, Background), default);
+	internal void TakeGlass(System.Drawing.Rectangle place)
+	{
+		SetGlass(GlassBack.Behind(place, Background), default);
+		Lift(place);
+	}
+
+	// ----- the shadow under it
+
+	private PanelShadow? _shadow;
+
+	private bool _watched;
+
+	private void Lift(System.Drawing.Rectangle? place)
+	{
+		if (!PanelShadow.On)
+		{
+			_shadow?.Hide();
+			return;
+		}
+		if (!_watched)
+		{
+			_watched = true;
+			IsVisibleChanged += delegate
+			{
+				if (!IsVisible)
+				{
+					_shadow?.Hide();
+				}
+				else if (Glass)
+				{
+					Lift(null);   // (a menu closed and opened again at once is not Loaded again)
+				}
+			};
+			Unloaded += delegate { if (!IsVisible) { _shadow?.Hide(); } };   // (a menu opened again at once is told of its closing afterwards)
+			SizeChanged += delegate { if (_shadow is { Shown: true }) { Lift(null); } };
+		}
+		// after the panel's own first picture
+		Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, (Action)delegate
+		{
+			if (!IsVisible || ActualWidth <= 0.0 || PresentationSource.FromVisual(this) is not System.Windows.Interop.HwndSource { CompositionTarget: { } target } source)
+			{
+				return;
+			}
+			Matrix m = target.TransformToDevice;
+			if (place == null)
+			{
+				Point at = Resting(m);
+				place = new System.Drawing.Rectangle((int)Math.Round(at.X), (int)Math.Round(at.Y), (int)Math.Round(ActualWidth * m.M11), (int)Math.Round(ActualHeight * m.M22));
+			}
+			(_shadow ??= new PanelShadow()).Show(source.Handle, place.Value, m.M11);
+		});
+	}
 
 	internal void SetGlass(ImageSource? glass, Size whole)
 	{
@@ -94,10 +179,14 @@ public class RimBorder : Border
 		{
 			dc.DrawRoundedRectangle(body, null, new Rect(0.0, 0.0, w, h), r, r);
 		}
-		if (t.Left > 0.0 && BorderBrush is Brush edge)
+		if (t.Left > 0.0 && _glass != null && w > 8.0 && h > 8.0)
+		{
+			Look.GlassEdge(dc, new Rect(0.0, 0.0, w, h), r, GlassBack.Tone(Background) is not Color { R: >= 0x80 });
+		}
+		else if (t.Left > 0.0 && BorderBrush is Brush edge)
 		{
 			double half = t.Left * 0.5;
-			Pen pen = new Pen(_glass != null && GlassBack.Tone(Background) is Color { R: < 0x80 } ? Look.GlassRim : edge, t.Left);
+			Pen pen = new Pen(edge, t.Left);
 			if (pen.CanFreeze)
 			{
 				pen.Freeze();

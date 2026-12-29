@@ -224,6 +224,9 @@ public sealed partial class PcSettingsWindow : Window
 
 	private bool _restSkinApplied;
 
+	// The side is Windows' live glass.
+	private bool _glassSide, _hadGlass;
+
 	private static string PaletteSignature()
 	{
 		AppSettings s = SettingsStore.FastSnapshot;
@@ -236,7 +239,7 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			accent = Colors.Transparent;
 		}
-		return string.Join("|", DarkRest.Visuals, ShellTheme.IsDark, ShellSkin.GlassOn, SystemParameters.HighContrast, s.SeasonalActive ?? "", s.StartBgMode ?? "", s.StartBgColor ?? "", accent.ToString(CultureInfo.InvariantCulture));
+		return string.Join("|", DarkRest.Visuals, ShellTheme.IsDark, ShellSkin.GlassOn, SystemParameters.HighContrast, s.SeasonalActive ?? "", s.StartBgMode ?? "", s.StartBgColor ?? "", accent.ToString(CultureInfo.InvariantCulture), WindowGlass.On, GlassBack.Kind);
 	}
 
 	// The palette, the Dark rest control family (or the normal one again) and the accent of the toggles, written into
@@ -268,9 +271,19 @@ public sealed partial class PcSettingsWindow : Window
 		base.Resources["MenuAccent"] = _pal.ToggleOn;
 		base.Resources["Metro81.LinkInk"] = _pal.Link;
 		ApplyScrollBrushes();
-		base.Background = _pal.Page;
+		_glassSide = WindowGlass.On && !_pal.HighContrast;
+		if (WindowChrome.GetWindowChrome(this) is { IsFrozen: false } chrome)
+		{
+			chrome.GlassFrameThickness = WindowGlass.Frame(_glassSide);
+		}
+		if (_glassSide || _hadGlass)
+		{
+			WindowGlass.Put(_hwnd, WindowGlass.IsDark(_pal.RailColor), _glassSide);
+			_hadGlass = true;
+		}
+		base.Background = _glassSide ? Brushes.Transparent : _pal.Page;
 		base.Foreground = _pal.Ink;
-		_rail.Background = _pal.Rail;
+		_rail.Background = _glassSide ? WindowGlass.Tint(_pal.RailColor, _pal.RailInk) : _pal.Rail;
 		_rail.BorderBrush = _pal.RailEdge;
 		_rail.BorderThickness = new Thickness(0.0, 0.0, _pal.RailEdge != null ? 1.0 : 0.0, 0.0);
 		_toolbar.Background = _pal.Page;
@@ -567,8 +580,6 @@ public sealed partial class PcSettingsWindow : Window
 
 		internal ListBoxItem Item = null!;
 
-		internal TextBlock? Label;
-
 		internal bool Visible = true;
 	}
 
@@ -827,15 +838,17 @@ public sealed partial class PcSettingsWindow : Window
 				{
 					continue;
 				}
-				NavEntry e = new NavEntry { Id = p.Id, Page = p };
-				e.Item = PageItem(p, out e.Label);
+				NavEntry e = new NavEntry { Id = p.Id, Page = p, Item = PageItem(p) };
 				e.Item.Margin = new Thickness(0.0, p.Group != group ? 9.0 : 0.0, 0.0, 0.0);
 				group = p.Group;
 				_entries.Add(e);
 			}
 			foreach (NavEntry e in _entries)
 			{
-				e.Item.Template = NavItemTemplate();
+				if (e.Item is not SideItem)
+				{
+					e.Item.Template = NavItemTemplate();
+				}
 				e.Item.MinHeight = 0.0;
 				e.Item.Padding = new Thickness(0.0);
 				e.Item.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
@@ -993,39 +1006,13 @@ public sealed partial class PcSettingsWindow : Window
 		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 26.0, 30.0);
 		foreach (NavEntry e in shown)
 		{
-			if (e.Item.Content is Grid g && g.Height != row)
-			{
-				g.Height = row;
-			}
+			e.Item.Height = row;
 		}
 	}
 
-	private ListBoxItem PageItem(HubPage p, out TextBlock label)
+	private ListBoxItem PageItem(HubPage p)
 	{
-		Grid g = new Grid { Height = Look.Premium ? 30.0 : 28.0 };
-		Border tile = MiniTile(p.Tile, p.Glyph, 20.0, 13.0);
-		tile.HorizontalAlignment = HorizontalAlignment.Left;
-		tile.Margin = new Thickness(8.0 + NavIndent, 0.0, 0.0, 0.0);
-		if (_pal.QuietRail && tile.Child is TextBlock sign)
-		{
-			// one accent for every page says nothing: the plain symbol, in the entry's own ink
-			tile.Background = Brushes.Transparent;
-			sign.FontSize = 16.0;
-			sign.Foreground = _pal.RailInk;
-		}
-		g.Children.Add(tile);
-		label = new TextBlock
-		{
-			Text = SidebarTitle(p),
-			FontFamily = SegoeUi,
-			FontSize = 13.5,
-			Foreground = _pal.RailInk,
-			VerticalAlignment = VerticalAlignment.Center,
-			Margin = new Thickness(Look.Premium ? 38.0 + NavIndent : 36.0, 0.0, 8.0 + NavInset.Right, 0.0),
-			TextTrimming = TextTrimming.CharacterEllipsis
-		};
-		g.Children.Add(label);
-		ListBoxItem item = new ListBoxItem { Content = g, Tag = p.Id, Padding = new Thickness(0.0) };
+		SideItem item = new SideItem(_pal, p.Tile, p.Glyph, SidebarTitle(p)) { Tag = p.Id };
 		AutomationProperties.SetName(item, SidebarTitle(p));
 		return item;
 	}
@@ -1074,9 +1061,9 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			e.Visible = EntryVisible(e.Id);
 			e.Item.Visibility = e.Visible ? Visibility.Visible : Visibility.Collapsed;
-			if (e.Page != null && e.Label != null)
+			if (e.Page != null && e.Item is SideItem side)
 			{
-				e.Label.Text = SidebarTitle(e.Page);
+				side.Word = SidebarTitle(e.Page);
 			}
 		}
 		FitSidebar();
@@ -1709,6 +1696,10 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			Navigate(HubCatalog.Resolve(page) ?? (_current.Length == 0 ? "home" : _current), row, push: false);
 		}
+		if (row == null && !_changedOnly)
+		{
+			FirstWhatIsSeen();
+		}
 		_root.Opacity = 0.0;
 		Show();
 		Activate();
@@ -1724,6 +1715,63 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		(_nav.SelectedItem as ListBoxItem)?.Focus();
 	}
+
+	private static PageColumn? ColumnOf(UIElement? page) => ((page as ScrollViewer)?.Content as Border)?.Child as PageColumn;
+
+	// Before the window shows. What is below its edge follows a little at a time once the first picture is there.
+	internal void FirstWhatIsSeen()
+	{
+		if (ColumnOf(_content.Child) is not PageColumn column)
+		{
+			return;
+		}
+		column.Only(Height - CaptionH);
+		void Step()
+		{
+			if (!_closed && column.More(260.0))
+			{
+				base.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)Step);
+			}
+		}
+		void Shown(object? sender, EventArgs e)
+		{
+			ContentRendered -= Shown;
+			base.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)Step);
+		}
+		ContentRendered += Shown;
+	}
+
+	// PC settings made and laid out once without being shown, while nobody is at the PC: what the first opening after a start of
+	// the shell has to load is then there. Nothing is read from the system for it.
+	internal static void Rehearse(StartScreen? start)
+	{
+		if (IsOpen)
+		{
+			return;
+		}
+		long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+		PcSettingsWindow w = new PcSettingsWindow(start!) { _dry = true };
+		try
+		{
+			w.Navigate("home", null, push: false);
+			FrameworkElement root = w._root;
+			w.Content = null;
+			foreach (object key in w.Resources.Keys)
+			{
+				root.Resources[key] = w.Resources[key];
+			}
+			root.Measure(new Size(980.0, 760.0));
+			root.Arrange(new Rect(0.0, 0.0, 980.0, 760.0));
+		}
+		finally
+		{
+			w.Close();
+		}
+		Logger.Log($"PC settings: made ready in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
+	}
+
+	// (nothing is read)
+	private bool _dry;
 
 	private double _assumedScale = 1.0;
 
@@ -1962,6 +2010,10 @@ public sealed partial class PcSettingsWindow : Window
 		base.OnSourceInitialized(e);
 		_hwnd = new WindowInteropHelper(this).Handle;
 		LiveHwnd = _hwnd;
+		if (_glassSide)
+		{
+			WindowGlass.Put(_hwnd, WindowGlass.IsDark(_pal.RailColor));
+		}
 		HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
 		if (!_themeSubscribed)
 		{
@@ -2222,6 +2274,22 @@ public sealed partial class PcSettingsWindow : Window
 	}
 
 	// QA / perf probe: one build of a page, in milliseconds (the page is not shown).
+	// QA: what each part of a new window takes to lay out, on its own (the window is not usable afterwards).
+	internal string QaParts()
+	{
+		List<string> said = new List<string>();
+		foreach ((string name, FrameworkElement part, Size size) in new (string, FrameworkElement, Size)[] { ("side", _railGrid, new Size(SidebarW, 760.0)), ("top", _toolbar, new Size(748.0, CaptionH)), ("page", _contentHost, new Size(748.0, 728.0)) })
+		{
+			System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+			part.Measure(size);
+			double measured = sw.Elapsed.TotalMilliseconds;
+			part.Arrange(new Rect(size));
+			part.UpdateLayout();
+			said.Add($"{name} {measured:0.0}+{sw.Elapsed.TotalMilliseconds - measured:0.0}");
+		}
+		return string.Join(", ", said);
+	}
+
 	internal double QaTimeBuild(string id)
 	{
 		System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();

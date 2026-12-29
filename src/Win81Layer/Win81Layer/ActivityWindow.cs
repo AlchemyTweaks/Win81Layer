@@ -144,7 +144,7 @@ internal sealed class ActivityWindow : Window
 
 	private readonly ActivityPage?[] _pages = new ActivityPage?[Kinds.Length];
 
-	private readonly Button[] _rail = new Button[Kinds.Length];
+	private readonly RailButton[] _rail = new RailButton[Kinds.Length];
 
 	private readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Background);
 
@@ -154,7 +154,7 @@ internal sealed class ActivityWindow : Window
 
 	private readonly Dictionary<uint, ProcessRow> _byPid = new Dictionary<uint, ProcessRow>();
 
-	private readonly List<TextBlock> _railWords = new List<TextBlock>();
+	private readonly List<RailButton> _railAll = new List<RailButton>();
 
 	private long _tableAt = long.MinValue / 2;
 
@@ -168,7 +168,8 @@ internal sealed class ActivityWindow : Window
 
 	private ColumnDefinition _railColumn = null!;
 
-	private FrameworkElement? _liveDot;
+	private readonly bool _glass;   // (the side is Windows' live glass)
+
 
 	private DispatcherTimer? _said, _asked;
 
@@ -221,7 +222,7 @@ internal sealed class ActivityWindow : Window
 				w.Height = Math.Min(w.Height, s.Height / k - 40.0);
 				w.Left = s.Left / k + (s.Width / k - w.Width) / 2.0;
 				w.Top = s.Top / k + (s.Height / k - w.Height) / 2.0;
-				w.ContentRendered += delegate { Logger.Log($"Activity: open in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms"); };
+				w.ContentRendered += delegate { Logger.Log($"Activity: open in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms{(w.Page?.Listed == true ? ", with its list" : "")}"); };
 				if (like is { } was)
 				{
 					w.ShowActivated = was.Active;
@@ -230,6 +231,7 @@ internal sealed class ActivityWindow : Window
 						(w.Left, w.Top, w.Width, w.Height) = (was.At.Left, was.At.Top, was.At.Width, was.At.Height);
 					}
 				}
+				w.Ahead();
 				((Window)w).Show();
 				if (like != null)
 				{
@@ -254,9 +256,12 @@ internal sealed class ActivityWindow : Window
 		}
 	}
 
+	internal static Action<string>? QaMark;   // the stages of an opening, for the test that times them
+
 	internal ActivityWindow(string? page = null)
 	{
 		_pal = HubPalette.Compute();
+		_glass = WindowGlass.On && !_pal.HighContrast;
 		Title = "Activity";
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
@@ -270,8 +275,8 @@ internal sealed class ActivityWindow : Window
 		FontSize = 13.5;
 		Topmost = Kept("ontop") == "1";
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 48.0, ResizeBorderThickness = new Thickness(5.0), GlassFrameThickness = new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0), CornerRadius = default, UseAeroCaptionButtons = false });
-		Background = _pal.Page;
+		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 48.0, ResizeBorderThickness = new Thickness(5.0), GlassFrameThickness = WindowGlass.Frame(_glass), CornerRadius = default, UseAeroCaptionButtons = false });
+		Background = _glass ? Brushes.Transparent : _pal.Page;
 		Foreground = _pal.Ink;
 		Resources["Hub.ScrollThumb"] = _pal.ScrollThumb;
 		Resources["Hub.ScrollThumbHover"] = _pal.ScrollThumbHover;
@@ -283,11 +288,18 @@ internal sealed class ActivityWindow : Window
 		Resources["Act.Ink2"] = _pal.Ink2;
 		Resources["Act.Card"] = _pal.Card;
 		Resources["Act.Edge"] = _pal.CardBorder;
+		QaMark?.Invoke("frame");
 		Content = Build();
+		QaMark?.Invoke("rail");
 		SourceInitialized += delegate
 		{
+			QaMark?.Invoke("handle");
 			nint h = new WindowInteropHelper(this).Handle;
 			Look.RoundWindow(h);
+			if (_glass)
+			{
+				WindowGlass.Put(h, _pal.Dark);
+			}
 			HwndSource.FromHwnd(h)?.AddHook(PcSettingsWindow.FillsTheRoom);
 		};
 		PreviewKeyDown += OnKey;
@@ -311,7 +323,8 @@ internal sealed class ActivityWindow : Window
 		string first = page ?? Kept("page") ?? Kinds[0].Name;
 		int at = Math.Max(0, Array.FindIndex(Kinds, k => k.Name == first));
 		Choose(at, enter: false);
-		Loaded += delegate { Awake(true); };
+		QaMark?.Invoke("page");
+		Loaded += delegate { QaMark?.Invoke("loaded"); Awake(true); };
 		StateChanged += delegate
 		{
 			Awake(WindowState != WindowState.Minimized);
@@ -320,11 +333,21 @@ internal sealed class ActivityWindow : Window
 		ShellTheme.Changed += Recolour;
 		Closed += delegate
 		{
-			ShellTheme.Changed -= Recolour;
 			if (WindowState == WindowState.Normal && ActualWidth > 0.0)
 			{
 				Keep("size", ActualWidth.ToString("0") + "x" + ActualHeight.ToString("0"));
 			}
+			Finish();
+			SaveKept();
+			AfterWindow.Closed();
+		};
+	}
+
+	private void Finish()
+	{
+		if (!Over)
+		{
+			ShellTheme.Changed -= Recolour;
 			Over = true;
 			Awake(false);
 			_said?.Stop();   // (a timer that runs holds the window)
@@ -337,9 +360,36 @@ internal sealed class ActivityWindow : Window
 				}
 			}
 			_table.Dispose();
-			SaveKept();
-			AfterWindow.Closed();
-		};
+		}
+	}
+
+	// The window made and laid out once without being shown, while nobody is at the PC: what the first opening after a start of
+	// the shell has to load is then there.
+	internal static void Rehearse()
+	{
+		if (_live != null)
+		{
+			return;
+		}
+		long t0 = Stopwatch.GetTimestamp();
+		ActivityWindow w = new ActivityWindow("Programs");
+		try
+		{
+			w.Ahead();
+			FrameworkElement root = (FrameworkElement)w.Content;
+			w.Content = null;
+			foreach (object key in w.Resources.Keys)
+			{
+				root.Resources[key] = w.Resources[key];
+			}
+			root.Measure(new Size(1040.0, 700.0));
+			root.Arrange(new Rect(0.0, 0.0, 1040.0, 700.0));
+		}
+		finally
+		{
+			w.Close();
+		}
+		Logger.Log($"Activity: made ready in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
 	}
 
 	// Light or dark was switched: the window is made again in the new colours, at the same place and page. While it records,
@@ -371,6 +421,15 @@ internal sealed class ActivityWindow : Window
 	internal (string Page, bool Dark) QaNow => (Kinds[_on].Name, _pal.Dark);
 
 	private bool _awake;
+
+	internal bool Opening { get; private set; }
+
+	internal void Ahead()
+	{
+		Opening = true;
+		Page?.Ahead();
+		Opening = false;
+	}
 
 	private void Awake(bool on)
 	{
@@ -579,6 +638,19 @@ internal sealed class ActivityWindow : Window
 		all.ColumnDefinitions.Add(_railColumn);
 		all.ColumnDefinitions.Add(new ColumnDefinition());
 
+		if (_glass)
+		{
+			// the side is glass, the rest a plain page with a hairline between them
+			Border side = new Border { Background = WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2) };
+			Border page = new Border { Background = _pal.Page, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0) };
+			Grid.SetColumn(page, 1);
+			foreach (Border b in new[] { side, page })
+			{
+				Grid.SetRowSpan(b, 4);
+				all.Children.Add(b);
+			}
+		}
+
 		Grid top = new Grid();
 		Grid.SetColumnSpan(top, 2);
 		TextBlock title = Text("Activity", 16.0, _pal.Ink, Semi);
@@ -631,11 +703,6 @@ internal sealed class ActivityWindow : Window
 			_rail[i] = RailItem(Kinds[i].Glyph, Kinds[i].Name, Kinds[i].About, () => Choose(which));
 			DockPanel.SetDock(_rail[i], Dock.Top);
 			rail.Children.Add(_rail[i]);
-			if (Kinds[i].Name == "Live events")
-			{
-				_liveDot = new System.Windows.Shapes.Ellipse { Width = 7.0, Height = 7.0, Fill = _pal.Error, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(23.0, 7.0, 0.0, 0.0), Visibility = Visibility.Collapsed };
-				((Grid)_rail[i].Content).Children.Add(_liveDot);
-			}
 		}
 		Button more = RailItem(0xE712, "Options", "How often it reads, always on top", null);
 		more.Click += delegate { Options(more); };
@@ -664,22 +731,19 @@ internal sealed class ActivityWindow : Window
 		return all;
 	}
 
-	private Button RailItem(int glyph, string name, string about, Action? act)
+	private RailButton RailItem(int glyph, string name, string about, Action? act)
 	{
-		Grid g = new Grid();
-		TextBlock sign = Text(char.ConvertFromUtf32(glyph), 15.0, _pal.Ink2, Glyphs), word = Text(name, 13.5, _pal.Ink2);
-		sign.Margin = new Thickness(9.0, 0.0, 0.0, 0.0);
-		sign.HorizontalAlignment = HorizontalAlignment.Left;
-		word.Margin = new Thickness(38.0, 0.0, 6.0, 1.0);
-		g.Children.Add(sign);
-		g.Children.Add(word);
-		_railWords.Add(word);
-		Button b = Soft(g, name, act ?? delegate { }, wide: true);
-		b.Height = 34.0;
-		b.Margin = new Thickness(0.0, 0.0, 0.0, 2.0);
-		b.ToolTip = about;
+		RailButton b = new RailButton(_pal, char.ConvertFromUtf32(glyph), name) { Height = 34.0, Margin = new Thickness(0.0, 0.0, 0.0, 2.0), Cursor = Cursors.Arrow, ToolTip = about };
+		b.SetResourceReference(FocusVisualStyleProperty, "Metro81.Focus");
+		AutomationProperties.SetName(b, name);
+		WindowChrome.SetIsHitTestVisibleInChrome(b, true);
+		if (act != null)
+		{
+			b.Click += delegate { act(); };
+		}
 		ToolTipService.SetPlacement(b, PlacementMode.Right);
 		ToolTipService.SetInitialShowDelay(b, 700);
+		_railAll.Add(b);
 		return b;
 	}
 
@@ -687,9 +751,9 @@ internal sealed class ActivityWindow : Window
 	{
 		bool small = ActualWidth < 860.0;
 		_railColumn.Width = new GridLength(small ? 56.0 : 184.0);
-		foreach (TextBlock t in _railWords)
+		foreach (RailButton b in _railAll)
 		{
-			t.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+			b.Small = small;
 		}
 	}
 
@@ -697,15 +761,8 @@ internal sealed class ActivityWindow : Window
 	{
 		for (int i = 0; i < _rail.Length; i++)
 		{
-			_rail[i].Background = i == _on ? _pal.Pressed : Brushes.Transparent;
-			foreach (TextBlock t in ((Grid)_rail[i].Content).Children.OfType<TextBlock>())
-			{
-				t.Foreground = i == _on ? _pal.Ink : _pal.Ink2;
-			}
-		}
-		if (_liveDot != null)
-		{
-			_liveDot.Visibility = _pages.OfType<LivePage>().Any(p => p.Running) ? Visibility.Visible : Visibility.Collapsed;
+			_rail[i].On = i == _on;
+			_rail[i].Dot = Kinds[i].Name == "Live events" && _pages.OfType<LivePage>().Any(p => p.Running);
 		}
 	}
 

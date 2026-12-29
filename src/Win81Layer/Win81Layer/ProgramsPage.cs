@@ -42,9 +42,7 @@ internal sealed class ActivityRow : INotifyPropertyChanged
 
 	public string Name { get => _name; set => Set(ref _name, value, nameof(Name)); }
 
-	public string Note { get => _note; set { if (Set(ref _note, value, nameof(Note))) { Tell(nameof(NoteShown)); } } }
-
-	public Visibility NoteShown => _note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+	public string Note { get => _note; set => Set(ref _note, value, nameof(Note)); }
 
 	public string Cpu { get => _cpu; set => Set(ref _cpu, value, nameof(Cpu)); }
 
@@ -56,15 +54,11 @@ internal sealed class ActivityRow : INotifyPropertyChanged
 
 	public ImageSource? Icon { get => _icon; set => Set(ref _icon, value, nameof(Icon)); }
 
-	public bool Open { get => _open; set { if (Set(ref _open, value, nameof(Open))) { Tell(nameof(Turn)); } } }
-
-	public double Turn => _open ? 90.0 : 0.0;
+	public bool Open { get => _open; set => Set(ref _open, value, nameof(Open)); }
 
 	public bool CanEnd { get => _canEnd; set => Set(ref _canEnd, value, nameof(CanEnd)); }
 
 	public Visibility Many => App != null && App.Rows.Count > 1 ? Visibility.Visible : Visibility.Hidden;
-
-	public Thickness Inset => new Thickness(Child ? 26.0 : 0.0, 0.0, 0.0, 0.0);
 
 	public double Height => Child ? 28.0 : 40.0;
 
@@ -101,7 +95,7 @@ internal sealed class ProgramsPage : ActivityPage
 
 	private readonly TextBlock[] _heads = new TextBlock[4];
 
-	private ListBox _list = null!;
+	private ProgramList _list = null!;
 
 	private ActivityModel.Reading? _reading;
 
@@ -133,7 +127,9 @@ internal sealed class ProgramsPage : ActivityPage
 		Children.Add(running);
 	}
 
-	internal override void Enter() => Tick();
+	internal override void Enter() => First();
+
+	protected override bool ReadsAhead => true;
 
 	internal override void Tick()
 	{
@@ -168,12 +164,11 @@ internal sealed class ProgramsPage : ActivityPage
 			head.Children.Add(b);
 		}
 		g.Children.Add(head);
-		_list = new ListBox
+		_list = new ProgramList
 		{
+			Pal = Pal,
 			ItemsSource = _rows,
 			Template = ListTemplate,
-			ItemTemplate = RowTemplate(),
-			ItemContainerStyle = ContainerStyle(),
 			Background = Brushes.Transparent,
 			BorderThickness = default,
 			HorizontalContentAlignment = HorizontalAlignment.Stretch
@@ -213,8 +208,6 @@ internal sealed class ProgramsPage : ActivityPage
 		return g;
 	}
 
-	private const string Ns = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
-
 	private static ControlTemplate? _listTemplate;
 
 	private static ControlTemplate ListTemplate
@@ -239,43 +232,15 @@ internal sealed class ProgramsPage : ActivityPage
 		}
 	}
 
-	private Style ContainerStyle()
-	{
-		Resources["Act.Hover"] = Pal.RowHover;
-		Resources["Act.Selected"] = Pal.Pressed;
-		Resources["Act.Ink2"] = Pal.Ink2;
-		Resources["Act.Ink"] = Pal.Ink;
-		Resources["Act.Card"] = Pal.Card;
-		Resources["Act.Edge"] = Pal.CardBorder;
-		string radius = Look.Premium ? "8" : "0";
-		return (Style)XamlReader.Parse("<Style " + Ns + " TargetType=\"ListBoxItem\"><Setter Property=\"FocusVisualStyle\" Value=\"{x:Null}\" /><Setter Property=\"HorizontalContentAlignment\" Value=\"Stretch\" /><Setter Property=\"Template\"><Setter.Value><ControlTemplate TargetType=\"ListBoxItem\">"
-			+ "<Border x:Name=\"Bd\" Background=\"Transparent\" CornerRadius=\"" + radius + "\" Margin=\"0,0,12,0\"><ContentPresenter /></Border>"
-			+ "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Act.Hover}\" /></Trigger>"
-			+ "<Trigger Property=\"IsSelected\" Value=\"True\"><Setter TargetName=\"Bd\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
-	}
-
-	private static DataTemplate RowTemplate()
-	{
-		string radius = Look.Premium ? "6" : "0";
-		string flat = "<Button.Template><ControlTemplate TargetType=\"Button\"><Border x:Name=\"B\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\" BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"" + radius + "\"><ContentPresenter HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" /></Border>"
-			+ "<ControlTemplate.Triggers><Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"B\" Property=\"Background\" Value=\"{DynamicResource Act.Selected}\" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>";
-		string number(string path, int column) => "<TextBlock Grid.Column=\"" + column + "\" Text=\"{Binding " + path + "}\" HorizontalAlignment=\"Right\" VerticalAlignment=\"Center\" Foreground=\"{DynamicResource Act.Ink}\" />";
-		return (DataTemplate)XamlReader.Parse("<DataTemplate " + Ns + "><Grid Height=\"{Binding Height}\" Margin=\"8,0,4,0\" Background=\"Transparent\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"84\" /><ColumnDefinition Width=\"80\" /><ColumnDefinition Width=\"92\" /><ColumnDefinition Width=\"78\" /></Grid.ColumnDefinitions>"
-			+ "<DockPanel Margin=\"{Binding Inset}\"><Button x:Name=\"Arrow\" Visibility=\"{Binding Many}\" Width=\"18\" Height=\"24\" Focusable=\"False\" Background=\"Transparent\" BorderThickness=\"0\" AutomationProperties.Name=\"Show its processes\">" + flat
-			+ "<TextBlock Text=\"&#xE76C;\" FontFamily=\"Segoe Fluent Icons, Segoe MDL2 Assets\" FontSize=\"9\" Foreground=\"{DynamicResource Act.Ink2}\" RenderTransformOrigin=\"0.5,0.5\"><TextBlock.RenderTransform><RotateTransform Angle=\"{Binding Turn}\" /></TextBlock.RenderTransform></TextBlock></Button>"
-			+ "<Image Source=\"{Binding Icon}\" Width=\"20\" Height=\"20\" Margin=\"4,0,10,0\" RenderOptions.BitmapScalingMode=\"HighQuality\" />"
-			+ "<StackPanel VerticalAlignment=\"Center\"><TextBlock Text=\"{Binding Name}\" Foreground=\"{DynamicResource Act.Ink}\" TextTrimming=\"CharacterEllipsis\" /><TextBlock Text=\"{Binding Note}\" Visibility=\"{Binding NoteShown}\" FontSize=\"11.5\" Foreground=\"{DynamicResource Act.Ink2}\" TextTrimming=\"CharacterEllipsis\" /></StackPanel></DockPanel>"
-			+ number("Mem", 1) + number("Cpu", 2) + number("Io", 3)
-			+ "<Button x:Name=\"EndIt\" Grid.Column=\"4\" Content=\"{Binding End}\" Focusable=\"False\" Height=\"24\" Width=\"66\" HorizontalAlignment=\"Right\" FontSize=\"12\" Visibility=\"Hidden\" Foreground=\"{DynamicResource Act.Ink}\" Background=\"{DynamicResource Act.Card}\" BorderBrush=\"{DynamicResource Act.Edge}\" BorderThickness=\"1\">" + flat + "</Button></Grid>"
-			+ "<DataTemplate.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding=\"{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}\" Value=\"True\" /><Condition Binding=\"{Binding CanEnd}\" Value=\"True\" /></MultiDataTrigger.Conditions><Setter TargetName=\"EndIt\" Property=\"Visibility\" Value=\"Visible\" /></MultiDataTrigger>"
-			+ "<MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding=\"{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}\" Value=\"True\" /><Condition Binding=\"{Binding CanEnd}\" Value=\"True\" /></MultiDataTrigger.Conditions><Setter TargetName=\"EndIt\" Property=\"Visibility\" Value=\"Visible\" /></MultiDataTrigger></DataTemplate.Triggers></DataTemplate>");
-	}
-
 	// ---- reading and showing
 
 	internal void Take(ActivityModel.Reading r)
 	{
 		bool first = _reading == null;
+		if (first)
+		{
+			ActivityWindow.QaMark?.Invoke("read");
+		}
 		_reading = r;
 		_tileValues[0].Text = first ? "" : (r.Cpu * 100.0).ToString("0") + " %";
 		_tileValues[1].Text = (r.MemoryUsed / 1073741824.0).ToString("0.0") + " of " + (r.MemoryAll / 1073741824.0).ToString("0.0") + " GB";
@@ -289,8 +254,9 @@ internal sealed class ProgramsPage : ActivityPage
 		}
 		_tileLines[1].Add((double)r.MemoryUsed / Math.Max(1L, r.MemoryAll));
 		Fill();
-		if (first && W.IsVisible)
+		if (first && (W.IsVisible || W.Opening))
 		{
+			ActivityWindow.QaMark?.Invoke("filled");
 			// what the processor does is known only from the second reading on
 			W.Soon(Tick);
 		}

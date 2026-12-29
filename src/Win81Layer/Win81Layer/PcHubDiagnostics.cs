@@ -1055,6 +1055,9 @@ internal static partial class PcHubDiagnostics
 		FrameworkElement? two = w.QaRowElement("launcher.lightrender");
 		double h1 = one?.ActualHeight ?? -1;
 		double h2 = two?.ActualHeight ?? -1;
+		SideItem[] side = w.QaNav.Items.OfType<SideItem>().Where(i => i.IsVisible || i.Visibility == Visibility.Visible).ToArray();
+		string[] covered = side.Where(i => VisualTreeHelper.GetChildrenCount(i) > 0 || i.Word.Length == 0).Select(i => i.Word + "").ToArray();
+		Check("side-draws-itself", side.Length > 8 && covered.Length == 0 && side.Count(i => i.IsSelected) <= 1, $"{side.Length} entries, covered by a template: {(covered.Length == 0 ? "none" : string.Join(", ", covered))}");
 		Check("layout", noHorizontal && sidebarFits && column <= 640.5 && column > 300 && Math.Abs(h1 - 52) < 0.5 && Math.Abs(h2 - 52) < 0.5 && RowHeightsOk(w),
 			$"no horizontal at 780x520={noHorizontal} sidebar fits={sidebarFits} (scrollable {navScroll?.ScrollableHeight:0.#}) column={column:0.#} two-line rows {h1:0.#}/{h2:0.#} one-line={_oneLine}");
 	}

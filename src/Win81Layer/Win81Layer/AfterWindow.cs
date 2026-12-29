@@ -43,6 +43,7 @@ internal static class AfterWindow
 				_wait.Stop();
 				if (next == Next.Now)
 				{
+					SystemSearchIndex.MaybeRelease(Environment.TickCount64 + SystemSearchIndex.ReleaseAfterMs, inUse: false);   // (back from its file in 50 ms, off this thread)
 					_ = GiveBack();
 				}
 				else if (next == Next.Later)
@@ -67,7 +68,7 @@ internal static class AfterWindow
 
 	// UI thread. In this order: the collection finds the closed window, the next drawing passes let go of its picture, and only
 	// then are there free pages in the heaps.
-	internal static async Task GiveBack(bool test = false)
+	internal static async Task GiveBack(bool test = false, bool pages = true)
 	{
 		try
 		{
@@ -88,7 +89,7 @@ internal static class AfterWindow
 				{
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);   // what the finalizers have let go of
 				}
-				NativeShell.TrimSelf();
+				NativeShell.TrimSelf(pages);
 			});
 			Logger.Log($"[idle] a window was closed: private {held / 1048576} -> {Private() / 1048576} MB, in memory {before / 1048576} -> {Environment.WorkingSet / 1048576} MB");
 		}

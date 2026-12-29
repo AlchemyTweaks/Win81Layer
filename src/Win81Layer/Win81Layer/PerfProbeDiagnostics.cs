@@ -1505,6 +1505,9 @@ internal static partial class PerfProbeDiagnostics
 		UnitCheck("compact-release-rate-limited", ok16, "released again after 5 min -> waits for 10 min since the last one, and is not lost");
 		bool ok17 = AfterWindow.Decide(false, false, 1499L, 1) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 1500L, 1) == AfterWindow.Next.Now
 			&& AfterWindow.Decide(false, true, 9 * S, 5) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 0L, 60) == AfterWindow.Next.Later && AfterWindow.Decide(true, false, 9 * S, 1) == AfterWindow.Next.Never;
+		bool ok18 = FirstOpenings.Due(0, 25 * S, 4 * S, false, true) && FirstOpenings.Due(1, 90 * S, 60 * S, false, true) && !FirstOpenings.Due(0, 24 * S, 4 * S, false, true) && !FirstOpenings.Due(0, 90 * S, 3 * S, false, true)
+			&& !FirstOpenings.Due(0, 90 * S, 4 * S, true, true) && !FirstOpenings.Due(0, 90 * S, 4 * S, false, false) && !FirstOpenings.Due(2, 90 * S, 4 * S, false, true);
+		UnitCheck("first-openings-when-nobody-is-there", ok18, "25 s after the start and 4 s without input -> one each time, twice; earlier, in use, something open or a small PC -> not");
 		UnitCheck("after-window-waits-for-a-pause", ok17, "input 1.4 s ago -> waits, 1.5 s -> now; Start open -> waits; no pause for a minute -> with the upkeep; opened again -> not at all");
 	}
 

@@ -536,7 +536,7 @@ public sealed partial class PcSettingsWindow
 
 		internal readonly string Id;
 
-		internal readonly StackPanel Column;
+		internal readonly PageColumn Column;
 
 		private StackPanel? _card;
 
@@ -546,7 +546,7 @@ public sealed partial class PcSettingsWindow
 		{
 			_w = w;
 			Id = id;
-			Column = new StackPanel
+			Column = new PageColumn
 			{
 				MaxWidth = ColumnMax,
 				HorizontalAlignment = HorizontalAlignment.Stretch
@@ -760,6 +760,10 @@ public sealed partial class PcSettingsWindow
 	// Reads a value off the UI thread and applies it when it arrives (only if the page that asked is still shown).
 	private void ReadAsync<T>(Func<T> read, Action<T> apply)
 	{
+		if (_dry)
+		{
+			return;
+		}
 		int gen = _buildGen;
 		_pending++;
 		Task.Run(read).ContinueWith(delegate(Task<T> t)

@@ -103,7 +103,12 @@ internal sealed class WidgetCard : Decorator
 			fill = b;
 		}
 		dc.DrawRoundedRectangle(fill, null, body, r, r);
-		Pen rim = new Pen(_tone.IsDark ? (_glass != null ? Look.GlassRim : Look.Rim) : LightRim, 1.0);
+		if (_glass != null)
+		{
+			Look.GlassEdge(dc, body, r, _tone.IsDark);
+			return;
+		}
+		Pen rim = new Pen(_tone.IsDark ? Look.Rim : LightRim, 1.0);
 		rim.Freeze();
 		dc.DrawRoundedRectangle(null, rim, new Rect(body.X + 0.5, body.Y + 0.5, w - 1.0, h - 1.0), Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
 	}

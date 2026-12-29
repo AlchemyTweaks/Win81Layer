@@ -216,7 +216,36 @@ public static class Look
 	public static readonly Brush Rim = Vertical(Color.FromArgb(0x34, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x14, 0xFF, 0xF4, 0xE8));
 
 	// Glass catches more light along its edge.
-	internal static readonly Brush GlassRim = Vertical(Color.FromArgb(0x5C, 0xFF, 0xF8, 0xF0), Color.FromArgb(0x1C, 0xFF, 0xF4, 0xE8));
+
+	// A dark hairline outside, light caught just inside it, most of it above: what tells a pane of glass from a painted one.
+	internal static void GlassEdge(DrawingContext dc, Rect at, double r, bool dark)
+	{
+		dc.DrawRoundedRectangle(null, dark ? HairDark : HairLight, new Rect(at.X + 0.5, at.Y + 0.5, Math.Max(0.0, at.Width - 1.0), Math.Max(0.0, at.Height - 1.0)), Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
+		dc.DrawRoundedRectangle(null, dark ? ShineDark : ShineLight, new Rect(at.X + 1.5, at.Y + 1.5, Math.Max(0.0, at.Width - 3.0), Math.Max(0.0, at.Height - 3.0)), Math.Max(0.0, r - 1.5), Math.Max(0.0, r - 1.5));
+	}
+
+	private static readonly Pen HairDark = Line(Solid(Color.FromArgb(0x78, 0x00, 0x00, 0x00))), HairLight = Line(Solid(Color.FromArgb(0x30, 0x00, 0x00, 0x00)));
+
+	private static readonly Pen ShineDark = Line(Lit(0x66, 0x1E, 0x2E)), ShineLight = Line(Lit(0xD0, 0x80, 0x60));
+
+	private static Pen Line(Brush b)
+	{
+		Pen p = new Pen(b, 1.0);
+		p.Freeze();
+		return p;
+	}
+
+	// strong at the top, soft along the sides, a little again at the foot
+	private static Brush Lit(byte top, byte side, byte foot)
+	{
+		LinearGradientBrush b = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(0.0, 1.0) };
+		b.GradientStops.Add(new GradientStop(Color.FromArgb(top, 0xFF, 0xFA, 0xF4), 0.0));
+		b.GradientStops.Add(new GradientStop(Color.FromArgb(side, 0xFF, 0xFA, 0xF4), 0.35));
+		b.GradientStops.Add(new GradientStop(Color.FromArgb(side, 0xFF, 0xFA, 0xF4), 0.8));
+		b.GradientStops.Add(new GradientStop(Color.FromArgb(foot, 0xFF, 0xFA, 0xF4), 1.0));
+		b.Freeze();
+		return b;
+	}
 
 	// The strip at a glass panel's foot: a little darker than the glass.
 	internal static readonly Brush Dim = Solid(Color.FromArgb(0x26, 0x00, 0x00, 0x00));

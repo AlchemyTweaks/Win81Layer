@@ -58,10 +58,11 @@ internal sealed class QuickLookWindow : Window
 		WindowStartupLocation = WindowStartupLocation.Manual;
 		FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		Background = _pal.Page;
+		bool glass = WindowGlass.On && !_pal.HighContrast;
+		Background = glass ? WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2) : _pal.Page;
 		Foreground = _name.Foreground = _pal.Ink;
 		_facts.Foreground = _pal.Ink2;
-		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0), CornerRadius = default, UseAeroCaptionButtons = false });
+		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = WindowGlass.Frame(glass), CornerRadius = default, UseAeroCaptionButtons = false });
 		_openText.Foreground = _pal.Ink;
 		_open = new Border { Child = _openText, Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.ControlRadius, Padding = new Thickness(11.0, 3.0, 11.0, 4.0), Margin = new Thickness(0.0, 0.0, 10.0, 0.0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
 		_open.MouseEnter += delegate { _open.Background = _pal.RowHover; };
@@ -92,6 +93,11 @@ internal sealed class QuickLookWindow : Window
 			nint h = new WindowInteropHelper(this).Handle;
 			Look.RoundWindow(h);
 			SetWindowLongPtrW(h, -20, GetWindowLongPtrW(h, -20) | 0x08000000 | 0x80);   // (never active, not among the windows)
+			if (glass)
+			{
+				WindowGlass.Put(h, _pal.Dark);
+				ContentRendered += delegate { WindowGlass.LooksActive(h); };
+			}
 		};
 		Closed += delegate
 		{

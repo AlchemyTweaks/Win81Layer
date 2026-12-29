@@ -42,6 +42,14 @@ internal static partial class PerfProbeDiagnostics
 		double openPriv = 0.0;
 		long managedWarm = managed0;
 		double privWarm = priv0;
+		WindowGlass.Qa = Environment.GetCommandLineArgs().Contains("--glass");
+		if (Environment.GetCommandLineArgs().Contains("--rehearsed"))
+		{
+			Stopwatch once = Stopwatch.StartNew();
+			PcSettingsWindow.Rehearse(null);
+			Note($"rehearsed in {once.Elapsed.TotalMilliseconds:0.0} ms, windows left {Application.Current.Windows.Count}");
+			await Delay(500);
+		}
 		for (int i = 0; i < 6; i++)
 		{
 			Stopwatch sw = Stopwatch.StartNew();
@@ -58,6 +66,7 @@ internal static partial class PerfProbeDiagnostics
 			NoActivate(w);
 			double handle = sw.Elapsed.TotalMilliseconds;
 			w.OpenCategory("home");
+			w.FirstWhatIsSeen();
 			double page = sw.Elapsed.TotalMilliseconds;
 			w.Show();
 			double shown = sw.Elapsed.TotalMilliseconds;
@@ -91,6 +100,14 @@ internal static partial class PerfProbeDiagnostics
 			}
 			// a user does not reopen PC settings within a frame of closing it: let the closed window's HWND go first
 			await Delay(600);
+		}
+		for (int i = 0; i < 3; i++)
+		{
+			PcSettingsWindow w = new PcSettingsWindow(null!) { Width = 980.0, Height = 760.0 };
+			w.OpenCategory("home");
+			Note("parts: " + w.QaParts());
+			w.Close();
+			await Delay(300);
 		}
 		anchor.Close();
 		await Delay(500);

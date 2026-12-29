@@ -53,9 +53,9 @@ internal static class GlassBack
 
 	// How a material treats what is behind it. Step: how much smaller the copy is; Radius: of each of the three blur passes,
 	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least.
-	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read);
+	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true);
 
-	private static Material Of(string kind) => kind == ClearId ? new Material(4, 3, 0.22, 1.25, 3.7) : new Material(8, 3, 0.36, 1.5, 4.5);
+	private static Material Of(string kind) => kind == ClearId ? new Material(4, 3, 0.22, 1.35, 3.7) : new Material(8, 3, 0.36, 1.7, 4.5);
 
 	// The body for a panel at this place of the screen (device pixels); null keeps the plain body.
 	internal static ImageSource? Behind(Rectangle at, Brush? body)
@@ -276,6 +276,13 @@ internal static class GlassBack
 		bool dark = Light(body.R, body.G, body.B) < 0.3;
 		double limit = dark ? Darkest(m.Read) : Lightest(m.Read);
 		double r0 = body.R, g0 = body.G, b0 = body.B;
+		// Light falls on the pane from above and is caught along its edge; below, a white window behind it is held back a little
+		// more than the text needs, so the pane has a top and a foot there too and is not one flat grey.
+		double[] fall = new double[s.H];
+		for (int y = 0; y < s.H; y++)
+		{
+			fall[y] = m.Shine ? Math.Exp(-(y + 0.5) / s.H / 0.18) : 0.0;
+		}
 		for (int i = 0; i < s.C.Length; i += 3)
 		{
 			double r = s.C[i], g = s.C[i + 1], b = s.C[i + 2];
@@ -283,11 +290,22 @@ internal static class GlassBack
 			r = Mix(y + (r - y) * m.Colour, r0, m.Tint);
 			g = Mix(y + (g - y) * m.Colour, g0, m.Tint);
 			b = Mix(y + (b - y) * m.Colour, b0, m.Tint);
+			double most = limit;
+			if (m.Shine)
+			{
+				int at = i / 3, row = at / s.W, column = at - row * s.W;
+				bool edge = row == 0 || row == s.H - 1 || column == 0 || column == s.W - 1;
+				double lift = 0.055 * fall[row] + (edge ? 0.035 : 0.0);
+				r += (255.0 - r) * lift;
+				g += (255.0 - g) * lift;
+				b += (255.0 - b) * lift;
+				most = limit * (edge ? 1.0 : 0.78 + 0.22 * fall[row]);
+			}
 			double light = Light(r, g, b);
 			if (dark)
 			{
 				// from two thirds of the limit upwards the light levels off towards it
-				double knee = limit * 0.6, room = limit - knee;
+				double knee = most * 0.6, room = most - knee;
 				if (light > knee)
 				{
 					double k = (knee + room * (1.0 - Math.Exp(-(light - knee) / room))) / light;
@@ -453,7 +471,7 @@ internal static class GlassBack
 		{
 			return null;
 		}
-		Material m = Of(kind) with { Step = 8, Radius = kind == ClearId ? 1 : 3 };
+		Material m = Of(kind) with { Step = 8, Radius = kind == ClearId ? 1 : 3, Shine = false };   // (the cards are cut out of it anywhere)
 		string? path = picture ?? DesktopWallpaperApi.PathAt(monitor) ?? TaskbarTheme.WallpaperPath();
 		Small s = Wallpaper(path, WallpaperPosition(), System.Windows.SystemColors.DesktopColor, monitor, monitor, m.Step);
 		Blur(s, m.Radius);

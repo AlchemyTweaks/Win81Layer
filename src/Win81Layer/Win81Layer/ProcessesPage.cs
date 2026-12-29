@@ -210,8 +210,10 @@ internal sealed class ProcessesPage : ActivityPage
 	internal override void Enter()
 	{
 		_sheet.Focusable.Focus();
-		Tick();
+		First();
 	}
+
+	protected override bool ReadsAhead => true;
 
 	internal override void Leave() => _model.Net.Wanted = false;
 

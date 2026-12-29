@@ -65,7 +65,8 @@ public static class NativeShell
 	// Trim the launcher's OWN working set. Pages fault back in on next use, but idle RAM — decoded Start tile art,
 	// flyout surfaces, GC segments freed after heavy UI — is returned to the OS, cutting the Task-Manager footprint.
 	// Cheap; only call at natural idle points (Start/flyout close, slow idle tick), never per-frame.
-	public static void TrimSelf()
+	// pages: the pages in memory too, not only what is free in the heaps. They come back one by one as they are used again.
+	public static void TrimSelf(bool pages = true)
 	{
 		try
 		{
@@ -79,6 +80,10 @@ public static class NativeShell
 		}
 		catch
 		{
+		}
+		if (!pages)
+		{
+			return;
 		}
 		try
 		{
