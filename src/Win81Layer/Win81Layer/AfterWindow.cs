@@ -1,0 +1,106 @@
+#nullable enable
+
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Win81Layer;
+
+// The task manager or PC settings was closed. The shell allocates too little afterwards for a collection to come by itself, so
+// what the window took would stay for as long as the shell runs. It is given back once, at the first short pause of the mouse
+// and the keyboard: the collection stops every managed thread for about 20 ms, the one with the mouse hook too.
+internal static class AfterWindow
+{
+	internal const long PauseMs = 1500L;
+
+	internal const int Tries = 60;
+
+	private static DispatcherTimer? _wait;
+
+	private static int _tried;
+
+	// UI thread
+	internal static void Closed()
+	{
+		if (SettingsStore.ReadOnlyDiagnostics || PerfProbe.Active)
+		{
+			return;
+		}
+		_tried = 0;
+		if (_wait == null)
+		{
+			_wait = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1.0) };
+			_wait.Tick += delegate
+			{
+				Next next = Decide(ActivityWindow.IsOpen || PcSettingsWindow.IsOpen, IdleMaintenance.Live?.Busy ?? false, ShellClock.InputIdleMs(), ++_tried);
+				if (next == Next.Wait)
+				{
+					return;
+				}
+				_wait.Stop();
+				if (next == Next.Now)
+				{
+					_ = GiveBack();
+				}
+				else if (next == Next.Later)
+				{
+					IdleMaintenance.Live?.NoteFreed();
+				}
+			};
+		}
+		_wait.Stop();
+		_wait.Start();
+	}
+
+	internal enum Next
+	{
+		Wait,
+		Now,
+		Later,   // no pause in a minute: with the usual upkeep, once nobody is at the PC
+		Never    // it is open again, and will be closed again
+	}
+
+	internal static Next Decide(bool open, bool busy, long inputIdleMs, int tried) => open ? Next.Never : !busy && inputIdleMs >= PauseMs ? Next.Now : tried >= Tries ? Next.Later : Next.Wait;
+
+	// UI thread. In this order: the collection finds the closed window, the next drawing passes let go of its picture, and only
+	// then are there free pages in the heaps.
+	internal static async Task GiveBack(bool test = false)
+	{
+		try
+		{
+			long before = Environment.WorkingSet, held = Private();
+			await Task.Run(delegate
+			{
+				GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+				GC.WaitForPendingFinalizers();
+			});
+			for (int i = 0; i < 3; i++)
+			{
+				Application.Current.Windows.Cast<Window>().Where(w => w.IsVisible && w.ActualWidth > 0.0).MinBy(w => w.ActualWidth * w.ActualHeight)?.InvalidateVisual();
+				await Task.Delay(150);
+			}
+			await Task.Run(delegate
+			{
+				if (test || ShellClock.InputIdleMs() >= PauseMs)
+				{
+					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);   // what the finalizers have let go of
+				}
+				NativeShell.TrimSelf();
+			});
+			Logger.Log($"[idle] a window was closed: private {held / 1048576} -> {Private() / 1048576} MB, in memory {before / 1048576} -> {Environment.WorkingSet / 1048576} MB");
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[idle] after a window: " + ex.Message);
+		}
+	}
+
+	private static long Private()
+	{
+		using System.Diagnostics.Process own = System.Diagnostics.Process.GetCurrentProcess();
+		return own.PrivateMemorySize64;
+	}
+}

@@ -352,6 +352,7 @@ internal static partial class SeasonalDiagnostics
 	private static int RunActivityLeaks(string outDir, string? only)
 	{
 		Notes n = new Notes(Path.Combine(outDir, "activity-leaks.txt"));
+		App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });   // as the shell draws; the graphics driver alone goes up and down by 10 MB
 		SettingsStore.DiagnosticsOverride = SettingsStore.Load();
 		SettingsStore.DiagnosticsOverride.ActivityKept = "";
 		ActivityWindow.QaForget();
@@ -395,7 +396,7 @@ internal static partial class SeasonalDiagnostics
 		{
 			after.Add(Now());
 			n.Say($"INFO before: private {after[0].Private / 1048576.0:0.0} MB, heap {after[0].Heap / 1048576.0:0.0} MB, handles {after[0].Handles}, threads {after[0].Threads}");
-			int times = only == null ? 12 : 32;
+			int times = only == null ? 20 : 32, warm = only == null ? 8 : 4;   // by then every thread of the pool is there, with the handles and windows COM gives each
 			for (int i = 0; i < times; i++)
 			{
 				Once();
@@ -404,16 +405,16 @@ internal static partial class SeasonalDiagnostics
 				(long p, long heap, int h, int t, int g, int u) = after[^1];
 				if (only == null || i % 4 == 3) n.Say($"INFO after {i + 1}: private {p / 1048576.0:0.0} MB, heap {heap / 1048576.0:0.0} MB, handles {h}, threads {t}, gdi {g}, user {u}, windows alive {windows.Count(x => x.IsAlive)}");
 			}
-			(long Private, long Heap, int Handles, int Threads, int Gdi, int User) a = after[4], b = after[^1];
+			(long Private, long Heap, int Handles, int Threads, int Gdi, int User) a = after[warm], b = after[^1];
 			// the slope through all of them says more than two of them do
-			(double, double)[] line = after.Skip(4).Select((x, i) => ((double)i, x.Private / 1024.0)).ToArray();
+			(double, double)[] line = after.Skip(warm).Select((x, i) => ((double)i, x.Private / 1024.0)).ToArray();
 			double mx = line.Average(x => x.Item1), my = line.Average(x => x.Item2), slope = line.Sum(x => (x.Item1 - mx) * (x.Item2 - my)) / line.Sum(x => (x.Item1 - mx) * (x.Item1 - mx));
 			n.Say($"INFO private memory grows {slope:0} KB an opening ({only ?? "all pages"})");
 			Until(() => false, 1500);
 			Now();
 			n.Check("windows let go", windows.Count(x => x.IsAlive) <= 1, windows.Count(x => x.IsAlive) + " of " + windows.Count + " still alive");
 			n.Check("heap", b.Heap - a.Heap < 3 * 1048576, $"{(b.Heap - a.Heap) / 1048576.0:0.0} MB more");
-			n.Check("private memory", slope < 500.0, $"{(b.Private - a.Private) / 1048576.0:0.0} MB more in {after.Count - 5} openings");
+			n.Check("private memory", slope < 500.0, $"{(b.Private - a.Private) / 1048576.0:0.0} MB more in {after.Count - 1 - warm} openings");
 			n.Check("handles", b.Handles - a.Handles < 40, $"{b.Handles - a.Handles} more");
 			n.Check("drawing objects", b.Gdi - a.Gdi < 10 && b.User - a.User < 10, $"gdi {b.Gdi - a.Gdi}, user {b.User - a.User}");
 		}

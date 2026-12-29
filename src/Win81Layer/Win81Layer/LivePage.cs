@@ -62,6 +62,8 @@ internal sealed class LivePage : ActivityPage
 
 	private readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
 
+	private System.Threading.CancellationTokenSource? _naming;
+
 	private readonly Dictionary<uint, string> _names = new Dictionary<uint, string>();
 
 	private readonly LiveEvent[] _batch = new LiveEvent[8192];
@@ -196,6 +198,8 @@ internal sealed class LivePage : ActivityPage
 			_timer.Start();
 		}
 		// the files that were open before: what they are called
+		_naming?.Cancel();
+		System.Threading.CancellationToken stop = (_naming = new System.Threading.CancellationTokenSource()).Token;
 		Task.Run(async delegate
 		{
 			List<(ulong, bool, string)> some = new List<(ulong, bool, string)>(256);
@@ -210,8 +214,11 @@ internal sealed class LivePage : ActivityPage
 						some.Clear();
 					}
 				}
-			}, default, "objects");
-			_live.Know(some);
+			}, stop, "objects");
+			if (!stop.IsCancellationRequested)
+			{
+				_live.Know(some);
+			}
 		});
 	}
 
@@ -478,6 +485,7 @@ internal sealed class LivePage : ActivityPage
 	internal override void End()
 	{
 		_timer.Stop();
+		_naming?.Cancel();   // or it, and the closed window with it, would stay for up to 15 seconds
 		_live.Dispose();
 	}
 

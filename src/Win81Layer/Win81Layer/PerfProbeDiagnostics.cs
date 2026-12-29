@@ -1503,6 +1503,9 @@ internal static partial class PerfProbeDiagnostics
 		rel.NoteIndexReleased();
 		bool ok16 = !rel.ReleaseCompactDue(start + 300 * S, 60 * S, false) && !rel.ReleaseCompactDue(start + 599 * S, 60 * S, false) && rel.ReleaseCompactDue(start + 600 * S, 60 * S, false);
 		UnitCheck("compact-release-rate-limited", ok16, "released again after 5 min -> waits for 10 min since the last one, and is not lost");
+		bool ok17 = AfterWindow.Decide(false, false, 1499L, 1) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 1500L, 1) == AfterWindow.Next.Now
+			&& AfterWindow.Decide(false, true, 9 * S, 5) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 0L, 60) == AfterWindow.Next.Later && AfterWindow.Decide(true, false, 9 * S, 1) == AfterWindow.Next.Never;
+		UnitCheck("after-window-waits-for-a-pause", ok17, "input 1.4 s ago -> waits, 1.5 s -> now; Start open -> waits; no pause for a minute -> with the upkeep; opened again -> not at all");
 	}
 
 	private static void UnitShellClockCadence()

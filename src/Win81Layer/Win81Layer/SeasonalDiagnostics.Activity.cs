@@ -30,7 +30,7 @@ internal static partial class SeasonalDiagnostics
 			try
 			{
 				Directory.CreateDirectory(outDir);
-				code = what switch { "dark" or "light" => RunActivityWindow(outDir, what == "dark"), "rough" => RunActivityRough(outDir), "leaks" => RunActivityLeaks(outDir, args.Length > at + 3 ? args[at + 3] : null), "numbers" => RunActivityNumbers(outDir), _ => RunActivity(outDir) };
+				code = what switch { "dark" or "light" => RunActivityWindow(outDir, what == "dark"), "rough" => RunActivityRough(outDir), "leaks" => RunActivityLeaks(outDir, args.Length > at + 3 ? args[at + 3] : null), "numbers" => RunActivityNumbers(outDir), "after" => RunActivityAfter(outDir, args.Length > at + 3 ? args[at + 3] : "live", args.Length > at + 4 ? args[at + 4] : ""), _ => RunActivity(outDir) };
 			}
 			catch (Exception ex)
 			{

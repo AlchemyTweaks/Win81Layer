@@ -122,6 +122,8 @@ public sealed partial class PcSettingsWindow : Window
 
 	internal static nint LiveHwnd { get; private set; }
 
+	internal static bool IsOpen => LiveHwnd != IntPtr.Zero;
+
 	// A deep link (win81:pcsettings?page=...&row=...) handed over by Start or the Windows 7 Start menu, taken by
 	// App.OpenPcSettings.
 	private static string? _pendingLink;
@@ -2054,6 +2056,7 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		ReleaseToolsIcons();
 		base.OnClosed(e);
+		AfterWindow.Closed();
 	}
 
 	protected override void OnStateChanged(EventArgs e)

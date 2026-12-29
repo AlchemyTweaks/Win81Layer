@@ -182,6 +182,8 @@ internal sealed class ActivityWindow : Window
 
 	internal bool Over { get; private set; }
 
+	internal static bool IsOpen => _live != null;
+
 	internal bool Typing => _search.IsKeyboardFocused;
 
 	private ActivityPage? Page => _on < 0 ? null : _pages[_on];
@@ -325,6 +327,8 @@ internal sealed class ActivityWindow : Window
 			}
 			Over = true;
 			Awake(false);
+			_said?.Stop();   // (a timer that runs holds the window)
+			_asked?.Stop();
 			foreach (ActivityPage? p in _pages)
 			{
 				if (p is { Reading: false })
@@ -334,6 +338,7 @@ internal sealed class ActivityWindow : Window
 			}
 			_table.Dispose();
 			SaveKept();
+			AfterWindow.Closed();
 		};
 	}
 

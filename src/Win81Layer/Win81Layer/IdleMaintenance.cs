@@ -172,9 +172,13 @@ internal sealed class IdleMaintenance : IDisposable
 
 	internal static int TrimCount;
 
+	// The one of the running shell.
+	internal static IdleMaintenance? Live { get; private set; }
+
 	internal IdleMaintenance(Func<bool> surfaceOpen)
 	{
 		_surfaceOpen = surfaceOpen;
+		Live = this;
 		try
 		{
 			_lowMemory = CreateMemoryResourceNotification(0);   // LowMemoryResourceNotification: signalled while memory is low
@@ -208,7 +212,7 @@ internal sealed class IdleMaintenance : IDisposable
 		}
 		else if (Volatile.Read(ref _trimming) == 0 && _policy.ReleaseCompactDue(now, inputIdleMs, open))
 		{
-			CompactFree("the search index went back");
+			CompactFree("something was let go");
 		}
 	}
 
@@ -217,6 +221,11 @@ internal sealed class IdleMaintenance : IDisposable
 	{
 		_policy.NoteIndexReleased();
 	}
+
+	// UI thread: a closed window left something that could not be given back at once.
+	internal void NoteFreed() => _policy.NoteIndexReleased();
+
+	internal bool Busy => Volatile.Read(ref _trimming) != 0 || _surfaceOpen();
 
 	// Session lock or display off (UI thread): one trim, rate-limited.
 	internal void OnAsleep(bool locked)
