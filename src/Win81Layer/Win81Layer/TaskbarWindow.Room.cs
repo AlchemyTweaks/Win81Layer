@@ -344,6 +344,9 @@ internal static class FrontWatch
 
 	internal static event Action? Changed;
 
+	// The windows that were in front, the last one first.
+	internal static readonly List<nint> Recent = new List<nint>();
+
 	private static readonly EventProc Proc = OnEvent;
 
 	private static nint _hook, _window;
@@ -375,6 +378,12 @@ internal static class FrontWatch
 			return;
 		}
 		_window = window;
+		Recent.Remove(window);
+		Recent.Insert(0, window);
+		if (Recent.Count > 64)
+		{
+			Recent.RemoveAt(64);
+		}
 		_state = StateOf(window);
 		uint process = 0u, thread = window == IntPtr.Zero ? 0u : GetWindowThreadProcessId(window, out process);
 		if (thread == _thread)

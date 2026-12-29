@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -31,7 +32,7 @@ public partial class TaskbarWindow
 
 	internal BarRole Role => _role;
 
-	private const double MenuHeight = 28.0;
+	internal const double MenuHeight = 28.0;
 
 	// Clear space above the dock's island, for the icons that grow out of it (DIP). It lets the mouse through.
 	private double Headroom => _role == BarRole.Dock && HasIslands ? 10.0 : 0.0;
@@ -213,6 +214,237 @@ public partial class TaskbarWindow
 			FrontApp.DataContext = _front;
 			OnTaskRightClick(FrontApp, e);
 		}
+	}
+
+	// ----- the menu of the sign at the left end, as on a Mac
+
+	internal static ContextMenu LogoMenu()
+	{
+		ContextMenu m = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
+		TaskbarContextMenu.ApplyTheme(m);
+		m.Items.Add(TaskbarContextMenu.Leaf("About This PC", 0xE946, AboutWindow.Open));
+		m.Items.Add(TaskbarContextMenu.Sep());
+		m.Items.Add(TaskbarContextMenu.Leaf("System Settings\u2026", 0xE713, delegate { (Application.Current as App)?.OpenPcSettings("home"); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
+		m.Items.Add(TaskbarContextMenu.Leaf("Bar and dock settings\u2026", 0xE90F, delegate { TaskbarContextMenu.OpenTaskbarProperties?.Invoke(); }));
+		m.Items.Add(TaskbarContextMenu.Sep());
+		m.Items.Add(TaskbarContextMenu.Leaf("Sleep", 0xE708, PowerActions.Sleep));
+		m.Items.Add(TaskbarContextMenu.Leaf("Restart", 0xE777, PowerActions.Restart));
+		m.Items.Add(TaskbarContextMenu.Leaf("Shut Down", 0xE7E8, PowerActions.ShutDown));
+		m.Items.Add(TaskbarContextMenu.Sep());
+		m.Items.Add(TaskbarContextMenu.Leaf("Lock Screen", 0xE72E, PowerActions.Lock));
+		return m;
+	}
+
+	private bool OpenLogoMenu()
+	{
+		if (_role != BarRole.Menu || !StartButton.IsMouseOver)
+		{
+			return false;
+		}
+		ContextMenu m = LogoMenu();
+		m.PlacementTarget = StartButton;
+		m.Placement = PlacementMode.Bottom;
+		m.VerticalOffset = 4.0;
+		OpenTrackedMenu(m);
+		return true;
+	}
+
+	// ----- where the icon of a window's app stands
+
+	private static readonly System.Collections.Generic.List<TaskbarWindow> Standing = new System.Collections.Generic.List<TaskbarWindow>();
+
+	// On the screen the window is on if there is a bar with it, else on another one. The place is that of the shown bar, also
+	// while it is hidden. Null: no bar has it.
+	internal static System.Drawing.Rectangle? IconPlace(nint window)
+	{
+		System.Drawing.Rectangle? other = null;
+		foreach (TaskbarWindow bar in Standing)
+		{
+			if (bar._role != BarRole.Menu && !bar._stopped && bar._tbTargetValid && bar.PlaceOfIcon(window) is System.Drawing.Rectangle place)
+			{
+				if (bar.MonitorIs(window))
+				{
+					return place;
+				}
+				other ??= place;
+			}
+		}
+		return other;
+	}
+
+	private System.Drawing.Rectangle? PlaceOfIcon(nint window)
+	{
+		FrameworkElement? button = null;
+		foreach (PinItem p in _visiblePinItems)
+		{
+			if (p.RunningHwnds.Contains(window))
+			{
+				button = PinnedHost.ItemContainerGenerator.ContainerFromItem(p) as FrameworkElement;
+				break;
+			}
+		}
+		if (button == null)
+		{
+			foreach (TaskWindow t in _visibleTasks)
+			{
+				if (t.Hwnd == window || t.Members.Contains(window))
+				{
+					button = TaskHost.ItemContainerGenerator.ContainerFromItem(t) as FrameworkElement;
+					break;
+				}
+			}
+		}
+		FrameworkElement? icon = button == null ? null : FindIcon(button) ?? button;
+		if (icon == null || !icon.IsLoaded || icon.ActualWidth < 1.0 || Content is not Visual inside || !icon.IsDescendantOf(this))
+		{
+			return null;
+		}
+		Rect r = icon.TransformToAncestor(this).TransformBounds(new Rect(icon.RenderSize));
+		double s = DpiScale();
+		System.Drawing.Rectangle at = System.Drawing.Rectangle.FromLTRB((int)Math.Round(r.Left * s), (int)Math.Round(r.Top * s), (int)Math.Round(r.Right * s), (int)Math.Round(r.Bottom * s));
+		at.Offset(_tbTargetX, _tbTargetY);
+		return System.Drawing.Rectangle.Intersect(at, _screen.Bounds) is { Width: > 0, Height: > 0 } seen ? seen : null;
+	}
+
+	// ----- the open windows with the apps they belong to, the last used first (SwitchPanel)
+
+	internal static System.Collections.Generic.List<(nint Window, string Title, object Of, string Name, ImageSource? Icon)> OpenApps()
+	{
+		System.Collections.Generic.Dictionary<nint, (object Of, string? Name, ImageSource? Icon)> known = new System.Collections.Generic.Dictionary<nint, (object, string?, ImageSource?)>();
+		foreach (TaskbarWindow bar in Standing)
+		{
+			if (bar._role == BarRole.Menu || bar._stopped)
+			{
+				continue;
+			}
+			foreach (PinItem p in bar._pinItems)
+			{
+				foreach (nint w in p.RunningHwnds)
+				{
+					known.TryAdd(w, (p, p.Name, p.Icon));
+				}
+			}
+			foreach (TaskWindow t in bar._tasks)
+			{
+				known.TryAdd(t.Hwnd, (t, null, t.Icon));
+				foreach (nint w in t.Members)
+				{
+					known.TryAdd(w, (t, null, t.Icon));
+				}
+			}
+		}
+		return Ordered(WindowList.Enumerate(IntPtr.Zero, PcSettingsWindow.LiveHwnd), FrontWatch.Recent).Select(w =>
+		{
+			(object of, string? name, ImageSource? icon) = known.TryGetValue(w.Hwnd, out var k) ? k : (w.Hwnd, null, null);
+			return (w.Hwnd, w.Title, of, name is { Length: > 0 } ? name : NameOf(w.Hwnd, w.Title), icon ?? (known.ContainsKey(w.Hwnd) ? null : WindowList.GetIcon(w.Hwnd)));
+		}).ToList();
+	}
+
+	private static string NameOf(nint window, string title)
+	{
+		try { return FrontName(window); }
+		catch { return title; }
+	}
+
+	// Windows' own order from the top down has the windows that always stay on top first; the order of use goes before it.
+	internal static System.Collections.Generic.IEnumerable<(nint Hwnd, string Title)> Ordered(System.Collections.Generic.List<(nint Hwnd, string Title)> open, System.Collections.Generic.List<nint> recent)
+	{
+		return open.OrderBy(w => recent.IndexOf(w.Hwnd) is int i and >= 0 ? i : int.MaxValue);   // (equal ones keep their order)
+	}
+
+	// ----- the icon of a program that is starting hops until its window is there
+
+	private const double HopTime = 0.62;
+
+	private const int MostHops = 10;
+
+	private bool Hop(FrameworkElement button, Func<bool> there)
+	{
+		if (_role != BarRole.Dock || _orientedVertical == true || !Motion.AllowPress || !SettingsStore.FastSnapshot.DockHop
+			|| FindIcon(button) is not { } icon || VisualTreeHelper.GetParent(icon) is not FrameworkElement place)
+		{
+			return false;
+		}
+		if (place.RenderTransform is TranslateTransform { IsFrozen: false, HasAnimatedProperties: true })
+		{
+			return true;   // (it hops already)
+		}
+		// the icon under the mouse is a large one and has no room above it: it takes its own size for the time
+		if (ReferenceEquals(_swollen.Icon, icon))
+		{
+			Grow(icon, 1.0, now: false);
+		}
+		double high = Math.Min(20.0, Math.Max(8.0, (button.ActualHeight - icon.ActualHeight) / 2.0 + Headroom - 2.0));
+		TranslateTransform move = new TranslateTransform();
+		place.RenderTransform = move;
+		int hops = 0;
+		void Once()
+		{
+			DoubleAnimationUsingKeyFrames hop = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(HopTime), FillBehavior = FillBehavior.Stop };
+			hop.KeyFrames.Add(new EasingDoubleKeyFrame(-high, KeyTime.FromPercent(0.42), HopUp));
+			hop.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromPercent(0.84), HopDown));
+			hop.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.0, KeyTime.FromPercent(1.0)));
+			hop.Completed += delegate
+			{
+				if (++hops < MostHops && !there() && button.IsLoaded)
+				{
+					Once();
+					return;
+				}
+				if (ReferenceEquals(place.RenderTransform, move))
+				{
+					place.RenderTransform = Transform.Identity;
+				}
+				if (ReferenceEquals(_swollen.Icon, icon))
+				{
+					_swollen = default;   // (the next move of the mouse makes it large again)
+				}
+			};
+			move.BeginAnimation(TranslateTransform.YProperty, hop);
+		}
+		Once();
+		return true;
+	}
+
+	// (tests: an icon hops, stays inside the window, and is still when its window is there; empty: as it should be)
+	internal string QaHop(int which)
+	{
+		if (PinnedHost.ItemContainerGenerator.ContainerFromIndex(which) is not FrameworkElement place || FindIcon(place) is not { } icon || VisualTreeHelper.GetParent(icon) is not FrameworkElement moves)
+		{
+			return "no icon";
+		}
+		bool open = false;
+		if (!Hop(place, () => open))
+		{
+			return "it does not hop";
+		}
+		double most = 0.0;
+		for (int i = 0; i < 30; i++)
+		{
+			System.Windows.Threading.DispatcherFrame wait = new System.Windows.Threading.DispatcherFrame();
+			System.Windows.Threading.DispatcherTimer t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25.0) };
+			t.Tick += delegate { t.Stop(); wait.Continue = false; };
+			t.Start();
+			System.Windows.Threading.Dispatcher.PushFrame(wait);
+			most = Math.Min(most, moves.RenderTransform.Value.OffsetY);
+		}
+		double top = icon.TranslatePoint(default, this).Y - moves.RenderTransform.Value.OffsetY + most;
+		open = true;
+		System.Windows.Threading.DispatcherFrame rest = new System.Windows.Threading.DispatcherFrame();
+		System.Windows.Threading.DispatcherTimer end = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100.0) };
+		end.Tick += delegate { end.Stop(); rest.Continue = false; };
+		end.Start();
+		System.Windows.Threading.Dispatcher.PushFrame(rest);
+		return most > -7.0 || top < 0.0 || !moves.RenderTransform.Value.IsIdentity ? $"up {-most:0.0}, top at {top:0.0}, after {moves.RenderTransform.Value.OffsetY:0.0}" : "";
+	}
+
+	private static readonly IEasingFunction HopUp = Frozen(new QuadraticEase { EasingMode = EasingMode.EaseOut }), HopDown = Frozen(new QuadraticEase { EasingMode = EasingMode.EaseIn });
+
+	private static IEasingFunction Frozen(QuadraticEase e)
+	{
+		e.Freeze();
+		return e;
 	}
 
 	// ----- the icon under the mouse grows

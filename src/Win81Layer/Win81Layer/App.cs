@@ -4169,7 +4169,7 @@ public partial class App : System.Windows.Application
 				_trayIcon = new NotifyIcon
 				{
 					Icon = StartLogo.TrayIcon(32, TrayMetro.Accent()),
-					Text = "Win81 Experience Layer",
+					Text = Brand.Name,
 					Visible = true
 				};
 				BootTimeline.Mark("NotifyIcon");
@@ -4659,6 +4659,7 @@ public partial class App : System.Windows.Application
 			ScheduleIdleTrim();
 		}
 		Dispatcher.BeginInvoke(new Action(ActionCenter.Prewarm), DispatcherPriority.ApplicationIdle);
+		Dispatcher.BeginInvoke(new Action(SwitchPanel.Prewarm), DispatcherPriority.ApplicationIdle);
 		if (SettingsStore.FastSnapshot.Win7StartMenuEnabled)
 		{
 			// The opt-in Win7 menu is built at idle and kept hidden, so its first open is as fast as a warm one.

@@ -906,7 +906,7 @@ public partial class Win81Window : Window, IComponentConnector
 		});
 		panel.Children.Add(new TextBlock
 		{
-			Text = "This window uses the tool's own Win8.1 chrome - a flat title bar coloured from your Start background, with authentic minimize, maximize/restore and close buttons. They are fully functional and the close button hovers red, like Windows 10/11.",
+			Text = "This window has a frame of the launcher's own, in the Windows 8.1 style: a flat title bar coloured from your Start background, with authentic minimize, maximize/restore and close buttons. They are fully functional and the close button hovers red, like Windows 10/11.",
 			TextWrapping = TextWrapping.Wrap,
 			FontFamily = new FontFamily("Segoe UI"),
 			FontSize = 13.0,

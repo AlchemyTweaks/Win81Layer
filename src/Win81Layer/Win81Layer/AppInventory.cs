@@ -1101,6 +1101,30 @@ public static class AppInventory
 		}
 	}
 
+	// The small picture Windows has made of a file before, or null: none is made for this, so no other program's code runs here.
+	internal static ImageSource? KeptThumbnail(string path, int px)
+	{
+		nint bitmap = IntPtr.Zero;
+		try
+		{
+			Guid iid = typeof(IShellItemImageFactory).GUID;
+			SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out IShellItemImageFactory factory);
+			factory.GetImage(new SIZE { cx = px, cy = px }, 0x8 | 0x10, out bitmap);   // SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY
+			return bitmap == IntPtr.Zero ? null : FromHBitmap(bitmap);
+		}
+		catch
+		{
+			return null;
+		}
+		finally
+		{
+			if (bitmap != IntPtr.Zero)
+			{
+				DeleteObject(bitmap);
+			}
+		}
+	}
+
 	private static ImageSource? LoadShellIcon(string path, int preferredPixels)
 	{
 		nint hBitmap = IntPtr.Zero;

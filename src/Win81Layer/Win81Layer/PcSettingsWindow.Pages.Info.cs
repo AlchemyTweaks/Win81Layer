@@ -442,7 +442,7 @@ public sealed partial class PcSettingsWindow
 
 	private static string GB(long bytes) => (bytes / 1073741824.0).ToString(bytes >= 107374182400L ? "0" : "0.#", CultureInfo.CurrentCulture) + " GB";
 
-	private static string WindowsVersion()
+	internal static string WindowsVersion()
 	{
 		try
 		{

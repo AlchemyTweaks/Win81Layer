@@ -194,6 +194,10 @@ public static class WindowList
 
 	public static void Minimize(nint hwnd)
 	{
+		if (Genie.Minimize(hwnd))
+		{
+			return;
+		}
 		if (hwnd != IntPtr.Zero)
 		{
 			ShowWindowAsync(hwnd, SW_MINIMIZE);

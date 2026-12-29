@@ -578,6 +578,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// the shared audio service tells the tray when the level, the mute or the default device changes: the tray reads
 			// the cached values, no COM poll per tick
 			_audioSub = AudioEndpointService.Shared.Subscribe(OnAudioEndpointChanged);
+			SoundNow.Changed += _tray.SoundMoved;
+			SoundNow.Begin();
 		}
 		BootTimeline.Mark("bar after audio subscribe");
 		_perf = new PerfMonitor();
@@ -2322,6 +2324,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	public void StartOn(Screen screen)
 	{
 		PerfProbe.Refuse("TaskbarWindow.StartOn");
+		Standing.Add(this);
 		//IL_00d3: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00d8: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00ec: Expected O, but got Unknown
@@ -2799,8 +2802,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	public void StopBar()
 	{
 		_stopped = true;
+		Standing.Remove(this);
 		_audioSub?.Dispose();
 		_audioSub = null;
+		SoundNow.Changed -= _tray.SoundMoved;
 		_minuteTimer?.Stop();
 		DispatcherTimer? timer = _timer;
 		if (timer != null)
@@ -3050,6 +3055,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			switch (((IntPtr)wParam).ToInt32())
 			{
+			case 5:   // HSHELL_GETMINRECT: a window is minimized or comes back; its program waits for the answer
+			{
+				nint answer = Genie.Answer(lParam);
+				handled = answer != IntPtr.Zero;
+				return answer;
+			}
 			case 1:   // HSHELL_WINDOWCREATED — app launched: show its button promptly (in-frame), not at idle
 			case 2:   // HSHELL_WINDOWDESTROYED — app closed: drop its button promptly
 				QueueRefresh(prompt: true);
@@ -3984,6 +3995,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void OnTaskbarRightClick(object sender, MouseButtonEventArgs e)
 	{
+		if (OpenLogoMenu())
+		{
+			e.Handled = true;
+			return;
+		}
 		System.Windows.Controls.ContextMenu menu = _taskbarContextMenu ?? TaskbarContextMenu.Build(this);
 		_taskbarContextMenu = menu;
 		TaskbarContextMenu.ApplyTheme(menu);
@@ -11069,7 +11085,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		else if (fe?.DataContext is PinnedTile tile)
 		{
 			Logger.Log($"[taskbar-diag] pinned Click -> '{tile.Name}' (running={tile.RunningHwnds.Count})");
-			if (tile.RunningHwnds.Count == 0 && fe != null)
+			if (tile.RunningHwnds.Count == 0 && fe != null && !Hop(fe, () => tile.RunningHwnds.Count > 0))
 			{
 				PulseLaunch(fe);
 			}

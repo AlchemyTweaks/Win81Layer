@@ -41,9 +41,11 @@ internal static class DesktopView
 
 		void _Invoke();
 
-		void _get_Count();
+		[PreserveSig]
+		int GetCount(out int count);
 
-		void _Item();
+		[PreserveSig]
+		int Item([MarshalAs(UnmanagedType.Struct)] object index, [MarshalAs(UnmanagedType.IDispatch)] out object? window);
 
 		void _NewEnum();
 
@@ -75,7 +77,8 @@ internal static class DesktopView
 	[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 	private interface IShellBrowser
 	{
-		void _GetWindow();
+		[PreserveSig]
+		int GetWindow(out nint window);
 
 		void _ContextSensitiveHelp();
 
@@ -301,6 +304,65 @@ internal static class DesktopView
 		chosen.Insert(0, path);   // the clicked one names the archive
 		return new DesktopPick(path, System.IO.Directory.Exists(path), files ? chosen.ConvertAll(p => p!) : new System.Collections.Generic.List<string>());
 	}
+
+	// The files chosen in an Explorer window (the tab in front of it) or on the desktop, by their paths; empty: none, or
+	// things that are no files. `done` runs on the worker.
+	internal static void Chosen(nint top, int waitMs, Action<System.Collections.Generic.IReadOnlyList<string>> done)
+	{
+		RunSta("Quick look", delegate
+		{
+			System.Collections.Generic.List<string> paths = new System.Collections.Generic.List<string>();
+			try
+			{
+				if (waitMs > 0)
+				{
+					Thread.Sleep(waitMs);
+				}
+				if (ViewOf(top) is { } view && view.GetSelection(false, out IShellItemArray? items) == 0 && items != null && items.GetCount(out uint count) == 0)
+				{
+					for (uint i = 0u; i < Math.Min(count, 500u); i++)
+					{
+						if (items.GetItemAt(i, out IShellItem? one) == 0 && one != null && NameOf(one, NameFile) is { Length: > 0 } path)
+						{
+							paths.Add(path);
+						}
+					}
+				}
+			}
+			finally
+			{
+				done(paths);
+			}
+		});
+	}
+
+	private const uint NameFile = 0x80058000u;
+
+	private static IFolderView2? ViewOf(nint top)
+	{
+		nint tab = FindWindowExW(top, 0, "ShellTabWindowClass", null);   // (the first is the one in front)
+		if (tab == 0 && FindWindowExW(top, 0, "SHELLDLL_DefView", null) != 0)
+		{
+			return GetDesktopView();
+		}
+		if (!Ready || Type.GetTypeFromCLSID(CLSID_ShellWindows) is not { } t || Activator.CreateInstance(t) is not IShellWindows windows || windows.GetCount(out int n) != 0)
+		{
+			return null;
+		}
+		Guid service = SID_STopLevelBrowser, kind = IID_IShellBrowser;
+		for (int i = 0; i < n; i++)
+		{
+			if (windows.Item(i, out object? one) == 0 && one is IServiceProvider sp && sp.QueryService(ref service, ref kind, out object found) == 0 && found is IShellBrowser browser
+				&& browser.GetWindow(out nint own) == 0 && (own == tab || own == top) && browser.QueryActiveShellView(out object view) == 0)
+			{
+				return view as IFolderView2;
+			}
+		}
+		return null;
+	}
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern nint FindWindowExW(nint parent, nint after, string kind, string? name);
 
 	// Where the icons lie, in screen pixels, each with the whole cell it takes; `done` runs on the worker.
 	internal static void IconPlaces(Action<System.Collections.Generic.IReadOnlyList<System.Drawing.Rectangle>> done)

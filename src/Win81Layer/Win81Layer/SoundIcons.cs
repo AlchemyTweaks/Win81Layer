@@ -120,7 +120,11 @@ internal static class SoundIcons
 		return string.Join("|", kind == null || kind.Contains('|') ? rest : rest.Append(id + "=" + kind));
 	}
 
-	internal static void Choose(string id, string? kind) => SettingsStore.Update(s => s.SoundIcons = With(s.SoundIcons, id, kind));
+	internal static void Choose(string id, string? kind)
+	{
+		SettingsStore.Update(s => s.SoundIcons = With(s.SoundIcons, id, kind));
+		SoundNow.Read();   // (the sign in the bar goes with it)
+	}
 
 	internal static string NameOf(string kind) => All.FirstOrDefault(k => k.Id == kind)?.Name ?? "Own picture";
 

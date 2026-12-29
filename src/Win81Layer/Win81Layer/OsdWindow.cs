@@ -159,7 +159,7 @@ public sealed class OsdWindow : Window
 
 	// The card colour, read on every show: the OSD window lives for the whole session, so a change of skin or of Dark
 	// rest shows on the next volume or brightness change.
-	private static System.Windows.Media.Brush CardBackground()
+	internal static System.Windows.Media.Brush CardBackground()
 	{
 		if (DarkRest.Visuals)
 		{

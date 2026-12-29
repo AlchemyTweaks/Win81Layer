@@ -657,6 +657,15 @@ public sealed class WinKeyHook : IDisposable
 					_winDown = false;
 					return CallNextHookEx(_kbHook, nCode, wParam, lParam);
 				}
+				if ((isDown || isUp) && (info.vkCode == VK_TAB || SwitchPanel.Keys.Open || info.vkCode is 18 or 164 or 165 || isUp)
+					&& SwitchPanel.Keys.Key(info.vkCode, isDown, (info.flags & 0x20) != 0, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, !_winDown && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0, SwitchPanel.May, SwitchPanel.Ask))
+				{
+					return 1;
+				}
+				if (QuickLook.On && (isDown || isUp) && QuickLook.Key(info.vkCode, isDown, info.vkCode == 32 && (_winDown || OtherModifierHeld())))
+				{
+					return 1;
+				}
 				vkCode = info.vkCode;
 				if ((uint)(vkCode - 91) <= 1u)
 				{
@@ -975,6 +984,7 @@ public sealed class WinKeyHook : IDisposable
 				{
 					// Before the press is delivered and before any light dismiss runs (both can move the foreground).
 					LastLeftPress = new PressStamp(GetForegroundWindow(), Environment.TickCount64);
+					Genie.Pressed(info.ptX, info.ptY);
 				}
 				int x = info.ptX;
 				int y = info.ptY;
@@ -1363,6 +1373,9 @@ public sealed class WinKeyHook : IDisposable
 		};
 		SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
 	}
+
+	// Lets go of a key the hook has kept from the program in front, so that it does not take it for a press of that key alone.
+	internal static void LetGo(ushort vk) => InjectCancelSequence(vk);
 
 	private static INPUT MakeKey(int vk, bool keyUp)
 	{

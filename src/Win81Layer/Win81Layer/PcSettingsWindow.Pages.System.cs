@@ -1571,6 +1571,14 @@ public sealed partial class PcSettingsWindow
 		pg.Header("Assistance");
 		pg.Add(KnobRow("keyboard.access"));
 		pg.Add(DrillRow("keyboard.sticky", null, delegate { Navigate("accessibility", "access.sticky", push: true); }));
+		pg.Add(ToggleRow("keyboard.appcards", SwitchPanel.On, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.AppCards = on; });
+		}, "The open apps as a row of icons, the last used first. Tab and the arrows left and right choose the app, the arrows up and down one of its windows, Esc goes back. In a fullscreen game Alt+Tab stays Windows' own.", secondary: "A row of app icons instead of pictures of every window"));
+		pg.Add(ToggleRow("keyboard.quicklook", QuickLook.On, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.QuickLook = on; });
+		}, "Choose a file in File Explorer or on the desktop and press Space to see what is in it: pictures, PDF, texts and code, zip archives, folders. The arrows go on to the next file, Space or Esc closes it. By itself this is on with the menu bar.", secondary: "See what is in a file without opening it"));
 		pg.Add(ButtonRow("keyboard.osk", "Open", delegate { w.Launch("osk.exe", null, uri: false, elevate: false); }, "Type with the mouse or touch"));
 		pg.Header("More");
 		pg.Add(LinkRow("keyboard.typing"));

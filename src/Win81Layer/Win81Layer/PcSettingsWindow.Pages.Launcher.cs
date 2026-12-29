@@ -52,7 +52,7 @@ public sealed partial class PcSettingsWindow
 					Logger.Log("PC settings: logon task: " + ex.Message);
 				}
 			});
-		}, "Launch the Win8.1 layer automatically when you sign in: a per-user logon task, which also runs the boot supervisor that keeps the shell healthy.");
+		}, Brand.Name + " starts by itself when you sign in: a task of your account, which also starts it again if it ever stops.");
 		logonToggle = Descendants<ToggleButton>(logon).FirstOrDefault();
 		if (logonToggle != null)
 		{
@@ -121,17 +121,17 @@ public sealed partial class PcSettingsWindow
 				x.TaskbarEnabled = on;
 			});
 			HostApp?.ApplyDominantMode(on);
-		}, "Suspends the native Start host, replaces the taskbar and routes Win+S to the Win8.1 Search. Native is restored on exit."));
+		}, "The launcher's Start, taskbar and search (Win+S) stand in for Windows' own. Those come back when it is closed."));
 		pg.Add(ToggleRow("launcher.taskbar", s.TaskbarEnabled, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarEnabled = on; });
 			HostApp?.ApplyTaskbarEnabled(on);
-		}, "Replace the native taskbar with the Win8.1 taskbar."));
+		}, "The launcher's taskbar instead of Windows' own."));
 		pg.Add(ToggleRow("launcher.suspend", s.SuspendNativeStart, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SuspendNativeStart = on; });
 			HostApp?.ApplySuspendNativeStart(on);
-		}, "Freeze StartMenuExperienceHost while the layer runs. Always resumed on exit."));
+		}, "Windows' own Start rests while the launcher runs. It always wakes up again when the launcher is closed."));
 		pg.Add(ToggleRow("launcher.replacestart", s.ReplaceStartMenu, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.ReplaceStartMenu = on; });
@@ -498,7 +498,16 @@ public sealed partial class PcSettingsWindow
 				SettingsStore.Update(delegate(AppSettings x) { x.TaskbarMagnify = on; });
 				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
 			}));
+			pg.Add(ToggleRow("taskbar.hop", s.DockHop, delegate(bool on)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.DockHop = on; });
+			}, "With the dock: the icon you clicked hops until the program's window is there.", secondary: "In the dock, until the window is there"));
 		}
+		string[] ways = { "genie", "scale", "windows" };
+		pg.Add(ChoiceRow("taskbar.minimize", new[] { "Pour into the icon", "Shrink into the icon", "Leave it to Windows" }, Genie.Of(s) switch { Genie.How.Pour => 0, Genie.How.Scale => 1, _ => 2 }, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.MinimizeEffect = ways[i]; });
+		}, "What a window does when you minimize it. Shrinking is Windows' own movement, aimed at the app's icon, and costs nothing. Pouring is drawn for a quarter of a second; on battery the window shrinks instead.", width: 200.0));
 		(string Id, string Label)[] logos = StartLogo.Choices();
 		pg.Add(ChoiceRow("taskbar.logo", logos.Select(l => l.Label).ToArray(), Math.Max(0, Array.FindIndex(logos, l => l.Id == s.StartLogo)), delegate(int i)
 		{
@@ -559,7 +568,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarSameOnAllDisplays = on; });
 			TaskbarWindow.RaiseTaskbarLayoutChanged();
-		}, "Show the same taskbar buttons on every monitor (off: per-display Win8.1 taskbars)."));
+		}, "Show the same taskbar buttons on every monitor (off: each monitor shows its own)."));
 		pg.Header("Buttons");
 		pg.Add(ToggleRow("taskbar.searchbtn", s.ShowSearch, delegate(bool on)
 		{
@@ -618,7 +627,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.HotCornersEnabled = on; });
 			HostApp?.ApplyHotCorners(on);
-		}, "Win8.1 screen-corner gestures (charms, Start, recent-app switch)."));
+		}, "The gestures of Windows 8.1 in the corners of the screen (charms, Start, the last app)."));
 		pg.Add(ToggleRow("taskbar.edgecharms", s.EdgeCharms, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.EdgeCharms = on; });
@@ -709,7 +718,7 @@ public sealed partial class PcSettingsWindow
 		pg.Add(ToggleRow("start.boot", s.BootToStart, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.BootToStart = on; });
-		}, "Show Start as soon as the layer starts at sign-in."));
+		}, "Show Start as soon as you have signed in."));
 		string[] tileOpts = new string[2] { "Comfortable", "Compact" };
 		double[] tileVals = new double[2] { 1.0, 0.8 };
 		pg.Add(ChoiceRow("start.tiles", tileOpts, Math.Abs(s.TileScale - 0.8) < 0.01 ? 1 : 0, delegate(int i)

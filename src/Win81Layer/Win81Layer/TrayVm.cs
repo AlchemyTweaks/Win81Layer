@@ -122,7 +122,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 
 	// TRAY speaker: the same state as the 1:1 ink-centred tray canvas at _trayPx. Separate from VolumeImage so the flyout's
 	// square speaker is unaffected. Null exactly when VolumeImage is null (same manifest entry).
-	public ImageSource? TrayVolumeImage => TraySymbols.Volume(_volumePct, Muted, _trayPx) ?? Win81AssetResolver.GetTrayAsset(VolumeSemantic, _trayPx);
+	public ImageSource? TrayVolumeImage => (SoundNow.OnEars && !Muted ? TraySymbols.Headphones(_trayPx) : null) ?? TraySymbols.Volume(_volumePct, Muted, _trayPx) ?? Win81AssetResolver.GetTrayAsset(VolumeSemantic, _trayPx);
 
 	// FLYOUT header icon (large, ~44px). The authentic SndVolSSO raster tops out at a 32px native frame, so it upscaled
 	// SOFT in the big header ("θολό"). Use a crisp VECTOR of the Segoe MDL2 speaker instead — razor-sharp at any header
@@ -134,7 +134,14 @@ public sealed class TrayVm : INotifyPropertyChanged
 
 	public System.Windows.Visibility VolumeGlyphVis => TraySymbols.Line || VolumeImage != null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
 
-	public string VolumeTip => Muted ? "Volume: muted" : $"Volume: {_volumePct}%";
+	public string VolumeTip => (Muted ? "Volume: muted" : $"Volume: {_volumePct}%") + (SoundNow.Name.Length > 0 ? "\n" + SoundNow.Name : "");
+
+	// The output is another one.
+	internal void SoundMoved()
+	{
+		OnCh("TrayVolumeImage");
+		OnCh("VolumeTip");
+	}
 
 	public bool BatteryVisible
 	{

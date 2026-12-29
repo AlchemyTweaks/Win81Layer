@@ -309,6 +309,19 @@ public sealed class AppSettings
 	// dock below (TaskbarWindow.Mac.cs). And whether the bar's icons grow under the mouse.
 	public bool MenuBar { get; set; }
 
+	// Space on a chosen file shows what is in it (QuickLook). Null: with the menu bar, not without it.
+	public bool? QuickLook { get; set; }
+
+	// The dock's icon hops while its program starts.
+	public bool DockHop { get; set; } = true;
+
+	// What a minimized window does (Genie): "genie" is poured into its icon, "scale" shrinks into it, "windows" is left to
+	// Windows. Null: poured with the menu bar, else shrunk.
+	public string? MinimizeEffect { get; set; }
+
+	// Alt+Tab shows the open apps as a row of icons (SwitchPanel). Null: with the menu bar, else Windows' own.
+	public bool? AppCards { get; set; }
+
 	public bool TaskbarMagnify { get; set; }
 
 	// The menu bar and the dock step aside for a maximized window, until the mouse rests on their edge of the screen.

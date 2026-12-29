@@ -91,13 +91,13 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.ReplaceSystemIcons = on; x.IconSet = ""; });
 			SettingsWorld.Current.ApplyShellIcons();
 			AppIconOverrides.RefreshAllSurfaces();
-		}, "Authentic Win8.1 icons for This PC, Recycle Bin, Network, Control Panel and your user folder. Turn off to restore the original Windows icons."));
+		}, "The icons of Windows 8.1 for This PC, Recycle Bin, Network, Control Panel and your user folder. Turn off to restore the original Windows icons."));
 		pg.Add(ToggleRow("appearance.appicons", s.Replace81AppIcons && IconSets.Active(s) == null, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.Replace81AppIcons = on; x.IconSet = ""; });
 			SettingsWorld.Current.ApplyShellIcons();
 			AppIconOverrides.RefreshAllSurfaces();
-		}, "Authentic Win8.1 / Office 2013 icons on Start tiles, the all-apps list and taskbar pins. Swaps live."));
+		}, "The icons of Windows 8.1 and Office 2013 on Start tiles, the all-apps list and taskbar pins. Swaps live."));
 		pg.Add(SoundsRow("appearance.sounds"));
 		pg.Add(ButtonRow("appearance.soundfolder", "Open folder", SoundSets.OpenFolder, "Put a folder with .wav files here to choose it above"));
 		pg.Header("Motion");
@@ -885,7 +885,7 @@ public sealed partial class PcSettingsWindow
 		}
 		// While the seasonal wallpaper is on, the Win8.1 wallpaper snapshot would capture the seasonal picture.
 		bool seasonalOwnsWallpaper = SeasonalTheme.OwnsDesktopWallpaper;
-		string help = seasonalOwnsWallpaper ? "Unavailable while a seasonal or Dark rest wallpaper is on — choose Normal under Look first." : "Set the authentic Win8.1 desktop wallpaper (reversible).";
+		string help = seasonalOwnsWallpaper ? "Unavailable while a seasonal or Dark rest wallpaper is on: choose Normal under Look first." : "Sets the desktop picture of Windows 8.1. It can be put back.";
 		FrameworkElement row = ToggleRow("appearance.wallpaper81", s.Win81Wallpaper, delegate(bool on)
 		{
 			if (SeasonalTheme.OwnsDesktopWallpaper)

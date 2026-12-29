@@ -104,6 +104,9 @@ internal static class TraySymbols
 			: Draw(px, 0xE995);
 	}
 
+	// The sound goes to headphones.
+	internal static ImageSource? Headphones(int px) => Line ? Draw(px, 0xE7F6) : null;
+
 	internal static ImageSource? Notifications(int px) => Line ? Draw(px, 0xE91C) : null;
 
 	// Two switches, one on and one off: the sign of a Mac's Control Center. Drawn here, the font has none like it.

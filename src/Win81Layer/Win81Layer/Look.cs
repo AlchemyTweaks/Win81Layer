@@ -208,7 +208,7 @@ public static class Look
 	// Space between the taskbar and a flyout (physical pixels at 100%).
 	internal static double FlyoutGap(double classic) => Premium ? 10.0 : classic;
 
-	private static CornerRadius Round(double r) => Premium ? new CornerRadius(r) : default;
+	internal static CornerRadius Round(double r) => Premium ? new CornerRadius(r) : default;
 
 	// ----- light
 

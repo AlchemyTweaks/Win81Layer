@@ -158,7 +158,7 @@ internal static class ShellSupervisor
 				Directory.CreateDirectory(Path.GetDirectoryName(StampPath));
 				File.WriteAllText(StampPath, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
 				Logger.Log("[supervisor] FORCE REBOOT scheduled (30s, cancel with 'shutdown /a'): " + reason);
-				Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 30 /c \"Win8.1 Layer: the Windows shell could not be recovered — restarting in 30s. Run 'shutdown /a' to cancel.\"")
+				Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 30 /c \"" + Brand.Name + ": the Windows shell could not be recovered. Restarting in 30 s. Run 'shutdown /a' to cancel.\"")
 				{
 					UseShellExecute = false,
 					CreateNoWindow = true

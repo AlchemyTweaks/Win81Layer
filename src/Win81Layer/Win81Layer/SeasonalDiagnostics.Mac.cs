@@ -23,7 +23,7 @@ internal static partial class SeasonalDiagnostics
 			try
 			{
 				Directory.CreateDirectory(outDir);
-				code = RunMac(outDir);
+				code = args.Contains("genie") ? RunGenie(outDir, args[Array.IndexOf(args, "genie") + 1]) : args.Contains("explorer") ? RunChosen(outDir, args[Array.IndexOf(args, "explorer") + 1]) : RunMac(outDir);
 			}
 			catch (Exception ex)
 			{
@@ -215,6 +215,10 @@ internal static partial class SeasonalDiagnostics
 				Check("dock-swell", most is > 1.2 and < 1.56 && beside2 == 1.0, $"{most:0.00}, next {beside2:0.00}");
 				Check("dock-click-own", hits.Length == 0, hits);
 				Check("dock-name", label.Length == 0, label);
+				string hop = dock.QaHop(2);
+				Check("dock-hop", hop.Length == 0, hop);
+				SettingsStore.DiagnosticsOverride = s;
+				MacTouches(outDir, scene, Check);
 			}
 			menu.Close();
 			dock.Close();

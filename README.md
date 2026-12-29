@@ -1,16 +1,22 @@
-# Win81Layer
+# Alchemy Shell
 
-A Windows 8.1 style desktop shell for Windows 11. It runs as a normal
-user program and draws its own Start screen, taskbar, Windows 7 style Start
-menu, charms bar, app switcher, search, action center and context menus on top
-of the current desktop. It does not replace the Windows shell files and it does
-not modify the operating system.
+A light desktop shell for Windows 11 in one program: a menu bar and a dock or a
+taskbar, Start, search, widgets, an action center and a full task manager. It is
+made to be quick, to use little, and to look the way you like: macOS, Windows 8.1,
+Windows 7 or Windows' own style, with one click and back.
 
-Built with C# and WPF on .NET 10.
+It runs as a normal user program on top of the current desktop. It does not
+replace Windows' files and does not modify the operating system.
+
+Built with C# and WPF on .NET 10. The program file is still called
+`Win81Layer.exe` and its settings folder `%LOCALAPPDATA%\Win81Layer`: the names
+from its first version, kept so that updates find what is there.
 
 ## Screenshots
 
 The app UI only. These are synthetic renders with sample data, not real content.
+
+![About This PC, the level card and Quick Look](docs/images/details.png)
 
 ![Start screen](docs/images/start.png)
 
@@ -20,20 +26,27 @@ The app UI only. These are synthetic renders with sample data, not real content.
 
 ## Features
 
-- Start screen with tiles and groups
-- Taskbar with pinned apps and running windows
-- Windows 7 style Start menu with a most used list and per item actions
-- Charms bar, app switcher and action center with quick toggles
+- Four styles: macOS with a menu bar and a dock, Windows 8.1 with the Start screen,
+  Windows 7 with its Start menu, and Windows itself. Each comes back as you left it
+- Taskbar or dock with pinned apps, running windows and tray icons
+- Alt+Tab as a row of app icons, the last used first
+- Windows go into the icon of their app when you minimize them
+- Quick Look: Space on a file shows it (pictures, text, code, PDF, folders, zip)
+- Task manager in one window (Ctrl+Shift+Esc): processes as a tree, performance,
+  what starts with Windows, services, connections, open files and modules, and a
+  recording of what a program does with files, the registry and the network
+- Action center with quick toggles, sound outputs with an icon for each kind of
+  device, and two one-click sound profiles for speakers with their own controls
 - Search for apps, settings, a calculator and place cards
+- Widgets on the desktop: clock, calendar, weather, music, system, notes and more
 - Desktop and file menus that open at once, act on every selected icon, work with
   7-Zip, and can still open the full Windows menu (or hold Shift)
+- Arranging windows by dragging them to an edge, or with Win+Z
 - Per user settings, applied without a restart where possible
 - Multi monitor support
 - Slipstream: while a game is in front the shell rests (no hook on the mouse, no
   refreshing, its memory given back) and the programs in the background step back
   with Windows' own efficiency mode. All of it is put back when the game ends
-- Activity: a light task manager that opens at once, with Ctrl+Shift+Esc, and
-  the switches for what starts with Windows
 - Light mode, by itself on battery and on a small PC
 - Optional sign-in cover: a small native program shows the desktop and the bar
   until the shell is ready, then fades away
@@ -73,9 +86,9 @@ To close the shell overlay and return to the normal desktop, press
 
 ## Customize
 
-The launcher has two looks: Premium (floating, rounded, warm dark) and Classic
-(the flat Windows 8.1 style). Switch between them in PC settings, "Appearance",
-"Shapes and corners". The change applies after the launcher restarts.
+The shell has two looks: Premium (floating, rounded, warm dark) and Classic
+(flat, with sharp corners). Switch between them in PC settings, "Appearance",
+"Shapes and corners". The change applies after the shell restarts.
 
 In the Premium look the panels and the taskbar are frosted glass. "Appearance"
 and "Desktop & taskbar" in PC settings also offer light glass, a solid colour,
@@ -98,7 +111,7 @@ card opens what you type in the browser you choose on it; nothing is sent while 
 
 "Start logo" in PC settings changes the sign on the Start button. For one of your
 own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
-also has a set in the macOS style, drawn by the launcher. For a pointer set of your
+also has a set in the macOS style, drawn by the shell. For a pointer set of your
 own, put its folder with the .cur and .ani files into `mods\pointers`; it is then
 offered by its name. "Pointer size" goes by the resolution and scaling of the main
 screen, or stays at the size you choose.
@@ -115,7 +128,7 @@ icon. With a set for the Mac (its name starts with Mac or Apple), "Same shape fo
 puts every other program's own logo on the same rounded shape, on the taskbar and in Start.
 With a set there, the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
 from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
-the whole PC, so with a set these change for every account on it. That needs the launcher
+the whole PC, so with a set these change for every account on it. That needs the shell
 to run as administrator; without it plain folders keep their icon.
 With "Original" that value stays and names Windows' own folder picture. The first time, plain folders and shortcuts to
 folders may show the change only after the next sign-in. Where Windows draws a preview of the contents into
@@ -135,14 +148,29 @@ Your desktop wallpaper stays yours. No look or profile changes it, unless you tu
 "desktop wallpaper" for the seasonal looks or for Dark rest.
 
 "Style" changes all of this together, with one click: macOS, Windows 8.1, Windows 7 or Windows
-itself. It is in PC settings under "Launcher", on the launcher's tray icon and in the desktop's
+itself. It is in PC settings under "Launcher", on the shell's tray icon and in the desktop's
 right-click menu. Each style comes back the way you left it, and a setup of your own waits
-under "My own setup". A style with other shapes starts the launcher again by itself.
+under "My own setup". A style with other shapes starts the shell again by itself.
 
 The macOS style has a slim bar at the top with Start, the name of the app in front, the
 tray and the clock, and a dock below whose icon grows under the mouse. It follows light
 and dark mode. The two bars and the growing icon are also switches of their
 own on the taskbar page.
+
+With it come some more of the details of a Mac, each with a switch of its own:
+
+- Space on a chosen file on the desktop or in File Explorer shows what is in it. The
+  arrows go on to the next file, Space or Esc closes it. Files that are only in the
+  cloud are not fetched for it.
+- Alt+Tab shows the open apps. Tab and the arrows left and right choose the app, up and
+  down one of its windows. Over a fullscreen game it stays Windows' own.
+- A minimized window pours into its icon in the dock. "Minimizing a window" on the
+  taskbar page also has Windows' own movement, aimed at the icon, which costs nothing;
+  on battery that one is used by itself.
+- The volume and brightness keys show a small card with the device that is playing.
+- An icon in the dock hops while its program starts.
+- A right-click on the sign at the left end of the menu bar has About This PC, settings,
+  sleep, restart and shut down.
 
 A maximized window gets the whole screen: the two bars step aside for it, so its own
 title bar is the only one left. They come back when the mouse rests on the top or the
@@ -157,17 +185,17 @@ This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
 - `menus.json` hides rows of the context menus and adds your own. Changes apply
   the next time a menu opens.
 - `theme.json` sets the colours of the dark look. Changes apply after the
-  launcher restarts.
+  shell restarts.
 
 Delete a file to go back to the normal menus or colours.
 
 ## Assets
 
-This repository contains source code only. The Windows 8.1 icons, cursors,
+This repository contains source code only. The icons of the Windows 8.1 style, cursors,
 themes and wallpapers are not included, because they are Microsoft material and
 cannot be redistributed. Without them the app runs but looks plain.
 
-To get the full look, put your own Windows 8.1 asset files under
+To get that style in full, put your own Windows 8.1 asset files under
 `src/Win81Layer/assets` before you build. The project reads any files placed
 there. The layout the code expects is:
 
