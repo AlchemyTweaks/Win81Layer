@@ -85,6 +85,7 @@ public partial class TaskbarWindow
 		yield return ("TB.AddressBorder", Daylight.At(0x50, true));
 		yield return ("TB.SliderTrack", Daylight.At(0x30, true));
 		yield return ("TB.SliderTrackBorder", Brushes.Transparent);
+		yield return ("TB.DayKnob", Brushes.White);
 		yield return ("TB.Accent", Fz(accent));
 		yield return ("TB.AccentDim", Fz(Color.FromArgb(0xC8, accent.R, accent.G, accent.B)));
 		yield return ("TB.RestIcons", RestFlag.Light);

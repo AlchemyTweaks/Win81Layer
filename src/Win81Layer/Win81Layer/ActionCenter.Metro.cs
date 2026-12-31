@@ -185,6 +185,9 @@ public sealed partial class ActionCenter
 
 		public System.Windows.Media.Brush ThumbBrush { get; set; } = System.Windows.Media.Brushes.White;
 
+		// The inside of the knob on a light panel; the thumb's own colour is then a thin ring around it.
+		public System.Windows.Media.Brush? KnobBrush { get; set; }
+
 		// An outline around the whole track (Dark rest: the control grey, so the range stays visible at a low value);
 		// none by default.
 		public System.Windows.Media.Brush? TrackBorderBrush { get; set; }
@@ -224,7 +227,12 @@ public sealed partial class ActionCenter
 				double knob = Look.BarKnobRadius + (_dragging || IsMouseOver ? 1.0 : 0.0);
 				drawingContext.DrawRoundedRectangle(TrackBrush, null, track, r, r);
 				drawingContext.DrawRoundedRectangle(FillBrush, null, new Rect(Lead, track.Y, thumbX + ThumbWidth, TrackHeight), r, r);
-				drawingContext.DrawEllipse(ThumbBrush, null, new Point(Lead + thumbX + ThumbWidth * 0.5, center), knob, knob);
+				Point at = new Point(Lead + thumbX + ThumbWidth * 0.5, center);
+				drawingContext.DrawEllipse(ThumbBrush, null, at, knob, knob);
+				if (KnobBrush != null)
+				{
+					drawingContext.DrawEllipse(KnobBrush, null, at, knob - 1.0, knob - 1.0);
+				}
 				return;
 			}
 			drawingContext.DrawRectangle(TrackBrush, null, track);
@@ -1993,6 +2001,7 @@ public sealed partial class ActionCenter
 			slider.TrackBrush = track;
 			slider.TrackBorderBrush = trackBorder;
 			slider.ThumbBrush = thumb;
+			slider.KnobBrush = _dayPalette ? System.Windows.Media.Brushes.White : null;
 			slider.InvalidateVisual();
 		}
 		SyncNativeClearColor();

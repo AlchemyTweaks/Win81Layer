@@ -107,6 +107,9 @@ public static class Look
 
 	public static double BarKnobRadius => Premium ? 7.0 : 0.0;
 
+	// Inside the thin ring a knob has on light Windows.
+	public static double BarKnobInner => Premium ? 12.0 : 0.0;
+
 	// A press on the bar brings the knob there instead of taking a step towards it.
 	public static bool BarPress => Premium;
 

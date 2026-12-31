@@ -37,6 +37,8 @@ internal sealed class HubPalette
 	internal Brush? HeadInk;
 	internal Brush? SegmentOn;
 	internal Brush? SegmentInk;
+	internal Brush? SegmentTrack;
+	internal Brush? SegmentRim;
 	internal StyleKind Kind = ShellStyle.Now;
 	// Dark rest in the Premium look: plain symbols in the sidebar and a soft wash on the page shown.
 	internal bool QuietRail;
@@ -350,6 +352,8 @@ internal sealed class HubPalette
 			SelectedInk = Rest ? DarkRestPalette.InkOnAccent : Brushes.White;
 			HeadInk = Ink;
 			SegmentOn = Dark ? Wash(0x38) : Brushes.White;
+			SegmentTrack = Wash(Dark ? (byte)0x10 : (byte)0x1C);   // (a white choice on a white card would not be seen)
+			SegmentRim = Wash(Dark ? (byte)0x1C : (byte)0x40);
 			SegmentInk = Ink;
 			break;
 		case StyleKind.Windows11:
@@ -1409,25 +1413,23 @@ public sealed partial class PcSettingsWindow
 				}
 			};
 		}
-		FrameworkElement control = strip;
-		if (Look.Premium)
-		{
-			control = new Border
-			{
-				Background = _pal.Field,
-				BorderBrush = _pal.CardBorder,
-				BorderThickness = new Thickness(1.0),
-				CornerRadius = Look.RowRadius,
-				Padding = new Thickness(2.0),
-				Child = strip
-			};
-		}
-		Grid row = RowShell(t, null, help, control, out _);
+		Grid row = RowShell(t, null, help, SegmentFrame(strip), out _);
 		// four segments of at least 64 DIP do not fit the 240 DIP control column; the label is short anyway
 		row.ColumnDefinitions[1].MaxWidth = 360.0;
 		Register(id, row);
 		return row;
 	}
+
+	// What the segments stand on.
+	private FrameworkElement SegmentFrame(StackPanel strip) => !Look.Premium ? strip : new Border
+	{
+		Background = _pal.SegmentTrack ?? _pal.Field,
+		BorderBrush = _pal.SegmentTrack != null ? Brushes.Transparent : _pal.CardBorder,
+		BorderThickness = new Thickness(1.0),
+		CornerRadius = Look.RowRadius,
+		Padding = new Thickness(2.0),
+		Child = strip
+	};
 
 	private ControlTemplate? _segmentTemplate;
 
@@ -1443,6 +1445,8 @@ public sealed partial class PcSettingsWindow
 		if (Look.Premium)
 		{
 			bd.SetValue(Border.CornerRadiusProperty, Look.SmallRadius);
+			bd.SetValue(Border.BorderThicknessProperty, new Thickness(_pal.SegmentRim != null ? 1.0 : 0.0));
+			bd.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
 		}
 		else
 		{
@@ -1462,7 +1466,7 @@ public sealed partial class PcSettingsWindow
 		t.Triggers.Add(hover);
 		Trigger on = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
 		on.Setters.Add(new Setter(Border.BackgroundProperty, _pal.SegmentOn ?? _pal.ToggleOn, "Bd"));
-		on.Setters.Add(new Setter(Border.BorderBrushProperty, _pal.SegmentOn ?? _pal.ToggleOn, "Bd"));
+		on.Setters.Add(new Setter(Border.BorderBrushProperty, _pal.SegmentRim ?? _pal.SegmentOn ?? _pal.ToggleOn, "Bd"));
 		on.Setters.Add(new Setter(System.Windows.Documents.TextElement.ForegroundProperty, _pal.SegmentInk ?? (_pal.Rest ? DarkRestPalette.InkOnAccent : Brushes.White), "Cp"));
 		t.Triggers.Add(on);
 		t.Seal();

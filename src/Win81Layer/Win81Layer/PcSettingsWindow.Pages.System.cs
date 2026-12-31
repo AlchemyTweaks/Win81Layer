@@ -1438,11 +1438,11 @@ public sealed partial class PcSettingsWindow
 				GroupName = group,
 				Content = options[i].Label,
 				MinWidth = 72.0,
-				Height = 28.0,
+				Height = Look.Premium ? 24.0 : 28.0,
 				Template = SegmentTemplate(),
 				FontFamily = SegoeUi,
 				FontSize = 12.0,
-				Margin = new Thickness(i == 0 ? 0.0 : -1.0, 0.0, 0.0, 0.0)
+				Margin = new Thickness(i == 0 || Look.Premium ? 0.0 : -1.0, 0.0, 0.0, 0.0)
 			};
 			rb.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
 			AutomationProperties.SetName(rb, b.Title + ": " + options[i].Label);
@@ -1456,7 +1456,7 @@ public sealed partial class PcSettingsWindow
 			buttons.Add(rb);
 			strip.Children.Add(rb);
 		}
-		Grid row = RowShell(b.Title, null, help, strip, out _);
+		Grid row = RowShell(b.Title, null, help, SegmentFrame(strip), out _);
 		row.ColumnDefinitions[1].MaxWidth = 360.0;
 		b.Show = delegate(string? v)
 		{

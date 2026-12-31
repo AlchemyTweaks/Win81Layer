@@ -36,7 +36,7 @@ internal static partial class PcHubDiagnostics
 				try
 				{
 					Show(w);
-					foreach (string page in dark ? pages : new[] { "appearance", "taskbar" })
+					foreach (string page in dark ? pages : new[] { "home", "mouse", "appearance", "taskbar" })
 					{
 						w.QaRender(Path.Combine(_out, name + "-" + page.Replace('/', '-') + ".png"), page, 980.0, 760.0);
 						if (dark)

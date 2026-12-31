@@ -42,6 +42,8 @@
   <SolidColorBrush x:Key="Metro81.SwitchOff" Color="#CFCFD4" />
   <SolidColorBrush x:Key="Metro81.SwitchKnob" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Metro81.SliderThumbFill" Color="#000000" />
+  <!-- the inside of the knob: white on light Windows in the Premium look, which leaves the fill as a thin ring; else nothing -->
+  <SolidColorBrush x:Key="Metro81.SliderKnob" Color="#00FFFFFF" />
   <SolidColorBrush x:Key="Metro81.MenuSurface" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Metro81.MenuBorder" Color="#000000" />
   <SolidColorBrush x:Key="Metro81.MenuHover" Color="#DEDEDE" />
@@ -776,7 +778,9 @@
     <Setter Property="Width" Value="{x:Static local:Look.SliderBlockWidth}" /><Setter Property="Height" Value="{x:Static local:Look.SliderThumbHeight}" />
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="Thumb">
-        <Border x:Name="Chrome" CornerRadius="{x:Static local:Look.SliderKnobRadius}" Background="{DynamicResource Metro81.SliderThumbFill}" />
+        <Border x:Name="Chrome" CornerRadius="{x:Static local:Look.SliderKnobRadius}" Background="{DynamicResource Metro81.SliderThumbFill}">
+          <Border Margin="1" CornerRadius="{x:Static local:Look.SliderKnobRadius}" Background="{DynamicResource Metro81.SliderKnob}" />
+        </Border>
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.SliderThumbHover}" /></Trigger>
           <Trigger Property="IsDragging" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.SliderThumbDrag}" /></Trigger>

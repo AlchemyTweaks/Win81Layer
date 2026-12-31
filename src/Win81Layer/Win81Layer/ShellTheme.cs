@@ -250,6 +250,7 @@ public static class ShellTheme
 		}
 		// the menu border: 2 in light (the authentic 8.1 Content Menu), 1 in dark (Dark rest writes its own 1)
 		target["Metro81.MenuBorderThickness"] = dark ? MenuBorderDark : MenuBorderLight;
+		target["Metro81.SliderKnob"] = !dark && Look.Premium && !SystemParameters.HighContrast ? Brushes.White : Brushes.Transparent;
 	}
 
 	private static readonly object MenuBorderLight = new Thickness(2.0);
@@ -263,7 +264,7 @@ public static class ShellTheme
 		{
 			try { target.Remove(key); } catch { }
 		}
-		try { target.Remove("Metro81.MenuBorderThickness"); } catch { }
+		try { target.Remove("Metro81.MenuBorderThickness"); target.Remove("Metro81.SliderKnob"); } catch { }
 	}
 
 	// ---- code-behind brush accessors (for surfaces that build brushes in code, not via XAML resources) -------------

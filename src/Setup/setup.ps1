@@ -85,8 +85,10 @@ function Compare-Before {
   $now=Read-Places; $ids=@($was.Keys)+@($now.Keys) | Sort-Object -Unique
   # the same file, only written another way (%SystemRoot% against C:\Windows)
   $same={ param($a,$b) $a -and $b -and [Environment]::ExpandEnvironmentVariables(($a -replace '^\w+\|','')) -eq [Environment]::ExpandEnvironmentVariables(($b -replace '^\w+\|','')) }
+  # the shell never takes the picture of plain folders away while programs run (they would lose it), it names Windows' own there
+  $folder={ param($id,$a,$b) -not $a -and $id -match 'Explorer\\Shell Icons\|[34]$' -and $b -match 'imageres\.dll,-[34]$' }
   foreach($id in $ids){ if([string]$was[$id] -cne [string]$now[$id]){ [pscustomobject]@{Id=$id;Was=$was[$id];Now=$now[$id]
-    Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id])} } } }
+    Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
 function Ours { @(Get-CimInstance Win32_Process -Filter "Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
