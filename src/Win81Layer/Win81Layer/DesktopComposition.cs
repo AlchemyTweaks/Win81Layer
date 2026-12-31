@@ -1171,6 +1171,17 @@ public static class DesktopComposition
 		return key?.GetValue(name) is byte[] value && value.AsSpan().SequenceEqual(expected);
 	}
 
+	// For a shell that leaves: only when a note says that the colours were changed.
+	internal static bool PutColoursBack()
+	{
+		if (!File.Exists(SnapPath))
+		{
+			return false;
+		}
+		RevertAccent();
+		return true;
+	}
+
 	private static void RevertAccent()
 	{
 		try

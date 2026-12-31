@@ -1835,6 +1835,7 @@ public partial class App : System.Windows.Application
 		bool ensureLogonTask = e.Args.Contains("--ensure-logon-task");
 		bool appLaunchTest = e.Args.Contains("--app-launch-test");
 		bool restoreNativeShell = e.Args.Contains("--restore-native-shell");
+		bool putAllBack = e.Args.Contains(PutAllBack.Switch);
 		bool shellProfileSelfTest = e.Args.Contains("--shell-profile-selftest");
 		bool shellProfileStatus = e.Args.Contains("--shell-profile-status");
 		bool shellProfileApply = e.Args.Contains("--shell-profile-apply");
@@ -1863,7 +1864,7 @@ public partial class App : System.Windows.Application
 		bool iconSet = e.Args.Contains("--icon-set");
 		bool soundSet = e.Args.Contains("--sound-set");
 		bool speakers = e.Args.Contains("--speakers");
-		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet || soundSet || speakers;
+		bool persistenceCli = persistenceSelfTest || persistenceMigrate || persistenceVerify || persistenceExpect || ensureLogonTask || appLaunchTest || restoreNativeShell || putAllBack || shellProfileSelfTest || shellProfileStatus || shellProfileApply || shellProfileRestorePrevious || taskbarLayoutSelfTest || seasonalRestore || iconSet || soundSet || speakers;
 		// Safety net: unconditionally resume any native host a PRIOR unclean exit may have left suspended (no-op if none).
 		// Skip for mutex-free diagnostic CLIs: they must not resume hosts intentionally suspended by the live shell.
 		// The isolated taskbar runtime test replaces the live shell, so it must recover stale suspension first.
@@ -2042,6 +2043,13 @@ public partial class App : System.Windows.Application
 						SpeakerProfiles.FromOutside(said.FirstOrDefault());
 					}
 				}
+				else if (putAllBack)
+				{
+					if (!PutAllBack.Run(e.Args.SkipWhile(a => a != PutAllBack.Switch).Skip(1).FirstOrDefault() ?? throw new ArgumentException(PutAllBack.Switch + " requires the file for its report.")))
+					{
+						throw new InvalidOperationException("Not everything could be put back; the report says what.");
+					}
+				}
 				else if (restoreNativeShell)
 				{
 					ShellProfileApplyResult recovery = ShellProfileManager.Apply(ShellProfileIds.Native);
@@ -2068,6 +2076,17 @@ public partial class App : System.Windows.Application
 					{
 						throw new InvalidOperationException("Scheduled Task could not be updated to the canonical launcher definition.");
 					}
+					// (with UAC on, the shell itself runs without the rights to make the other two)
+					if (!BootCoverTask.Sync())
+					{
+						Logger.Log("The sign-in cover's task was not made; a sign-in goes without it.");
+					}
+					AppSettings chosen = SettingsStore.Load();
+					if (chosen.FullShutDown)
+					{
+						PowerActions.EnsureFastStartupDisabled();
+					}
+					SystemIcons81.SyncMachine(chosen);
 					PersistenceDiagnostics.WriteVerification("scheduled-task-update");
 				}
 				else if (persistenceMigrate)
@@ -3266,13 +3285,16 @@ public partial class App : System.Windows.Application
 		Task.Run(delegate
 		{
 			SeedWin81CursorAssets();   // ensure the bundled aero cursors exist where CursorScheme.Resolve() looks
-			CursorScheme.EnsureSchemeInstalled();
+			if (settings.UseWin81Cursors)
+			{
+				CursorScheme.EnsureSchemeInstalled();
+			}
 			// Finishes an interrupted pointer change and puts on the chosen pointers; writes nothing when they are on.
 			PointerScheme.InitializeAndReconcile();
 		});
 		// Alchemy "auto" follows light/dark mode; the handler ignores every other setting.
 		ShellTheme.Changed += PointerScheme.OnThemeChanged;
-		ShellTheme.Changed += delegate { Widgets.LooksChanged(); };
+		ShellTheme.Changed += delegate { Widgets.LooksChanged(); ActionCenter.ThemeChanged(); };
 		TaskbarWorkArea.RecoverFromUncleanExit();
 		BootTimeline.Mark("work-area recover");
 		Task.Run((Action)DwmBlurGlassBridge.EnsureOnDemandAutostartPolicy);
@@ -4184,10 +4206,13 @@ public partial class App : System.Windows.Application
 			}
 		};
 		healthClear.Start();
-		// Best-effort self-heal: re-assert Fast Startup OFF at boot so "Shut down" always does a real full power-off
+		// Unless the user left Windows' own way: re-assert Fast Startup OFF at boot so "Shut down" always does a real full power-off
 		// (not a hybrid shutdown that behaves like sleep on this box). Succeeds only when elevated (logon task runs
 		// HighestAvailable); a manual non-elevated launch no-ops. Background, guarded, only writes if not already 0.
-		Task.Run((Action)PowerActions.EnsureFastStartupDisabled);
+		if (settings.FullShutDown)
+		{
+			Task.Run((Action)PowerActions.EnsureFastStartupDisabled);
+		}
 		// Notifications are entirely Windows' own: undo the old quiet-hours tile's switch-off of every native toast
 		// (ToastEnabled=0) once, and only when the launcher's own snapshot proves the switch-off was the launcher's.
 		if (!SettingsStore.ReadOnlyDiagnostics && !PerfProbe.Active)
@@ -4450,7 +4475,7 @@ public partial class App : System.Windows.Application
 			}, Array.Empty<object>());
 		};
 		menu.Items.Add(launcherSettingsItem);
-		// Style: macOS, Windows 8.1, Windows 7 or Windows itself, and the user's own setup once one was kept
+		// Style: Windows 11, macOS, Windows 8.1, Windows 7 or Windows itself, and the user's own setup once one was kept
 		ToolStripMenuItem styleMenu = new ToolStripMenuItem("Style");
 		foreach (ShellProfileDescriptor style in ShellProfileManager.Profiles.Append(ShellProfileManager.OwnSetup))
 		{

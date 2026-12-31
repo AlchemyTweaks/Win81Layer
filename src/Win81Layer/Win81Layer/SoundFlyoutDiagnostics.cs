@@ -145,6 +145,8 @@ internal static class SoundFlyoutDiagnostics
 				List<AudioDevice> inputsBefore = liveSnapshot.Inputs;
 				List<AudioSessionVm> liveSessions = liveSnapshot.Sessions;
 
+				bool realDark = ShellTheme.IsDark;
+				ShellTheme.ForceForTest(true);
 				Stopwatch startup = Stopwatch.StartNew();
 				taskbar = new TaskbarWindow
 				{
@@ -171,13 +173,12 @@ internal static class SoundFlyoutDiagnostics
 				// three outputs (speakers, headphones, a display), two inputs, three apps (one muted)
 				SoundFlyoutQaMetrics many = taskbar.QaRenderSoundFlyout(P("SOUND-FLYOUT-QA-MANY.png"), expandInputs: true, expandApps: true, qaSessionIcon: playerIcon, manyDevices: true);
 				// the looks (the Action Center QA's fixed blue theme, red, the two seasons) and the live theme with Windows in
-				// light and in dark mode (Normal ignores it: the two renders are pixel-identical)
+				// light and in dark mode (the Premium look goes with it, the flat one does not)
 				Dictionary<string, SoundFlyoutQaMetrics> looks = new Dictionary<string, SoundFlyoutQaMetrics>(StringComparer.Ordinal);
 				foreach ((string name, Color themeBase, Color accent, bool seasonal) in FlyoutLooks.All)
 				{
 					looks[name] = taskbar.QaRenderSoundFlyout(P("SOUND-FLYOUT-QA-LOOK-" + name.ToUpperInvariant() + ".png"), expandInputs: true, expandApps: true, qaSessionIcon: playerIcon, tones: (themeBase, accent, seasonal), probes: false);
 				}
-				bool realDark = ShellTheme.IsDark;
 				ShellTheme.ForceForTest(false);
 				taskbar.QaRenderSoundFlyout(P("SOUND-FLYOUT-QA-LIVE-LIGHT.png"), expandApps: true, probes: false);
 				ShellTheme.ForceForTest(true);
@@ -242,7 +243,7 @@ internal static class SoundFlyoutDiagnostics
 					["metro-square-corners"] = all.All(m => m.SquareCorners),
 					["typography-12px"] = all.All(m => m.TypographyTwelve),
 					["action-center-tones"] = collapsed.ThemeBackgroundSynchronized && looks.Values.All(m => m.ThemeBackgroundSynchronized),
-					["normal-ignores-windows-light-dark"] = lightDarkTotal > 0 && lightDarkDiff == 0,
+					["follows-windows-light-dark"] = lightDarkTotal > 0 && (Look.Premium ? lightDarkDiff * 2 > lightDarkTotal : lightDarkDiff == 0),
 					["inks-readable-on-every-look"] = contrastOk,
 					["motion-frame-static-content-moves"] = all.All(m => m.FrameStatic && m.PrepareTouchesContentOnly),
 					["qa-audio-sink-only"] = sink.Count > 0 && sink.All(w => w.StartsWith("volume:", StringComparison.Ordinal) || w.StartsWith("mute:", StringComparison.Ordinal) || w.StartsWith("default:", StringComparison.Ordinal)),

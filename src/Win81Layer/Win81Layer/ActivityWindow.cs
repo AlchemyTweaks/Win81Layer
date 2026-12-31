@@ -399,9 +399,13 @@ internal sealed class ActivityWindow : Window
 
 	// Light or dark was switched: the window is made again in the new colours, at the same place and page. While it records,
 	// it stays as it is: nobody wants to lose that for a colour.
-	private void Recolour(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+	private void Recolour(object? sender, EventArgs e) => Remake(always: false);
+
+	internal static void Restyle() => _live?.Remake(always: true);
+
+	private void Remake(bool always) => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 	{
-		if (Over || _live != this || HubPalette.Compute().Dark == _pal.Dark || _pages.OfType<LivePage>().Any(p => p.Running))
+		if (Over || _live != this || (!always && HubPalette.Compute().Dark == _pal.Dark) || _pages.OfType<LivePage>().Any(p => p.Running))
 		{
 			return;
 		}
@@ -688,10 +692,13 @@ internal sealed class ActivityWindow : Window
 		StyleKind kind = ShellStyle.Now;
 		WindowButtons keys = new WindowButtons(this);
 		keys.Dress(kind, _pal.Dark, _pal.Ink);
-		if (keys.AtLeft)
+		if (kind == StyleKind.Mac)
 		{
-			keys.Margin = new Thickness(14.0, 14.0, 0.0, 0.0);
-			title.Margin = new Thickness(WindowButtons.MacRoom + 18.0, 0.0, 0.0, 0.0);
+			keys.Stand(14.0, 14.0);
+			if (keys.AtLeft)
+			{
+				title.Margin = new Thickness(WindowButtons.MacRoom + 18.0, 0.0, 0.0, 0.0);
+			}
 		}
 		top.Children.Add(keys);
 		all.Children.Add(top);

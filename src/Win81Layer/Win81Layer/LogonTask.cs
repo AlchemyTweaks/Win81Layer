@@ -13,14 +13,14 @@ public static class LogonTask
 
 	public const string TaskSchemaMarker = "Win81Layer-TaskSchema-2026.08.29-v3";
 
-	// The one installed copy. A build that already runs from a folder named Launcher-x64 is the installed copy wherever that
+	// The one installed copy. A build that already runs from a folder named Launcher-x64 (or -arm64) is the installed copy wherever that
 	// folder is; anything else (a test or build output) points at the fixed home, which no Desktop clean-up can move.
 	public static string CanonicalExe { get; } = ResolveCanonicalExe();
 
 	private static string ResolveCanonicalExe()
 	{
 		string here = AppContext.BaseDirectory.TrimEnd('\\');
-		string dir = string.Equals(Path.GetFileName(here), "Launcher-x64", StringComparison.OrdinalIgnoreCase)
+		string dir = Path.GetFileName(here).ToLowerInvariant() is "launcher-x64" or "launcher-arm64"
 			? here
 			: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Win81Layer", "Launcher-x64");
 		return Path.Combine(dir, "Win81Layer.exe");

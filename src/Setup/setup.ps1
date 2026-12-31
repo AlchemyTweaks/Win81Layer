@@ -1,0 +1,212 @@
+# Alchemy Shell: install, update, uninstall. Windows PowerShell 5.1, pure ASCII.
+#
+#   setup.ps1 -Do install     puts the right build for this PC in its place, notes what Windows had before, starts the shell,
+#                             and goes back by itself when the shell does not come up well
+#   setup.ps1 -Do uninstall   everything the shell changed goes back, then its files go
+#   setup.ps1 -Do check       changes nothing: what this PC is, what is installed, what differs from before
+#
+# -Quiet asks nothing. -RemoveSettings also deletes the user's settings of the shell (uninstall only).
+param([ValidateSet('install','uninstall','check')][string]$Do='check',[switch]$Quiet,[switch]$RemoveSettings,[string]$For='',[string]$Log='')
+
+$ErrorActionPreference='Stop'
+$me=[Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin=(New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# --- the rights it needs: a task that starts at sign-in, and one value of Windows' own start -------------------------------
+if($Do -ne 'check' -and -not $isAdmin){
+  $a='-NoProfile -ExecutionPolicy Bypass -File "{0}" -Do {1} -For {2}' -f $PSCommandPath,$Do,$me.User.Value
+  if($Quiet){ $a+=' -Quiet' }; if($RemoveSettings){ $a+=' -RemoveSettings' }; if($Log){ $a+=' -Log "{0}"' -f $Log }
+  try { $p=Start-Process powershell.exe -ArgumentList $a -Verb RunAs -PassThru -Wait; exit $p.ExitCode } catch { Write-Host 'Nothing was changed: administrator rights were not given.'; exit 5 }
+}
+
+$homeDir=Join-Path $env:USERPROFILE 'Win81Layer'
+$data=Join-Path $env:LOCALAPPDATA 'Win81Layer'
+$before=Join-Path $homeDir 'before.json'
+$keptSetup=Join-Path $homeDir 'setup'
+$tasks='Win81Layer Logon','Win81Layer Boot','Win81Layer Warm'
+$listed='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AlchemyShell'
+$said=New-Object Collections.Generic.List[string]
+function Say($t){ Write-Host $t; $said.Add($t) }
+function Done($code){ if($Log){ [IO.File]::WriteAllLines($Log,$said) }; if(-not $Quiet){ Write-Host ''; Write-Host 'Press Enter to close.'; [void][Console]::ReadLine() }; exit $code }
+function Ask($t){ if($Quiet){ return $true }; Write-Host ''; Write-Host "$t (Y/N) " -NoNewline; return ([Console]::ReadLine() -match '^\s*[yY]') }
+
+if($For -and $For -ne $me.User.Value){ Say 'These administrator rights belong to another user. Sign in as an administrator, or make this user one for the installation: the shell is installed for the user who runs it.'; Done 5 }
+
+# --- what this PC is ---------------------------------------------------------------------------------------------------------
+$os=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$build=[int]$os.CurrentBuildNumber
+$machine=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+$kind=switch($machine){ 'AMD64' {'x64'} 'ARM64' {'arm64'} default {''} }
+$live=Join-Path $homeDir "Launcher-$kind"
+$exe=Join-Path $live 'Win81Layer.exe'
+
+# --- what Windows had before: only what the shell may change ------------------------------------------------------------------
+$places=@(
+ @{Key='HKCU:\Software\Microsoft\Windows\DWM';Names='ColorPrevalence','AccentColor','AccentColorInactive','ColorizationColor'},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent';Names='AccentColorMenu','StartColorMenu','AccentPalette'},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize';Names='ColorPrevalence','AppsUseLightTheme','SystemUsesLightTheme','EnableTransparency'},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications';Names=@('ToastEnabled')},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run';Names=@('Win81Layer')},
+ @{Key='HKCU:\Control Panel\Desktop';Names='WallPaper','WallpaperStyle','TileWallpaper'},
+ @{Key='HKCU:\Control Panel\Cursors';All=$true},
+ @{Key='HKCU:\Control Panel\Cursors\Schemes';All=$true},
+ @{Key='HKCU:\AppEvents\Schemes';Names=@('')},
+ @{Key='HKCU:\AppEvents\Schemes\Apps';Deep=$true;Only='\.Current$'},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID';Deep=$true;Only='DefaultIcon$'},
+ @{Key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons';All=$true},
+ @{Key='HKCU:\Software\Classes\Applications\Explorer.exe\Drives';Deep=$true;Only='DefaultIcon$'},
+ @{Key='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons';All=$true},
+ @{Key='HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power';Names=@('HiberbootEnabled')})
+
+function Read-Value($k,$n){
+  $v=$k.GetValue($n,$null,'DoNotExpandEnvironmentNames'); if($null -eq $v){ return $null }
+  $t=[string]$k.GetValueKind($n)
+  if($v -is [byte[]]){ $v=[Convert]::ToBase64String($v) } elseif($v -is [array]){ $v=$v -join "`n" }
+  return "$t|$v" }
+function Read-Places {
+  $all=[ordered]@{}
+  foreach($p in $places){
+    $keys=@($p.Key); if($p.Deep -and (Test-Path -LiteralPath $p.Key)){ $keys=@(Get-ChildItem -LiteralPath $p.Key -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $p.Only } | ForEach-Object { $_.PSPath -replace '^.*?::HKEY_CURRENT_USER','HKCU:' -replace '^.*?::HKEY_LOCAL_MACHINE','HKLM:' }) }
+    foreach($key in $keys){
+      $k=Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+      $names=if($p.Names){ $p.Names } elseif($k){ @($k.GetValueNames()) } else { @() }
+      if($p.Deep){ $names=@('') }
+      foreach($n in $names){ $all["$key|$n"]=$(if($k){ Read-Value $k $n } else { $null }) } } }
+  return $all }
+function Write-Back($id,$was){
+  $key,$n=$id -split '\|',2
+  if($null -eq $was){ if(Test-Path -LiteralPath $key){ $k=(Get-Item -LiteralPath $key); $w=$(if($key -like 'HKLM:*'){[Microsoft.Win32.Registry]::LocalMachine}else{[Microsoft.Win32.Registry]::CurrentUser}).OpenSubKey($key.Substring(6),$true); if($w){ $w.DeleteValue($n,$false); $w.Dispose() } }; return }
+  $t,$v=$was -split '\|',2
+  $value=switch($t){ 'DWord' {[int]$v} 'QWord' {[long]$v} 'Binary' {,[Convert]::FromBase64String($v)} 'MultiString' {,[string[]]($v -split "`n")} default {$v} }
+  $w=$(if($key -like 'HKLM:*'){[Microsoft.Win32.Registry]::LocalMachine}else{[Microsoft.Win32.Registry]::CurrentUser}).CreateSubKey($key.Substring(6))
+  $w.SetValue($n,$value,[Microsoft.Win32.RegistryValueKind]$t); $w.Dispose() }
+function Compare-Before {
+  $was=@{}; $j=(Get-Content -LiteralPath $before -Raw | ConvertFrom-Json).places; foreach($x in $j.PSObject.Properties){ $was[$x.Name]=$x.Value }
+  $now=Read-Places; $ids=@($was.Keys)+@($now.Keys) | Sort-Object -Unique
+  # the same file, only written another way (%SystemRoot% against C:\Windows)
+  $same={ param($a,$b) $a -and $b -and [Environment]::ExpandEnvironmentVariables(($a -replace '^\w+\|','')) -eq [Environment]::ExpandEnvironmentVariables(($b -replace '^\w+\|','')) }
+  foreach($id in $ids){ if([string]$was[$id] -cne [string]$now[$id]){ [pscustomobject]@{Id=$id;Was=$was[$id];Now=$now[$id]
+    Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id])} } } }
+
+# --- the shell's own programs, found by where they run from -------------------------------------------------------------------
+function Ours { @(Get-CimInstance Win32_Process -Filter "Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
+function Stop-Shell {
+  # the small guard first, then the supervisor: each would start the shell again
+  $rank={ if($_.Name -eq 'Win81Watch.exe'){0} elseif($_.CommandLine -match '--supervisor'){1} else {2} }
+  Get-ScheduledTask -TaskName 'Win81Layer Logon' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
+  for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ return $true }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
+  return -not (Ours) }
+function Invoke-Shell([string[]]$with,[int]$ms=60000){
+  $p=Start-Process -FilePath $exe -ArgumentList $with -PassThru -WorkingDirectory $live; $null=$p.Handle
+  if(-not $p.WaitForExit($ms)){ Stop-Process -Id $p.Id -Force; return 258 }; return $p.ExitCode }
+function Start-Shell {
+  $beat=Join-Path $data 'heartbeat.dat'; $t=Get-Date
+  Start-ScheduledTask -TaskName 'Win81Layer Logon'
+  # well: the shell is there, says so again and again, and is the same process for a while
+  $id=0; $since=$null
+  while(((Get-Date)-$t).TotalSeconds -lt 90){
+    Start-Sleep -Milliseconds 500
+    $s=Ours | Where-Object { $_.CommandLine -match '--managed' } | Select-Object -First 1
+    if(-not $s){ $since=$null; continue }
+    if($s.ProcessId -ne $id){ $id=$s.ProcessId; $since=Get-Date; continue }
+    if(((Get-Date)-$since).TotalSeconds -ge 12 -and (Test-Path $beat) -and ((Get-Date)-(Get-Item $beat).LastWriteTime).TotalSeconds -lt 10){ return $true } }
+  return $false }
+
+# ==============================================================================================================================
+if($Do -eq 'check'){
+  Say ("Windows {0}, build {1}.{2}, processor {3}" -f $os.DisplayVersion,$build,$os.UBR,$machine)
+  Say ("Installed here: {0}" -f $(if(Test-Path $exe){ (Get-Item $exe).VersionInfo.ProductVersion } else { 'no' }))
+  $r=@(Ours); Say ("Running: {0}" -f $(if($r){ ($r | ForEach-Object { $_.Name + ' ' + $_.ProcessId }) -join ', ' } else { 'no' }))
+  foreach($t in $tasks){ $x=Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue; Say ("Task {0}: {1}" -f $t,$(if($x){ $x.State } else { 'none' })) }
+  if(Test-Path $before){ $d=@(Compare-Before); Say "Different from before the installation: $($d.Count)"; $d | ForEach-Object { Say ("  {0}`n    was {1}`n    now {2}" -f $_.Id,$_.Was,$_.Now) } }
+  Done 0 }
+
+# ==============================================================================================================================
+if($Do -eq 'install'){
+  $zip=Join-Path (Split-Path $PSScriptRoot) "$kind.zip"
+  if($build -lt 22000){ Say 'This shell is made for Windows 11. Nothing was changed.'; Done 2 }
+  if(-not $kind -or -not (Test-Path $zip)){ Say "There is no build for this processor ($machine) in this package. Nothing was changed."; Done 2 }
+  $sum=Join-Path (Split-Path $PSScriptRoot) 'sums.txt'
+  $want=(Get-Content $sum | Where-Object { $_ -match "\s$kind\.zip$" }) -split '\s+' | Select-Object -First 1
+  if((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want){ Say "$kind.zip is not whole (its check number differs). Copy the package again. Nothing was changed."; Done 2 }
+  $free=(New-Object IO.DriveInfo ($homeDir.Substring(0,1))).AvailableFreeSpace/1GB
+  if($free -lt 1.5){ Say ('Only {0:0.0} GB are free; 1.5 GB are needed. Nothing was changed.' -f $free); Done 2 }
+  $update=Test-Path $exe
+  $look=Join-Path (Split-Path $PSScriptRoot) 'look'
+  Say ("Alchemy Shell for this PC: Windows 11 {0} (build {1}), {2}." -f $os.DisplayVersion,$build,$kind)
+  if(-not $Quiet){
+    Write-Host ''
+    Write-Host "What changes:"
+    Write-Host "  - its files go to $live"
+    Write-Host "  - three tasks start it with Windows"
+    Write-Host "  - its bar and Start menu take the place of Windows' own while it runs"
+    if(Test-Path "$look\settings.json"){ Write-Host "  - your own look comes along: icons, sounds, pointers, and Fast Startup as it is on your other PC" }
+    else { Write-Host "  - icons, sounds, pointers and colours of Windows stay as they are until you choose others" }
+    Write-Host "What was there before is noted in $before, and Uninstall puts it back."
+    if(-not (Ask $(if($update){ 'Update it now?' } else { 'Install it now?' }))){ Say 'Nothing was changed.'; Done 0 } }
+  New-Item -ItemType Directory -Force $homeDir | Out-Null
+  if(-not (Test-Path $before)){
+    $note=[ordered]@{ made=(Get-Date).ToString('o'); windows="$build.$($os.UBR)"; places=Read-Places }
+    [IO.File]::WriteAllText($before,($note | ConvertTo-Json -Depth 4)); Say 'Noted what Windows has now.' }
+  # beside the old one first: a copy that fails halfway leaves everything as it was
+  $new="$live.new"; $old="$live.prev"
+  if(Test-Path $new){ Remove-Item -LiteralPath $new -Recurse -Force }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  Write-Host 'Unpacking. This takes about half a minute...'
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$new)
+  Get-ChildItem -LiteralPath $new -Recurse -File | Unblock-File
+  if(-not (Test-Path (Join-Path $new 'Win81Layer.exe'))){ Say 'The package has no shell in it. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 2 }
+  if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 3 }
+  if($update){
+    foreach($keep in 'boot','golden'){ if(Test-Path "$live\$keep"){ Copy-Item "$live\$keep" "$new\$keep" -Recurse -Force } }
+    if(Test-Path $old){ Remove-Item -LiteralPath $old -Recurse -Force }
+    Rename-Item -LiteralPath $live -NewName (Split-Path $old -Leaf) }
+  Rename-Item -LiteralPath $new -NewName (Split-Path $live -Leaf)
+  Say 'The files are in their place.'
+  # a look that came with the package, only where there is none yet
+  if((Test-Path "$look\settings.json") -and -not (Test-Path "$data\settings.json")){
+    New-Item -ItemType Directory -Force $data | Out-Null; Copy-Item "$look\*" $data -Recurse -Force; Say 'Your look came along.' }
+  New-Item -ItemType Directory -Force $keptSetup | Out-Null
+  if($PSScriptRoot -ne $keptSetup){ Copy-Item $PSCommandPath "$keptSetup\setup.ps1" -Force }
+  $ok=(Invoke-Shell @('--ensure-logon-task')) -eq 0
+  if(-not $ok){ Say 'The task that starts the shell could not be made.' } else { Say 'Starting it...'; $ok=Start-Shell }
+  if(-not $ok){
+    $null=Stop-Shell
+    if($update){ Rename-Item -LiteralPath $live -NewName "$(Split-Path $live -Leaf).bad"; Rename-Item -LiteralPath $old -NewName (Split-Path $live -Leaf); $null=Invoke-Shell @('--ensure-logon-task'); $back=Start-Shell; Say "The new version did not come up well. The one before is back$(if($back){' and runs'}). What went wrong is in $data\log.txt"; Done 4 }
+    Say 'The shell did not come up well on this PC. Putting everything back.'; $Do='uninstall'; $script:gaveUp=$true }
+  else {
+    New-Item $listed -Force | Out-Null
+    $run='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Do uninstall' -f "$keptSetup\setup.ps1"
+    foreach($v in @('DisplayName','Alchemy Shell'),@('DisplayVersion',(Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]),@('Publisher','AlchemyTweaks'),@('DisplayIcon',"$exe,0"),@('InstallLocation',$live),@('UninstallString',$run),@('QuietUninstallString',"$run -Quiet")){ Set-ItemProperty $listed $v[0] $v[1] }
+    Set-ItemProperty $listed NoModify 1 -Type DWord; Set-ItemProperty $listed NoRepair 1 -Type DWord
+    Say 'Alchemy Shell runs. To take it away: Settings > Apps > Installed apps > Alchemy Shell, or Uninstall.cmd.'; Done 0 } }
+
+# ==============================================================================================================================
+if($Do -eq 'uninstall'){
+  if(-not $gaveUp){
+    if(-not (Test-Path $exe) -and -not (Test-Path $before)){ Say 'Alchemy Shell is not installed for this user.'; Done 0 }
+    if(-not (Ask "Take Alchemy Shell away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
+    if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?') } }
+  if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Done 3 }
+  $good=$true
+  if(Test-Path $exe){
+    $report=Join-Path $homeDir 'put-back.txt'; $code=Invoke-Shell @('--put-all-back',"`"$report`"") 90000
+    if(Test-Path $report){ Get-Content $report | ForEach-Object { Say "  $_" } }
+    if($code -ne 0){ $good=$false; Say "  (the shell's own part ended with $code)" } }
+  foreach($t in $tasks){ if(Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue){ Unregister-ScheduledTask -TaskName $t -Confirm:$false } }
+  # whatever still points at the shell, and Fast Startup; anything else that differs may be the user's own choice since then
+  if(Test-Path $before){
+    foreach($d in @(Compare-Before)){
+      if($d.Ours){ try { Write-Back $d.Id $d.Was; Say "  put back: $($d.Id)" } catch { $good=$false; Say "  NOT put back: $($d.Id): $($_.Exception.Message)" } }
+      else { Say "  different from then, left as it is now: $($d.Id)" } } }
+  # Windows' own desktop and bar start clean; Windows brings Explorer back by itself, with the right rights
+  $s=(Get-Process -Id $PID).SessionId; Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+  for($i=0;$i -lt 30 -and -not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s });$i++){ Start-Sleep -Milliseconds 500 }
+  if(-not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s })){ Start-Process explorer.exe }
+  foreach($x in $live,"$live.prev","$live.new","$live.bad"){ if(Test-Path $x){ for($i=0;$i -lt 5;$i++){ try { Remove-Item -LiteralPath $x -Recurse -Force; break } catch { Start-Sleep -Milliseconds 600 } }; if(Test-Path $x){ $good=$false; Say "  still there (in use): $x" } } }
+  if($RemoveSettings -and (Test-Path $data)){ Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue; Say '  your settings of the shell are gone too' }
+  if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
+  if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }
+    if((Test-Path $homeDir) -and -not (Get-ChildItem -LiteralPath $homeDir -Force)){ Remove-Item -LiteralPath $homeDir -Force -ErrorAction SilentlyContinue }
+    Say $(if($gaveUp){ 'Windows is as it was before.' } else { 'Alchemy Shell is gone and Windows is as it was.' }); Done $(if($gaveUp){4}else{0}) }
+  Say "Not everything could be put back; the list is above, and what was there before stays noted in $before."; Done 6 }

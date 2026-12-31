@@ -795,6 +795,44 @@ internal static class DisplayNames
 	[DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
 	private static extern int GetTargetName(ref TARGET_NAME packet);
 
+	// The screen built into a laptop, and not one at the end of a cable.
+	internal static bool BuiltIn(string device)
+	{
+		try
+		{
+			if (GetDisplayConfigBufferSizes(2u, out uint np, out uint nm) != 0 || np == 0)
+			{
+				return false;
+			}
+			PATH_INFO[] paths = new PATH_INFO[np];
+			byte[] modes = new byte[Math.Max(1u, nm) * 64];
+			if (QueryDisplayConfig(2u, ref np, paths, ref nm, modes, IntPtr.Zero) != 0)
+			{
+				return false;
+			}
+			for (int i = 0; i < np; i++)
+			{
+				PATH_INFO p = paths[i];
+				if (!Inside(p.Target.OutputTechnology))
+				{
+					continue;
+				}
+				SOURCE_NAME s = new SOURCE_NAME { Type = 1, Size = Marshal.SizeOf<SOURCE_NAME>(), AdapterId = p.Source.AdapterId, Id = p.Source.Id };
+				if (GetSourceName(ref s) == 0 && string.Equals(s.GdiName, device, StringComparison.OrdinalIgnoreCase))
+				{
+					return true;
+				}
+			}
+		}
+		catch
+		{
+		}
+		return false;
+	}
+
+	// LVDS, embedded DisplayPort, embedded UDI, "internal"
+	internal static bool Inside(int technology) => technology is 6 or 11 or 13 or int.MinValue;
+
 	internal static Dictionary<string, (string Friendly, int Hz)> Read()
 	{
 		Dictionary<string, (string, int)> map = new Dictionary<string, (string, int)>(StringComparer.OrdinalIgnoreCase);

@@ -1,0 +1,19 @@
+ALCHEMY SHELL
+
+Install.cmd     installs it for you, or updates it. Windows asks for administrator rights once.
+Uninstall.cmd   takes it away and puts Windows back as it was.
+                Also in Settings > Apps > Installed apps.
+
+Needs Windows 11, 64 bit, and 1.5 GB free. The right build for the PC (Intel and AMD, or ARM)
+is chosen by itself. Nothing has to be installed first and nothing is downloaded.
+
+What the installation changes
+  - its files: C:\Users\<you>\Win81Layer, its settings: AppData\Local\Win81Layer
+  - three tasks in Task Scheduler that start it with Windows
+  - its bar and Start menu take the place of Windows' own while it runs
+  - icons, sounds, pointers and colours of Windows, only when you choose others in its settings
+    (or when your own look came with this package: a folder named "look" beside Install.cmd)
+What was there before is written down first (Win81Layer\before.json).
+
+If the shell does not come up well on a PC, the installation takes itself back.
+In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.

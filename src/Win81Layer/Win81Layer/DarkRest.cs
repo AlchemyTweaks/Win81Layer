@@ -864,14 +864,17 @@ internal static class DarkRestPalette
 // multi-binding converter that reads it runs again when Dark rest turns on or off. False (nothing changes) otherwise.
 public static class RestFlag
 {
-	public static readonly DependencyProperty OnProperty = DependencyProperty.RegisterAttached("On", typeof(bool), typeof(RestFlag), new PropertyMetadata(false));
+	public static readonly DependencyProperty OnProperty = DependencyProperty.RegisterAttached("On", typeof(object), typeof(RestFlag), new PropertyMetadata(false));
 
-	public static bool GetOn(DependencyObject d)
+	// True: Dark rest. Light: the icon stands on a light bar (TaskbarWindow.ApplyDaylight). Anything else: as it is.
+	internal const string Light = "light";
+
+	public static object GetOn(DependencyObject d)
 	{
-		return (bool)d.GetValue(OnProperty);
+		return d.GetValue(OnProperty);
 	}
 
-	public static void SetOn(DependencyObject d, bool value)
+	public static void SetOn(DependencyObject d, object value)
 	{
 		d.SetValue(OnProperty, value);
 	}
@@ -1215,6 +1218,10 @@ public sealed class RestIconEdgeConverter : IMultiValueConverter
 		if (values.Length > 1 && values[1] is true && icon is ImageSource img)
 		{
 			return DarkRestIcons.Visible(img);
+		}
+		if (values.Length > 1 && values[1] is RestFlag.Light && icon is ImageSource dayImg)
+		{
+			return Daylight.Visible(dayImg);
 		}
 		return icon is ImageSource ? icon : null;
 	}

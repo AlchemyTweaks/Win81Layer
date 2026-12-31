@@ -169,7 +169,7 @@ internal static class ClockCalendarDiagnostics
 					["action-center-tones"] = metrics.ThemeBackgroundSynchronized && looks.Values.All(m => m.ThemeBackgroundSynchronized),
 					["red-blue-theme-switch-is-not-hardcoded"] = metrics.ThemeSwitchPassed,
 					["season-keeps-base-hue"] = metrics.SeasonalBodyPassed,
-					["normal-ignores-windows-light-dark"] = lightDarkTotal > 0 && lightDarkDiff == 0,
+					["follows-windows-light-dark"] = lightDarkTotal > 0 && (Look.Premium ? lightDarkDiff * 2 > lightDarkTotal : lightDarkDiff == 0),
 					["inks-readable-on-every-look"] = contrastOk,
 					["motion-frame-static-content-moves"] = all.All(m => m.FrameStatic && m.PrepareTouchesContentOnly) && MotionContract(),
 					["keys-through-the-input-hook"] = keysOk,

@@ -301,7 +301,7 @@ public partial class Win81Window : Window, IComponentConnector
 		double high = kind == StyleKind.Mac ? 38.0 : 32.0;
 		if (kind == StyleKind.Mac)
 		{
-			_buttons.Margin = new Thickness(10.0, 9.0, 0.0, 0.0);
+			_buttons.Stand(10.0, 9.0);
 		}
 		CaptionHost.Visibility = Visibility.Collapsed;
 		CaptionRow.Height = new GridLength(high);
@@ -489,6 +489,11 @@ public partial class Win81Window : Window, IComponentConnector
 	public void RefreshAccent()
 	{
 		ApplyAccent();
+		if (_buttons is { Kind: StyleKind.Mac } && _pal != null && ShellStyle.Mac)
+		{
+			_buttons.Dress(StyleKind.Mac, _pal.Dark, _pal.Ink);   // (the side of the three lights)
+			_buttons.Stand(10.0, 9.0);
+		}
 	}
 
 	// Native Win7 mode needs the documented glass margins for its real DWM frame. Other profiles retain the previous

@@ -46,6 +46,7 @@ internal static class ModesDiagnostics
 				Fresh();
 				Sky();
 				Screens();
+				Panel();
 				Evening();
 				Modes();
 				ByHours();
@@ -236,6 +237,28 @@ internal static class ModesDiagnostics
 		Until(() => ScreenLight.QaStill);
 		ScreenLight.End();
 		Check("a screen unplugged and back", m.Curves["A"].SequenceEqual(a) && m.Curves["B"].SequenceEqual(b));
+	}
+
+	// A laptop's own screen is not here to be tried. What is tried: that no screen on this desk is taken for one, and that the way
+	// it is asked works, with a question and an order that go to this very process.
+	private static void Panel()
+	{
+		bool laptop = PowerStatus.Read().present;
+		string found = string.Join(", ", System.Windows.Forms.Screen.AllScreens.Select(s => $"{s.DeviceName} {(DisplayNames.BuiltIn(s.DeviceName) ? "built in" : "on a cable")}"));
+		Check("panel.told-apart", laptop || !found.Contains("built in"), found);
+		Check("panel.kinds", DisplayNames.Inside(int.MinValue) && DisplayNames.Inside(11) && DisplayNames.Inside(6) && !DisplayNames.Inside(5) && !DisplayNames.Inside(10) && !DisplayNames.Inside(0));
+		Check("panel.none-says-so", laptop || PanelLight.Get() == -1 && !PanelLight.Set(50));
+		string me = "SELECT * FROM Win32_Process WHERE ProcessId=" + Environment.ProcessId;
+		Stopwatch w = Stopwatch.StartNew();
+		object? name = Wmi.Read("root\\cimv2", me, "Name");
+		double read = w.Elapsed.TotalMilliseconds;
+		w.Restart();
+		bool done = Wmi.Do("root\\cimv2", me, "SetPriority", ("Priority", 16384));
+		double order = w.Elapsed.TotalMilliseconds;
+		using Process p = Process.GetCurrentProcess();
+		ProcessPriorityClass then = p.PriorityClass;
+		p.PriorityClass = ProcessPriorityClass.Normal;
+		Check("panel.the-way-works", done && then == ProcessPriorityClass.BelowNormal && name is string n && n.StartsWith("Win81Layer", StringComparison.OrdinalIgnoreCase), $"{name}, {then}; read {read:0} ms, order {order:0} ms");
 	}
 
 	private static void Evening()

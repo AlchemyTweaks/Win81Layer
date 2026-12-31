@@ -191,7 +191,7 @@ public static class NativeShell
 					watch.Add(h.Pid);   // already dormant: no second suspend (no nested counts) and no re-trim
 					continue;
 				}
-				if (fgPid != 0u && h.Pid == fgPid)
+				if ((fgPid != 0u && h.Pid == fgPid) || OnScreen(h.Pid))
 				{
 					continue;   // never freeze a host that currently owns the foreground window
 				}
@@ -236,6 +236,23 @@ public static class NativeShell
 		ForEachHost(new string[1] { "StartMenuExperienceHost" }, action, verb);
 	}
 
+	// A host whose panel is on the screen, with or without the keyboard: put to rest now, it would stay there as a picture.
+	// (A closed panel's window still counts as visible, but it is cloaked.) A later pass finds it closed.
+	private static unsafe bool OnScreen(uint pid)
+	{
+		nint w = IntPtr.Zero;
+		while ((w = FindWindowEx(IntPtr.Zero, w, "Windows.UI.Core.CoreWindow", null)) != IntPtr.Zero)
+		{
+			GetWindowThreadProcessId(w, out uint of);
+			int cloaked = 0;
+			if (of == pid && IsWindowVisible(w) && DwmGetWindowAttribute(w, 14, &cloaked, sizeof(int)) == 0 && cloaked == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static void ForEachHost(string[] names, Func<nint, uint> action, string verb)
 	{
 		// Only the suspend direction needs the foreground guard (resume is always safe).
@@ -255,7 +272,7 @@ public static class NativeShell
 			{
 				try
 				{
-					if (action == NtSuspendProcess && fgPid != 0u && (uint)p.Id == fgPid)
+					if (action == NtSuspendProcess && ((fgPid != 0u && (uint)p.Id == fgPid) || OnScreen((uint)p.Id)))
 					{
 						continue;   // never freeze a host that currently owns the foreground window
 					}
@@ -407,6 +424,15 @@ public static class NativeShell
 
 	[DllImport("ntdll.dll")]
 	private static extern uint NtResumeProcess(nint h);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern nint FindWindowEx(nint parent, nint after, string kind, string? title);
+
+	[DllImport("user32.dll")]
+	private static extern bool IsWindowVisible(nint window);
+
+	[DllImport("dwmapi.dll")]
+	private static extern unsafe int DwmGetWindowAttribute(nint window, int what, int* value, int size);
 
 	[DllImport("user32.dll")]
 	private static extern nint GetForegroundWindow();

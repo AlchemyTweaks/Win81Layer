@@ -232,6 +232,10 @@ internal static partial class SeasonalDiagnostics
 	// moreIcons: shell paths of further apps for the icon sheet.
 	private static int RunLook(string outDir, string[] moreIcons)
 	{
+		if (moreIcons.Contains("daylight"))
+		{
+			return RunDaylight(outDir);
+		}
 		AppSettings s = RestSettings(SettingsStore.Load());
 		s.TaskbarSize = "Large";
 		s.TaskbarAlignment = "Center";

@@ -114,6 +114,7 @@ internal static class ShellStyle
 			return flat || s.FrameAccentSeparate;
 		case "taskbar.makeroom":
 		case "taskbar.menubarstays":
+		case "frames.buttons":
 			return dock;
 		case "taskbar.combine":
 			return !dock || s.TaskbarCombine != "Always";
@@ -140,11 +141,11 @@ internal static class ShellStyle
 	}
 }
 
-// The buttons that close, minimize and enlarge one of our windows, drawn as the style draws them: three lights at the left on a
-// Mac, signs at the right in Windows 11, the flat ones with the red cross of Windows 8.1, the glass ones of Windows 7.
+// The buttons that close, minimize and enlarge one of our windows, drawn as the style draws them: the three lights of a Mac, at
+// the right or at the left as the user likes, signs at the right in Windows 11, the flat ones with the red cross of Windows 8.1, the glass ones of Windows 7.
 internal sealed class WindowButtons : StackPanel
 {
-	internal const double MacRoom = 70.0;   // what they take at the left
+	internal const double MacRoom = 70.0;   // what the lights take at their side
 
 	private readonly Window _w;
 
@@ -158,7 +159,21 @@ internal sealed class WindowButtons : StackPanel
 
 	internal StyleKind Kind => _kind;
 
-	internal bool AtLeft => _kind == StyleKind.Mac;
+	private bool _left;
+
+	internal bool AtLeft => _kind == StyleKind.Mac && _left;
+
+	// The lights stand at this distance from the top and from their own edge of the window.
+	internal void Stand(double edge, double top) => Margin = _left ? new Thickness(edge, top, 0.0, 0.0) : new Thickness(0.0, top, edge, 0.0);
+
+	// The other side was chosen: the open windows follow at once.
+	internal static void SideChanged()
+	{
+		FilesWindow.Restyle();
+		ActivityWindow.Restyle();
+		PcSettingsWindow.Redress();
+		Win81Window.RefreshAllAccents();
+	}
 
 	internal WindowButtons(Window w, bool canMinimize = true, bool canEnlarge = true, Action? close = null)
 	{
@@ -179,9 +194,10 @@ internal sealed class WindowButtons : StackPanel
 	internal void Dress(StyleKind kind, bool dark, Brush ink)
 	{
 		(Dark, Ink) = (dark, ink);
-		if (_kind != kind)
+		bool left = SettingsStore.FastSnapshot.MacButtons == "Left";
+		if (_kind != kind || _left != left)
 		{
-			_kind = kind;
+			(_kind, _left) = (kind, left);
 			Children.Clear();
 			foreach (Key k in AtLeft ? new[] { _close, _min, _max } : new[] { _min, _max, _close })
 			{
@@ -198,7 +214,7 @@ internal sealed class WindowButtons : StackPanel
 			VerticalAlignment = VerticalAlignment.Top;
 			Margin = kind switch
 			{
-				StyleKind.Mac => new Thickness(10.0, 10.0, 0.0, 0.0),
+				StyleKind.Mac => left ? new Thickness(10.0, 10.0, 0.0, 0.0) : new Thickness(0.0, 10.0, 10.0, 0.0),
 				StyleKind.Windows81 => new Thickness(0.0, 0.0, 6.0, 0.0),
 				StyleKind.Windows7 => new Thickness(0.0, 0.0, 7.0, 0.0),
 				_ => default

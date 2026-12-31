@@ -401,6 +401,9 @@ internal sealed class TaskbarPinDiff
 
 	public DateTime? CatchUpSinceUtc { get; init; }
 
+	// First run of a launcher that never had pins of its own: it begins with the ones on Windows' taskbar, in their order.
+	public bool TakesAll { get; init; }
+
 	// Started by a native change seen while running (not the startup catch-up or a retry).
 	public bool Live { get; set; }
 
@@ -445,6 +448,9 @@ internal sealed class StartPinDiff
 {
 	public bool FirstRun { get; init; }
 
+	// First run with an empty Start menu: it begins with the programs on Windows' own.
+	public bool TakesAll { get; init; }
+
 	public List<string> Added { get; } = new List<string>();
 
 	public List<string> Removed { get; } = new List<string>();
@@ -478,6 +484,10 @@ internal interface IPinSyncTarget
 {
 	// When the launcher's taskbar pins were last saved before this process started (first-run catch-up threshold).
 	DateTime? FirstRunCatchUpSinceUtc { get; }
+
+	bool HasNoPinsYet { get; }
+
+	bool HasNoStartPinsYet { get; }
 
 	PinSyncOutcome ApplyTaskbar(TaskbarPinDiff diff, List<string> log, out string? deferReason);
 
@@ -535,13 +545,17 @@ internal static class PinSyncEngine
 		return a.Keys.Any(b.Keys.Contains) || ((a.Incomplete || b.Incomplete) && SameLink(a, b));
 	}
 
-	internal static TaskbarPinDiff DiffTaskbar(IReadOnlyList<NativePinRecord>? previous, IReadOnlyList<NativePinRecord> now, DateTime? catchUpSinceUtc)
+	internal static TaskbarPinDiff DiffTaskbar(IReadOnlyList<NativePinRecord>? previous, IReadOnlyList<NativePinRecord> now, DateTime? catchUpSinceUtc, bool noPinsYet = false)
 	{
-		TaskbarPinDiff diff = new TaskbarPinDiff { FirstRun = previous == null, CatchUpSinceUtc = previous == null ? catchUpSinceUtc : null };
+		TaskbarPinDiff diff = new TaskbarPinDiff { FirstRun = previous == null, CatchUpSinceUtc = previous == null ? catchUpSinceUtc : null, TakesAll = previous == null && noPinsYet };
 		diff.NowKeys.UnionWith(now.SelectMany(r => r.Keys));
 		if (previous == null)
 		{
-			if (catchUpSinceUtc is DateTime since)
+			if (diff.TakesAll)
+			{
+				diff.Added.AddRange(now);
+			}
+			else if (catchUpSinceUtc is DateTime since)
 			{
 				diff.Added.AddRange(now.Where(r => r.PinnedUtc is DateTime t && t > since));
 				diff.NearMisses.AddRange(now
@@ -580,6 +594,10 @@ internal static class PinSyncEngine
 
 	internal static string? TaskbarMassChange(TaskbarPinDiff diff, int previousCount)
 	{
+		if (diff.TakesAll)
+		{
+			return null;
+		}
 		int userAdds = diff.Added.Count(IsUserPin);
 		if (userAdds > MaxAddsPerPass)
 		{
@@ -731,7 +749,7 @@ internal static class PinSyncEngine
 				log.Add($"Pin sync: taskbar = '{a.Name}' already pinned as '{hit.Pin.Name}'");
 				continue;
 			}
-			if (!IsUserPin(a))
+			if (!diff.TakesAll && !IsUserPin(a))
 			{
 				RemovedLauncherPin? back = diff.RecentlyRemoved.FirstOrDefault(x => x.Keys.Overlaps(a.Keys) && !diff.Restored.Contains(x));
 				if (back != null)
@@ -925,11 +943,19 @@ internal static class PinSyncEngine
 		return true;
 	}
 
-	internal static StartPinDiff DiffStart(IReadOnlyList<string>? previous, IReadOnlyList<string> now)
+	// Three rows of the menu's grid.
+	private const int FirstStartPins = 18;
+
+	internal static StartPinDiff DiffStart(IReadOnlyList<string>? previous, IReadOnlyList<string> now, bool noPinsYet = false)
 	{
 		if (previous == null)
 		{
-			return new StartPinDiff { FirstRun = true };
+			StartPinDiff first = new StartPinDiff { FirstRun = true, TakesAll = noPinsYet };
+			if (noPinsYet)
+			{
+				first.Added.AddRange(now.Distinct(StringComparer.OrdinalIgnoreCase));
+			}
+			return first;
 		}
 		HashSet<string> prev = new HashSet<string>(previous, StringComparer.OrdinalIgnoreCase);
 		HashSet<string> cur = new HashSet<string>(now, StringComparer.OrdinalIgnoreCase);
@@ -960,12 +986,20 @@ internal static class PinSyncEngine
 		string style = model.Win7Style ? "Windows 7 menu" : "Start screen";
 		foreach (string id in diff.Added)
 		{
+			if (diff.TakesAll && changes == FirstStartPins)
+			{
+				break;
+			}
 			if (!NativePinSync.TryAppsFolderId(id, out string appsId))
 			{
 				log.Add($"Pin sync: Start skip '{id}' (not an app pin)");
 				continue;
 			}
 			(string LaunchPath, string Name)? app = model.Resolve(appsId);
+			if (app == null && diff.TakesAll)
+			{
+				continue;   // Windows' own Start also holds places for programs that were never installed
+			}
 			if (app == null)
 			{
 				log.Add($"Pin sync: Start skip '{appsId}' (not installed; retried later)");
@@ -1704,11 +1738,11 @@ internal sealed class NativePinSyncService : IDisposable
 				bool first = snapshot == null || !snapshot.TaskbarKnown;
 				IReadOnlyList<NativePinRecord>? previous = first ? null : snapshot!.Taskbar;
 				DateTime? since = first ? _target.FirstRunCatchUpSinceUtc : null;
-				TaskbarPinDiff diff = PinSyncEngine.DiffTaskbar(previous, taskbar, since);
+				TaskbarPinDiff diff = PinSyncEngine.DiffTaskbar(previous, taskbar, since, first && _target.HasNoPinsYet);
 				diff.Live = reasons.Contains("taskbar change", StringComparison.Ordinal);
 				if (first)
 				{
-					lines.Add($"Pin sync: taskbar first run: baseline {taskbar.Count} native pins; catch-up of pins made after {(since is DateTime s ? s.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "(no launcher pins file: none)")}: {diff.Added.Count}");
+					lines.Add($"Pin sync: taskbar first run: baseline {taskbar.Count} native pins; catch-up of pins made after {(since is DateTime s ? s.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "(no launcher pins file: all of them)")}: {diff.Added.Count}");
 				}
 				string? mass = PinSyncEngine.TaskbarMassChange(diff, previous?.Count ?? 0);
 				List<NativePinRecord>? baseline = null;
@@ -1784,10 +1818,10 @@ internal sealed class NativePinSyncService : IDisposable
 				_lastStartError = null;
 				report.StartRead = true;
 				bool first = snapshot == null || !snapshot.StartKnown;
-				StartPinDiff diff = PinSyncEngine.DiffStart(first ? null : snapshot!.Start, start.Ids);
+				StartPinDiff diff = PinSyncEngine.DiffStart(first ? null : snapshot!.Start, start.Ids, first && _target.HasNoStartPinsYet);
 				if (first)
 				{
-					lines.Add($"Pin sync: Start first run: baseline {start.Ids.Count} native pins (the native Start store keeps no pin times, so nothing is caught up)");
+					lines.Add($"Pin sync: Start first run: baseline {start.Ids.Count} native pins " + (diff.TakesAll ? "(the menu is empty: it begins with them)" : "(the native Start store keeps no pin times, so nothing is caught up)"));
 				}
 				string? mass = first ? null : PinSyncEngine.StartMassChange(diff, snapshot!.Start.Count);
 				List<string>? baseline = null;

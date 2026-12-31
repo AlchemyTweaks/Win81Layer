@@ -145,9 +145,13 @@ internal static class MonitorBrightness
 		return GetPhysicalMonitorsFromHMONITOR(hmon, n, arr);
 	}
 
-	// 0..100 mapped from the monitor's own min..max; -1 when the monitor does not answer over DDC/CI.
+	// 0..100 mapped from the monitor's own min..max; -1 when the monitor does not answer over DDC/CI. A laptop's own screen: PanelLight.
 	public static int Get(string device)
 	{
+		if (PanelLight.Is(device))
+		{
+			return PanelLight.Get();
+		}
 		try
 		{
 			if (!TryOpen(device, out PHYSICAL_MONITOR[] arr, out uint n))
@@ -202,6 +206,10 @@ internal static class MonitorBrightness
 	{
 		SettingsGuard.ThrowIfReadOnly("brightness " + device);
 		percent = Math.Clamp(percent, 0, 100);
+		if (PanelLight.Is(device))
+		{
+			return PanelLight.Set(percent);
+		}
 		try
 		{
 			lock (_openLock)

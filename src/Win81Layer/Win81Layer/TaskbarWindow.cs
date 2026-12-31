@@ -227,7 +227,17 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private Window? _menuHost;
 
 	// The sign that opens the Action Center: on the menu bar the two switches of a Mac's Control Center.
-	private System.Windows.Media.ImageSource? NotifySign(int px) => _role == BarRole.Menu ? TraySymbols.Controls(px) : TraySymbols.Notifications(px);
+	private System.Windows.Media.ImageSource? NotifySign(int px)
+	{
+		bool day = DayBar;
+		System.Windows.Media.ImageSource sign = _role == BarRole.Menu ? TraySymbols.Controls(px, day) : TraySymbols.Notifications(px, day);
+		if (sign == null && Win81AssetResolver.GetTrayAsset("Notifications.Flag", px) is System.Windows.Media.ImageSource flag)
+		{
+			// The authentic Win8.1 Action Center flag (ActionCenter.dll) at this bar's tray frame.
+			sign = day ? Daylight.Sign(flag) : flag;
+		}
+		return sign;
+	}
 
 	internal static readonly string[] SharedHostExes = new string[8] { "applicationframehost.exe", "mmc.exe", "rundll32.exe", "dllhost.exe", "pythonw.exe", "python.exe", "javaw.exe", "java.exe" };
 
@@ -651,6 +661,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		FrontWatch.Changed += OnFrontChanged;
 		HotCorners.EdgeTouched += OnEdgeTouched;
 		TaskbarColorChanged += ApplyTaskbarColor;
+		ShellTheme.Changed += OnThemeChanged;
 		DesktopComposition.ModeChanged += ApplyTaskbarColor;   // re-skin (glass↔flat) when the composition profile changes
 		TrayHostService.Changed += OnTrayHostChanged;          // Win11 real tray host pushed a new icon table → re-scan
 		ToolbarsChanged += RebuildToolbars;
@@ -820,7 +831,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			// Prefer the AUTHENTIC Win8.1 Action Center flag (ActionCenter.dll) at this bar's tray frame (1:1, ink-centred
 			// canvas, same as network/volume); keep the recreated PNG as fallback. ApplyTrayIconMetrics refreshes it on resize.
-			System.Windows.Media.ImageSource notif = NotifySign(_trayPx) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", _trayPx);
+			System.Windows.Media.ImageSource notif = NotifySign(_trayPx);
 			if (notif != null) { NotifIcon81.Source = notif; }
 		}
 		ApplyClockText();
@@ -975,7 +986,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		base.Resources["TB.TraySlotWidth"] = TaskbarMetrics.TraySlotPx(px) / s;
 		_trayPx = px;
 		_tray?.SetTrayPx(px);
-		System.Windows.Media.ImageSource flag = NotifySign(px) ?? Win81AssetResolver.GetTrayAsset("Notifications.Flag", px);
+		System.Windows.Media.ImageSource flag = NotifySign(px);
 		if (flag != null && NotifIcon81 != null)
 		{
 			NotifIcon81.Source = flag;
@@ -1086,6 +1097,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		catch
 		{
 		}
+		_barBody = (base.Background as SolidColorBrush)?.Color ?? TaskbarTheme.Fallback;
+		SeeBehind();
 		try
 		{
 			// Skin-aware button/glyph/flyout brushes: Win8.1 flat = crisp white-alpha; Win7-Aero glass = translucent
@@ -1133,6 +1146,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		ApplyBarSurface();
 		ApplyTaskbarInk();
+		ApplyDaylight();
 		ApplyClockCalendarTheme();
 		ApplySoundFlyoutTheme();
 		ApplyNetworkFlyoutTheme();
@@ -1281,11 +1295,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		bool active = _startOpen || _startBtnPressed;
 		string restingState = active ? "open" : "normal";
 		string hoverState = active ? "open" : "hover";
-		base.Resources["TB.StartSurface"] = Fz(StartSurfaceTone(mode, restingState));
-		base.Resources["TB.StartSurfaceHover"] = Fz(StartSurfaceTone(mode, hoverState));
-		base.Resources["TB.StartSurfacePressed"] = Fz(StartSurfaceTone(mode, "pressed"));
-		base.Resources["TB.StartFrame"] = Fz(StartSurfaceTone(mode, restingState));
-		base.Resources["TB.StartFramePressed"] = Fz(StartSurfaceTone(mode, "pressed"));
+		bool day = DayBar;
+		base.Resources["TB.StartSurface"] = Fz(StartSurfaceTone(mode, restingState, day));
+		base.Resources["TB.StartSurfaceHover"] = Fz(StartSurfaceTone(mode, hoverState, day));
+		base.Resources["TB.StartSurfacePressed"] = Fz(StartSurfaceTone(mode, "pressed", day));
+		base.Resources["TB.StartFrame"] = Fz(StartSurfaceTone(mode, restingState, day));
+		base.Resources["TB.StartFramePressed"] = Fz(StartSurfaceTone(mode, "pressed", day));
 	}
 
 	internal static bool UsesMetroStartFrame(string mode)
@@ -1304,15 +1319,15 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private static readonly System.Windows.Media.Color DarkRestBtnActive = System.Windows.Media.Color.FromRgb(0x3A, 0x3A, 0x3A);
 
-	internal static System.Windows.Media.Color StartSurfaceTone(string mode, string state)
+	internal static System.Windows.Media.Color StartSurfaceTone(string mode, string state, bool day = false)
 	{
 		if (Look.Premium)
 		{
 			return state switch
 			{
-				"pressed" => ((SolidColorBrush)Look.Lift3).Color,
-				"open" => ((SolidColorBrush)Look.Lift2).Color,
-				"hover" => ((SolidColorBrush)Look.Lift1).Color,
+				"pressed" => ((SolidColorBrush)Lift(3, day)).Color,
+				"open" => ((SolidColorBrush)Lift(2, day)).Color,
+				"hover" => ((SolidColorBrush)Lift(1, day)).Color,
 				_ => Colors.Transparent
 			};
 		}
@@ -1329,8 +1344,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		return state is "pressed" or "open" ? Colors.Black : Colors.Transparent;
 	}
 
-	internal static System.Windows.Media.Color StartGlyphTone(string mode, System.Windows.Media.Color accent, bool open, bool hover, bool pressed)
+	internal static System.Windows.Media.Color StartGlyphTone(string mode, System.Windows.Media.Color accent, bool open, bool hover, bool pressed, bool day = false)
 	{
+		if (day)
+		{
+			return pressed || open ? Daylight.Accent(accent, 4.5) : Daylight.InkColor;
+		}
 		// User request: the Start flag is WHITE by default and turns the theme accent colour when pressed. It also
 		// stays accent while Start is open (so the press-colour persists as an "active" state) and returns to white
 		// on close/leave. UpdateStartGlyphColor animates this swap over ~130ms (Micro) in both directions. Hover is
@@ -1415,6 +1434,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				(SolidColorBrush)DarkRestPalette.Ink2,
 				(SolidColorBrush)DarkRestPalette.Ink2,
 				SettingsGlyph.Gear(DarkRestPalette.AccentInkColor));
+		}
+		if (Daylight.On)
+		{
+			return DayFlyoutTones(themeBase, accent);
 		}
 		ActionCenterTones tones = ActionCenter.NormalTones(themeBase, accent, seasonal);
 		LinearGradientBrush body = new LinearGradientBrush
@@ -1549,6 +1572,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				// the Action Center's quiet tiles
 				base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Fz(Win7Palette.Over(((SolidColorBrush)Look.Lift1).Color, DarkRestPalette.PanelColor));
 			}
+			return;
+		}
+		if (Daylight.On)
+		{
+			ApplyDayNetworkPalette(DayFlyoutTones(themeBase, accent), accent);
 			return;
 		}
 		System.Windows.Media.Color bodyTop = SoundTone(themeBase, 0.0, 0.0, 0.25);
@@ -2091,7 +2119,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				StartAccent.Color(),
 				_startOpen,
 				_startBtnHover,
-				_startBtnPressed);
+				_startBtnPressed,
+				DayBar);
 			if (animate)
 			{
 				_startGlyphBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(target, Motion.Dur(Motion.Cat.Micro))
@@ -2589,7 +2618,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void UpdateClockText()
 	{
 		DateTime now = DateTime.Now;
-		ClockTime.Text = now.ToString("HH:mm");
+		ClockTime.Text = ClockFormat.Short(now);
 		ClockDate.Text = now.ToString(ClockDateFormat);
 	}
 
@@ -2738,6 +2767,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		FrontWatch.Changed -= OnFrontChanged;
 		HotCorners.EdgeTouched -= OnEdgeTouched;
 		TaskbarColorChanged -= ApplyTaskbarColor;
+		ShellTheme.Changed -= OnThemeChanged;
 		DesktopComposition.ModeChanged -= ApplyTaskbarColor;
 		System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetChanged;
 		WatchNet(false);
@@ -3426,7 +3456,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	internal static string ThemeSignature(AppSettings s)
 	{
-		return $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}|{GlassBack.WallpaperPosition()}";
+		return $"{s.TaskbarColorMode}|{s.TaskbarTransparent}|{s.StartAccentColor}|{s.StartBgColor}|{s.StartPattern}|{s.StartBgMode}|{s.StartBgCustomPath}|{s.SeasonalActive}|{SystemParameters.HighContrast}|{TaskbarTheme.WallpaperPath()}|{GlassBack.WallpaperPosition()}|{Daylight.On}";
 	}
 
 	private double DpiScale()
@@ -3580,7 +3610,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ApplyAlignment();
 		}
 		DateTime now = DateTime.Now;
-		ClockTime.Text = now.ToString("HH:mm");
+		ClockTime.Text = ClockFormat.Short(now);
 		ClockDate.Text = now.ToString(ClockDateFormat);
 		ReflowAppStrip();
 	}
@@ -8124,9 +8154,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_networkHeroKind = state.Kind;
 		_networkHeroState = state.EffectiveIconState;
 		// the line symbol is drawn at one of its own sizes, not stretched
-		ImageSource? line = TraySymbols.Network(state, 48);
+		bool day = Daylight.On;
+		ImageSource? line = TraySymbols.Network(state, 48, day);
 		NetHeroImage.Stretch = line != null ? Stretch.None : Stretch.Uniform;
-		NetHeroImage.Source = line ?? NetIcons81.For(state, 32);
+		NetHeroImage.Source = line ?? (day ? Daylight.Sign(NetIcons81.For(state, 32)) : NetIcons81.For(state, 32));
 	}
 
 	private static string SignalStrengthLabel(int bars)
@@ -8437,8 +8468,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void UpdateClockDisplay(DateTime now)
 	{
 		CultureInfo ci = CultureInfo.CurrentCulture;
-		ClockBig.Text = now.ToString("HH:mm", ci);
-		ClockSeconds.Text = now.ToString("ss", ci);
+		ClockBig.Text = ClockFormat.Large(now);
+		ClockSeconds.Text = (now.ToString("ss", ci) + " " + ClockFormat.Half(now)).TrimEnd();
 		ClockFull.Text = now.ToString("dddd, d MMMM yyyy", ci);
 	}
 
@@ -8792,7 +8823,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		RefreshAppIcons();
 		ApplyStartGlyph();
 		DateTime now = DateTime.Now;
-		ClockTime.Text = now.ToString("HH:mm");
+		ClockTime.Text = ClockFormat.Short(now);
 		ClockDate.Text = now.ToString(ClockDateFormat);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		root.Measure(new System.Windows.Size(2400.0, HeightPx));
@@ -9295,7 +9326,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			// the sliders' fill is the bar's TB.Accent (ApplyTaskbarColor: the brightened Start accent, the Action Center's
 			// slider fill); the offscreen QA bar never ran that, so the render sets it for the theme it shows
-			if (!s_restTones)
+			if (!s_restTones && !Daylight.On)
 			{
 				base.Resources["TB.Accent"] = Fz(Brighten(tones?.Accent ?? StartAccent.Color()));
 			}
@@ -11332,7 +11363,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		panel.Children.Add(new TextBlock
 		{
 			Text = group.Name,
-			Foreground = System.Windows.Media.Brushes.White,
+			Foreground = GroupInk,
 			FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
 			FontSize = 13.0,
 			FontWeight = FontWeights.SemiBold,
@@ -11346,7 +11377,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			};
 			System.Windows.Controls.Image jlImg = new System.Windows.Controls.Image
 			{
-				Source = m.Icon,
+				Source = Daylight.On && m.Icon != null ? Daylight.Visible(m.Icon) : m.Icon,
 				Width = 20.0,
 				Height = 20.0,
 				Margin = new Thickness(0.0, 0.0, 10.0, 0.0)
@@ -11356,7 +11387,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			row.Children.Add(new TextBlock
 			{
 				Text = m.Name,
-				Foreground = System.Windows.Media.Brushes.White,
+				Foreground = GroupInk,
 				VerticalAlignment = VerticalAlignment.Center,
 				FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
 				FontSize = 12.0
@@ -11387,6 +11418,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				OpenTrackedMenu(menu);
 			};
 			panel.Children.Add(btn);
+		}
+		if (Look.Premium)
+		{
+			return PremiumGroupPanel(panel);
 		}
 		return new Border
 		{

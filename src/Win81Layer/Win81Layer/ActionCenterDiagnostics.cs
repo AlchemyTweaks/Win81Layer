@@ -41,11 +41,12 @@ internal static class ActionCenterDiagnostics
 			Dictionary<string, string> stateBefore = HashMutableState();
 			try
 			{
+				bool realDark = ShellTheme.IsDark;
+				ShellTheme.ForceForTest(true);
 				ActionCenterQaMetrics laptop = ActionCenter.QaRenderMetro(laptopShot, ActionCenterQaDevice.Laptop);
 				ActionCenterQaMetrics desktop = ActionCenter.QaRenderMetro(desktopShot, ActionCenterQaDevice.Desktop);
 				ActionCenterQaMetrics clamped = ActionCenter.QaRenderMetro(clampedShot, ActionCenterQaDevice.Laptop, maxHeightDip: Look.Premium ? 330.0 : 260.0);
-				// The live Start theme with Windows in light mode and in dark mode: the Metro panel must not change.
-				bool realDark = ShellTheme.IsDark;
+				// The live Start theme on light and on dark Windows: the Premium panel goes with it, the coloured one of 8.1 does not.
 				ShellTheme.ForceForTest(false);
 				ActionCenterQaMetrics live = ActionCenter.QaRenderMetro(lightShot, ActionCenterQaDevice.Desktop, currentTheme: true);
 				ShellTheme.ForceForTest(true);
@@ -105,7 +106,7 @@ internal static class ActionCenterDiagnostics
 					["volume-and-brightness-are-live-controls"] = metrics.All(m => m.SlidersAreLiveControls),
 					["no-notification-surface"] = noSurfaceOk,
 					["flyout-palette-shared"] = paletteOk,
-					["normal-ignores-windows-light-dark"] = lightDarkTotal > 0 && lightDarkDiff == 0,
+					["follows-windows-light-dark"] = lightDarkTotal > 0 && (Look.Premium ? lightDarkDiff * 2 > lightDarkTotal : lightDarkDiff == 0),
 					["start-theme-background-synchronized"] = metrics.All(m => m.ThemeBackgroundSynchronized),
 					["red-blue-theme-switch-is-not-hardcoded"] = metrics.All(m => m.ThemeSwitchPassed),
 					["motion-contract"] = metrics.All(m => m.OpenTravelDiu == 12.0 && m.OpenMoveMs == 250 && m.OpenFadeMs == 120

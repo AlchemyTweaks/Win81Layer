@@ -1111,7 +1111,7 @@ public sealed partial class PcSettingsWindow
 		pg.Add(LinkRow("displays.textsize"));
 		pg.Add(LinkRow("displays.cleartype"));
 		pg.Add(LinkRow("displays.color"));
-		pg.Footnote("Brightness is changed over DDC/CI on monitors that support it; resolution, scale and refresh rate open Windows.");
+		pg.Footnote("Brightness is changed over DDC/CI on monitors that support it and by Windows on a laptop's own screen; resolution, scale and refresh rate open Windows.");
 		PolicyFootnote(pg);
 		return pg.Done();
 	}

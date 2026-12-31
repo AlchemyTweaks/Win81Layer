@@ -35,7 +35,7 @@ public partial class ActionCenter
 			_outputs = them;
 		}
 		_outputsRow.Visibility = OutputsShown ? Visibility.Visible : Visibility.Collapsed;
-		string now = _restPalette + "|" + string.Join("|", _outputs.Select(d => d.Id + d.Name + d.IsDefault + SoundIcons.Of(d, input: false)));
+		string now = InkKind + "|" + string.Join("|", _outputs.Select(d => d.Id + d.Name + d.IsDefault + SoundIcons.Of(d, input: false)));
 		if (now == _outputsDrawn || !OutputsShown)
 		{
 			return;
@@ -68,7 +68,7 @@ public partial class ActionCenter
 
 	private Button OutputButton(AudioDevice d, bool named)
 	{
-		Brush ink = _restPalette ? DarkRestPalette.Ink : Brushes.White;
+		Brush ink = _restPalette ? DarkRestPalette.Ink : _dayPalette ? Daylight.Ink : Brushes.White;
 		StackPanel inside = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false };
 		FrameworkElement icon = SoundIcons.Draw(SoundIcons.Of(d, input: false), 24.0, ink);
 		icon.Opacity = d.IsDefault ? 1.0 : 0.72;
@@ -89,7 +89,7 @@ public partial class ActionCenter
 				Margin = new Thickness(7.0, 0.0, 0.0, 1.0)
 			});
 		}
-		static Brush Lift(double a) { SolidColorBrush b = new SolidColorBrush(Color.FromArgb((byte)(a * 255.0), 255, 255, 255)); b.Freeze(); return b; }
+		Brush Lift(double a) { SolidColorBrush b = new SolidColorBrush(_dayPalette ? Daylight.Shade((byte)(a * 190.0)) : Color.FromArgb((byte)(a * 255.0), 255, 255, 255)); b.Freeze(); return b; }
 		Brush rest = Lift(d.IsDefault ? 0.2 : 0.05), over = Lift(d.IsDefault ? 0.25 : 0.13);
 		FrameworkElementFactory back = new FrameworkElementFactory(typeof(Border));
 		back.SetValue(Border.CornerRadiusProperty, Look.Premium ? new CornerRadius(10.0) : new CornerRadius(0.0));

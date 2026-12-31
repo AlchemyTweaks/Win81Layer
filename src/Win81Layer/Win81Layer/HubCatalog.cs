@@ -605,6 +605,7 @@ internal static class HubCatalog
 			R("pointers.folder", "Pointers", "Your own pointer sets", "Δικά σας σετ δεικτών", "pointers folder cur ani cursor|φάκελος δείκτες κέρσορες", Bt),
 			R("pointers.scheme", "Pointers", "Pointer style", "Στυλ δείκτη", "cursor scheme alchemy windows 8.1|σχήμα κέρσορα", Ch),
 			R("frames.mode", "Mode", "Composition mode", "Λειτουργία σύνθεσης", "aero glass flat native|γυαλί επίπεδο", Cu),
+			R("frames.buttons", "Options", "Close, minimize and enlarge", "Κλείσιμο, ελαχιστοποίηση και μεγέθυνση", "window buttons traffic lights left right side mac|κουμπιά παραθύρων δεξιά αριστερά θέση", Ch),
 			R("frames.transparency", "Options", "Transparency effects", "Εφέ διαφάνειας", "glass translucent|διαφάνεια", Tg),
 			R("frames.shadows", "Options", "Window shadows", "Σκιές παραθύρων", "drop shadow|σκιά", Tg),
 			R("frames.optimize", "Options", "Optimize for performance", "Βελτιστοποίηση για απόδοση", "reduce effects|λιγότερα εφέ", Tg),

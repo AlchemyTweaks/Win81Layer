@@ -122,6 +122,23 @@ internal static class SystemIcons81
 		}
 	}
 
+	// Only what every user of the PC shares (the plain folders): with UAC on, the shell itself may not write that.
+	internal static void SyncMachine(AppSettings s)
+	{
+		lock (_sync)
+		{
+			if (Wanted(s))
+			{
+				_set = IconSets.Active(s);
+				ApplyMachineFolders();
+			}
+			else
+			{
+				RestoreMachineFolders();
+			}
+		}
+	}
+
 	// The file that is to be shown in place of a Windows 8.1 one. Null: the original icon stays.
 	private static string? IconPath(string file)
 	{

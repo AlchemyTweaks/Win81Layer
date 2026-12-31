@@ -296,6 +296,22 @@ internal static partial class SeasonalDiagnostics
 				$"menu={as81.MenuBar} sounds={as81.SoundSet}/{as81.UseWin81Sounds} icons={as81.IconSet}/{as81.ReplaceSystemIcons} logo={as81.StartLogo} cursors={as81.UseWin81Cursors} look={w81.ShellLook}");
 			check("style-7", !as7.MenuBar && as7.SoundSet == "" && as7.IconSet == "" && as7.StartLogo == "" && as7.Win7StartMenuEnabled && as7.TaskbarEnabled, "");
 			check("style-back", asMac.SoundSet == "Apple" && !asMac.UseWin81Sounds && asMac.IconSet == "Mac" && !asMac.ReplaceSystemIcons && !asMac.UseWin81Cursors && asMac.TaskbarEnabled, "");
+			// the Windows 11 style, and the user who never had the launcher
+			ShellProfileOwnedSettings w11 = Of(ShellProfileIds.Windows11, onMac), as11 = ShellProfileManager.AsThatStyle(ShellProfileIds.Windows11, mac, w11);
+			check("style-11", !as11.MenuBar && as11.SoundSet == "" && as11.IconSet == "" && as11.StartLogo == "" && as11.AlchemyCursors == "" && as11.Win7StartMenuEnabled && as11.TaskbarEnabled && as11.ShellLook == "Premium" && !as11.TaskbarMagnify && w11.TaskbarAlignment == "Center" && w11.ShowSearch, "");
+			AppSettings first = FirstUse.Settings();
+			check("style-first-use", ShellProfileManager.NameOf(first) == ShellProfileIds.Windows11 && first.TaskbarEnabled && first.RunFirstTask && !first.FullShutDown && new AppSettings().FullShutDown && !first.ReplaceSystemIcons && !first.UseWin81Cursors && !first.OwnFiles
+				&& ShellStyle.Of(first) == StyleKind.Windows11 && ShellProfileManager.NameOf(new AppSettings()) == ShellProfileIds.Custom && ShellProfileManager.NameOf(onMac) == ShellProfileIds.MacOS,
+				$"{ShellProfileManager.NameOf(first)} {ShellStyle.Of(first)} {first.WeatherCity} {first.WeatherUnits} {first.NewsFeedUrl}");
+			string kept = Path.Combine(mods, "kept");
+			bool none = FirstUse.NothingKept(kept);
+			Directory.CreateDirectory(kept);
+			File.WriteAllText(Path.Combine(kept, "log.txt"), "a");
+			bool onlyLog = FirstUse.NothingKept(kept);
+			File.WriteAllText(Path.Combine(kept, "taskbar-pins.json"), "[]");
+			check("style-first-only-when-nothing-kept", none && onlyLog && !FirstUse.NothingKept(kept) && !FirstUse.NothingKept(Path.Combine(kept, "no", "such")), "");
+			check("style-first-city", FirstUse.CityOf("GTB Standard Time", "GR") == "Athens" && FirstUse.CityOf("Eastern Standard Time", "US") == "New York" && FirstUse.CityOf("America/Los_Angeles", "US") == "Los Angeles" && FirstUse.CityOf("UTC", "US") == null && FirstUse.CityOf("no such zone", "US") == null,
+				$"{FirstUse.CityOf("GTB Standard Time", "GR")}, {FirstUse.CityOf("Eastern Standard Time", "US")}, {FirstUse.CityOf("UTC", "US")}");
 			ShellProfileOwnedSettings choice = ShellProfileOwnedSettings.Capture(onMac);
 			(choice.AlchemyCursors, choice.TaskbarSize, choice.SoundSet) = (AlchemyPalettes.Mac, "Large", "");
 			check("style-own-choices", ShellProfileManager.OwnedEqualForTest(ShellProfileManager.AsThatStyle(ShellProfileIds.MacOS, choice, mac), choice), "");

@@ -2,8 +2,8 @@
 
 A light desktop shell for Windows 11 in one program: a menu bar and a dock or a
 taskbar, Start, search, widgets, an action center and a full task manager. It is
-made to be quick, to use little, and to look the way you like: macOS, Windows 8.1,
-Windows 7 or Windows' own style, with one click and back.
+made to be quick, to use little, and to look the way you like: Windows 11, macOS,
+Windows 8.1, Windows 7 or Windows' own style, with one click and back.
 
 It runs as a normal user program on top of the current desktop. It does not
 replace Windows' files and does not modify the operating system.
@@ -26,8 +26,9 @@ The app UI only. These are synthetic renders with sample data, not real content.
 
 ## Features
 
-- Four styles: macOS with a menu bar and a dock, Windows 8.1 with the Start screen,
-  Windows 7 with its Start menu, and Windows itself. Each comes back as you left it
+- Five styles: Windows 11 with one bar and a small Start menu, macOS with a menu bar
+  and a dock, Windows 8.1 with the Start screen, Windows 7 with its Start menu, and
+  Windows itself. Each comes back as you left it
 - Taskbar or dock with pinned apps, running windows and tray icons
 - Alt+Tab as a row of app icons, the last used first
 - Windows go into the icon of their app when you minimize them
@@ -97,6 +98,30 @@ You can also run the built `Win81Layer.exe` from the build output folder.
 To close the shell overlay and return to the normal desktop, press
 `Ctrl + Alt + Shift + Backspace`.
 
+## Install on a PC, and take it away again
+
+`src/Setup/pack.ps1` puts published builds into a folder that can be copied to another PC:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File src/Setup/pack.ps1 -out C:\AlchemyShell -x64 <publish folder> -arm64 <publish folder>
+```
+
+`Install.cmd` in that folder chooses the build for the processor (Intel and AMD, or ARM),
+checks that the files are whole, writes down what Windows has now, and starts the shell. When
+the shell does not come up well within 90 seconds, everything goes back by itself. Run it again
+with a newer folder to update; a version that does not come up well makes room for the one before.
+
+`Uninstall.cmd`, or "Alchemy Shell" under Installed apps in Windows' settings, ends the shell,
+lets it put back what it changed (icons, sounds, pointers, colours, the free area of the screens),
+takes away its tasks and files, and compares Windows with what was written down. What still differs
+and is not the shell's is listed and left alone.
+
+A folder named `look` beside `Install.cmd`, with a `settings.json` and a `mods` folder, brings a
+look of your own along to a PC that has none yet. Without it a new user starts in the Windows 11 style.
+
+The ARM build has no sign-in cover and no native guard, because those two are built for x64;
+the shell's own supervisor does the guard's work there.
+
 ## Customize
 
 The shell has two looks: Premium (floating, rounded, warm dark) and Classic
@@ -160,8 +185,8 @@ other two.
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
 "desktop wallpaper" for Dark rest.
 
-"Style" changes all of this together, with one click: macOS, Windows 8.1, Windows 7 or Windows
-itself. It is in PC settings under "Launcher", on the shell's tray icon and in the desktop's
+"Style" changes all of this together, with one click: Windows 11, macOS, Windows 8.1, Windows 7
+or Windows itself. It is in PC settings under "Launcher", on the shell's tray icon and in the desktop's
 right-click menu. Each style comes back the way you left it, and a setup of your own waits
 under "My own setup". A style with other shapes starts the shell again by itself.
 

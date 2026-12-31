@@ -691,6 +691,18 @@ internal static class NativePinSyncDiagnostics
 		TaskbarPinDiff dn = new TaskbarPinDiff { Live = true };
 		dn.Removed.Add(new NativePinRecord { Name = "Calc", Keys = { "aumid:contoso.calc_x!app" } });
 		log.Clear();
+		// a launcher that never had pins begins with Windows' own, in their order, whoever put them there
+		List<PinnedApp> fresh = new List<PinnedApp>();
+		NativePinRecord[] theirs = du.Added.Take(1).Select(r => new NativePinRecord { Name = r.Name, Origin = "OOBEPinned", LinkName = r.LinkName, Target = r.Target, Source = r.Source, Keys = r.Keys }).ToArray();
+		TaskbarPinDiff all = PinSyncEngine.DiffTaskbar(null, theirs, null, noPinsYet: true), none = PinSyncEngine.DiffTaskbar(null, theirs, null);
+		Check("engine-first-pins-taken", theirs.Length == 1 && all.TakesAll && all.Added.Count == 1 && none.Added.Count == 0 && PinSyncEngine.TaskbarMassChange(all, 0) == null && PinSyncEngine.PlanTaskbar(fresh, all, log) == 1 && fresh.Count == 1 && !PinSyncEngine.DiffTaskbar(theirs, theirs, null, noPinsYet: true).TakesAll);
+		string[] startIds = Enumerable.Range(1, 30).Select(i => "P~Contoso.App" + i + "_x!App").ToArray();
+		StartPinDiff allStart = PinSyncEngine.DiffStart(null, startIds, noPinsYet: true);
+		Check("engine-first-start-pins-taken", allStart.TakesAll && allStart.HasWork && allStart.Added.Count == 30 && !PinSyncEngine.DiffStart(null, startIds).HasWork && !PinSyncEngine.DiffStart(startIds, startIds, noPinsYet: true).HasWork);
+		MemoryTarget empty = new MemoryTarget();
+		empty.Inventory.AddRange(Enumerable.Range(1, 30).Where(i => i != 2).Select(i => (NativePinSync.AppsFolderPrefix + "Contoso.App" + i + "_x!App", "App" + i)));
+		int begun = PinSyncEngine.PlanStart(new MemoryStartModel(empty), allStart, new List<string>());
+		Check("engine-first-start-pins-three-rows", begun == 18 && empty.Win7Pins.Count == 18 && empty.Win7Pins[1].Contains("App3_") && allStart.RetryLater.Count == 0, $"{begun} {string.Join(",", empty.Win7Pins.Take(3))} later={allStart.RetryLater.Count}");
 		Check("engine-unpin-not-on-taskbar-reported", PinSyncEngine.PlanTaskbar(lk, dn, log) == 0 && dn.NotOnTaskbar.SequenceEqual(new[] { "Calc" }) && lk.Count == 1);
 
 		// A native pin that went away because its app was uninstalled is not the user's unpin: no toast for it.
@@ -919,6 +931,10 @@ internal static class NativePinSyncDiagnostics
 		public List<(string LaunchPath, string Name)> Inventory = new List<(string, string)>();
 
 		public DateTime? FirstRunCatchUpSinceUtc { get; set; }
+
+		public bool HasNoPinsYet { get; set; }
+
+		public bool HasNoStartPinsYet { get; set; }
 
 		public int DeferTaskbarTimes;
 

@@ -381,13 +381,14 @@ internal static class GlassBack
 	// ----- the bar
 
 	// A bar's glass: the picture under the whole strip, or how opaque a see-through body has to be on this wallpaper.
-	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha);
+	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha, bool Bright = false);
 
 	private static readonly Dictionary<string, BarGlass> Bars = new Dictionary<string, BarGlass>(StringComparer.OrdinalIgnoreCase);
 
 	private static readonly HashSet<string> Making = new HashSet<string>(StringComparer.Ordinal);
 
-	// The glass for a strip of a monitor, when it is ready; otherwise null, and `ready` runs on the pool once it is.
+	// The glass for a strip of a monitor, when it is ready; otherwise null, and `ready` runs on the pool once it is. (Diagnostics
+	// get it at once and are not called again.)
 	internal static BarGlass? ForBar(Rectangle monitor, Rectangle strip, Color body, string kind, Action ready)
 	{
 		string? path = TaskbarTheme.WallpaperPath();
@@ -424,9 +425,16 @@ internal static class GlassBack
 				string? own = probe ? DesktopWallpaperApi.PathAt(monitor) : null;
 				Small s = Wallpaper(own ?? path, position, desktop, monitor, strip, m.Step);
 				byte alpha = Alpha(s, body);
-				Blur(s, m.Radius);
-				Dress(s, body, m);
-				made = new BarGlass(key, kind == ClearId ? null : Picture(s), alpha);
+				if (kind is ClearId or NoneId)
+				{
+					made = new BarGlass(key, null, alpha, Bright(s));
+				}
+				else
+				{
+					Blur(s, m.Radius);
+					Dress(s, body, m);
+					made = new BarGlass(key, Picture(s), alpha);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -438,14 +446,13 @@ internal static class GlassBack
 				Bars[bar] = made;
 				Making.Remove(key);
 			}
-			ready();
 		}
 		if (SettingsStore.ReadOnlyDiagnostics)
 		{
 			Make();
 			return Bars[bar];
 		}
-		Task.Run(Make);
+		Task.Run(delegate { Make(); ready(); });
 		return null;
 	}
 
@@ -479,6 +486,21 @@ internal static class GlassBack
 		return Picture(s);
 	}
 
+	// A bar without a body: its signs lie on the picture itself.
+	internal const string NoneId = "None";
+
+	// Dark signs stand out better than white ones on most of this strip.
+	private static bool Bright(Small s)
+	{
+		List<double> light = new List<double>(s.C.Length / 3);
+		for (int i = 0; i < s.C.Length; i += 3)
+		{
+			light.Add(Light(s.C[i], s.C[i + 1], s.C[i + 2]));
+		}
+		light.Sort();
+		return light.Count > 0 && light[light.Count / 2] > 0.24;
+	}
+
 	// How much of its own colour a see-through bar needs for its text on the lightest parts of this wallpaper: from 30%.
 	private static byte Alpha(Small s, Color body)
 	{
@@ -488,8 +510,9 @@ internal static class GlassBack
 			light.Add(0.2126 * s.C[i] + 0.7152 * s.C[i + 1] + 0.0722 * s.C[i + 2]);
 		}
 		light.Sort();
-		double back = light[(int)(light.Count * 0.97)], own = 0.2126 * body.R + 0.7152 * body.G + 0.0722 * body.B;
+		double own = 0.2126 * body.R + 0.7152 * body.G + 0.0722 * body.B;
 		bool dark = own < 128.0;
+		double back = light[(int)(light.Count * (dark ? 0.97 : 0.03))];   // (what stands most in the way of its text)
 		double limit = FromLinear(dark ? Darkest(4.5) : Lightest(4.5));
 		double share = dark ? (back <= limit ? 0.0 : (back - limit) / Math.Max(1.0, back - own)) : (back >= limit ? 0.0 : (limit - back) / Math.Max(1.0, own - back));
 		return (byte)Math.Round(255.0 * Math.Clamp(share, 0.30, 0.96));

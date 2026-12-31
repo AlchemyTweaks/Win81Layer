@@ -91,17 +91,17 @@ internal static class MetroLiveTileArt
 			}
 			if (kind == LiveKind.Clock)
 			{
-				accessible = now.ToString("HH:mm, dddd, d MMMM yyyy") + ". " + TimeZoneInfo.Local.DisplayName;
+				accessible = ClockFormat.Short(now.DateTime) + now.ToString(", dddd, d MMMM yyyy") + ". " + TimeZoneInfo.Local.DisplayName;
 				if (size is TileSize.Small or TileSize.Medium) DrawClock(dc, w / 2, h / 2, Math.Min(w, h) * .30, now);
 				else if (size == TileSize.Wide)
 				{
-					Text(now.ToString("HH:mm"), p, 22 * scale, 47, w * .55, 65 * scale, true);
+					Text(ClockFormat.Large(now.DateTime), p, 22 * scale, 47, w * .55, 65 * scale, true);
 					Text(now.ToString("dddd"), w * .61, 36 * scale, 17, w * .39 - p, 25 * scale, true);
 					Text(now.ToString("d MMM"), w * .61, 64 * scale, 19, w * .39 - p, 30 * scale, true);
 				}
 				else
 				{
-					Text(now.ToString("HH:mm"), p, 22 * scale, 78, w - p * 2, 104 * scale, true);
+					Text(ClockFormat.Large(now.DateTime), p, 22 * scale, 78, w - p * 2, 104 * scale, true);
 					Text(now.ToString("dddd"), p, 134 * scale, 29, w - p * 2, 43 * scale, true);
 					Text(now.ToString("d MMMM yyyy"), p, 182 * scale, 21, w - p * 2, 56 * scale, true);
 					Text(now.ToString("zzz") + "  " + TimeZoneInfo.Local.StandardName, p, 249 * scale, 12, w - p * 2, 18 * scale);

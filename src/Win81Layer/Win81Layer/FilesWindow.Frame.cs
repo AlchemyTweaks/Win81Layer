@@ -321,20 +321,27 @@ internal sealed partial class FilesWindow
 		if (Kind == StyleKind.Mac && _macRoom != null)
 		{
 			// without the side the three lights stand on the bar itself
-			_macRoom.Width = new GridLength(side ? 0.0 : WindowButtons.MacRoom + 12.0);
+			_macRoom.Width = new GridLength(side || !_keys.AtLeft ? 0.0 : WindowButtons.MacRoom + 12.0);
 		}
 	}
 
 	private ColumnDefinition? _macRoom;
+
+	private Grid? _macSearch;   // narrower in a narrow window
 
 	private readonly List<FrameworkElement> _firstToGo = new List<FrameworkElement>();   // buttons a narrow window can do without
 
 	private void Narrow()
 	{
 		Sides();
+		double lights = Kind == StyleKind.Mac && !_keys.AtLeft ? WindowButtons.MacRoom + 4.0 : 0.0;   // (what they take of the bar)
+		if (_macSearch != null)
+		{
+			_macSearch.Width = Math.Clamp(ActualWidth - _sideColumn.Width.Value - 296.0 - lights, 110.0, 176.0);
+		}
 		foreach (FrameworkElement e in _firstToGo)
 		{
-			e.Visibility = ActualWidth < (double)e.Tag ? Visibility.Collapsed : Visibility.Visible;
+			e.Visibility = ActualWidth < (double)e.Tag + lights ? Visibility.Collapsed : Visibility.Visible;
 		}
 	}
 
@@ -380,13 +387,15 @@ internal sealed partial class FilesWindow
 
 	private bool CanBack => _tab.Back.Count > 0 || Finding;
 
-	// ----- a Mac's: glass at the left from top to bottom with the three lights on it, one bar with everything else
+	// ----- a Mac's: glass at the left from top to bottom, with the three lights on it when they stand at the left, one bar with everything else
 
 	private Grid Mac()
 	{
 		Grid all = Columns(0.0, double.NaN);
 		_sideColumn = all.ColumnDefinitions[0];
-		Grid side = Rows(50.0, double.NaN);
+		bool left = _keys.AtLeft;
+		Grid side = Rows(left ? 50.0 : 12.0, double.NaN);   // (with the lights at the right the side begins at the top)
+		WindowChrome.SetIsHitTestVisibleInChrome(_side, !left);
 		side.Background = _look.Side;
 		side.Children.Add(At(_side, 1));
 		side.Children.Add(At(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 0.0, 1.0, 0.0), IsHitTestVisible = false }, 0, 0, 1, 2));
@@ -399,7 +408,7 @@ internal sealed partial class FilesWindow
 		_tabRow = right.RowDefinitions[1];
 		Grid bar = Columns(0.0, -1.0, double.NaN, -1.0, -1.0);
 		_macRoom = bar.ColumnDefinitions[0];
-		bar.Margin = new Thickness(8.0, 0.0, 10.0, 0.0);
+		bar.Margin = new Thickness(8.0, 0.0, left ? 10.0 : WindowButtons.MacRoom + 14.0, 0.0);
 		bar.Children.Add(At(Row(Act(0xE76B, "", "Back (Alt+Left)", Back, () => CanBack), Act(0xE76C, "", "Forward (Alt+Right)", Ahead, () => _tab.Ahead.Count > 0)), 0, 1));
 		_title.Margin = new Thickness(10.0, 0.0, 12.0, 1.0);
 		_title.IsHitTestVisible = false;
@@ -413,7 +422,7 @@ internal sealed partial class FilesWindow
 			Spare(ActMenu(0xE8CB, "", "Order and groups", SortMenu), 680.0),
 			Spare(Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), 760.0),
 			ActMenu(0xE712, "", "More", MoreMenu)), 0, 3));
-		Grid search = SearchBox(176.0, 28.0);
+		Grid search = _macSearch = SearchBox(176.0, 28.0);
 		search.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
 		bar.Children.Add(At(search, 0, 4));
 		right.Children.Add(bar);
@@ -432,7 +441,7 @@ internal sealed partial class FilesWindow
 		right.Children.Add(At(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Child = foot }, 3));
 		right.Children.Add(At(_askBox, 2));
 		all.Children.Add(At(right, 0, 1));
-		_keys.Margin = new Thickness(12.0, 15.0, 0.0, 0.0);
+		_keys.Stand(12.0, 16.0);
 		all.Children.Add(At(_keys, 0, 0, 2));
 		return all;
 	}

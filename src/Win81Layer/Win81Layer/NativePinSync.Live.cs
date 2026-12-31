@@ -31,6 +31,10 @@ internal sealed class LauncherPinSyncTarget : IPinSyncTarget, IDisposable
 
 	public DateTime? FirstRunCatchUpSinceUtc => TaskbarPins.StoreStampAtFirstLoadUtc;
 
+	public bool HasNoStartPinsYet => TaskbarPins.StoreStampAtFirstLoadUtc == null && SettingsStore.TryLoadDurable(out AppSettings s) && s.Win7StartMenuEnabled && s.Win7StartMenuPins is not { Count: > 0 };
+
+	public bool HasNoPinsYet => TaskbarPins.StoreStampAtFirstLoadUtc == null && TaskbarPins.Load().Count == 0;
+
 	public PinSyncOutcome ApplyTaskbar(TaskbarPinDiff diff, List<string> log, out string? deferReason)
 	{
 		return OnUi(lines => ApplyTaskbarOnUi(diff, lines), log, out deferReason);

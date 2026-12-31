@@ -58,6 +58,13 @@ internal static class BootCoverTask
 		return rc == 0;
 	}
 
+	// Takes the task away whatever the settings say.
+	internal static bool Remove()
+	{
+		SettingsGuard.ThrowIfReadOnly("boot task");
+		return Run("/Query", "/TN", TaskName) != 0 || Run("/Delete", "/TN", TaskName, "/F") == 0;
+	}
+
 	private static bool Create()
 	{
 		SettingsGuard.ThrowIfReadOnly("boot task");

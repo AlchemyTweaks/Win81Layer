@@ -57,7 +57,7 @@ internal static class TraySymbols
 	}
 
 	// null: this state has no line symbol, the caller keeps its picture.
-	internal static ImageSource? Network(NetState81 state, int px)
+	internal static ImageSource? Network(NetState81 state, int px, bool day = false)
 	{
 		if (!Line)
 		{
@@ -69,69 +69,70 @@ internal static class TraySymbols
 		switch (state.Kind)
 		{
 			case NetKind.Ethernet:
-				return Draw(px, error ? 0xEB55 : warn ? 0xEB56 : 0xE839);
+				return Draw(px, day, error ? 0xEB55 : warn ? 0xEB56 : 0xE839);
 			case NetKind.Wifi:
 				if (error || warn)
 				{
-					return Draw(px, error ? 0xEB5E : 0xEB63);
+					return Draw(px, day, error ? 0xEB5E : 0xEB63);
 				}
 				return state.Bars switch
 				{
-					>= 4 => Draw(px, 0xE701),
-					3 => Draw(px, 0xE874, 0xE701),
-					2 => Draw(px, 0xE873, 0xE701),
-					_ => Draw(px, 0xE872, 0xE701)
+					>= 4 => Draw(px, day, 0xE701),
+					3 => Draw(px, day, 0xE874, 0xE701),
+					2 => Draw(px, day, 0xE873, 0xE701),
+					_ => Draw(px, day, 0xE872, 0xE701)
 				};
 			case NetKind.Airplane:
-				return Draw(px, 0xE709);
+				return Draw(px, day, 0xE709);
 			case NetKind.Offline:
-				return Draw(px, 0xF384);
+				return Draw(px, day, 0xF384);
 			default:
 				return null;
 		}
 	}
 
-	internal static ImageSource? Volume(int percent, bool muted, int px)
+	internal static ImageSource? Volume(int percent, bool muted, int px, bool day = false)
 	{
 		if (!Line)
 		{
 			return null;
 		}
-		return muted ? Draw(px, 0xE74F)
-			: percent <= 0 ? Draw(px, 0xE992, 0xE995)
-			: percent < 34 ? Draw(px, 0xE993, 0xE995)
-			: percent < 67 ? Draw(px, 0xE994, 0xE995)
-			: Draw(px, 0xE995);
+		return muted ? Draw(px, day, 0xE74F)
+			: percent <= 0 ? Draw(px, day, 0xE992, 0xE995)
+			: percent < 34 ? Draw(px, day, 0xE993, 0xE995)
+			: percent < 67 ? Draw(px, day, 0xE994, 0xE995)
+			: Draw(px, day, 0xE995);
 	}
 
 	// The sound goes to headphones.
-	internal static ImageSource? Headphones(int px) => Line ? Draw(px, 0xE7F6) : null;
+	internal static ImageSource? Headphones(int px, bool day = false) => Line ? Draw(px, day, 0xE7F6) : null;
 
-	internal static ImageSource? Notifications(int px) => Line ? Draw(px, 0xE91C) : null;
+	internal static ImageSource? Notifications(int px, bool day = false) => Line ? Draw(px, day, 0xE91C) : null;
 
 	// Two switches, one on and one off: the sign of a Mac's Control Center. Drawn here, the font has none like it.
-	internal static ImageSource? Controls(int px)
+	internal static ImageSource? Controls(int px, bool day = false)
 	{
 		if (!Line)
 		{
 			return null;
 		}
-		string key = px + ":controls";
+		string key = px + ":controls:" + day;
 		if (Cache.TryGetValue(key, out ImageSource? cached))
 		{
 			return cached;
 		}
+		Brush ink = day ? Daylight.Ink : Brushes.White;
 		double u = px / 16.0, line = Math.Max(1.0, Math.Round(1.2 * u * 2.0) / 2.0), w = 14.0 * u, h = 6.0 * u, left = u, r = h / 2.0;
 		Rect one = new Rect(left, u, w, h), two = new Rect(left, 9.0 * u, w, h);
-		Pen pen = new Pen(Brushes.White, line);
+		Pen pen = new Pen(ink, line);
 		DrawingGroup g = new DrawingGroup();
 		g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0.0, 0.0, px, px))));
 		// on: a full pill with the knob cut out of it at the right; off: an outline with a full knob at the left
 		Geometry knob = new EllipseGeometry(new Point(one.Right - r, one.Top + r), r - line, r - line);
-		g.Children.Add(new GeometryDrawing(Brushes.White, null, new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(one, r, r), knob)));
+		g.Children.Add(new GeometryDrawing(ink, null, new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(one, r, r), knob)));
 		Rect edge = new Rect(two.Left + line / 2.0, two.Top + line / 2.0, two.Width - line, two.Height - line);
 		g.Children.Add(new GeometryDrawing(null, pen, new RectangleGeometry(edge, r - line / 2.0, r - line / 2.0)));
-		g.Children.Add(new GeometryDrawing(Brushes.White, null, new EllipseGeometry(new Point(two.Left + r, two.Top + r), r - line * 0.5, r - line * 0.5)));
+		g.Children.Add(new GeometryDrawing(ink, null, new EllipseGeometry(new Point(two.Left + r, two.Top + r), r - line * 0.5, r - line * 0.5)));
 		DrawingImage image = new DrawingImage(g);
 		image.Freeze();
 		Cache[key] = image;
@@ -152,9 +153,9 @@ internal static class TraySymbols
 
 	// A picture of px by px device pixels: the symbol in the middle, on whole pixels; behind it, faint, the full symbol it is
 	// a part of (the waves a lower volume or a weaker signal does not reach).
-	private static ImageSource? Draw(int px, int symbol, int behind = 0)
+	private static ImageSource? Draw(int px, bool day, int symbol, int behind = 0)
 	{
-		string key = $"{px}:{symbol:X}:{behind:X}";
+		string key = $"{px}:{symbol:X}:{behind:X}:{day}";
 		if (Cache.TryGetValue(key, out ImageSource? cached))
 		{
 			return cached;
@@ -165,6 +166,7 @@ internal static class TraySymbols
 		{
 			return null;
 		}
+		Brush ink = day ? Daylight.Ink : Brushes.White;
 		int at = (px - em) / 2;
 		DrawingGroup g = new DrawingGroup();
 		g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0.0, 0.0, px, px))));
@@ -172,10 +174,10 @@ internal static class TraySymbols
 		if (behind != 0 && Outline(behind, em) is Geometry back)
 		{
 			DrawingGroup faint = new DrawingGroup { Opacity = Behind };
-			faint.Children.Add(new GeometryDrawing(Brushes.White, null, back));
+			faint.Children.Add(new GeometryDrawing(ink, null, back));
 			lines.Children.Add(faint);
 		}
-		lines.Children.Add(new GeometryDrawing(Brushes.White, null, front));
+		lines.Children.Add(new GeometryDrawing(ink, null, front));
 		g.Children.Add(lines);
 		DrawingImage image = new DrawingImage(g);
 		image.Freeze();

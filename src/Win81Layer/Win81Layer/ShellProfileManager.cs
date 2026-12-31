@@ -11,6 +11,7 @@ namespace Win81Layer;
 internal static class ShellProfileIds
 {
 	public const string Custom = "custom";
+	public const string Windows11 = "windows11";
 	public const string Windows81 = "windows81";
 	public const string Windows7 = "windows7";
 	public const string MacOS = "macos";
@@ -267,6 +268,13 @@ internal static class ShellProfileManager
 	{
 		new ShellProfileDescriptor
 		{
+			Id = ShellProfileIds.Windows11,
+			Name = "Windows 11 style",
+			Summary = "One bar with its icons in the middle, a small Start menu and rounded panels, with Windows' own icons, sounds and pointers.",
+			Glyph = 0xE977
+		},
+		new ShellProfileDescriptor
+		{
 			Id = ShellProfileIds.Windows81,
 			Name = "Windows 8.1",
 			Summary = "The Start screen, charms, flat square bars, and the icons, sounds and pointers of Windows 8.1.",
@@ -480,6 +488,16 @@ internal static class ShellProfileManager
 	internal static ShellProfileOwnedSettings BuildDefaultsForTest(string profileId, AppSettings current)
 	{
 		return BuildDefaults(profileId, current);
+	}
+
+	// What makes a style, with everything else as it is in these settings.
+	internal static ShellProfileOwnedSettings Definition(string profileId, AppSettings current) => BuildDefaults(profileId, current);
+
+	// The style these settings are, to the letter; or the user's own setup.
+	internal static string NameOf(AppSettings s)
+	{
+		ShellProfileOwnedSettings now = ShellProfileOwnedSettings.Capture(s);
+		return Profiles.FirstOrDefault(p => OwnedEqual(now, BuildDefaults(p.Id, s)))?.Id ?? ShellProfileIds.Custom;
 	}
 
 	internal static bool OwnedEqualForTest(ShellProfileOwnedSettings left, ShellProfileOwnedSettings right)
@@ -746,6 +764,13 @@ internal static class ShellProfileManager
 			}
 		}));
 		Task.WaitAll(
+			Task.Run(() => Part("Pointer scheme", delegate
+			{
+				if (after.UseWin81Cursors)
+				{
+					CursorScheme.EnsureSchemeInstalled();
+				}
+			})),
 			Task.Run(() => Part("Icons", delegate
 			{
 				SystemIcons81.Sync(after);
@@ -901,16 +926,17 @@ internal static class ShellProfileManager
 			SettingsStore.TrySave(current);
 		}
 
+		string id = NameOf(current);
 		ShellProfileState created = new ShellProfileState
 		{
 			SlotsSorted = true,
-			ActiveProfileId = ShellProfileIds.Custom,
-			LastResult = "initialized-custom-baseline",
+			ActiveProfileId = id,
+			LastResult = id == ShellProfileIds.Custom ? "initialized-custom-baseline" : "initialized-as-style",
 			UpdatedUtc = DateTime.UtcNow
 		};
-		created.Slots[ShellProfileIds.Custom] = NewSlot(ShellProfileIds.Custom, ShellProfileOwnedSettings.Capture(current));
+		created.Slots[id] = NewSlot(id, ShellProfileOwnedSettings.Capture(current));
 		if (!SettingsStore.ReadOnlyDiagnostics) SaveStateLocked(created);
-		Logger.Log("Shell profile manager initialized; existing setup preserved as custom baseline.");
+		Logger.Log("Shell profile manager initialized: " + id);
 		return created;
 	}
 
@@ -925,6 +951,39 @@ internal static class ShellProfileManager
 		value.TaskbarMagnify = false;
 		switch (profileId)
 		{
+			case ShellProfileIds.Windows11:
+				value.HotCornersEnabled = false;
+				value.BootToStart = false;
+				value.ReplaceStartMenu = true;
+				value.Win7StartMenuEnabled = true;
+				value.ReplaceDesktopMenu = true;
+				value.ReplaceSystemIcons = false;
+				value.Replace81AppIcons = false;
+				value.UseWin81Sounds = false;
+				value.UseWin81Cursors = false;
+				value.AlchemyCursors = "";
+				value.SuspendNativeStart = true;
+				value.TaskbarEnabled = true;
+				value.DominantMode = true;
+				value.DesktopCompositionMode = "native";
+				value.DeskCompTransparency = false;
+				value.TaskbarAutoHide = false;
+				value.TaskbarSize = "Medium";
+				value.TaskbarPosition = "Bottom";
+				value.TaskbarAlignment = "Center";
+				value.TaskbarCombine = "Always";
+				value.ShowSearch = true;
+				value.SearchPlace = "Dock";
+				value.SearchShape = "Sign";
+				value.ShowTaskView = false;
+				value.ShowActionCenter = true;
+				value.TaskbarSameOnAllDisplays = true;
+				value.CharmCompact = false;
+				value.CharmTransparent = false;
+				value.CharmBlur = false;
+				value.ShellLook = Look.PremiumId;
+				break;
+
 			case ShellProfileIds.MacOS:
 				value.HotCornersEnabled = false;
 				value.BootToStart = false;
@@ -1214,6 +1273,7 @@ internal static class ShellProfileManager
 	{
 		return profileId?.Trim().ToLowerInvariant() switch
 		{
+			"win11" or "11" => ShellProfileIds.Windows11,
 			"windows8.1" or "win81" or "8.1" => ShellProfileIds.Windows81,
 			"windows7-aero" or "win7" or "7" => ShellProfileIds.Windows7,
 			"windows-native" or "recovery" => ShellProfileIds.Native,

@@ -90,6 +90,10 @@ public static class StartAccent
 		try
 		{
 			AppSettings s = SettingsStore.Load();
+			if (Look.Premium && s.StartBgMode is (null or "" or "default"))
+			{
+				return Mods.ThemeColor("accentFill");   // no background chosen: the launcher's own colour, not that of the 8.1 picture
+			}
 			if (s.StartBgMode == "pattern" && !string.IsNullOrEmpty(s.StartBgColor))
 			{
 				Color bc = (Color)ColorConverter.ConvertFromString(s.StartBgColor);

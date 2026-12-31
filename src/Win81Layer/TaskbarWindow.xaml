@@ -17,6 +17,26 @@
       <SolidColorBrush x:Key="TB.AddressBorder" Color="#55FFFFFF" />
       <SolidColorBrush x:Key="TB.DaySelectedInk" Color="#F2FFFFFF" />
       <SolidColorBrush x:Key="TB.SliderTrack" Color="#66FFFFFF" />
+      <!-- The whites of this layout by their strength; on light Windows the code puts the dark ink in their place. -->
+      <SolidColorBrush x:Key="TB.W20" Color="#20FFFFFF" />
+      <SolidColorBrush x:Key="TB.W22" Color="#22FFFFFF" />
+      <SolidColorBrush x:Key="TB.W24" Color="#24FFFFFF" />
+      <SolidColorBrush x:Key="TB.W2A" Color="#2AFFFFFF" />
+      <SolidColorBrush x:Key="TB.W2E" Color="#2EFFFFFF" />
+      <SolidColorBrush x:Key="TB.W32" Color="#32FFFFFF" />
+      <SolidColorBrush x:Key="TB.W36" Color="#36FFFFFF" />
+      <SolidColorBrush x:Key="TB.W38" Color="#38FFFFFF" />
+      <SolidColorBrush x:Key="TB.W55" Color="#55FFFFFF" />
+      <SolidColorBrush x:Key="TB.W66" Color="#66FFFFFF" />
+      <SolidColorBrush x:Key="TB.WAA" Color="#AAFFFFFF" />
+      <SolidColorBrush x:Key="TB.WB3" Color="#B3FFFFFF" />
+      <SolidColorBrush x:Key="TB.WB8" Color="#B8FFFFFF" />
+      <SolidColorBrush x:Key="TB.WC4" Color="#C4FFFFFF" />
+      <SolidColorBrush x:Key="TB.WCC" Color="#CCFFFFFF" />
+      <SolidColorBrush x:Key="TB.WD2" Color="#D2FFFFFF" />
+      <SolidColorBrush x:Key="TB.WD6" Color="#D6FFFFFF" />
+      <SolidColorBrush x:Key="TB.WDD" Color="#DDFFFFFF" />
+      <SolidColorBrush x:Key="TB.WEE" Color="#EEFFFFFF" />
       <SolidColorBrush x:Key="TB.SliderTrackBorder" Color="#00FFFFFF" />
       <local:RestIconEdgeConverter x:Key="RestIconEdge" />
       <SolidColorBrush x:Key="TB.AccentDim" Color="#B48AB4F8" />
@@ -190,10 +210,10 @@
         </Button>
       </DataTemplate>
       <Style x:Key="{x:Type CalendarDayButton}" TargetType="{x:Type CalendarDayButton}">
-        <Setter Property="Foreground" Value="#EEFFFFFF" />
+        <Setter Property="Foreground" Value="{DynamicResource TB.WEE}" />
       </Style>
       <Style x:Key="{x:Type CalendarButton}" TargetType="{x:Type CalendarButton}">
-        <Setter Property="Foreground" Value="#EEFFFFFF" />
+        <Setter Property="Foreground" Value="{DynamicResource TB.WEE}" />
       </Style>
       <Style x:Key="DeviceRow" TargetType="{x:Type Button}">
         <Setter Property="Foreground" Value="{DynamicResource TB.Ink}" />
@@ -205,7 +225,7 @@
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
         <Setter Property="MinHeight" Value="52" />
         <Setter Property="Background" Value="#FF0A4D83" />
-        <Setter Property="BorderBrush" Value="#24FFFFFF" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TB.W24}" />
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
@@ -215,7 +235,7 @@
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Value="0.91" Property="UIElement.Opacity" />
-                  <Setter TargetName="Bd" Value="#55FFFFFF" Property="Border.BorderBrush" />
+                  <Setter TargetName="Bd" Value="{DynamicResource TB.W55}" Property="Border.BorderBrush" />
                 </Trigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
                   <Setter TargetName="Bd" Value="0.78" Property="UIElement.Opacity" />
@@ -238,13 +258,13 @@
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Name="TileSurface" RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="True">
                 <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
-                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="{x:Static local:Look.CardRadius}" />
-                <Border Name="HoverLayer" Background="#20FFFFFF" CornerRadius="{x:Static local:Look.CardRadius}" Opacity="0" IsHitTestVisible="False" />
+                <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="{DynamicResource TB.W22}" BorderThickness="1" CornerRadius="{x:Static local:Look.CardRadius}" />
+                <Border Name="HoverLayer" Background="{DynamicResource TB.W20}" CornerRadius="{x:Static local:Look.CardRadius}" Opacity="0" IsHitTestVisible="False" />
                 <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
               </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
-                  <Setter TargetName="Bd" Property="Border.BorderBrush" Value="#66FFFFFF" />
+                  <Setter TargetName="Bd" Property="Border.BorderBrush" Value="{DynamicResource TB.W66}" />
                   <Setter TargetName="HoverLayer" Property="UIElement.Opacity" Value="1" />
                 </Trigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
@@ -296,11 +316,11 @@
               </Border>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
-                  <Setter TargetName="Bd" Property="Border.Background" Value="#20FFFFFF" />
+                  <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.W20}" />
                   <Setter Property="Foreground" Value="{DynamicResource TB.Ink}" />
                 </Trigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
-                  <Setter TargetName="Bd" Property="Border.Background" Value="#38FFFFFF" />
+                  <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.W38}" />
                 </Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate>
@@ -322,12 +342,12 @@
             <ControlTemplate TargetType="{x:Type Button}">
               <Grid Name="CommandSurface" Background="{TemplateBinding Control.Background}" SnapsToDevicePixels="True">
                 <Border Name="HoverLayer" Background="#00FFFFFF" CornerRadius="{x:Static local:Look.RowRadius}" />
-                <Border BorderBrush="#2EFFFFFF" BorderThickness="{x:Static local:Look.CommandDivider}" />
+                <Border BorderBrush="{DynamicResource TB.W2E}" BorderThickness="{x:Static local:Look.CommandDivider}" />
                 <ContentPresenter Margin="{TemplateBinding Control.Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
               </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
-                  <Setter TargetName="HoverLayer" Property="Border.Background" Value="#24FFFFFF" />
+                  <Setter TargetName="HoverLayer" Property="Border.Background" Value="{DynamicResource TB.W24}" />
                 </Trigger>
                 <Trigger Property="ButtonBase.IsPressed" Value="True">
                   <Setter TargetName="CommandSurface" Property="UIElement.Opacity" Value="0.76" />
@@ -675,13 +695,13 @@
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="464">
             <StackPanel>
               <StackPanel Name="PinOverflowSection" Visibility="Collapsed">
-                <TextBlock Name="PinOverflowCaption" Text="PINNED" Foreground="#B3FFFFFF" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Margin="6,2,6,4" />
+                <TextBlock Name="PinOverflowCaption" Text="PINNED" Foreground="{DynamicResource TB.WB3}" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Margin="6,2,6,4" />
                 <ItemsControl Name="PinOverflowHost" ItemTemplate="{StaticResource PinnedButtonTemplate}">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 </ItemsControl>
               </StackPanel>
               <StackPanel Name="TaskOverflowSection" Visibility="Collapsed">
-                <TextBlock Name="TaskOverflowCaption" Text="OPEN APPS" Foreground="#B3FFFFFF" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Margin="6,8,6,4" />
+                <TextBlock Name="TaskOverflowCaption" Text="OPEN APPS" Foreground="{DynamicResource TB.WB3}" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Margin="6,8,6,4" />
                 <ItemsControl Name="TaskOverflowHost" ItemTemplate="{StaticResource TaskButtonTemplate}">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Vertical" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 </ItemsControl>
@@ -694,7 +714,7 @@
     <StackPanel Name="TrayRoot" Grid.Column="6" Orientation="Horizontal" UseLayoutRounding="True" SnapsToDevicePixels="True">
       <!-- Classic taskbar "Toolbars": Address box + one shortcuts button per enabled folder, sitting next to the tray. -->
       <TextBox Name="AddressBox" Width="160" Margin="4,4,8,4" VerticalAlignment="Center" VerticalContentAlignment="Center"
-               Visibility="Collapsed" Background="#22FFFFFF" Foreground="{DynamicResource TB.Ink}" CaretBrush="{DynamicResource TB.Ink}"
+               Visibility="Collapsed" Background="{DynamicResource TB.W22}" Foreground="{DynamicResource TB.Ink}" CaretBrush="{DynamicResource TB.Ink}"
                BorderBrush="{DynamicResource TB.AddressBorder}" BorderThickness="2" Padding="5,1" FontFamily="Segoe UI" FontSize="12"
                ToolTip="Type a path, app name, or URL and press Enter" KeyUp="OnAddressBoxKeyUp" />
       <ItemsControl Name="ToolbarHost" VerticalAlignment="Stretch">
@@ -730,9 +750,9 @@
       </ItemsControl>
       <StackPanel Name="TrayPanel" Orientation="Horizontal">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,8,0" Visibility="{Binding PerfVisible, Converter={StaticResource B2V}}">
-          <TextBlock Foreground="#DDFFFFFF" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding CpuText}" />
-          <TextBlock Foreground="#DDFFFFFF" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding RamText}" />
-          <TextBlock Foreground="#AAFFFFFF" FontFamily="Segoe UI" FontSize="11" VerticalAlignment="Center" Text="{Binding NetText}" />
+          <TextBlock Foreground="{DynamicResource TB.WDD}" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding CpuText}" />
+          <TextBlock Foreground="{DynamicResource TB.WDD}" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding RamText}" />
+          <TextBlock Foreground="{DynamicResource TB.WAA}" FontFamily="Segoe UI" FontSize="11" VerticalAlignment="Center" Text="{Binding NetText}" />
         </StackPanel>
         <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Hidden icons. Drag one onto the taskbar to keep it there, or right-click to choose." Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" MouseRightButtonUp="OnOverflowChevronRightClick" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
         <Popup Name="OverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=OverflowChevron}" Opened="OnBarPopupOpened">
@@ -770,7 +790,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition x:Name="NetworkFooterRow" Height="106" />
               </Grid.RowDefinitions>
-              <Border Grid.Row="0" Background="{DynamicResource TB.NetworkHeader}" BorderBrush="#2AFFFFFF" BorderThickness="0,0,0,1" Padding="14,9,14,8">
+              <Border Grid.Row="0" Background="{DynamicResource TB.NetworkHeader}" BorderBrush="{DynamicResource TB.W2A}" BorderThickness="0,0,0,1" Padding="14,9,14,8">
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="70" />
@@ -780,10 +800,10 @@
                   <Image Name="NetHeroImage" Grid.Column="0" Width="56" Height="52" HorizontalAlignment="Left" VerticalAlignment="Center" Stretch="Uniform" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" />
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Name="NetTitle" Text="Network" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI Light" FontSize="26" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Name="NetConnectionStatus" Text="Checking connection" Foreground="#D6FFFFFF" FontFamily="Segoe UI Semilight" FontSize="15" Margin="1,-1,0,0" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Name="NetAdapter" Text="Detecting network adapter..." Foreground="#C4FFFFFF" FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Margin="2,1,0,0" />
+                    <TextBlock Name="NetConnectionStatus" Text="Checking connection" Foreground="{DynamicResource TB.WD6}" FontFamily="Segoe UI Semilight" FontSize="15" Margin="1,-1,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Name="NetAdapter" Text="Detecting network adapter..." Foreground="{DynamicResource TB.WC4}" FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Margin="2,1,0,0" />
                   </StackPanel>
-                  <TextBlock Name="NetRefreshStatus" Grid.Column="2" Text="Updating..." Foreground="#B8FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Top" Margin="8,3,0,0" Visibility="Collapsed" />
+                  <TextBlock Name="NetRefreshStatus" Grid.Column="2" Text="Updating..." Foreground="{DynamicResource TB.WB8}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Top" Margin="8,3,0,0" Visibility="Collapsed" />
                 </Grid>
               </Border>
               <ScrollViewer Name="NetworkBodyScroll" Grid.Row="1" ScrollChanged="OnFlyoutBodyScrollChanged" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" IsDeferredScrollingEnabled="False" IsManipulationEnabled="True" Padding="13,7,9,6" PanningMode="VerticalOnly" PanningDeceleration="0.0025" PanningRatio="1.0">
@@ -819,7 +839,7 @@
                   </Style>
                 </ScrollViewer.Resources>
                 <StackPanel Name="NetworkBodyPanel">
-                  <local:RimBorder x:Name="NetStateBanner" CornerRadius="{x:Static local:Look.RowRadius}" Background="{DynamicResource TB.NetworkState}" BorderBrush="#36FFFFFF" BorderThickness="1" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
+                  <local:RimBorder x:Name="NetStateBanner" CornerRadius="{x:Static local:Look.RowRadius}" Background="{DynamicResource TB.NetworkState}" BorderBrush="{DynamicResource TB.W36}" BorderThickness="1" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
                     <TextBlock Name="NetStateMessage" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI Semilight" FontSize="12" TextWrapping="Wrap" />
                   </local:RimBorder>
                   <Grid>
@@ -828,19 +848,19 @@
                       <RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" />
                       <RowDefinition Height="26" /><RowDefinition Height="26" /><RowDefinition Height="26" />
                     </Grid.RowDefinitions>
-                    <TextBlock Name="NetPrimaryLabel" Grid.Row="0" Text="SSID" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Name="NetPrimaryLabel" Grid.Row="0" Text="SSID" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetPrimaryValue" Grid.Row="0" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Row="1" Text="Link speed" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1" Text="Link speed" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetSpeed" Grid.Row="1" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="2" Text="Signal strength" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="2" Text="Signal strength" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetSignalStrength" Grid.Row="2" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="3" Text="IPv4 address" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="3" Text="IPv4 address" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetLocalIp" Grid.Row="3" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="4" Text="Gateway" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="4" Text="Gateway" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetGateway" Grid.Row="4" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
-                    <TextBlock Grid.Row="5" Text="DNS" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="5" Text="DNS" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetDns" Grid.Row="5" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Row="6" Text="Public IP" Foreground="#D2FFFFFF" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="6" Text="Public IP" Foreground="{DynamicResource TB.WD2}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Name="NetPublicIp" Grid.Row="6" Grid.Column="1" Text="—" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
                   </Grid>
                 </StackPanel>
@@ -854,7 +874,7 @@
                   </LinearGradientBrush>
                 </Rectangle.OpacityMask>
               </Rectangle>
-              <Border Grid.Row="2" Background="{DynamicResource TB.NetworkFooter}" BorderBrush="#32FFFFFF" BorderThickness="0,1,0,0" Padding="11,6,11,4">
+              <Border Grid.Row="2" Background="{DynamicResource TB.NetworkFooter}" BorderBrush="{DynamicResource TB.W32}" BorderThickness="0,1,0,0" Padding="11,6,11,4">
                 <Grid>
                   <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="25" /></Grid.RowDefinitions>
                   <Grid Name="NetworkActionGrid">
@@ -1221,7 +1241,7 @@
         </Border>
         <StackPanel Name="ClockText" VerticalAlignment="Center" Margin="12,0" MinWidth="70">
           <TextBlock Name="ClockTime" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="13" HorizontalAlignment="Right" />
-          <TextBlock Name="ClockDate" Foreground="#CCFFFFFF" FontFamily="Segoe UI" FontSize="11" HorizontalAlignment="Right" />
+          <TextBlock Name="ClockDate" Foreground="{DynamicResource TB.WCC}" FontFamily="Segoe UI" FontSize="11" HorizontalAlignment="Right" />
         </StackPanel>
       </Grid>
       <Popup Name="ClockPopup" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="None" PlacementTarget="{Binding ElementName=ClockPanel}" Opened="OnClockPopupOpened" Closed="OnClockPopupClosed">
@@ -1261,8 +1281,8 @@
                     <TranslateTransform x:Name="MonthLabelSlide" />
                   </TextBlock.RenderTransform>
                 </TextBlock>
-                <local:MetroDirectionalArrow81 x:Name="PrevMonth" Grid.Column="1" Width="32" Height="32" GlyphSize="20" Direction="Left" ToolTip="Previous month" AutomationProperties.Name="Previous month" Click="OnPrevMonth" />
-                <local:MetroDirectionalArrow81 x:Name="NextMonth" Grid.Column="2" Width="32" Height="32" GlyphSize="20" Direction="Right" ToolTip="Next month" AutomationProperties.Name="Next month" Click="OnNextMonth" />
+                <local:MetroDirectionalArrow81 x:Name="PrevMonth" QuietInk="{DynamicResource TB.ChevronInk}" Grid.Column="1" Width="32" Height="32" GlyphSize="20" Direction="Left" ToolTip="Previous month" AutomationProperties.Name="Previous month" Click="OnPrevMonth" />
+                <local:MetroDirectionalArrow81 x:Name="NextMonth" QuietInk="{DynamicResource TB.ChevronInk}" Grid.Column="2" Width="32" Height="32" GlyphSize="20" Direction="Right" ToolTip="Next month" AutomationProperties.Name="Next month" Click="OnNextMonth" />
               </Grid>
               <!-- the weekdays (20 DIP) and six week rows; the day fills run from x = 12 to 364 with 4 DIP gutters -->
               <Grid Name="MonthGrid" Grid.Row="2" Margin="9,0,9,0" Height="200" ClipToBounds="True" KeyboardNavigation.DirectionalNavigation="Contained" KeyboardNavigation.TabNavigation="Once">

@@ -396,6 +396,12 @@ public sealed partial class ActionCenter
 	// True while the Dark rest palette is applied (the quick tiles are muted).
 	private bool _restPalette;
 
+	// Light Windows: a light panel with dark signs (Daylight).
+	private bool _dayPalette;
+
+	// What the signs made one at a time were last drawn for.
+	private int InkKind => _restPalette ? 1 : _dayPalette ? 2 : 0;
+
 	// The motion contract (Motion tokens, identical to the tray flyouts): the content rises 12 DIP from the taskbar over 250 ms
 	// (MoveShort, DECELERATE) with a 120 ms linear fade; the close fades over 100 ms while moving 6 DIP toward the taskbar
 	// with ACCELERATE (ExitMove). Calm motion moves half as far; Off shows and hides at once.
@@ -717,17 +723,17 @@ public sealed partial class ActionCenter
 			return;
 		}
 		int look = muted ? -1 : VolumeWaves(pct, muted);
-		if (_volumeIconHost.Child is FrameworkElement { Tag: int drawn } && drawn == look && _iconInk == _restPalette)
+		if (_volumeIconHost.Child is FrameworkElement { Tag: int drawn } && drawn == look && _iconInk == InkKind)
 		{
 			return;
 		}
-		_iconInk = _restPalette;
+		_iconInk = InkKind;
 		FrameworkElement icon = RestTinted(CreateVolumeGlyph(VolumeWaves(pct, muted), muted, SliderIconSize));
 		icon.Tag = look;
 		_volumeIconHost.Child = icon;
 	}
 
-	private bool _iconInk;   // the palette the volume icon was drawn for
+	private int _iconInk;   // the palette the volume icon was drawn for
 
 	// The level variants of the speaker, on the same thresholds as the tray and the OSD (Win81AssetResolver.VolumeSemantic).
 	internal static int VolumeWaves(int pct, bool muted)
@@ -781,10 +787,10 @@ public sealed partial class ActionCenter
 		{
 			return;
 		}
-		if (_brightnessIconHost.Child is not FrameworkElement { Tag: bool ink } icon || ink != _restPalette)
+		if (_brightnessIconHost.Child is not FrameworkElement { Tag: int ink } icon || ink != InkKind)
 		{
 			icon = RestTinted(CreateMetroIcon("brightness", SliderIconSize));
-			icon.Tag = _restPalette;
+			icon.Tag = InkKind;
 			_brightnessIconHost.Child = icon;
 		}
 		icon.Opacity = 0.45 + 0.55 * Math.Clamp((double)level / 100.0, 0.0, 1.0);
@@ -796,6 +802,10 @@ public sealed partial class ActionCenter
 		if (_restPalette)
 		{
 			DarkRestPalette.RetintWhite(icon, rest: true);
+		}
+		else if (_dayPalette)
+		{
+			Daylight.Retint(icon, day: true);
 		}
 		return icon;
 	}
@@ -905,6 +915,16 @@ public sealed partial class ActionCenter
 	}
 
 	private static ActionCenter? _last;
+
+	// Light, dark or Dark rest changed while the panel is open; a closed one looks for itself when it opens.
+	internal static void ThemeChanged()
+	{
+		if (_last is { IsVisible: true } panel)
+		{
+			panel.ApplyMetroTheme();
+			panel.ShowOutputs(null);
+		}
+	}
 
 	// A mode or the evening light began or ended while the panel is open.
 	internal static void TilesChanged()
@@ -1204,7 +1224,8 @@ public sealed partial class ActionCenter
 	// renderer (NetIcons81), the same as the tray/flyout/charms, so a single network state maps to a single icon everywhere.
 	private void UpdateWifiTileIcon(MetroTile tile)
 	{
-		if (_lastNet == null) return;   // keep the initial glyph until the first real snapshot — avoids a red-x flash on open
+		if (_lastNet == null && InkKind == _wifiInk) return;   // keep the initial glyph until the first real snapshot: that avoids a red-x flash on open
+		_wifiInk = InkKind;
 		if (tile.Icon is Viewbox { Child: Canvas canvas })
 		{
 			foreach (UIElement child in canvas.Children)
@@ -1223,9 +1244,18 @@ public sealed partial class ActionCenter
 	private static readonly System.Windows.Media.Color TileUnlitInk = System.Windows.Media.Color.FromArgb(0x66, 255, 255, 255);
 	private static readonly System.Windows.Media.Color TileIdleInk = System.Windows.Media.Color.FromArgb(0x99, 255, 255, 255);
 
+	private int _wifiInk;
+
 	private System.Windows.Media.ImageSource WifiTileIcon()
 	{
 		System.Windows.Media.Color white = System.Windows.Media.Colors.White;
+		if (_dayPalette && (!_wifiOn || _lastNet == null))
+		{
+			// (on, the sign lies on the accent and stays white)
+			return _wifiOn
+				? NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, 32, white, white)
+				: NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.NotConnected, 0, 32, Daylight.InkColor, Daylight.Shade(0x99));
+		}
 		if (!_wifiOn)
 		{
 			// Radio off -> soft Wi-Fi arcs + red badge (the reference set's "Wi-Fi Off").
@@ -1324,23 +1354,29 @@ public sealed partial class ActionCenter
 			return;
 		}
 		System.Windows.Media.Color body = _themeBackground.GradientStops[0].Color;
-		System.Windows.Media.Color light = Look.Wash(255);
+		System.Windows.Media.Color light = _dayPalette ? Daylight.Shade(255) : Look.Wash(255);
 		System.Windows.Media.Color accent = _restPalette
 			? DarkRestPalette.AccentColor
 			: HubPalette.UntilContrast(_accentTone, System.Windows.Media.Colors.White, 4.5, darker: true);
-		System.Windows.Media.Color target = on ? accent : Mix(body, light, 0.08);
+		System.Windows.Media.Color target = on ? accent : Mix(body, light, _dayPalette ? 0.06 : 0.08);
 		if (hover)
 		{
 			target = Mix(target, light, 0.07);
 		}
 		if (tile.Chip != null)
 		{
-			target = System.Windows.Media.Color.FromArgb((byte)(hover ? 0x2A : 0x18), light.R, light.G, light.B);
-			tile.Chip.Color = on ? accent : System.Windows.Media.Color.FromArgb(0x22, light.R, light.G, light.B);
+			target = System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? hover ? 0x1C : 0x0F : hover ? 0x2A : 0x18), light.R, light.G, light.B);
+			tile.Chip.Color = on ? accent : System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? 0x1A : 0x22), light.R, light.G, light.B);
 		}
 		bool off = tile.IsOn != null && !on;
-		System.Windows.Media.Brush ink = _restPalette ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White;
-		System.Windows.Media.Brush quiet = _restPalette ? DarkRestPalette.Ink2 : NormalValueInk;
+		bool lit = !_dayPalette || (on && tile.Chip == null);   // (white words: a dark panel, or a light one's card that carries the accent)
+		System.Windows.Media.Brush ink = _restPalette ? DarkRestPalette.Ink : lit ? System.Windows.Media.Brushes.White : Daylight.Ink;
+		System.Windows.Media.Brush quiet = _restPalette ? DarkRestPalette.Ink2 : lit ? NormalValueInk : Daylight.Ink2;
+		if (_dayPalette)
+		{
+			Daylight.Tint(tile.Icon, on ? System.Windows.Media.Brushes.White : Daylight.Ink);
+			Daylight.Tint(tile.Check, lit ? System.Windows.Media.Brushes.White : Daylight.Ink);
+		}
 		if (tile.Label != null)
 		{
 			tile.Label.Foreground = ink;
@@ -1746,6 +1782,11 @@ public sealed partial class ActionCenter
 
 	private void ApplyMetroTheme()
 	{
+		if (_dayPalette && !Daylight.On)
+		{
+			_dayPalette = false;
+			Daylight.Retint(_metroRoot, day: false);
+		}
 		if (DarkRest.Visuals)
 		{
 			ApplyRestPalette();
@@ -1753,6 +1794,11 @@ public sealed partial class ActionCenter
 		}
 		// the one theme rule of the tray-end panels (the clock and volume flyouts read the same)
 		FlyoutPalette.ReadTheme(out System.Windows.Media.Color themeBase, out System.Windows.Media.Color accent, out bool seasonal);
+		if (Daylight.On)
+		{
+			ApplyDayPalette(themeBase, accent);
+			return;
+		}
 		ApplyMetroPalette(themeBase, accent, seasonal);
 	}
 
@@ -1775,6 +1821,46 @@ public sealed partial class ActionCenter
 			link = Mix(linkTone, System.Windows.Media.Colors.White, w);
 		}
 		return new ActionCenterTones(top, bottom, border, footer, link, FlyoutPalette.Brighten(accent));
+	}
+
+	// The light body of this panel and of the clock's and the sound's.
+	internal static LinearGradientBrush DayBody(System.Windows.Media.Color themeBase, System.Windows.Media.Color accent)
+	{
+		LinearGradientBrush body = new LinearGradientBrush(Daylight.Body(themeBase, 0.968), Daylight.Body(accent, 0.945), new Point(0.0, 0.0), new Point(1.0, 1.0));
+		body.Freeze();
+		return body;
+	}
+
+	private void ApplyDayPalette(System.Windows.Media.Color themeBase, System.Windows.Media.Color accent)
+	{
+		LeaveRestPalette();
+		_dayPalette = true;
+		Daylight.Retint(_metroRoot, day: true);
+		_themeBase = themeBase;
+		_accentTone = accent;
+		_themeBackground = DayBody(themeBase, accent);
+		ApplySurface(
+			frame: Daylight.Rim,
+			footer: FreezeMetroBrush(Daylight.Body(accent, 0.925)),
+			divider: Daylight.At(0x24, true),
+			value: Daylight.Ink,
+			link: FreezeMetroBrush(Daylight.Accent(accent, 4.6)),
+			hover: Daylight.Low1,
+			pressed: Daylight.Low3,
+			track: Daylight.At(0x30, true),
+			trackBorder: null,
+			sliderFill: FreezeMetroBrush(Daylight.Accent(accent, 3.2)),
+			thumb: Daylight.Ink);
+	}
+
+	private void LeaveRestPalette()
+	{
+		if (_restPalette)
+		{
+			DarkRestPalette.RetintWhite(_metroRoot, rest: false);
+		}
+		_restPalette = false;
+		DarkRestPalette.RemoveRestResources(_metroRoot.Resources);
 	}
 
 	private static double MinContrast(System.Windows.Media.Color ink, params System.Windows.Media.Color[] grounds)
@@ -1817,12 +1903,7 @@ public sealed partial class ActionCenter
 
 	private void ApplyMetroPalette(System.Windows.Media.Color themeBase, System.Windows.Media.Color accent, bool seasonal = false)
 	{
-		if (_restPalette)
-		{
-			DarkRestPalette.RetintWhite(_metroRoot, rest: false);
-		}
-		_restPalette = false;
-		DarkRestPalette.RemoveRestResources(_metroRoot.Resources);
+		LeaveRestPalette();
 		_themeBase = themeBase;
 		_accentTone = accent;
 		ActionCenterTones tones = NormalTones(themeBase, accent, seasonal);
@@ -1848,7 +1929,7 @@ public sealed partial class ActionCenter
 	{
 		base.Background = Look.Premium ? System.Windows.Media.Brushes.Transparent : _themeBackground;
 		_frame.Background = _themeBackground;
-		_frame.BorderBrush = Look.Premium ? Look.Rim : frame;
+		_frame.BorderBrush = Look.Premium && !_dayPalette ? Look.Rim : frame;
 		_frameBrush = frame;
 		_footer.Background = Look.Premium ? null : footer;
 		_footer.BorderBrush = divider;

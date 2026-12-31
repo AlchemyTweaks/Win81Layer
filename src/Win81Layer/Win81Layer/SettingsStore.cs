@@ -319,8 +319,13 @@ public static class SettingsStore
 			return _cache.Clone();
 		}
 
-		AppSettings defaults = new AppSettings();
+		AppSettings defaults = ReadOnlyDiagnostics || File.Exists(SettingsPath) ? new AppSettings() : FirstUse.Settings();
 		Normalize(defaults, rebindBundledPath: !ReadOnlyDiagnostics);
+		if (!ReadOnlyDiagnostics && FirstUse.NothingKept(Path.GetDirectoryName(SettingsPath)!) && DurableStateStore.Commit("settings", SettingsPath, JsonSerializer.Serialize(defaults, JsonOptions), ValidateSettingsJson).IsDurable)
+		{
+			Logger.Log("Settings: a new user, begun in the Windows 11 style");
+			stateStamp = DurableStateStore.GetStateStampUtc("settings", SettingsPath);
+		}
 		_cache = defaults.Clone();
 		_cacheStampUtc = stateStamp;
 		LoadWasDegraded = File.Exists(SettingsPath);

@@ -1,0 +1,80 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace Win81Layer;
+
+// --put-all-back <report>: everything the shell has changed in Windows for this user goes back to what was there before, each
+// part from the note the shell kept when it changed it. For the uninstaller, with the shell itself stopped. The user's own
+// settings of the shell stay in their file: whoever installs it again finds it as it was.
+internal static class PutAllBack
+{
+	internal const string Switch = "--put-all-back";
+
+	internal static bool Run(string report)
+	{
+		SettingsGuard.ThrowIfReadOnly("everything the shell changed");
+		List<string> said = new List<string>();
+		bool good = true;
+		void Step(string what, Func<string> how)
+		{
+			try
+			{
+				string note = how();
+				said.Add("ok    " + what + (note.Length > 0 ? ": " + note : ""));
+			}
+			catch (Exception ex)
+			{
+				good = false;
+				said.Add("ERROR " + what + ": " + ex.Message);
+				Logger.Log("Putting back, " + what + ": " + ex);
+			}
+		}
+		Dictionary<string, byte[]> kept = Files().Where(File.Exists).ToDictionary(f => f, File.ReadAllBytes);
+		AppSettings plain = SettingsStore.Load();
+		plain.IconSet = "";
+		plain.IconDesktopFolders = false;
+		plain.SoundSet = "";
+		PointerScheme.SetChoice(plain, PointerScheme.WindowsChoice);
+		Step("pointers", () => PointerScheme.ApplyBlocking(plain, "the shell is leaving").Message);
+		Step("season and dark rest", () => SeasonalTheme.ApplyBlocking(SeasonalTheme.Normal) is { Success: false } r ? throw new InvalidOperationException(r.Message) : "");
+		Step("sounds", () => { SoundScheme.Sync(plain); return ""; });
+		Step("icons", () => { SystemIcons81.Restore(); return ""; });
+		Step("colours of windows", () => DesktopComposition.PutColoursBack() ? "Windows' own" : "never changed");
+		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });
+		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
+		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
+		Step("free area of the screens", () => { TaskbarWorkArea.Restore(); return ""; });
+		Step("Windows' taskbar", () => { AppBar.ShowNativeTaskbar(); return ""; });
+		Step("start with Windows", () =>
+		{
+			Autostart.SetEnabled(false);
+			bool all = LogonTask.SetEnabled(false) & BootCoverTask.Remove() & WarmTask.Sync(false);
+			return all ? "" : throw new InvalidOperationException("a task is still there (administrator rights are needed)");
+		});
+		foreach ((string file, byte[] was) in kept)
+		{
+			try
+			{
+				File.WriteAllBytes(file, was);
+			}
+			catch (Exception ex)
+			{
+				said.Add("note  " + Path.GetFileName(file) + ": " + ex.Message);
+			}
+		}
+		said.Insert(0, good ? "everything is back" : "not everything is back");
+		File.WriteAllLines(report, said);
+		return good;
+	}
+
+	// What the steps would change of the user's own choices.
+	private static IEnumerable<string> Files()
+	{
+		string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer");
+		yield return Path.Combine(home, "settings.json");
+	}
+}

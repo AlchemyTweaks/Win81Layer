@@ -259,7 +259,7 @@ internal sealed class LockWindow : Window
 	public void UpdateClock()
 	{
 		DateTime now = DateTime.Now;
-		_time.Text = now.ToString("HH:mm");
+		_time.Text = ClockFormat.Large(now);
 		_date.Text = now.ToString("dddd, MMMM d");
 	}
 

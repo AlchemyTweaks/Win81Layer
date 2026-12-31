@@ -63,7 +63,9 @@ public static class AppBar
 		{
 			kind.Clear();
 			GetClassName(child, kind, kind.Capacity);
-			found = kind.ToString().Contains("Bridge", StringComparison.Ordinal);   // Windows.UI.Composition.DesktopWindowContentBridge
+			// Windows.UI.Composition.DesktopWindowContentBridge, or what is in it: Windows 26H2 was seen naming only the inner one
+			string what = kind.ToString();
+			found = what.Contains("Bridge", StringComparison.Ordinal) || what.Contains("InputSite", StringComparison.Ordinal);
 			return !found;
 		}, 0);
 		if (found)
@@ -296,7 +298,7 @@ public static class AppBar
 			Logger.Log("[appbar] Windows' own taskbar is empty and stays so: " + (copying ? "files are being copied" : "the user said no"));
 			return;
 		}
-		Logger.Log("[appbar] Windows' own taskbar is empty: Explorer starts again");
+		Logger.Log("[appbar] Windows' own taskbar is empty: Explorer starts again (" + PartsOf(PrimaryNativeTaskbar()) + ")");
 		if (ask)
 		{
 			Task.Run(ShellRestart.RestartShell);
@@ -305,6 +307,21 @@ public static class AppBar
 		{
 			ShellRestart.RestartShell();
 		}
+	}
+
+	// For the log: what the bar is made of.
+	private static string PartsOf(nint bar)
+	{
+		List<string> parts = new List<string>();
+		StringBuilder kind = new StringBuilder(128);
+		EnumChildWindows(bar, delegate(nint child, nint _)
+		{
+			kind.Clear();
+			GetClassName(child, kind, kind.Capacity);
+			parts.Add(kind.ToString());
+			return parts.Count < 20;
+		}, 0);
+		return $"window {bar:X}, up for {ExplorerAgeMs(bar)} ms: " + string.Join(", ", parts);
 	}
 
 	private static (bool Folders, bool Copying) ExplorerWindows()

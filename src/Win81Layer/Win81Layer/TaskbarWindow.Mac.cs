@@ -166,11 +166,11 @@ public partial class TaskbarWindow
 			both.Children.Add(sign);
 			both.Children.Add(word);
 			Style lit = new Style(typeof(Border));
-			lit.Setters.Add(new Setter(Border.BackgroundProperty, Look.Lift1));
-			foreach ((DependencyProperty when, Brush how) in new[] { (IsMouseOverProperty, (Brush)Look.Lift2), (System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Look.Lift3) })
+			lit.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("TB.Lift1")));
+			foreach ((DependencyProperty when, string how) in new[] { (IsMouseOverProperty, "TB.Lift2"), (System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, "TB.Lift3") })
 			{
 				DataTrigger at = new DataTrigger { Binding = new System.Windows.Data.Binding(when.Name) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) }, Value = true };
-				at.Setters.Add(new Setter(Border.BackgroundProperty, how));
+				at.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(how)));
 				lit.Triggers.Add(at);
 			}
 			SearchBtn.Content = new Border { Child = both, Style = lit, Width = 132.0, Height = 32.0, CornerRadius = new CornerRadius(Look.Premium ? 16.0 : 0.0), Padding = new Thickness(12.0, 0.0, 12.0, 0.0), VerticalAlignment = VerticalAlignment.Center };

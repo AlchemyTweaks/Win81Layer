@@ -539,7 +539,7 @@ public sealed partial class PcSettingsWindow
 			auto.GradientStops.Add(new GradientStop(Color.FromRgb(93, 176, 239), 0.75));
 			auto.GradientStops.Add(new GradientStop(Color.FromRgb(146, 150, 236), 1.0));
 			auto.Freeze();
-			entries.Add(("", auto, "Automatic (from the Start background)", Colors.White));
+			entries.Add(("", auto, Look.Premium ? "Automatic (the launcher's own, or from the Start background you chose)" : "Automatic (from the Start background)", Colors.White));
 		}
 		foreach (string hex in frames ? AuthenticAccents : Palette)
 		{
@@ -1253,6 +1253,11 @@ public sealed partial class PcSettingsWindow
 		pg.Add(CustomRow("frames.mode", mode));
 		pg.Footnote("Uses the modern Windows DWM as the backend: no system files are replaced, and every mode can be undone.");
 		pg.Header("Options");
+		pg.Add(ChoiceRow("frames.buttons", new[] { "At the right", "At the left" }, s.MacButtons == "Left" ? 1 : 0, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.MacButtons = i == 1 ? "Left" : "Right"; });
+			WindowButtons.SideChanged();
+		}, "The three round buttons of the launcher's own windows."));
 		pg.Add(ToggleRow("frames.transparency", s.DeskCompTransparency, delegate(bool v)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.DeskCompTransparency = v; });

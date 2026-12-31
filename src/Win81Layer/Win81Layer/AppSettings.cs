@@ -116,6 +116,9 @@ public sealed class AppSettings
 
 	public bool RunFirstTask { get; set; }
 
+	// "Shut down" ends Windows completely: its Fast Startup is kept off.
+	public bool FullShutDown { get; set; } = true;
+
 	// From the first moment of a sign-in a picture of the desktop and taskbar covers the monitors until the shell is up
 	// (Win81Boot.exe, BootCover). Takes effect at the next sign-in.
 	public bool BootCover { get; set; } = true;
@@ -273,6 +276,9 @@ public sealed class AppSettings
 	public string SearchPlace { get; set; } = "Menu";
 
 	public string SearchShape { get; set; } = "Sign";
+
+	// The three lights of our own windows in the macOS style: "Right" or "Left". The user's own choice, not a profile's.
+	public string MacButtons { get; set; } = "Right";
 
 	// What it opens: "" goes with the look (Quick Search in the Premium look, the pane at the side in Classic), "Window", "Pane".
 	public string SearchStyle { get; set; } = "";

@@ -198,6 +198,19 @@ public sealed class MetroDirectionalArrow81 : Button
 		typeof(MetroDirectionalArrow81),
 		new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+	// The ink of the small arrow in the Premium look; white where nothing is said.
+	public static readonly DependencyProperty QuietInkProperty = DependencyProperty.Register(
+		nameof(QuietInk),
+		typeof(Brush),
+		typeof(MetroDirectionalArrow81),
+		new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+	public Brush? QuietInk
+	{
+		get => (Brush?)GetValue(QuietInkProperty);
+		set => SetValue(QuietInkProperty, value);
+	}
+
 	public MetroArrowDirection81 Direction
 	{
 		get => (MetroArrowDirection81)GetValue(DirectionProperty);
@@ -232,10 +245,11 @@ public sealed class MetroDirectionalArrow81 : Button
 	{
 		double w = RenderSize.Width;
 		double h = RenderSize.Height;
+		bool dark = QuietInk is SolidColorBrush { Color.R: < 0x80 };
 		Brush? wash = state switch
 		{
-			MetroArrowState81.Hover => Look.Lift1,
-			MetroArrowState81.Pressed => Look.Lift3,
+			MetroArrowState81.Hover => dark ? Daylight.Low1 : Look.Lift1,
+			MetroArrowState81.Pressed => dark ? Daylight.Low3 : Look.Lift3,
 			_ => null
 		};
 		if (wash != null)
@@ -251,7 +265,7 @@ public sealed class MetroDirectionalArrow81 : Button
 			MetroArrowDirection81.Left => 270.0,
 			_ => 0.0
 		}));
-		dc.DrawGeometry(null, QuietPen, QuietChevron);
+		dc.DrawGeometry(null, dark ? QuietDarkPen : QuietPen, QuietChevron);
 		dc.Pop();
 		dc.Pop();
 		dc.Pop();
@@ -260,6 +274,8 @@ public sealed class MetroDirectionalArrow81 : Button
 	private static readonly Geometry QuietChevron = Frozen(Geometry.Parse("M -4.5,2.25 L 0,-2.25 L 4.5,2.25"));
 
 	private static readonly Pen QuietPen = Frozen(new Pen(Brushes.White, 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
+
+	private static readonly Pen QuietDarkPen = Frozen(new Pen(Daylight.Ink, 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
 
 	private static T Frozen<T>(T value) where T : Freezable
 	{

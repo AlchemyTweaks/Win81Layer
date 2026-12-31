@@ -45,8 +45,8 @@ public partial class TaskbarWindow
 		r["TB.GlyphMargin"] = !premium ? default : islands ? new Thickness(1.0, inset + head, 1.0, inset) : new Thickness(step, 1.0, step, 1.0);
 		r["TB.GlyphRadius"] = premium ? new CornerRadius(islandRadius - step - 1.0) : default;
 		r["TB.ToolbarPadding"] = premium ? new Thickness(11.0, 0.0, 11.0, 0.0) : new Thickness(8.0, 0.0, 8.0, 0.0);
-		r["TB.ToolbarPressed"] = premium ? Look.Lift3 : Fz(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-		r["TB.ClockHover"] = premium ? Look.Lift1 : Brushes.Transparent;
+		r["TB.ToolbarPressed"] = premium ? Lift(3, DayBar) : Fz(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+		r["TB.ClockHover"] = premium ? Lift(1, DayBar) : Brushes.Transparent;
 		r["TB.IndMargin"] = new Thickness(0.0, 0.0, 0.0, !premium ? 2.0 : islands ? inset + 1.0 : 3.0);
 		r["TB.IndRadius"] = premium ? new CornerRadius(1.5) : default;
 		r["TB.IndIdle"] = premium ? 6.0 : 22.0;
@@ -60,7 +60,7 @@ public partial class TaskbarWindow
 		r["TB.StartFrameThickness"] = premium ? default : new Thickness(1.0, 0.0, 1.0, 0.0);
 		r["TB.StartInset"] = premium ? default : new Thickness(1.0, 0.0, 1.0, 0.0);
 		r["TB.ShowDesktop"] = premium ? Brushes.Transparent : Fz(Color.FromArgb(0x11, 0xFF, 0xFF, 0xFF));
-		r["TB.PopupEdge"] = premium ? Look.Rim : Fz(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+		r["TB.PopupEdge"] = premium ? Daylight.On ? Daylight.Rim : Look.Rim : Fz(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
 		if (_role == BarRole.Dock && premium)
 		{
 			// a round dot under an open app, two when it has more windows
@@ -115,34 +115,39 @@ public partial class TaskbarWindow
 		{
 			return;
 		}
-		Color body = DarkRest.Visuals ? DarkRestPalette.PopupColor : (base.Background as SolidColorBrush)?.Color ?? Color.FromRgb(0x19, 0x16, 0x14);
-		byte alpha = DarkRest.Visuals ? (byte)0xF4 : (byte)System.Math.Max(body.A, (byte)0xD8);
-		string kind = HasIslands || _role == BarRole.Menu ? BarBody(SettingsStore.Current.TaskbarBody) : GlassBack.SolidId;
-		GlassBack.BarGlass? glass = kind is GlassBack.GlassId or GlassBack.ClearId ? BarGlass(body, kind) : null;
+		// (_barBody, not the window's own background: that one is see-through once this has run, and "Transparent" is white)
+		string kind = BodyKind;
+		Color body = SurfaceBody;
+		byte alpha = DarkRest.Visuals ? (byte)0xF4 : (byte)System.Math.Max(_barBody.A, (byte)0xD8);
+		GlassBack.BarGlass? glass = kind != GlassBack.SolidId ? BarGlass(body, kind) : null;
+		bool day = DayBar;
 		if (kind == GlassBack.ClearId && glass != null)
 		{
 			alpha = glass.Alpha;
 		}
 		Brush fill = Look.Body(body, alpha);
 		base.Resources["TB.Island"] = kind == "None" ? Brushes.Transparent : fill;
-		AppIsland.BorderBrush = TrayIsland.BorderBrush = kind == "None" ? Brushes.Transparent : Look.Rim;
+		AppIsland.BorderBrush = TrayIsland.BorderBrush = kind == "None" ? Brushes.Transparent : day ? Daylight.Rim : Look.Rim;
 		Size whole = new Size(System.Math.Max(1.0, base.ActualWidth), HeightPx);
 		AppIsland.SetGlass(glass?.Image, whole);
 		TrayIsland.SetGlass(glass?.Image, whole);
-		// without a body the white symbols and the clock need an edge of their own on a light picture
-		TrayRoot.Effect = kind == "None" ? OnPicture : null;
+		// without a body the symbols and the clock need an edge of their own on the picture
+		TrayRoot.Effect = kind != GlassBack.NoneId ? null : day ? OnBrightPicture : OnPicture;
 		if (_role == BarRole.Menu)
 		{
 			LeftCluster.Effect = TrayRoot.Effect;
 		}
 		// beside a dock the mouse reaches what lies under it
 		base.Background = Headroom > 0.0 ? Brushes.Transparent : HasIslands || _role == BarRole.Menu ? Look.HitOnly : fill;
-		base.Resources["TB.BtnHover"] = Look.Lift1;
-		base.Resources["TB.BtnActive"] = Look.Lift2;
-		base.Resources["TB.BtnPressed"] = Look.Lift3;
+		base.Resources["TB.Lift1"] = base.Resources["TB.ClockHover"] = Lift(1, day);
+		base.Resources["TB.Lift2"] = Lift(2, day);
+		base.Resources["TB.Lift3"] = base.Resources["TB.ToolbarPressed"] = Lift(3, day);
+		base.Resources["TB.BtnHover"] = Lift(1, day);
+		base.Resources["TB.BtnActive"] = Lift(2, day);
+		base.Resources["TB.BtnPressed"] = Lift(3, day);
 		base.Resources["TB.BtnRunning"] = Brushes.Transparent;
-		base.Resources["TB.GlyphHover"] = Look.Lift1;
-		base.Resources["TB.GlyphPressed"] = Look.Lift3;
+		base.Resources["TB.GlyphHover"] = Lift(1, day);
+		base.Resources["TB.GlyphPressed"] = Lift(3, day);
 		if (Magnifies)
 		{
 			// the icon itself answers the mouse, and in a dock the dot tells which app is in front
@@ -162,7 +167,28 @@ public partial class TaskbarWindow
 		System.Drawing.Rectangle monitor = SettingsStore.ReadOnlyDiagnostics ? new System.Drawing.Rectangle(0, 0, 1920, 1080) : (_screen ?? System.Windows.Forms.Screen.PrimaryScreen!).Bounds;
 		int thick = (int)System.Math.Round(HeightPx * (SettingsStore.ReadOnlyDiagnostics ? 1.0 : DpiScale()));
 		System.Drawing.Rectangle strip = new System.Drawing.Rectangle(monitor.X, _position == "Top" ? monitor.Y : monitor.Bottom - thick, monitor.Width, thick);
-		return GlassBack.ForBar(monitor, strip, body, kind, () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (System.Action)ApplyBarSurface));
+		return GlassBack.ForBar(monitor, strip, body, kind, () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (System.Action)OnBarGlass));
+	}
+
+	private Color SurfaceBody => DarkRest.Visuals ? DarkRestPalette.PopupColor : Daylight.On ? Daylight.Body(_barBody) : _barBody;
+
+	// Whether the signs of a bar without a body lie on a light picture; what it was before, until the picture has been read.
+	private void SeeBehind() => _onBright = BodyKind == GlassBack.NoneId && (BarGlass(SurfaceBody, GlassBack.NoneId)?.Bright ?? _onBright);
+
+	private void OnBarGlass()
+	{
+		if (_stopped)
+		{
+			return;   // (a bar that is gone must not ask for the glass of the one that stands there now)
+		}
+		bool was = _onBright;
+		SeeBehind();
+		if (was != _onBright)
+		{
+			ApplyTaskbarColor();   // (the signs turn dark or white with the picture)
+			return;
+		}
+		ApplyBarSurface();
 	}
 
 	// The flyouts' own bands and bodies step back when the panel behind them is glass.
@@ -172,22 +198,22 @@ public partial class TaskbarWindow
 		base.Resources["TB.NetworkInner"] = glass ? Brushes.Transparent : base.Resources["TB.NetworkBackground"];
 		if (glass)
 		{
-			base.Resources["TB.NetworkHeader"] = Look.Lift1;
-			if (DarkRest.Visuals)
+			base.Resources["TB.NetworkHeader"] = Lift(1, Daylight.On);
+			if (DarkRest.Visuals || (Look.Premium && !Daylight.On))   // (the coloured tiles belong to Windows 8.1)
 			{
 				base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Look.Lift1;
 			}
-			base.Resources["TB.NetworkFooter"] = base.Resources["TB.SoundFooter"] = base.Resources["TB.ClockFooter"] = Look.Dim;
+			base.Resources["TB.NetworkFooter"] = base.Resources["TB.SoundFooter"] = base.Resources["TB.ClockFooter"] = Daylight.On ? Daylight.Dim : Look.Dim;
 		}
 	}
 
-	private static readonly System.Windows.Media.Effects.DropShadowEffect OnPicture = Shade();
+	private static readonly System.Windows.Media.Effects.DropShadowEffect OnPicture = Shade(Colors.Black, 0.9), OnBrightPicture = Shade(Colors.White, 0.7);
 
-	private static System.Windows.Media.Effects.DropShadowEffect Shade()
+	private static System.Windows.Media.Effects.DropShadowEffect Shade(Color c, double strength)
 	{
 		System.Windows.Media.Effects.DropShadowEffect e = new System.Windows.Media.Effects.DropShadowEffect
 		{
-			Color = Colors.Black, BlurRadius = 5.0, ShadowDepth = 0.0, Opacity = 0.9, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+			Color = c, BlurRadius = 5.0, ShadowDepth = 0.0, Opacity = strength, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
 		};
 		e.Freeze();
 		return e;
@@ -258,7 +284,7 @@ public partial class TaskbarWindow
 		_tray.SetNetwork(up: true, wifi: false);
 		TrayPanel.Visibility = Visibility.Visible;
 		System.DateTime sample = new System.DateTime(2026, 12, 25, 18, 30, 0);
-		ClockTime.Text = sample.ToString("HH:mm");
+		ClockTime.Text = ClockFormat.Short(sample);
 		ClockDate.Text = sample.ToString(ClockDateFormat);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		for (int pass = 0; pass < 4; pass++)

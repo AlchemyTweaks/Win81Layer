@@ -482,7 +482,7 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		bool show = ChangedFilterPages.Contains(_current) && !_searchActive;
 		_changedToggle.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-		double right = _buttons.AtLeft ? 16.0 : 160.0;
+		double right = _buttons.AtLeft ? 16.0 : _buttons.Kind == StyleKind.Mac ? 26.0 + WindowButtons.MacRoom : 160.0;
 		_pageTitle.Margin = new Thickness(72.0, 0.0, show ? right + 140.0 : right, 0.0);
 	}
 
@@ -504,13 +504,23 @@ public sealed partial class PcSettingsWindow : Window
 		return b;
 	}
 
+	// The open settings window takes the other side of the three lights.
+	internal static void Redress()
+	{
+		foreach (PcSettingsWindow w in Application.Current?.Windows.OfType<PcSettingsWindow>().ToArray() ?? Array.Empty<PcSettingsWindow>())
+		{
+			w.DressBar();
+		}
+	}
+
 	// The window's buttons, the height of the bar and the face of its title follow the style.
 	private void DressBar()
 	{
 		StyleKind kind = ShellStyle.Now;
 		bool mac = kind == StyleKind.Mac;
 		_buttons.Dress(kind, _pal.Dark, mac ? _pal.RailInk : _pal.Ink);
-		Panel host = mac ? _railGrid : _toolbar;
+		bool left = _buttons.AtLeft;
+		Panel host = left ? _railGrid : _toolbar;
 		if (_buttons.Parent != host)
 		{
 			(_buttons.Parent as Panel)?.Children.Remove(_buttons);
@@ -518,14 +528,19 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		if (mac)
 		{
-			_buttons.Margin = new Thickness(12.0, 12.0, 0.0, 0.0);
+			_buttons.Stand(12.0, 12.0);
 		}
 		_toolbar.Height = BarH;
 		_root.RowDefinitions[0].Height = new GridLength(BarH);
-		_railGrid.RowDefinitions[0].Height = new GridLength(mac ? BarH : CaptionH + 8.0);
+		_railGrid.RowDefinitions[0].Height = new GridLength(left ? BarH : mac ? 14.0 : CaptionH + 8.0);
+		foreach (UIElement e in _railGrid.Children)
+		{
+			// (without the lights above it the search field lies as high as the bar, which moves the window)
+			WindowChrome.SetIsHitTestVisibleInChrome(e, mac && !left);
+		}
 		if (_changedToggle?.Parent is StackPanel at)
 		{
-			at.Margin = new Thickness(0.0, 0.0, mac ? 6.0 : 146.0, 0.0);
+			at.Margin = new Thickness(0.0, 0.0, left ? 6.0 : mac ? 16.0 + WindowButtons.MacRoom : 146.0, 0.0);
 		}
 		bool light = kind == StyleKind.Windows81;
 		_pageTitle.FontFamily = light ? SegoeUiLight : SegoeUiSemibold;
