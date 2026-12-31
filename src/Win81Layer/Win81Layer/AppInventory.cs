@@ -1125,8 +1125,30 @@ public static class AppInventory
 		}
 	}
 
-	private static ImageSource? LoadShellIcon(string path, int preferredPixels)
+	internal static bool ShellPicturesOnly;   // for the comparison in the tests
+
+	// The icon of a link, a document or any other item, from the file it is in: the same picture as the shell's, without the
+	// shell's list (IconFile). Null where it could look different, and then the shell is asked as before: no icon file, or none
+	// of its sizes is the one wanted.
+	private static BitmapSource? FromIconFile(string path, int px)
 	{
+		if (ShellPicturesOnly || IconFile.Of(path) is not (string file, int index))
+		{
+			return null;
+		}
+		if (Path.GetExtension(file).Equals(".ico", StringComparison.OrdinalIgnoreCase))
+		{
+			return ExactIconFile(file, px) is BitmapSource one && one.PixelWidth == px && one.PixelHeight == px ? one : null;
+		}
+		return IconFile.Sizes(file, index).Contains(px) ? ExactExtractIcon(file, index, px) : null;
+	}
+
+	internal static ImageSource? LoadShellIcon(string path, int preferredPixels)
+	{
+		if (FromIconFile(path, preferredPixels) is BitmapSource own)
+		{
+			return TrimToOpaque(own);
+		}
 		nint hBitmap = IntPtr.Zero;
 		IShellItemImageFactory? factory = null;
 		try
@@ -1410,8 +1432,12 @@ public static class AppInventory
 
 	// The shell's own icon at the requested size: no BIGGERSIZEOK, so a missing 256 frame is never padded onto a jumbo
 	// canvas. SCALEUP is the fallback when the shell has nothing at that size.
-	private static BitmapSource? ExactShellIcon(string pathOrIconLocation, int px)
+	internal static BitmapSource? ExactShellIcon(string pathOrIconLocation, int px)
 	{
+		if (FromIconFile(pathOrIconLocation, px) is BitmapSource own)
+		{
+			return own;
+		}
 		nint hBitmap = IntPtr.Zero;
 		IShellItemImageFactory? factory = null;
 		try

@@ -207,6 +207,9 @@ internal static partial class PerfProbeDiagnostics
 				case "win7hold":
 					await RunWin7Hold();
 					break;
+				case "icons":
+					await RunIcons();
+					break;
 				default:
 					Note("unknown scenario " + _scenario);
 					Finish(1);
@@ -1503,6 +1506,15 @@ internal static partial class PerfProbeDiagnostics
 		rel.NoteIndexReleased();
 		bool ok16 = !rel.ReleaseCompactDue(start + 300 * S, 60 * S, false) && !rel.ReleaseCompactDue(start + 599 * S, 60 * S, false) && rel.ReleaseCompactDue(start + 600 * S, 60 * S, false);
 		UnitCheck("compact-release-rate-limited", ok16, "released again after 5 min -> waits for 10 min since the last one, and is not lost");
+		IdleTrimPolicy gr = new IdleTrimPolicy();
+		const long M = 1024L * 1024L;
+		bool ok19 = !gr.GrownCompactDue(start, 60 * S, false, 60 * M) && !gr.GrownCompactDue(start + 179 * S, 60 * S, false, 60 * M)
+			&& !gr.GrownCompactDue(start + 180 * S, 4 * S, false, 60 * M) && !gr.GrownCompactDue(start + 180 * S, 60 * S, true, 60 * M) && gr.GrownCompactDue(start + 180 * S, 5 * S, false, 60 * M);
+		UnitCheck("compact-grown-waits-for-a-pause", ok19, "the first 3 min, input 4 s ago or a surface open -> no; 3 min and input 5 s ago -> one");
+		bool ok20 = !gr.GrownCompactDue(start + 400 * S, 60 * S, false, 71 * M) && gr.GrownCompactDue(start + 400 * S, 60 * S, false, 72 * M) && !gr.GrownCompactDue(start + 579 * S, 60 * S, false, 200 * M);
+		gr.Compacted(start + 700 * S, 200 * M);
+		bool ok21 = !gr.GrownCompactDue(start + 800 * S, 60 * S, false, 220 * M) && !gr.GrownCompactDue(start + 900 * S, 60 * S, false, 211 * M) && gr.GrownCompactDue(start + 900 * S, 60 * S, false, 212 * M);
+		UnitCheck("compact-grown-needs-enough", ok20 && ok21, "11 MB allocated since the last one -> no, 12 MB -> one; at most one per 3 min; any other collection starts the count again");
 		bool ok17 = AfterWindow.Decide(false, false, 1499L, 1) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 1500L, 1) == AfterWindow.Next.Now
 			&& AfterWindow.Decide(false, true, 9 * S, 5) == AfterWindow.Next.Wait && AfterWindow.Decide(false, false, 0L, 60) == AfterWindow.Next.Later && AfterWindow.Decide(true, false, 9 * S, 1) == AfterWindow.Next.Never;
 		bool ok18 = FirstOpenings.Due(0, 25 * S, 4 * S, false, true) && FirstOpenings.Due(1, 90 * S, 60 * S, false, true) && !FirstOpenings.Due(0, 24 * S, 4 * S, false, true) && !FirstOpenings.Due(0, 90 * S, 3 * S, false, true)

@@ -57,6 +57,12 @@ internal sealed class IdleTrimPolicy
 
 	internal const long ReleaseCompactSpacingMs = 600000L;
 
+	internal const long GrownSpacingMs = 180000L;
+
+	internal const long GrownPauseMs = 5000L;
+
+	internal const long GrownBytes = 12L * 1024 * 1024;
+
 	internal enum Reason
 	{
 		None,
@@ -78,6 +84,10 @@ internal sealed class IdleTrimPolicy
 	private bool _releaseCompactWanted;
 
 	private long _lastReleaseCompactMs = long.MinValue / 2;
+
+	private long _grownSinceMs = long.MinValue;
+
+	private long _allocatedAtCompact;
 
 	internal long LastTrimMs => _lastTrimMs;
 
@@ -139,6 +149,31 @@ internal sealed class IdleTrimPolicy
 		return true;
 	}
 
+	// With somebody at the PC all day the two minutes without input may never come, and the GC, which has no reason to collect
+	// on a machine with free memory, keeps what the shell has thrown away: 36 MB held for 16 in use, twelve minutes after a
+	// start. So a collection also when enough has been allocated since the last one, in a pause of the mouse and the keyboard.
+	internal bool GrownCompactDue(long now, long inputIdleMs, bool surfaceOpen, long allocatedBytes)
+	{
+		if (_grownSinceMs == long.MinValue)
+		{
+			_grownSinceMs = now;   // the start itself is left alone
+			return false;
+		}
+		if (surfaceOpen || inputIdleMs < GrownPauseMs || now - _grownSinceMs < GrownSpacingMs || allocatedBytes - _allocatedAtCompact < GrownBytes)
+		{
+			return false;
+		}
+		Compacted(now, allocatedBytes);
+		return true;
+	}
+
+	// Any compacting collection: the count starts again.
+	internal void Compacted(long now, long allocatedBytes)
+	{
+		_grownSinceMs = now;
+		_allocatedAtCompact = allocatedBytes;
+	}
+
 	internal Reason EvaluateAsleep(long now, bool surfaceOpen, Reason why)
 	{
 		if (surfaceOpen || now - _lastTrimMs < AsleepSpacingMs)
@@ -169,6 +204,8 @@ internal sealed class IdleMaintenance : IDisposable
 	private int _trimming;
 
 	private int _logged;
+
+	private int _grown;
 
 	internal static int TrimCount;
 
@@ -208,11 +245,17 @@ internal sealed class IdleMaintenance : IDisposable
 		}
 		else if (Volatile.Read(ref _trimming) == 0 && _policy.FirstOpenCompactDue(inputIdleMs, ShellActivity.StartOpened, open))
 		{
+			_policy.Compacted(now, GC.GetTotalAllocatedBytes());
 			CompactFree("the first Start open");
 		}
 		else if (Volatile.Read(ref _trimming) == 0 && _policy.ReleaseCompactDue(now, inputIdleMs, open))
 		{
+			_policy.Compacted(now, GC.GetTotalAllocatedBytes());
 			CompactFree("something was let go");
+		}
+		else if (Volatile.Read(ref _trimming) == 0 && !Slipstream.Playing && _policy.GrownCompactDue(now, inputIdleMs, open, GC.GetTotalAllocatedBytes()))
+		{
+			CompactFree("some use", log: ++_grown <= 12);
 		}
 	}
 
@@ -224,6 +267,9 @@ internal sealed class IdleMaintenance : IDisposable
 
 	// UI thread: a closed window left something that could not be given back at once.
 	internal void NoteFreed() => _policy.NoteIndexReleased();
+
+	// UI thread: a closed window was given back with a collection of its own.
+	internal void NoteCompacted() => _policy.Compacted(Environment.TickCount64, GC.GetTotalAllocatedBytes());
 
 	internal bool Busy => Volatile.Read(ref _trimming) != 0 || _surfaceOpen();
 
@@ -280,6 +326,10 @@ internal sealed class IdleMaintenance : IDisposable
 			return;
 		}
 		Interlocked.Increment(ref TrimCount);
+		if (compact)
+		{
+			_policy.Compacted(now, GC.GetTotalAllocatedBytes());
+		}
 		if (_logged < 40)
 		{
 			_logged++;
@@ -311,7 +361,7 @@ internal sealed class IdleMaintenance : IDisposable
 
 	// Off the UI thread; the blocking collection pauses the managed input hook for about 20 ms, which is why it waits for idle
 	// input. No working-set trim here: the pages stay, only the GC's free regions go back.
-	private void CompactFree(string after)
+	private void CompactFree(string after, bool log = true)
 	{
 		if (Interlocked.Exchange(ref _trimming, 1) != 0)
 		{
@@ -321,10 +371,14 @@ internal sealed class IdleMaintenance : IDisposable
 		{
 			try
 			{
-				long before = GC.GetGCMemoryInfo().TotalCommittedBytes;
+				long before = log ? AfterWindow.Private() : 0L;
 				long started = Environment.TickCount64;
 				GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-				Logger.Log($"[idle] compacted after {after}: GC committed {before / 1048576} -> {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576} MB in {Environment.TickCount64 - started} ms");
+				long took = Environment.TickCount64 - started;
+				if (log)
+				{
+					Logger.Log($"[idle] compacted after {after}: private {before / 1048576} -> {AfterWindow.Private() / 1048576} MB in {took} ms");
+				}
 			}
 			catch
 			{

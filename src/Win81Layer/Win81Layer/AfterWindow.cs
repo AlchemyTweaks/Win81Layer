@@ -91,6 +91,7 @@ internal static class AfterWindow
 				}
 				NativeShell.TrimSelf(pages);
 			});
+			IdleMaintenance.Live?.NoteCompacted();
 			Logger.Log($"[idle] a window was closed: private {held / 1048576} -> {Private() / 1048576} MB, in memory {before / 1048576} -> {Environment.WorkingSet / 1048576} MB");
 		}
 		catch (Exception ex)
@@ -99,7 +100,7 @@ internal static class AfterWindow
 		}
 	}
 
-	private static long Private()
+	internal static long Private()
 	{
 		using System.Diagnostics.Process own = System.Diagnostics.Process.GetCurrentProcess();
 		return own.PrivateMemorySize64;
