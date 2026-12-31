@@ -181,7 +181,7 @@ internal sealed class FileSide : FrameworkElement
 		{
 			return;
 		}
-		double top = _slide.Value, pad = _look.Kind is StyleKind.Mac ? 10.0 : _look.Kind == StyleKind.Windows11 ? 6.0 : 3.0;
+		double top = _slide.Value, pad = _look.Kind is StyleKind.Mac ? 7.0 : _look.Kind == StyleKind.Windows11 ? 6.0 : 3.0;
 		for (int i = 0; i < _rows.Count; i++)
 		{
 			Row r = _rows[i];
@@ -209,7 +209,7 @@ internal sealed class FileSide : FrameworkElement
 			Rect box = new Rect(pad, y + (_look.Kind == StyleKind.Windows11 ? 1.0 : 0.0), w - 2.0 * pad, r.H - (_look.Kind == StyleKind.Windows11 ? 2.0 : 0.0));
 			Pen? edge = _look.Kind is StyleKind.Windows81 or StyleKind.Windows7 ? on ? _look.PickedEdge : _look.RowEdge : null;
 			Rect inside = edge == null ? box : new Rect(box.X + 0.5, box.Y + 0.5, box.Width - 1.0, box.Height - 1.0);
-			double round = _look.Mac ? 6.0 : _look.Round;
+			double round = _look.Mac ? 8.0 : _look.Round;
 			if (_drop == i)
 			{
 				dc.DrawRoundedRectangle(_look.Drop, _look.DropEdge, new Rect(box.X + 0.5, box.Y + 0.5, box.Width - 1.0, box.Height - 1.0), round, round);
@@ -562,6 +562,14 @@ internal sealed class FileWay : Grid
 
 	internal Action? Left;
 
+	internal Action<string>? Copied;
+
+	internal Action<string, UIElement>? Menu;   // for this part of the way
+
+	private readonly FilesButton _copy;
+
+	private DispatcherTimer? _done;
+
 	internal FileWay(FilesLook look, FilePictures pictures, bool field)
 	{
 		_look = look;
@@ -577,6 +585,8 @@ internal sealed class FileWay : Grid
 		_text.PreviewKeyDown += OnKey;
 		_text.TextChanged += OnText;
 		_text.LostKeyboardFocus += delegate { Done(); };
+		_copy = new FilesButton(look, 0xE8C8, "", "Copy the path (Ctrl+Shift+C)", CopyShown) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Height = look.Kind == StyleKind.Windows11 || look.Mac ? 24.0 : 20.0, SignSize = 13.0, Margin = new Thickness(0.0, 0.0, 3.0, 0.0), Visibility = Visibility.Collapsed };
+		Children.Add(_copy);
 		System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(this, true);
 	}
 
@@ -586,20 +596,94 @@ internal sealed class FileWay : Grid
 	{
 		set
 		{
-			_place = value;
-			_crumbs.Show(value);
+			(_place, _chosen) = (value, null);
+			Show();
+		}
+	}
+
+	private string? _chosen;
+
+	// A file that is chosen: the way goes on to it. null: only to the folder.
+	internal string? Chosen
+	{
+		set
+		{
+			if (_chosen != value)
+			{
+				_chosen = value;
+				Show();
+			}
+		}
+	}
+
+	// The whole of what is shown, as it is copied.
+	internal string? Whole => _chosen ?? (FilePlace.IsMade(_place) || _place.Length == 0 ? null : _place);
+
+	private void Show()
+	{
+		if (_chosen != null && Path.GetDirectoryName(_chosen) is string dir)
+		{
+			_crumbs.Show(dir, Path.GetFileName(_chosen));
+		}
+		else
+		{
+			_crumbs.Show(_place);
+		}
+		CopyThere();
+	}
+
+	private void CopyThere()
+	{
+		bool there = Whole != null && _text.Visibility != Visibility.Visible;
+		_copy.Visibility = there ? Visibility.Visible : Visibility.Collapsed;
+		Thickness room = new Thickness(_look.Mac ? 0.0 : 1.0, _look.Mac ? 0.0 : 1.0, there ? 32.0 : 1.0, _look.Mac ? 0.0 : 1.0);
+		if (_crumbs.Margin != room)
+		{
+			_crumbs.Margin = room;
+		}
+	}
+
+	private void CopyShown()
+	{
+		if (Whole is string path)
+		{
+			Copied?.Invoke(path);
+			_copy.Shows(0xE73E, "");
+			if (_done == null)
+			{
+				_done = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300.0) };
+				_done.Tick += delegate
+				{
+					_done.Stop();
+					_copy.Shows(0xE8C8, "");
+				};
+			}
+			_done.Stop();
+			_done.Start();
 		}
 	}
 
 	internal void Refresh() => _crumbs.InvalidateVisual();
 
+	// As "C:\Users\..." instead of names with arrows between them.
+	internal static bool Plainly => FilesKept.Get("way") == "text";
+
+	internal void Again() => Show();
+
+	internal string? QaWhole => Whole;
+
+	internal string QaText => _text.Text;
+
+	internal bool QaCopy => _copy.Visibility == Visibility.Visible && _copy.ActualWidth > 10.0;
+
 	internal void Type(string? begin = null)
 	{
 		_own = true;
-		_text.Text = begin ?? (FilePlace.IsMade(_place) ? FilePlace.NameOf(_place) : _place);
+		_text.Text = begin ?? Whole ?? FilePlace.NameOf(_place);
 		_own = false;
 		_crumbs.Visibility = Visibility.Collapsed;
 		_text.Visibility = Visibility.Visible;
+		CopyThere();
 		_text.Focus();
 		_text.SelectAll();
 	}
@@ -610,6 +694,7 @@ internal sealed class FileWay : Grid
 		{
 			_text.Visibility = Visibility.Collapsed;
 			_crumbs.Visibility = Visibility.Visible;
+			CopyThere();
 		}
 	}
 
@@ -710,12 +795,25 @@ internal sealed class FileWay : Grid
 			TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 		}
 
-		internal void Show(string place)
+		private bool _plain;
+
+		private int _file = -1;   // the part that is the chosen file
+
+		internal void Show(string place, string? file = null)
 		{
 			_parts.Clear();
+			_plain = Plainly && !FilePlace.IsMade(place);
 			foreach (string p in FilePlace.Way(place))
 			{
-				_parts.Add((p, FileKnown.Of(p)?.Name ?? FilePlace.NameOf(p)));
+				if (!_plain || !FilePlace.IsMade(p))
+				{
+					_parts.Add((p, !_plain ? FileKnown.Of(p)?.Name ?? FilePlace.NameOf(p) : _parts.Count == 0 ? p.TrimEnd('\\') : Path.GetFileName(p) is { Length: > 0 } n ? n : p));
+				}
+			}
+			_file = file == null ? -1 : _parts.Count;
+			if (file != null)
+			{
+				_parts.Add((Path.Combine(place, file), file));
 			}
 			string? role = place == FilePlace.Computer ? "computer" : place == FilePlace.Bin ? "bin" : place.Length == 3 ? Array.Find(FileDrives.Last, d => d.Path.Equals(place, StringComparison.OrdinalIgnoreCase))?.Role ?? "drive" : FileKnown.Of(place)?.Role;
 			_entry = new FileEntry { At = place, Name = Path.GetFileName(place), Is = FileAttributes.Directory, Role = role };
@@ -736,8 +834,8 @@ internal sealed class FileWay : Grid
 			}
 			x += 21.0;
 			OneLine[] names = _parts.Select((p, i) => new OneLine(p.Name, k.Face, size, k.Mac && i < _parts.Count - 1 ? k.Ink2 : k.Ink, dpi, 220.0)).ToArray();
-			OneLine arrow = new OneLine(k.Kind is StyleKind.Windows81 or StyleKind.Windows7 ? "\uE76C" : "\uE76C", k.Signs, 8.0, k.Ink2, dpi);
-			const double Arrow = 17.0, Side = 5.0;
+			OneLine arrow = _plain ? new OneLine("\\", k.Face, size, k.Ink2, dpi) : new OneLine("\uE76C", k.Signs, 8.0, k.Ink2, dpi);
+			double Arrow = _plain ? 7.0 : 17.0, Side = _plain ? 2.0 : 5.0;
 			// from the left what does not fit goes
 			int first = 0;
 			double all = names.Sum(n => n.Width + 2.0 * Side + Arrow);
@@ -759,10 +857,10 @@ internal sealed class FileWay : Grid
 				Mark(dc, i, new Rect(x, 0.0, wide, h), false, k);
 				names[i].Draw(dc, x + Side, Math.Round((h - names[i].Height) / 2.0) - (k.Kind == StyleKind.Windows11 ? 1.0 : 0.0));
 				x += wide;
-				if (i < names.Length - 1 || !k.Mac && _parts[i].Place != FilePlace.Bin)
+				if (i < names.Length - 1 || (!k.Mac && !_plain && _parts[i].Place != FilePlace.Bin))
 				{
 					Mark(dc, i, new Rect(x, 0.0, Arrow, h), true, k);
-					arrow.Draw(dc, x + Math.Round((Arrow - arrow.Width) / 2.0), Math.Round((h - arrow.Height) / 2.0) + 1.0);
+					arrow.Draw(dc, x + Math.Round((Arrow - arrow.Width) / 2.0), Math.Round((h - arrow.Height) / 2.0) + (_plain ? k.Kind == StyleKind.Windows11 ? -1.0 : 0.0 : 1.0));
 					x += Arrow;
 				}
 			}
@@ -777,7 +875,7 @@ internal sealed class FileWay : Grid
 			{
 				dc.DrawRoundedRectangle(k.Drop, k.DropEdge, r, k.Round, k.Round);
 			}
-			else if (_hover == n && (!k.Mac || !arrow))
+			else if (_hover == n && part != _file && (!arrow || (!k.Mac && !_plain)))
 			{
 				dc.DrawRoundedRectangle(k.SideHover, k.RowEdge, k.RowEdge == null ? r : new Rect(r.X + 0.5, r.Y + 0.5, r.Width - 1.0, r.Height - 1.0), k.Round, k.Round);
 			}
@@ -789,7 +887,7 @@ internal sealed class FileWay : Grid
 		{
 			base.OnMouseMove(e);
 			int i = At(e.GetPosition(this));
-			Cursor = i < 0 && !_way._look.Mac ? Cursors.IBeam : null;
+			Cursor = i < 0 ? Cursors.IBeam : null;
 			if (i != _hover)
 			{
 				_hover = i;
@@ -808,7 +906,7 @@ internal sealed class FileWay : Grid
 		{
 			base.OnMouseDown(e);
 			int i = At(e.GetPosition(this));
-			if (e.ChangedButton == MouseButton.Left && i < 0 && (!_way._look.Mac || e.ClickCount == 2))
+			if (e.ChangedButton == MouseButton.Left && (i < 0 || _seen[i].Part == _file))
 			{
 				e.Handled = true;
 				_way.Type();
@@ -817,7 +915,7 @@ internal sealed class FileWay : Grid
 			{
 				e.Handled = true;
 				(int part, Rect at, bool arrow) = _seen[i];
-				if (arrow && !_way._look.Mac)
+				if (arrow && !_way._look.Mac && !_plain)
 				{
 					_way.Inside?.Invoke(_parts[part].Place, this, at.X);
 				}
@@ -828,12 +926,20 @@ internal sealed class FileWay : Grid
 			}
 		}
 
+		protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+		{
+			base.OnMouseRightButtonUp(e);
+			e.Handled = true;
+			int i = At(e.GetPosition(this));
+			_way.Menu?.Invoke(i >= 0 ? _parts[_seen[i].Part].Place : _way.Whole ?? _way._place, this);
+		}
+
 		protected override void OnDragOver(DragEventArgs e)
 		{
 			base.OnDragOver(e);
 			int i = At(e.GetPosition(this));
 			string[] files = FilesDrag.PathsOf(e.Data);
-			e.Effects = i >= 0 && !_seen[i].Arrow ? FilesDrag.Effect(e, files, _parts[_seen[i].Part].Place) : DragDropEffects.None;
+			e.Effects = i >= 0 && !_seen[i].Arrow && _seen[i].Part != _file ? FilesDrag.Effect(e, files, _parts[_seen[i].Part].Place) : DragDropEffects.None;
 			e.Handled = true;
 			int drop = e.Effects == DragDropEffects.None ? -1 : i;
 			if (drop != _drop)
@@ -888,6 +994,8 @@ internal sealed class FileTabs : FrameworkElement
 	internal FileTabs(FilesLook look)
 	{
 		_look = look;
+		_rim = new Pen(look.Rim, 1.0);
+		_rim.Freeze();
 		ClipToBounds = true;
 		AllowDrop = true;
 		AutomationProperties.SetName(this, "Tabs");
@@ -897,16 +1005,46 @@ internal sealed class FileTabs : FrameworkElement
 
 	internal void Show(IEnumerable<(string, string)> tabs, int on)
 	{
+		int count = _tabs.Count;
 		_tabs.Clear();
 		_tabs.AddRange(tabs);
+		bool moved = _on != on;
 		_on = on;
+		if (Whole && ActualWidth > 0.0)
+		{
+			// the lifted piece glides to the tab that was chosen, as in the switches of a telephone
+			_glide.Target = on;
+			if (count != _tabs.Count || !Motion.Enabled || !IsVisible)
+			{
+				_glide.Jump(on);
+			}
+			else if (moved)
+			{
+				Frames.Run(Glide);
+			}
+		}
+		else
+		{
+			_glide.Jump(on);
+		}
 		InvalidateMeasure();
 		InvalidateVisual();
 	}
 
+	private readonly Spring _glide = new Spring(0.0, 0.28, 0.86, 0.002);   // counted in tabs
+
+	private bool Glide(double dt)
+	{
+		bool more = _glide.Step(dt);
+		InvalidateVisual();
+		return more;
+	}
+
 	private bool Whole => _look.Mac;   // on a Mac the tabs share the whole width
 
-	private const double Plus = 32.0;
+	private double Plus => Whole ? 38.0 : 32.0;
+
+	private readonly Pen _rim;
 
 	private double Each(double w) => _tabs.Count == 0 ? 0.0 : Whole ? (w - Plus) / _tabs.Count : Math.Min(_look.Kind == StyleKind.Windows11 ? 220.0 : 190.0, Math.Max(60.0, (w - Plus) / _tabs.Count));
 
@@ -916,6 +1054,12 @@ internal sealed class FileTabs : FrameworkElement
 	{
 		double w = ActualWidth, h = ActualHeight, each = Each(w), dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		StyleKind k = _look.Kind;
+		if (Whole && _tabs.Count > 0)
+		{
+			double tall = h - 8.0, long_ = Math.Round(_tabs.Count * each), x = Math.Round(Math.Clamp(_glide.Value, -0.02, _tabs.Count - 0.98) * each);
+			dc.DrawRoundedRectangle(_look.Sunk, _rim, new Rect(0.5, 2.5, Math.Max(0.0, long_ - 1.0), tall - 1.0), tall / 2.0, tall / 2.0);
+			dc.DrawRoundedRectangle(_look.Pal.HighContrast ? _look.SidePicked : _look.Lifted, _look.Pal.HighContrast ? null : _rim, new Rect(x + 2.5, 4.5, Math.Max(0.0, Math.Round(each) - 5.0), tall - 5.0), tall / 2.0 - 2.0, tall / 2.0 - 2.0);
+		}
 		for (int i = 0; i < _tabs.Count; i++)
 		{
 			Rect r = new Rect(Math.Round(i * each), 0.0, Math.Round((i + 1) * each) - Math.Round(i * each), h);
@@ -935,11 +1079,12 @@ internal sealed class FileTabs : FrameworkElement
 			}
 			else if (k == StyleKind.Mac)
 			{
-				Rect box = new Rect(r.X + 2.0, 2.0, r.Width - 4.0, h - 5.0);
-				if (on || over)
+				Rect box = new Rect(r.X + 3.0, 5.0, r.Width - 6.0, h - 14.0);
+				if (over && !on)
 				{
-					dc.DrawRoundedRectangle(on ? _look.SidePicked : _look.SideHover, null, box, 6.0, 6.0);
+					dc.DrawRoundedRectangle(_look.SideHover, null, box, box.Height / 2.0, box.Height / 2.0);
 				}
+				r = new Rect(r.X, 2.0, r.Width, h - 8.0);
 			}
 			else
 			{
@@ -947,7 +1092,7 @@ internal sealed class FileTabs : FrameworkElement
 				dc.DrawRectangle(on ? _look.Page : over ? _look.Row : _look.Bar, _look.FarEdge, box);
 			}
 			OneLine name = new OneLine(_tabs[i].Name, _look.Face, 12.5, on ? _look.Ink : _look.Ink2, dpi, Math.Max(20.0, r.Width - 44.0));
-			name.Draw(dc, Math.Round(Whole ? r.X + (r.Width - name.Width) / 2.0 : r.X + 12.0), Math.Round(r.Y + (r.Height - name.Height) / 2.0) - (Whole ? 1.0 : 0.0));
+			name.Draw(dc, Math.Round(Whole ? r.X + (r.Width - name.Width) / 2.0 : r.X + 12.0), Math.Round(r.Y + (r.Height - name.Height) / 2.0) - (Whole ? 0.0 : 0.0));
 			if (over || (on && !Whole))
 			{
 				Point m = CrossAt(r);
@@ -961,16 +1106,20 @@ internal sealed class FileTabs : FrameworkElement
 			}
 			if (Whole && i > 0 && i != _on && i != _on + 1)
 			{
-				dc.DrawRectangle(_look.Line, null, new Rect(r.X, 8.0, 1.0, h - 16.0));
+				dc.DrawRectangle(_look.Line, null, new Rect(r.X, 11.0, 1.0, h - 26.0));
 			}
 		}
 		Rect plus = PlusAt(w);
 		dc.DrawRectangle(Brushes.Transparent, null, plus);
-		if (_plusOver)
+		if (Whole)
+		{
+			dc.DrawEllipse(_plusOver ? _look.Lifted : _look.Glassy, _rim, new Point(plus.X + 21.0, plus.Y + plus.Height / 2.0), 14.5, 14.5);
+		}
+		else if (_plusOver)
 		{
 			dc.DrawRoundedRectangle(_look.SideHover, null, new Rect(plus.X + 3.0, plus.Y + (plus.Height - 24.0) / 2.0, 26.0, 24.0), _look.Round, _look.Round);
 		}
-		Point c = new Point(Math.Round(plus.X + plus.Width / 2.0) + 0.5, Math.Round(plus.Y + plus.Height / 2.0) + 0.5);
+		Point c = new Point(Whole ? plus.X + 21.0 : Math.Round(plus.X + plus.Width / 2.0) + 0.5, Whole ? plus.Y + plus.Height / 2.0 : Math.Round(plus.Y + plus.Height / 2.0) + 0.5);
 		Pen ink = new Pen(_look.Ink, 1.0);
 		dc.DrawLine(ink, new Point(c.X - 5.0, c.Y), new Point(c.X + 5.0, c.Y));
 		dc.DrawLine(ink, new Point(c.X, c.Y - 5.0), new Point(c.X, c.Y + 5.0));
@@ -979,10 +1128,14 @@ internal sealed class FileTabs : FrameworkElement
 	private Rect PlusAt(double w)
 	{
 		double top = _look.Kind == StyleKind.Windows11 ? 7.0 : 0.0;
+		if (Whole)
+		{
+			return new Rect(Math.Round(_tabs.Count * Each(w)), 2.0, Plus, Math.Max(0.0, ActualHeight - 8.0));
+		}
 		return new Rect(Math.Min(w - Plus, Math.Round(_tabs.Count * Each(w))), top, Plus, Math.Max(0.0, ActualHeight - top - (Whole ? 1.0 : 0.0)));
 	}
 
-	private Point CrossAt(Rect r) => new Point(Math.Round(Whole ? r.X + 16.0 : r.Right - 15.0) + 0.5, Math.Round(r.Y + r.Height / 2.0) - (Whole ? 0.5 : -0.5));
+	private Point CrossAt(Rect r) => new Point(Math.Round(Whole ? r.X + 19.0 : r.Right - 15.0) + 0.5, Math.Round(r.Y + r.Height / 2.0) - (Whole ? 0.5 : -0.5));
 
 	private static Geometry Top(Rect r, double round)
 	{

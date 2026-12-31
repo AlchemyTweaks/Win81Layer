@@ -653,8 +653,13 @@ internal static class HubCatalog
 
 			// ---- Files
 			R("files.on", "Windows", "Open folders in the launcher's own windows", "Άνοιγμα φακέλων στα παράθυρα του launcher", "file explorer finder custom own native win+e|εξερεύνηση αρχείων φάκελοι δικά μας παράθυρα", Tg),
+			R("files.only", "Windows", "Folders on the desktop and in other programs", "Φάκελοι της επιφάνειας εργασίας και άλλων προγραμμάτων", "default file manager only this pc double click desktop|προεπιλογή μόνο ο δικός μας αυτός ο υπολογιστής διπλό κλικ", Tg),
 			R("files.style", "Windows", "Style of file windows", "Στυλ των παραθύρων αρχείων", "mac finder windows 11 8.1 7 look preset|στυλ μορφή προφίλ", Ch),
 			R("files.begin", "Windows", "New windows begin with", "Τα νέα παράθυρα ξεκινούν από", "start folder this pc downloads|αρχικός φάκελος λήψεις", Ch),
+			R("files.tabs", "Windows", "Row of tabs", "Σειρά καρτελών", "tabs strip always second several windows in one|καρτέλες πάντα πολλά παράθυρα σε ένα", Ch),
+			R("files.elsewhere", "Windows", "Folders opened from elsewhere", "Φάκελοι που ανοίγουν από αλλού", "new tab new window show in folder|νέα καρτέλα νέο παράθυρο εμφάνιση στον φάκελο", Ch),
+			R("files.way", "Windows", "Path as text", "Διαδρομή ως κείμενο", "path address bar full copy breadcrumb|διαδρομή γραμμή διευθύνσεων πλήρης αντιγραφή", Tg),
+			R("files.close", "Folders", "Rows closer together", "Πιο κοντά οι γραμμές", "compact view dense spacing|συμπαγής προβολή πυκνά διάστημα", Tg),
 			R("files.open", "Windows", "File window", "Παράθυρο αρχείων", "open files folders|άνοιγμα αρχεία φάκελοι", Bt),
 			R("files.view", "Folders", "How folders show", "Πώς φαίνονται οι φάκελοι", "view list icons columns tiles details|προβολή λίστα εικονίδια στήλες πλακίδια", Ch),
 			R("files.first", "Folders", "Folders before files", "Οι φάκελοι πριν από τα αρχεία", "sort folders first mixed|ταξινόμηση πρώτα φάκελοι", Tg),

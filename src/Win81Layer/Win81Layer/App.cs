@@ -2057,6 +2057,7 @@ public partial class App : System.Windows.Application
 					{
 						throw new InvalidOperationException(recovery.Message);
 					}
+					FilesOnly.Remove();
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -4977,6 +4978,7 @@ public partial class App : System.Windows.Application
 		}
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
+		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
 		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }
@@ -6005,6 +6007,7 @@ public partial class App : System.Windows.Application
 		{
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
+			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }
 			try { NativeShell.ResumeShellHosts(); } catch (Exception ex2) { Logger.Log("ResumeShellHosts failed: " + ex2.Message); }
 			bool barsComeBack = _restarting && SettingsStore.FastSnapshot.TaskbarEnabled;   // then Windows' own bar does not show in between
 			try { _taskbar?.Deactivate(barsComeBack); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }

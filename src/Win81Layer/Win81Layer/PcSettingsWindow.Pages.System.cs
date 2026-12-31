@@ -55,7 +55,7 @@ public sealed partial class PcSettingsWindow
 
 	private Border Separator()
 	{
-		return new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(12.0, 0.0, 0.0, 0.0), SnapsToDevicePixels = true, IsHitTestVisible = false };
+		return new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(12.0, 0.0, 12.0, 0.0), SnapsToDevicePixels = true, IsHitTestVisible = false };
 	}
 
 	private TextBlock LooseHeader(string text)
@@ -369,7 +369,7 @@ public sealed partial class PcSettingsWindow
 		return TransientSlider(id, title, () => world.ReadMonitorBrightness(device), delegate(int v)
 		{
 			world.SetDdcBrightness(device, v);
-		}, "ddc:" + device, "Changes the monitor's own brightness over DDC/CI.", "Dim", "Bright", unavailable: "Brightness is set on the monitor", onUnavailable: onUnavailable);
+		}, "ddc:" + device, "Changes the monitor's own brightness over DDC/CI.", unavailable: "Brightness is set on the monitor", onUnavailable: onUnavailable);
 	}
 
 	// The default output device as a drop-down (Home's Quick card).

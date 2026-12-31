@@ -28,17 +28,40 @@ public partial class PcSettingsWindow
 		pg.Add(ToggleRow("files.on", s.OwnFiles, delegate(bool v)
 		{
 			HubSettings.Update(x => x.OwnFiles = v);
+			FilesOnly.Follow();
 			RebuildCurrentPage();
-		}, "Win+E, the File Explorer button, folders in Start and search, and Show in folder. Folders that are opened from the desktop or from other programs stay with Windows, and so does File Explorer itself: nothing of it is changed.",
+		}, "Win+E, the File Explorer button, folders in Start and search, and Show in folder. File Explorer itself stays as it is: switch this off and everything opens there again.",
 			secondary: s.OwnFiles ? "With tabs, instant search and a look inside with the space bar" : "Folders open in Windows' own File Explorer"));
+		Dim(ToggleRow("files.only", s.FilesOnly, delegate(bool v)
+		{
+			HubSettings.Update(x => x.FilesOnly = v);
+			FilesOnly.Follow();
+			RebuildCurrentPage();
+		}, "Windows is told, for this user only, which program opens a folder. It is taken back when this is switched off and whenever the launcher ends.",
+			secondary: s.FilesOnly ? "A double click on a folder, This PC or the bin opens here too" : "They open in Windows' own File Explorer"));
 		string[] ids = FilesLook.Choices.Select(c => c.Id).ToArray();
 		Dim(ChoiceRow("files.style", FilesLook.Choices.Select(c => c.Name).ToArray(), Math.Max(0, Array.IndexOf(ids, s.FilesStyle ?? "")), delegate(int i)
 		{
 			HubSettings.Update(x => x.FilesStyle = ids[i]);
+			FilesOnly.Follow();
 			FilesWindow.Restyle();
 			RebuildCurrentPage();
 		}, secondary: s.OwnFiles && !FileBrowser.Wanted(s) ? "With the Native look Windows' own opens, until a style is chosen here" : "Now: " + FilesLook.Choices.First(c => c.Id == FilesLook.Wanted(s) switch { StyleKind.Mac => "mac", StyleKind.Windows81 => "windows81", StyleKind.Windows7 => "windows7", _ => "windows11" }).Name, width: 200.0));
 		Dim(ChoiceRow("files.begin", FileBeginnings.Select(b => b.Name).ToArray(), Math.Max(0, Array.FindIndex(FileBeginnings, b => b.Id == FilesKept.Get("begin"))), delegate(int i) { FilesKept.Set("begin", FileBeginnings[i].Id); }, width: 200.0));
+		bool always = FilesLook.Wanted(s) == StyleKind.Windows11;
+		Dim(ChoiceRow("files.tabs", new[] { "From the second one on", "Always there" }, always || FilesKept.Get("tabs") == "1" ? 1 : 0, delegate(int i)
+		{
+			FilesKept.Set("tabs", i == 1 ? "1" : null);
+			FilesWindow.Restyle();
+			RebuildCurrentPage();
+		}, secondary: always ? "The style of Windows 11 always shows it" : "Ctrl+T, or the + in the bar, opens one", width: 200.0));
+		Dim(ChoiceRow("files.elsewhere", new[] { "As a tab", "In a new window" }, FilesKept.Get("elsewhere") == "window" ? 1 : 0, delegate(int i) { FilesKept.Set("elsewhere", i == 1 ? "window" : null); },
+			"A tab comes into the window that was used last. A folder that is open already is shown where it is.", width: 200.0));
+		Dim(ToggleRow("files.way", FileWay.Plainly, delegate(bool v)
+		{
+			FilesKept.Set("way", v ? "text" : null);
+			FilesWindow.Restyle();
+		}, secondary: "C:\\Users\\... instead of names with arrows. Either way one click copies it."));
 		Dim(ButtonRow("files.open", "Open", delegate { FilesWindow.Open(null); }));
 
 		pg.Header("Folders");
@@ -55,6 +78,11 @@ public partial class PcSettingsWindow
 			}
 			FilesWindow.Remanner();
 		}, "Pictures and videos as large pictures, downloads with the newest first, everything else in the manner of the style. Each folder keeps what is changed in it.", width: 200.0));
+		Dim(ToggleRow("files.close", FilesKept.Get("close") == "1", delegate(bool v)
+		{
+			FilesKept.Set("close", v ? "1" : null);
+			FilesWindow.Restyle();
+		}));
 		(bool hidden, _, bool ends) = FileReader.Windows();
 		Dim(ToggleRow("files.first", FilesKept.Get("mixed") != "1", delegate(bool v) { FilesKept.Set("mixed", v ? null : "1"); FilesWindow.Remanner(); }));
 		Dim(ToggleRow("files.ends", FilesKept.Get("ends") is string n ? n == "1" : !ends, delegate(bool v) { FilesKept.Set("ends", v ? "1" : "0"); FilesWindow.Remanner(); }, secondary: "The letters after the last dot, such as .txt and .jpg"));

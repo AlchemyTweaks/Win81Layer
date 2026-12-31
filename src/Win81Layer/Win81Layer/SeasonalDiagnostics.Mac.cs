@@ -370,7 +370,7 @@ internal static partial class SeasonalDiagnostics
 			pc.QaRenderAppearance(Path.Combine(outDir, "page-appearance.png"));
 			pc.Close();
 			SettingsStore.DiagnosticsOverride = new AppSettings();
-			check("icons-apps", on && off && AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null && AppIconOverrides.Resolve(calc) != null, $"{on} {off}");
+			check("icons-apps", on && off && AppIconOverrides.On && AppIconOverrides.Resolve(explorer) == null && (AppIconOverrides.Resolve(calc) != null || !AppIconOverrides.Bundled), $"{on} {off}");
 
 			// the plain folder's picture for every account: a copy of its own, and nothing left of it afterwards
 			string now81 = IconSets.IcoFor(set, "folder81b.ico")!, sharedOne = SystemIcons81.Shared(ico!), sharedTwo = SystemIcons81.Shared(now81);

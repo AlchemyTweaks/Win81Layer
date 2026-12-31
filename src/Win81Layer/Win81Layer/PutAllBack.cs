@@ -42,6 +42,7 @@ internal static class PutAllBack
 		Step("pointers", () => PointerScheme.ApplyBlocking(plain, "the shell is leaving").Message);
 		Step("season and dark rest", () => SeasonalTheme.ApplyBlocking(SeasonalTheme.Normal) is { Success: false } r ? throw new InvalidOperationException(r.Message) : "");
 		Step("sounds", () => { SoundScheme.Sync(plain); return ""; });
+		Step("folders open in File Explorer", () => { bool had = FilesOnly.Registered; FilesOnly.Remove(); return had ? "Windows' own" : "never changed"; });
 		Step("icons", () => { SystemIcons81.Restore(); return ""; });
 		Step("colours of windows", () => DesktopComposition.PutColoursBack() ? "Windows' own" : "never changed");
 		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });

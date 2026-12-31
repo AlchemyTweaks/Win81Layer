@@ -891,7 +891,7 @@
                     </Button>
                   </Grid>
                   <Button Grid.Row="1" Foreground="{DynamicResource TB.NetworkLink}" Style="{StaticResource MetroSoundFooterLink}" Click="OnOpenNetworkSharingCenter" ToolTip="Open Network and Sharing Center">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><TextBlock Text="Open Network and Sharing Center" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" /><TextBlock Text="  →" FontFamily="Segoe UI Symbol" FontSize="14" VerticalAlignment="Center" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-6,0"><TextBlock Text="Open Network and Sharing Center" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" /><TextBlock Text="  →" FontFamily="Segoe UI Symbol" FontSize="14" VerticalAlignment="Center" /></StackPanel>
                   </Button>
                 </Grid>
               </Border>
@@ -952,19 +952,19 @@
                   <RowDefinition Height="Auto" />
                   <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <!-- the master row: the Action Center's volume row (32 icon | 8 | slider | 44 value) -->
+                <!-- the master row: the Action Center's volume row (32 icon | 8 | slider | 48 value), its value ending where the ticks and arrows below it end -->
                 <Grid Name="VolumeMasterRow" Grid.Row="0" Margin="11,6,11,0" Height="40">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="32" />
                     <ColumnDefinition Width="8" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="48" />
                   </Grid.ColumnDefinitions>
                   <Button Name="MuteToggle" Grid.Column="0" Style="{StaticResource FlyoutRow}" Width="32" Height="40" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Click="OnMuteToggle" ToolTip="Mute or unmute" AutomationProperties.Name="Mute or unmute">
                     <Border Name="MuteToggleGlyph" Width="20" Height="20" IsHitTestVisible="False" />
                   </Button>
                   <Slider Name="VolumeSlider" Grid.Column="2" Minimum="0" Maximum="100" Style="{StaticResource MetroSlider}" VerticalAlignment="Stretch" Value="{Binding VolumePct, Mode=TwoWay}" ValueChanged="OnVolumeSliderChanged" AutomationProperties.Name="Volume" />
-                  <TextBlock Name="VolumePercent" Grid.Column="3" Foreground="{DynamicResource TB.FlyoutValueInk}" FontFamily="Segoe UI" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Margin="4,0,0,1" IsHitTestVisible="False" />
+                  <TextBlock Name="VolumePercent" Grid.Column="3" Foreground="{DynamicResource TB.FlyoutValueInk}" FontFamily="Segoe UI" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Margin="4,0,6,1" IsHitTestVisible="False" />
                 </Grid>
                 <ScrollViewer Name="VolumeBodyScroll" Grid.Row="1" ScrollChanged="OnFlyoutBodyScrollChanged" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" IsDeferredScrollingEnabled="False" IsManipulationEnabled="True" Focusable="False" PanningMode="VerticalOnly" PanningDeceleration="0.0025" PanningRatio="1.0">
                   <ScrollViewer.Resources>
@@ -1024,7 +1024,7 @@
                     <StackPanel Name="OutputList" Margin="0,4,0,0" KeyboardNavigation.DirectionalNavigation="Contained" />
                     <!-- the input device: the default one on a disclosure row; the others behind it (code orders the list on the side
                          away from the taskbar, so the row never moves under the pointer) -->
-                    <StackPanel Name="InputGroup" Margin="0,4,0,0">
+                    <StackPanel Name="InputGroup">
                       <Button Name="InputExpander" Style="{StaticResource FlyoutRow}" Height="32" Padding="11,0,11,0" Click="OnInputExpanderClick" AutomationProperties.Name="Input device">
                         <Grid>
                           <Grid.ColumnDefinitions>
@@ -1150,7 +1150,7 @@
                         <TextBlock Name="SoundSettingsLabel" Grid.Column="1" Text="Sound settings" Foreground="{DynamicResource TB.SoundLink}" FontFamily="Segoe UI" FontSize="12" Margin="16,0,0,1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                       </Grid>
                     </Button>
-                    <StackPanel Name="SoundActionGrid" Grid.Column="1" Orientation="Horizontal">
+                    <StackPanel Name="SoundActionGrid" Grid.Column="1" Orientation="Horizontal" Margin="0,0,3,0">
                       <Button Name="PlaybackDevicesButton" Style="{StaticResource FlyoutIconButton}" Click="OnOpenPlaybackDevices" ToolTip="Playback devices" AutomationProperties.Name="Playback devices">
                         <Viewbox Style="{StaticResource FlyoutGlyph16}">
                           <Canvas Width="24" Height="24">

@@ -365,6 +365,7 @@ public sealed partial class PcSettingsWindow
 			}
 		});
 		Grid row = RowShell(b.Title, secondary, help, t, out _);
+		BoxFirst(row, t);
 		b.Show = delegate(string? v) { SetQuiet(t, v != null && on(v)); };
 		b.Enable = delegate(bool e) { t.IsEnabled = e; };
 		FrameworkElement wrap = Wrap(b, row);

@@ -76,11 +76,15 @@ internal static class FilesDiagnostics
 					}
 					Check("rehearsed", !FilesWindow.IsOpen);
 					break;
+				case "swift":
+					Swift(args[at + 3], args.Contains("again"));
+					break;
 				case "speed":
 					Speed(at + 3 < args.Length ? args[at + 3] : null);
 					break;
 				default:
 					Pieces();
+					OnlyOurs();
 					Windows();
 					break;
 				}
@@ -201,6 +205,123 @@ internal static class FilesDiagnostics
 
 	// ----- the pieces
 
+	[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+	private static extern int SHParseDisplayName(string name, nint bind, out nint list, uint ask, out uint found);
+
+	[System.Runtime.InteropServices.DllImport("shell32.dll")]
+	private static extern nint ILFindLastID(nint list);
+
+	// The names of the command that opens folders, in a place of the tests' own: written, taken back, nothing left behind.
+	private const string AskList = """
+		param($folder, $file, $reply)
+		Add-Type @'
+		using System; using System.Runtime.InteropServices;
+		[ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISW { void a(); void b(); void c(); void d(); [PreserveSig] int GetCount(out int n); void f(); void g(); void h(); void i(); void j(); void k(); void l();
+		 [PreserveSig] int FindWindowSW([MarshalAs(UnmanagedType.Struct)] ref object at, [MarshalAs(UnmanagedType.Struct)] ref object root, int kind, out int h, int how, [MarshalAs(UnmanagedType.IDispatch)] out object found); }
+		public static class Ask {
+		 [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string n, IntPtr b, out IntPtr l, uint a, out uint r);
+		 [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr f, uint n, IntPtr[] i, uint d); [DllImport("shell32.dll")] static extern uint ILGetSize(IntPtr l);
+		 public static string Go(string folder, string file) { IntPtr f, i; uint r; SHParseDisplayName(folder, IntPtr.Zero, out f, 0, out r); SHParseDisplayName(file, IntPtr.Zero, out i, 0, out r); byte[] b = new byte[ILGetSize(f)]; Marshal.Copy(f, b, 0, b.Length);
+		  var all = (ISW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"))); object at = b, root = null, found = null; int h = 0, hr = 1;
+		  for (int k = 0; k < 40 && hr != 0; k++) { hr = all.FindWindowSW(ref at, ref root, 1, out h, 1, out found); if (hr != 0) System.Threading.Thread.Sleep(50); }
+		  string s = "found 0x" + hr.ToString("X8") + " window " + (h != 0) + " object " + (found != null); if (hr != 0 || found == null) return s;
+		  var t = System.Diagnostics.Stopwatch.StartNew(); hr = SHOpenFolderAndSelectItems(f, 1, new IntPtr[] { i }, 0); return s + "; chose 0x" + hr.ToString("X8") + " in " + t.ElapsedMilliseconds + " ms"; }
+		}
+		'@
+		try { [Ask]::Go($folder, $file) | Out-File $reply -Encoding ascii } catch { "$_" | Out-File $reply -Encoding ascii }
+		""";
+
+	private static void OnlyOurs()
+	{
+		// what stands in Windows' list of folder windows: Windows must be able to take it, and a file that is named must arrive
+		string here = Made("shown");
+		File.WriteAllText(Path.Combine(here, "one.txt"), "1");
+		SHParseDisplayName(here, 0, out nint folder, 0, out _);
+		SHParseDisplayName(Path.Combine(here, "one.txt"), 0, out nint whole, 0, out _);
+		FilesShownWindow stand = new FilesShownWindow(FilesShown.Bytes(folder)!, 0);
+		string said = "";
+		try
+		{
+			nint dispatch = System.Runtime.InteropServices.Marshal.GetIDispatchForObject(stand);
+			Guid service = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837"), browser = typeof(FilesShown.IShellBrowser).GUID;
+			((FilesShown.IServiceProvider)stand).QueryService(ref service, ref browser, out nint b);
+			((FilesShown.IShellBrowser)stand).QueryActiveShellView(out FilesShown.IShellView? view);
+			view!.SelectItem(ILFindLastID(whole), 0x1D);
+			said = $"{dispatch != 0} {b != 0} {string.Join(", ", stand.Names())}";
+			Check("only-ours-shown", dispatch != 0 && b != 0 && stand.Asked.IsSet && stand.Names().SequenceEqual(new[] { Path.Combine(here, "one.txt") }), said);
+		}
+		catch (Exception ex)
+		{
+			Check("only-ours-shown", false, said + ex.Message);
+		}
+		// the real list, asked by another program the way Windows does it (that one opens nothing: it goes on only when it was found)
+		string script = Path.Combine(here, "ask.ps1"), reply = Path.Combine(here, "reply.txt");
+		File.WriteAllText(script, AskList);
+		int stays = FilesShown.StaysMs;
+		FilesShown.StaysMs = 14000;
+		FilesShown.Heard = new List<string>();
+		FilesShown.Stand(FilesShown.Bytes(folder)!, here, new System.Windows.Interop.WindowInteropHelper(new System.Windows.Window()).EnsureHandle());
+		System.Diagnostics.ProcessStartInfo ask = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -STA -ExecutionPolicy Bypass -File \"{script}\" \"{here}\" \"{Path.Combine(here, "one.txt")}\" \"{reply}\"") { CreateNoWindow = true, UseShellExecute = false };
+		using (System.Diagnostics.Process other = System.Diagnostics.Process.Start(ask)!)
+		{
+			long until = Environment.TickCount64 + 15000;
+			while (!other.HasExited && Environment.TickCount64 < until)
+			{
+				Thread.Sleep(50);
+			}
+			if (!other.HasExited)
+			{
+				other.Kill();
+			}
+		}
+		FilesShown.StaysMs = stays;
+		string answer = File.Exists(reply) ? File.ReadAllText(reply).Trim().Replace("\r\n", "; ") : "no reply";
+		string[] heard;
+		lock (FilesShown.Heard)
+		{
+			heard = FilesShown.Heard.Distinct().ToArray();
+		}
+		FilesShown.Heard = null;
+		Check("only-ours-list", answer.Contains("chose 0x00000000"), answer + " | " + string.Join(", ", heard));
+		const string Root = "Software\\AlchemyShellTest";
+		static string Tree(Microsoft.Win32.RegistryKey k, string at = "") => string.Join("\n", k.GetValueNames().OrderBy(n => n).Select(n => at + "|" + n + "=" + k.GetValue(n)).Concat(k.GetSubKeyNames().OrderBy(n => n).Select(n => { using Microsoft.Win32.RegistryKey s = k.OpenSubKey(n)!; return at + "\\" + n + "\n" + Tree(s, at + "\\" + n); })));
+		string All() { using Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Root)!; return Tree(k); }
+		FilesOnly.QaClasses = Root + "\\Classes";
+		try
+		{
+			using (Microsoft.Win32.RegistryKey c = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(FilesOnly.QaClasses))
+			{
+				// a folder's keys as another program left them, with a first command of its own; a drive's with one more command only
+				using Microsoft.Win32.RegistryKey a = c.CreateSubKey("Directory\\shell"), b = c.CreateSubKey("Drive\\shell\\theirs\\command");
+				a.SetValue("", "theirs");
+				b.SetValue("", "theirs.exe \"%1\"");
+			}
+			string before = All();
+			FilesOnly.Write("C:\\Some where\\Win81Layer.exe");
+			bool there = FilesOnly.Registered;
+			string once = All();
+			FilesOnly.Write("C:\\Some where\\Win81Layer.exe");
+			bool same = All() == once;
+			using (Microsoft.Win32.RegistryKey other = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(FilesOnly.QaClasses + "\\Drive\\shell"))
+			{
+				other.SetValue("", "another");   // changed by somebody else in the meantime: stays
+			}
+			FilesOnly.Remove();
+			string after = All();
+			using (Microsoft.Win32.RegistryKey other = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(FilesOnly.QaClasses + "\\Drive\\shell"))
+			{
+				bool kept = other.GetValue("") as string == "another";
+				other.DeleteValue("", throwOnMissingValue: false);
+				Check("only-ours-names", there && same && kept && !FilesOnly.Registered && All() == before, $"written={there} again={same} theirs={kept}, {once.Split('\n').Length} lines, left over: {string.Join("; ", after.Split('\n').Except(before.Split('\n')))}");
+			}
+		}
+		finally
+		{
+			FilesOnly.QaClasses = null;
+			Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Root, throwOnMissingSubKey: false);
+		}
+	}
+
 	private static void Pieces()
 	{
 		string root = Made("files");
@@ -240,12 +361,31 @@ internal static class FilesDiagnostics
 		Check("rename-signs", FileShell.TryRename(to, "a:b.txt") is { Length: > 3 } && File.Exists(to));
 		FileUndo.QaBack();
 		Check("rename-back", File.Exists(from) && !File.Exists(to));
+		bool again = FileUndo.Next == null && FileUndo.NextAgain != null;
+		FileUndo.QaAgain();
+		again &= File.Exists(to) && !File.Exists(from) && FileUndo.Next != null && FileUndo.NextAgain == null;
+		FileUndo.QaBack();
+		Check("redo", again && File.Exists(from) && !File.Exists(to) && FileUndo.NextAgain != null);
 		(int rc, bool stopped) = FileShell.Bring(new[] { from }, Path.Combine(root, "Assets"), move: false);
 		Check("copy", rc == 0 && !stopped && File.Exists(from) && File.Exists(Path.Combine(root, "Assets", "notes.txt")));
 		(rc, _) = FileShell.Bring(new[] { from, Path.Combine(root, "Drafts") }, Path.Combine(root, "Photos 2026"), move: true);
 		Check("move", rc == 0 && !File.Exists(from) && Directory.Exists(Path.Combine(root, "Photos 2026", "Drafts", "Old")), "rc " + rc);
 		FileUndo.QaBack();
 		Check("move-back", File.Exists(from) && Directory.Exists(Path.Combine(root, "Drafts", "Old")) && !Directory.Exists(Path.Combine(root, "Photos 2026", "Drafts")));
+
+		FileUndo.QaAgain();
+		bool forth = !File.Exists(from) && File.Exists(Path.Combine(root, "Photos 2026", "notes.txt")) && Directory.Exists(Path.Combine(root, "Photos 2026", "Drafts", "Old"));
+		FileUndo.QaBack();
+		Check("redo-move", forth && File.Exists(from) && Directory.Exists(Path.Combine(root, "Drafts", "Old")));
+		FileUndo.QaClear();
+		FileUndo.Group("two names", delegate
+		{
+			FileShell.TryRename(from, "one of two.txt");
+			FileShell.TryRename(Path.Combine(root, "setup.exe"), "two of two.exe");
+		});
+		bool both = File.Exists(Path.Combine(root, "one of two.txt")) && File.Exists(Path.Combine(root, "two of two.exe")) && FileUndo.Next == "two names";
+		FileUndo.QaBack();
+		Check("undo-group", both && File.Exists(from) && File.Exists(Path.Combine(root, "setup.exe")) && FileUndo.Next == null);
 
 		// the Recycle Bin, with one file made here, which leaves it again
 		string gone = Path.Combine(root, "to be deleted " + Environment.ProcessId + ".txt");
@@ -268,6 +408,7 @@ internal static class FilesDiagnostics
 		Check("drag-same-drive", FilesDrag.Effect(DragDropKeyStates.None, any, one, sub) == DragDropEffects.Move);
 		Check("drag-other-drive", FilesDrag.Effect(DragDropKeyStates.None, any, one, root.StartsWith("C", StringComparison.OrdinalIgnoreCase) ? @"D:\" : @"C:\") == DragDropEffects.Copy);
 		Check("drag-keys", FilesDrag.Effect(DragDropKeyStates.ControlKey, any, one, sub) == DragDropEffects.Copy && FilesDrag.Effect(DragDropKeyStates.ShiftKey, any, one, sub) == DragDropEffects.Move && FilesDrag.Effect(DragDropKeyStates.AltKey, any, one, sub) == DragDropEffects.Link);
+		Check("drag-right", FilesDrag.Effect(DragDropKeyStates.RightMouseButton, any, one, root, right: true) == DragDropEffects.Copy && FilesDrag.Effect(DragDropKeyStates.RightMouseButton, any, new[] { sub }, sub, right: true) == DragDropEffects.None);
 		Check("drag-home", FilesDrag.Effect(DragDropKeyStates.None, any, one, root) == DragDropEffects.None && FilesDrag.Effect(DragDropKeyStates.None, any, new[] { sub }, sub) == DragDropEffects.None && FilesDrag.Effect(DragDropKeyStates.None, any, new[] { root }, sub) == DragDropEffects.None);
 
 		// words in a folder and below it
@@ -279,6 +420,49 @@ internal static class FilesDiagnostics
 			done |= end;
 		});
 		Check("search", done && found.Count == 4 && found.Any(f => f.Name == "report oldest.txt"), string.Join(", ", found.Select(f => f.Name)));
+
+		// kinds, sizes and dates in the search
+		string Hits(string text)
+		{
+			List<FileEntry> got = new List<FileEntry>();
+			bool over = false;
+			FilesSearch.Run(root, text, false, false, CancellationToken.None, (f, _, end) => { got = f.ToList(); over |= end; });
+			return over ? string.Join("|", got.Select(f => f.Name).OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) : "not over";
+		}
+		Check("search-kind", Hits("kind:pictures") == "Forest.png|One.png|Sunset.png" && Hits("kind:pic sun") == "Sunset.png", Hits("kind:pictures"));
+		Check("search-kind-folders", Hits("kind:folders").Split('|').Length == 5, Hits("kind:folders"));
+		Check("search-size", Hits("size:>1mb") == "Backup.zip|Song.mp3" && Hits("size:>1mb kind:music") == "Song.mp3" && Hits("report size:<1kb") == "report draft.txt|report oldest.txt", Hits("size:>1mb") + "; " + Hits("report size:<1kb"));
+		Check("search-date", !Hits("date:week kind:documents").Contains("Contract") && Hits("date:month kind:documents").Contains("Contract") && Hits("date:today").Contains("notes.txt"), Hits("date:week kind:documents"));
+		Check("search-star", Hits("*.txt").Split('|').All(x => x.EndsWith(".txt")) && Hits("*.txt").Contains("notes.txt"), Hits("*.txt"));
+		Check("search-words-empty", FileWish.Of("  ").Nothing && FileWish.Of("kind:").Nothing && !FileWish.Of("size:0").Nothing);
+
+		// what files say about themselves, and Windows' own menu from a process of its own
+		(string, string)[] facts = FileFacts.Of(Path.Combine(root, "Sunset.png"));
+		Check("facts-picture", facts.Any(f => f.Item1 == "Dimensions" && f.Item2.Contains("640") && f.Item2.Contains("420")), string.Join(", ", facts.Select(f => f.Item1 + " " + f.Item2)));
+		facts = FileFacts.Of(Path.Combine(Environment.SystemDirectory, "notepad.exe"));
+		Check("facts-program", facts.Any(f => f.Item1 == "Version") && facts.Any(f => f.Item1 == "Made by" && f.Item2.Contains("Microsoft")), string.Join(", ", facts.Select(f => f.Item1 + " " + f.Item2)));
+		File.Move(Path.Combine(root, "Sunset.png"), Path.Combine(root, "Sunset 2.png"));   // (nothing holds it)
+		File.Move(Path.Combine(root, "Sunset 2.png"), Path.Combine(root, "Sunset.png"));
+		foreach ((string which, string[] paths, bool ground) in new[] { ("file", new[] { from }, false), ("several", new[] { from, Path.Combine(root, "Budget.xlsx") }, false), ("folder", new[] { sub }, false), ("drive", new[] { @"C:\" }, false), ("ground", new[] { root }, true), ("computer", new[] { "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" }, true) })
+		{
+			ProcessStartInfo info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, StandardOutputEncoding = new System.Text.UTF8Encoding(false), CreateNoWindow = true };
+			foreach (string a in new[] { WindowsMenu.Switch, "0", "0", ground ? "ground" : "items", "usual", "-", "dark", "list" })
+			{
+				info.ArgumentList.Add(a);
+			}
+			long m0 = Stopwatch.GetTimestamp();
+			using Process p = Process.Start(info)!;
+			p.StandardInput.Write(string.Join('\n', paths));
+			p.StandardInput.Close();
+			System.Threading.Tasks.Task<string> text = p.StandardOutput.ReadToEndAsync();
+			bool ended = p.WaitForExit(15000);
+			if (!ended)
+			{
+				p.Kill();   // (this one process, started here)
+			}
+			string[] rows = text.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x != "-").ToArray();
+			Check("windows-menu-" + which, ended && p.ExitCode == 0 && rows.Length >= (which == "computer" ? 2 : 4), $"{Stopwatch.GetElapsedTime(m0).TotalMilliseconds:0} ms, {(ended ? p.ExitCode : -1)}: {string.Join(", ", rows)}");
+		}
 
 		// how it is kept
 		FileManner m = new FileManner(FileView.Tiles, 96, FileSort.Size, true, FileGroup.Kind);
@@ -334,6 +518,8 @@ internal static class FilesDiagnostics
 
 	// ----- a window
 
+	private static string AutomationName(DependencyObject o) => System.Windows.Automation.AutomationProperties.GetName(o);
+
 	private static void Press(FilesWindow w, Key k) => w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
 
 	private static void Windows()
@@ -374,6 +560,34 @@ internal static class FilesDiagnostics
 			Check(n + "rename", edits && Until(() => w.QaList.Focused?.Name == "Budget 2027.xlsx") && File.Exists(Path.Combine(root, "Budget 2027.xlsx")), $"{edits} {w.QaList.Focused?.Name}");
 			FileUndo.QaBack();
 			Check(n + "rename-back", Until(() => w.QaList.Data.All.Any(e => e.Name == "Budget.xlsx")));
+			// one name for several
+			string[] three = { "Report 2.docx", "Budget.xlsx", "notes.txt" };
+			w.QaList.Pick("Report 2.docx", show: true);
+			w.QaList.PickThose(e => three.Contains(e.Name));
+			w.QaTogether("Trip.docx");
+			bool chosen = Until(() => w.QaList.PickedCount == 3 && w.QaList.Picked.All(e => e.Name.StartsWith("Trip (")));
+			bool named = new[] { "Trip (1).docx", "Trip (2).xlsx", "Trip (3).txt" }.All(x => File.Exists(Path.Combine(root, x)) || File.Exists(Path.Combine(root, x.Replace("(2)", "(3)")) ) || File.Exists(Path.Combine(root, x.Replace("(3)", "(2)"))));
+			string after = string.Join(", ", Directory.GetFiles(root, "Trip*").Select(Path.GetFileName));
+			FileUndo.QaBack();
+			Check(n + "names-together", named && chosen && three.All(x => File.Exists(Path.Combine(root, x))) && Directory.GetFiles(root, "Trip*").Length == 0, after);
+			Until(() => w.QaList.Data.All.Any(e => e.Name == "Budget.xlsx") && w.QaList.Data.All.All(e => !e.Name.StartsWith("Trip")));
+			// the path: whole, with its button, and on to the file that is chosen (Mac)
+			w.QaList.Pick("notes.txt", show: true);
+			Rest(60);
+			string wants = kind == StyleKind.Mac ? Path.Combine(root, "notes.txt") : root;
+			Check(n + "way", w.QaWay.QaWhole == wants && w.QaWay.QaCopy, $"{w.QaWay.QaWhole} {w.QaWay.QaCopy}");
+			w.QaWay.Type();
+			bool typed = !w.QaWay.QaCopy && w.QaWay.QaText == wants;
+			w.QaList.TakeKeys();
+			Rest(30);
+			Check(n + "way-typed", typed, w.QaWay.QaText);
+			foreach (string menu in new[] { "file", "ground", "search", "back" })
+			{
+				ContextMenu cm = w.QaMenu(menu);
+				string[] rows = cm.Items.OfType<MenuItem>().Select(x => x.Header as string ?? AutomationName(x)).ToArray();
+				bool full = menu switch { "file" => rows.Contains("Copy path") && rows.Contains("Full Windows menu"), "ground" => rows.Contains("Copy path") && rows.Contains("Full Windows menu"), "search" => rows.Contains("Kind") && rows.Contains("Size"), _ => rows.Length >= 1 };
+				Check(n + "menu-" + menu, full, string.Join(", ", rows));
+			}
 			// words
 			w.QaSearch.Text = "report";
 			Check(n + "search", Until(() => w.QaFinding && w.QaFoundDone) && w.QaList.Count == 4, $"{w.QaList.Count}: {Names(w)}");
@@ -475,6 +689,9 @@ internal static class FilesDiagnostics
 				Rest(700);
 				w.QaList.Pick("Sunset.png", show: true);
 				Rest(250);
+				// (what only has the picture of its kind: the large one too, after the small one of the list)
+				string[] plain = { ".txt", ".pdf", ".docx", ".mp3" };
+				Check(n + "icons-large", Until(() => w.QaList.Data.All.Where(e => plain.Contains(e.Ext)).All(e => e.Picture is BitmapSource p && Math.Max(p.PixelWidth, p.PixelHeight) >= 90)), string.Join(", ", w.QaList.Data.All.Where(e => plain.Contains(e.Ext)).Select(e => e.Ext + " " + (e.Picture as BitmapSource)?.PixelWidth)));
 				Check(n + "pictures", Until(() => w.QaList.Data.All.Where(e => e.Ext == ".png").All(e => e.Picture is BitmapSource p && Math.Max(p.PixelWidth, p.PixelHeight) == 96)), string.Join(", ", w.QaList.Data.All.Where(e => e.Ext == ".png").Select(e => e.PictureFor + ": " + (e.Picture as BitmapSource)?.PixelWidth + "x" + (e.Picture as BitmapSource)?.PixelHeight)));
 				// (the test pictures are lighter at the top)
 				Check(n + "pictures-upright", w.QaList.Data.All.Where(e => e.Ext == ".png").All(e => e.Picture is BitmapSource p && Row(p, 4) > Row(p, p.PixelHeight - 5) + 20.0));
@@ -600,6 +817,194 @@ internal static class FilesDiagnostics
 	}
 
 	// ----- times
+
+	// What was asked for has been drawn, by the render thread too.
+	private static void Painted(FilesWindow w)
+	{
+		w.UpdateLayout();
+		Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+		_complete ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("CompleteRender", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+		_context ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("From", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
+		_complete!.Invoke(_context, null);
+	}
+
+	private static System.Reflection.MethodInfo? _complete;
+
+	private static object? _context;
+
+	private static bool Seen(FilesWindow w) => w.QaList.Data.All.Length > 0 && w.QaList.QaSeen().All(e => e.PictureFor > 0 && e.Picture != null && (e.Ext is not (".jpg" or ".png") || e.Thumb));
+
+	// Going from tab to tab, back and forth, and the pictures of a folder of photographs: photos is only copied from.
+	private static void Swift(string photos, bool again)
+	{
+		void Say(string s) => Lines.Add("     " + s);
+		string folder = Path.Combine(_out, "photos"), other = Made("rows", 400);
+		if (!again || !Directory.Exists(folder))
+		{
+			Directory.CreateDirectory(folder);
+			foreach (string f in Directory.GetFiles(photos))
+			{
+				File.Copy(f, Path.Combine(folder, Path.GetFileName(f)), true);
+			}
+		}
+		FilesKept.Set("view:" + folder, new FileManner(FileView.Icons, 128, FileSort.Name, false, FileGroup.None).Text);
+		void Parts(string name, int threads, Func<string, bool> one)
+		{
+			string at = Path.Combine(_out, "parts " + name);
+			Directory.CreateDirectory(at);
+			string[] files = Directory.GetFiles(photos, "*.jpg").Take(24).Select((f, i) => { string to = Path.Combine(at, "p" + i + ".jpg"); File.Copy(f, to, true); return to; }).ToArray();
+			Rest(300);
+			int next = -1, good = 0;
+			long p0 = Stopwatch.GetTimestamp();
+			Thread[] all = Enumerable.Range(0, threads).Select(_ => new Thread(() =>
+			{
+				for (int i = Interlocked.Increment(ref next); i < files.Length; i = Interlocked.Increment(ref next))
+				{
+					if (one(files[i])) { Interlocked.Increment(ref good); }
+				}
+			}) { IsBackground = true }).ToArray();
+			foreach (Thread t in all) { t.SetApartmentState(ApartmentState.STA); t.Start(); }
+			foreach (Thread t in all) { t.Join(); }
+			Say($"{name}, {threads} thread(s): {Stopwatch.GetElapsedTime(p0).TotalMilliseconds / files.Length:0.0} ms a photo, {good} of {files.Length}");
+		}
+		if (!again)
+		{
+			bool Shell(string f) => AppInventory.KeptThumbnail(f, 128, make: true) != null;
+			bool Here(string f)
+			{
+				return FilePictures.Photo(f, 128) is { PixelWidth: 128 };
+			}
+			Parts("the shell a", 1, Shell);
+			Parts("the shell b", 5, Shell);
+			Parts("ours a", 1, Here);
+			Parts("ours b", 5, Here);
+			string kept = Path.Combine(_out, "parts the shell a");
+			foreach (int threads in new[] { 1, 3, 6 })
+			{
+				string[] files = Directory.GetFiles(kept);
+				int next = -1;
+				long p0 = Stopwatch.GetTimestamp();
+				Thread[] all = Enumerable.Range(0, threads).Select(_ => new Thread(() =>
+				{
+					for (int i = Interlocked.Increment(ref next); i < files.Length; i = Interlocked.Increment(ref next)) { AppInventory.KeptThumbnail(files[i], 128); }
+				})).ToArray();
+				foreach (Thread t in all) { t.SetApartmentState(ApartmentState.STA); t.Start(); }
+				foreach (Thread t in all) { t.Join(); }
+				Say($"kept by Windows, {threads} thread(s): {Stopwatch.GetElapsedTime(p0).TotalMilliseconds / files.Length:0.0} ms a photo");
+			}
+		}
+		foreach ((double ww, double wh) in new[] { (1100.0, 700.0), (1920.0, 1040.0) })
+		{
+			long t0 = Stopwatch.GetTimestamp();
+			double Ms() => Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+			FilesWindow w = new FilesWindow(folder, null, t0, StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000.0, Top = -6000.0, Width = ww, Height = wh, ShowActivated = false };
+			w.Show();
+			Painted(w);
+			double drawn = Ms();
+			Until(() => Seen(w), 30000);
+			Painted(w);
+			Say($"{ww:0}x{wh:0}: photos open in {drawn:0} ms, {w.QaList.QaSeen().Count()} pictures all there after {Ms():0} ms");
+			w.QaNewTab(other);
+			Until(() => Seen(w), 8000);
+			w.QaNewTab(FilePlace.Computer);
+			Until(() => Seen(w), 8000);
+			List<string> to = new List<string>();
+			double all = 0.0, most = 0.0;
+			for (int i = 0; i < 9; i++)
+			{
+				t0 = Stopwatch.GetTimestamp();
+				w.QaToTab(i % 3);
+				double act = Ms();
+				Painted(w);
+				double paint = Ms();
+				Until(() => Seen(w), 8000);
+				Painted(w);
+				double full = Ms();
+				to.Add($"{new[] { "photos", "rows", "This PC" }[i % 3]} {act:0}/{paint:0}/{full:0}");
+				Rest(60);
+			}
+			Say("  tab: done / drawn / with every picture: " + string.Join(", ", to));
+			// the short movement of a folder that comes: how many pictures the screen gets, and the longest wait between two
+			for (int again_ = 0; again_ < 2; again_++)
+			{
+				List<double> gaps = new List<double>();
+				for (int i = 0; i < 8; i++)
+				{
+					TimeSpan last = TimeSpan.MinValue;
+					EventHandler count = (_, e) =>
+					{
+						TimeSpan now = ((RenderingEventArgs)e).RenderingTime;
+						if (now != last)
+						{
+							if (last != TimeSpan.MinValue) { gaps.Add((now - last).TotalMilliseconds); }
+							last = now;
+						}
+					};
+					w.QaToTab(i % 2);
+					CompositionTarget.Rendering += count;
+					Until(() => w.QaList.QaRests, 2000);
+					CompositionTarget.Rendering -= count;
+					Rest(80);
+				}
+				gaps.Sort();
+				Say($"  movement: {gaps.Count / 8} pictures each, between two {gaps[gaps.Count / 2]:0.0} ms, 95% {gaps[gaps.Count * 95 / 100]:0.0}, at most {gaps[^1]:0.0} ms, over 10 ms {gaps.Count(g => g > 10.0)} of {gaps.Count}");
+			}
+			Check("rests", w.QaList.QaRests);
+			to.Clear();
+			w.QaToTab(0);
+			Until(() => Seen(w), 8000);
+			w.Go(other);
+			Until(() => Seen(w), 8000);
+			for (int i = 0; i < 6; i++)
+			{
+				t0 = Stopwatch.GetTimestamp();
+				if (i % 2 == 0) { w.Back(); } else { w.Ahead(); }
+				double act = Ms();
+				Painted(w);
+				double paint = Ms();
+				Until(() => Seen(w), 8000);
+				Painted(w);
+				to.Add($"{(i % 2 == 0 ? "back" : "ahead")} {act:0}/{paint:0}/{Ms():0}");
+				Rest(60);
+			}
+			Say("  " + string.Join(", ", to));
+			w.QaToTab(0);
+			w.Go(folder);
+			Until(() => Seen(w) && w.QaList.QaRests, 8000);
+			t0 = Stopwatch.GetTimestamp();
+			for (int i = 0; i < 20; i++)
+			{
+				w.QaList.QaScroll(i * 17.0);
+				Painted(w);
+			}
+			Say($"  a step of scrolling photos: {Ms() / 20.0:0.0} ms");
+			w.QaToTab(1);
+			Until(() => Seen(w) && w.QaList.QaRests, 8000);
+			t0 = Stopwatch.GetTimestamp();
+			for (int i = 0; i < 20; i++)
+			{
+				w.QaList.QaScroll(i * 17.0);
+				Painted(w);
+			}
+			Say($"  a step of scrolling rows: {Ms() / 20.0:0.0} ms");
+			(double made, double laid) = (0.0, 0.0);
+			t0 = Stopwatch.GetTimestamp();
+			for (int i = 0; i < 40; i++)
+			{
+				double a0 = Ms();
+				w.QaList.QaScroll(340.0 + i * 17.0);
+				w.UpdateLayout();
+				double a1 = Ms();
+				Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+				made += a1 - a0;
+				laid += Ms() - a1;
+				Painted(w);
+			}
+			Say($"    drawn in {made / 40.0:0.00} ms, given on in {laid / 40.0:0.00} ms, of {Ms() / 40.0:0.0} ms");
+			w.Close();
+			Rest(300);
+		}
+	}
 
 	private static void Speed(string? folder)
 	{

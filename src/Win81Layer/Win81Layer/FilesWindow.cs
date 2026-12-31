@@ -119,6 +119,71 @@ internal sealed partial class FilesWindow : Window
 		return w;
 	}
 
+	private static FilesWindow? _lastFront;
+
+	// A folder that is opened from anywhere else: the tab that shows it already, else a tab more in the window used last, else a window.
+	internal static FilesWindow? Bring(string place, string? pick)
+	{
+		FilesWindow? w = Open_.Find(x => x.IsActive) ?? (_lastFront != null && Open_.Contains(_lastFront) ? _lastFront : Open_.LastOrDefault());
+		if (w == null || FilesKept.Get("elsewhere") == "window")
+		{
+			return Open(place, pick);
+		}
+		if (FilePlace.Of(place, out string? file) is not string at)
+		{
+			return null;
+		}
+		pick ??= file;
+		bool Same(Tab t) => t.Place.Equals(at, StringComparison.OrdinalIgnoreCase);
+		if (!w._tabs.Exists(Same) && Open_.Find(x => x._tabs.Exists(Same)) is FilesWindow other)
+		{
+			w = other;
+		}
+		if (w._tabs.Find(Same) is Tab there)
+		{
+			if (there != w._tab)
+			{
+				there.Pick = pick ?? there.Pick;
+				w.ToTab(there);
+			}
+			else if (pick != null)
+			{
+				w.Go(at, pick);
+			}
+		}
+		else
+		{
+			w.NewTab(at, pick: pick);
+		}
+		if (w.WindowState == WindowState.Minimized)
+		{
+			SystemCommands.RestoreWindow(w);
+		}
+		w.Activate();
+		return w;
+	}
+
+	// Another program named files in a folder it has just opened here: these are chosen.
+	internal static void Choose(string place, IReadOnlyList<string> names)
+	{
+		FilesWindow? w = Open_.Find(x => x._tab.Place.Equals(place, StringComparison.OrdinalIgnoreCase)) ?? Bring(place, names[0]);
+		if (w == null)
+		{
+			return;
+		}
+		if (w._front.Data.Place.Equals(place, StringComparison.OrdinalIgnoreCase) && w._front.Data.All.Length > 0)
+		{
+			for (int i = 0; i < names.Count; i++)
+			{
+				w._front.Pick(names[i], show: i == 0, add: i > 0);
+			}
+		}
+		if (w._front.PickedCount == 0)
+		{
+			w.Reload(names[0]);   // still being read, or newer than what is shown
+		}
+	}
+
 	internal static FilesWindow? Of(nint window) => Open_.Find(w => w._handle == window);
 
 	private void Put()
@@ -152,7 +217,7 @@ internal sealed partial class FilesWindow : Window
 		CancellationTokenSource stop = _reading = new CancellationTokenSource();
 		Task<FileReader.Listing> first = Task.Run(() => FileReader.Read(place, wish, stop.Token));
 
-		_pictures = new FilePictures(Dispatcher, delegate { Pictured(); });
+		_pictures = new FilePictures(Dispatcher, Pictured);
 		Title = FilePlace.NameOf(place);
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
@@ -165,7 +230,7 @@ internal sealed partial class FilesWindow : Window
 		FontFamily = _look.Face.FontFamily;
 		FontSize = 13.0;
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		double caption = Kind switch { StyleKind.Mac => 52.0, StyleKind.Windows11 => 40.0, StyleKind.Windows81 => 30.0, _ => 66.0 };
+		double caption = Kind switch { StyleKind.Mac => 56.0, StyleKind.Windows11 => 40.0, StyleKind.Windows81 => 30.0, _ => 66.0 };
 		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = caption, ResizeBorderThickness = new Thickness(6.0), GlassFrameThickness = WindowGlass.Frame(_look.Glass), CornerRadius = default, UseAeroCaptionButtons = false });
 		Background = _look.Glass ? Brushes.Transparent : _look.Page;
 		Foreground = _look.Ink;
@@ -195,6 +260,7 @@ internal sealed partial class FilesWindow : Window
 		};
 		Activated += delegate
 		{
+			_lastFront = this;
 			FileUndo.Said = Say;
 			CutStill();
 			if (_late)
@@ -330,6 +396,7 @@ internal sealed partial class FilesWindow : Window
 		}
 		_over = true;
 		Open_.Remove(this);
+		_lastFront = _lastFront == this ? null : _lastFront;
 		ShellTheme.Changed -= Recolour;
 		if (_handle != 0)
 		{
@@ -404,6 +471,7 @@ internal sealed partial class FilesWindow : Window
 
 	private void Again()
 	{
+		FilePictures.Forget();
 		(Rect at, WindowState state, bool active) = (WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds, WindowState, IsActive);
 		FilesWindow w = new FilesWindow(_tab.Place, _front.Focused?.Path) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = active };
 		w._tabs.Clear();
@@ -441,27 +509,41 @@ internal sealed partial class FilesWindow : Window
 		return l;
 	}
 
-	private void Drop(string[] files, string target, DragDropEffects how)
-	{
-		FilesDrag.Drop(files, target, how);
-	}
-
 	// Pictures that came: whatever shows files draws itself again, once for many.
-	private void Pictured()
+	private void Pictured(bool small)
 	{
 		_list.Again();
 		foreach (FileList l in _columns)
 		{
 			l.Again();
 		}
-		_side.InvalidateVisual();
-		_way.Refresh();
 		_details.InvalidateVisual();
+		if (small)   // (those of rows, of the side and of the way)
+		{
+			_side.InvalidateVisual();
+			_way.Refresh();
+		}
 	}
 
 	// ----- where we are
 
 	private FileReader.Wish WishNow() => new FileReader.Wish(_manner.Sort, _manner.Down, _manner.View == FileView.Columns ? FileGroup.None : _manner.Group, _hidden, _ends, FoldersFirst: FilesKept.Get("mixed") != "1");
+
+	// Folders that were shown a moment ago, for going back and for the other tabs: they are there at once and are read again after.
+	private readonly List<(string Place, FileReader.Wish Wish, FileReader.Listing Data)> _shownBefore = new List<(string, FileReader.Wish, FileReader.Listing)>();
+
+	private void Remember(FileReader.Listing data, FileReader.Wish wish)
+	{
+		_shownBefore.RemoveAll(x => x.Place.Equals(data.Place, StringComparison.OrdinalIgnoreCase));
+		if (data.Trouble == null)
+		{
+			_shownBefore.Add((data.Place, wish, data));
+		}
+		while (_shownBefore.Count > 10 || (_shownBefore.Count > 1 && _shownBefore.Sum(x => x.Data.All.Length) > 25000))
+		{
+			_shownBefore.RemoveAt(0);
+		}
+	}
 
 	internal void Go(string place, string? pick = null, bool remember = true, double offset = 0.0)
 	{
@@ -480,12 +562,16 @@ internal sealed partial class FilesWindow : Window
 			}
 			_tab.Ahead.Clear();
 		}
+		int from = !FilePlace.IsMade(_tab.Place) && (place == FilePlace.Computer || _tab.Place.StartsWith(place.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) ? -1 : 1;
 		_tab.Place = place;
-		ShowPlace(pick, offset);
+		ShowPlace(pick, offset, from);
 	}
 
-	private void ShowPlace(string? pick, double offset)
+	private int? _comes;   // from which side the next folder comes in: 1 deeper, -1 back, 0 another tab
+
+	private void ShowPlace(string? pick, double offset, int from = 1)
 	{
+		_comes = from;
 		EndFind();
 		_manner = FilesKept.Manner(_tab.Place, Kind);
 		Titles();
@@ -506,7 +592,7 @@ internal sealed partial class FilesWindow : Window
 			_tab.Back.RemoveAt(_tab.Back.Count - 1);
 			_tab.Ahead.Add(new Step(_tab.Place, _front.Offset, _front.Focused is FileEntry f ? FileList.KeyOf(f) : null));
 			_tab.Place = to.Place;
-			ShowPlace(to.Pick, to.Offset);
+			ShowPlace(to.Pick, to.Offset, -1);
 		}
 	}
 
@@ -520,6 +606,37 @@ internal sealed partial class FilesWindow : Window
 			_tab.Place = to.Place;
 			ShowPlace(to.Pick, to.Offset);
 		}
+	}
+
+	private ContextMenu WayBack(bool back)
+	{
+		List<Step> steps = back ? _tab.Back : _tab.Ahead;
+		return Menu(Enumerable.Range(1, Math.Min(15, steps.Count)).Select(n =>
+		{
+			string place = steps[^n].Place;
+			return (object?)Leaf((FileKnown.Of(place)?.Name ?? FilePlace.NameOf(place)).Replace("_", "__"), 0xE8B7, delegate
+			{
+				if (Finding)
+				{
+					EndFind();
+				}
+				List<Step> from = back ? _tab.Back : _tab.Ahead, to = back ? _tab.Ahead : _tab.Back;
+				for (int i = 1; i < n && from.Count > 1; i++)
+				{
+					to.Add(new Step(_tab.Place, 0.0, null));
+					_tab.Place = from[^1].Place;
+					from.RemoveAt(from.Count - 1);
+				}
+				if (back)
+				{
+					Back();
+				}
+				else
+				{
+					Ahead();
+				}
+			});
+		}).ToArray());
 	}
 
 	internal void Up()
@@ -558,6 +675,16 @@ internal sealed partial class FilesWindow : Window
 			ShowColumns(place, pick, again);
 			return;
 		}
+		if (!again)
+		{
+			int known = _shownBefore.FindIndex(x => x.Wish == wish && x.Place.Equals(place, StringComparison.OrdinalIgnoreCase));
+			if (known >= 0)
+			{
+				Take(_shownBefore[known].Data, false, offset, pick);
+				again = true;
+				(offset, pick) = (0.0, null);
+			}
+		}
 		Task<FileReader.Listing> read = Task.Run(() => FileReader.Read(place, wish, stop.Token));
 		// What is there in a moment is shown at once, without the old folder under the new name in between
 		try
@@ -587,6 +714,7 @@ internal sealed partial class FilesWindow : Window
 	private void Take(FileReader.Listing data, bool again, double offset, string? pick)
 	{
 		_lastRead = data.Ms;
+		Remember(data, WishNow());
 		if (again && data.Trouble != null && !FilePlace.IsMade(data.Place) && !Directory.Exists(data.Place))
 		{
 			// the folder was taken away while it was shown: up to the first one there is
@@ -608,6 +736,16 @@ internal sealed partial class FilesWindow : Window
 		_list.Empty = data.Place == FilePlace.Bin ? "The Recycle Bin is empty" : "This folder is empty";
 		_list.Show(data, again, offset, pick);
 		_front = _list;
+		if (_comes is int from)
+		{
+			_comes = null;
+			_list.Come(from);
+		}
+		if (_many is { } many)
+		{
+			_many = null;
+			_list.PickThose(e => many.Contains(e.Name));
+		}
 		Watch(data.Place);
 		if (_rename != null)
 		{
@@ -651,13 +789,14 @@ internal sealed partial class FilesWindow : Window
 				(FileSort.Made, Kind == StyleKind.Mac ? "Date Created" : "Date created", 142.0, false, false)
 			})
 			{
-				l.Columns.Add(new FileColumn { Kind = kind, Title = title, Width = width, Right = right, Shown = shown });
+				l.Columns.Add(new FileColumn { Kind = kind, Title = title, Width = width, Right = right, Shown = shown, More = kind == FileSort.Kind ? 46.0 : 0.0 });
 			}
 			foreach (string c in (FilesKept.Get("columns") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries))
 			{
 				string[] p = c.Split(':');
 				if (p.Length == 3 && int.TryParse(p[0], out int kind) && double.TryParse(p[1], out double width) && l.Columns.Find(x => (int)x.Kind == kind) is FileColumn own)
 				{
+					own.More = Math.Abs(width - own.Width) < 0.5 ? own.More : 0.0;
 					(own.Width, own.Shown) = (Math.Clamp(width, 56.0, 460.0), p[2] == "1");
 				}
 			}
@@ -751,7 +890,7 @@ internal sealed partial class FilesWindow : Window
 		_way.Place = _tab.Place;
 		_side.At = _tab.Place;
 		_strip.Show(_tabs.Select(t => (FileKnown.Of(t.Place)?.Name ?? FilePlace.NameOf(t.Place), t.Place)), _tabs.IndexOf(_tab));
-		bool strip = Kind == StyleKind.Windows11 || _tabs.Count > 1;
+		bool strip = Kind == StyleKind.Windows11 || _tabs.Count > 1 || FilesKept.Get("tabs") == "1";
 		_tabHolder.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 		if (Kind != StyleKind.Windows11)
 		{
@@ -801,6 +940,7 @@ internal sealed partial class FilesWindow : Window
 	{
 		Marks();
 		IReadOnlyList<FileEntry> picked = _front.Picked;
+		_way.Chosen = Kind == StyleKind.Mac && picked.Count == 1 && !picked[0].Drive && picked[0].Was == null && picked[0].Role is null or "folder" && Path.GetDirectoryName(picked[0].Path) is { Length: > 0 } ? picked[0].Path : null;
 		int all = _front.Count;
 		string text = _front.Data.Trouble != null ? "" : Finding ? (_foundAll > all ? all.ToString("N0") + " of " + _foundAll.ToString("N0") : all.ToString("N0")) + " found" + (_foundDone ? "" : ", still looking") : all.ToString("N0") + (all == 1 ? " item" : " items");
 		if (picked.Count > 0)
@@ -820,6 +960,7 @@ internal sealed partial class FilesWindow : Window
 			_count.Foreground = _look.Ink2;
 		}
 		_details.Show(picked, _tab.Place, all, _front.Data);
+		_details.Copied = CopyThis;
 	}
 
 	// A sentence in the line below, for a few seconds.
@@ -842,9 +983,9 @@ internal sealed partial class FilesWindow : Window
 
 	// ----- tabs
 
-	private void NewTab(string place, bool front = true)
+	private void NewTab(string place, bool front = true, string? pick = null)
 	{
-		Tab t = new Tab { Place = place };
+		Tab t = new Tab { Place = place, Pick = pick };
 		_tabs.Insert(_tabs.IndexOf(_tab) + 1, t);
 		if (front)
 		{
@@ -867,7 +1008,7 @@ internal sealed partial class FilesWindow : Window
 			(_tab.Offset, _tab.Pick) = (_front.Offset, _front.Focused is FileEntry f ? FileList.KeyOf(f) : null);
 		}
 		_tab = t;
-		ShowPlace(t.Pick, t.Offset);
+		ShowPlace(t.Pick, t.Offset, 0);
 	}
 
 	private void CloseTab(int i)
@@ -879,6 +1020,7 @@ internal sealed partial class FilesWindow : Window
 		}
 		Tab t = _tabs[i];
 		_tabs.RemoveAt(i);
+		_gone.Add((t, i));
 		if (t == _tab)
 		{
 			ToTab(_tabs[Math.Min(i, _tabs.Count - 1)]);
@@ -887,6 +1029,22 @@ internal sealed partial class FilesWindow : Window
 		{
 			Titles();
 		}
+	}
+
+	private readonly List<(Tab Tab, int At)> _gone = new List<(Tab, int)>();
+
+	// The tab that was closed last comes back, with the way it had gone.
+	private void TabBack()
+	{
+		if (_gone.Count == 0)
+		{
+			Say("No tab was closed in this window");
+			return;
+		}
+		(Tab t, int at) = _gone[^1];
+		_gone.RemoveAt(_gone.Count - 1);
+		_tabs.Insert(Math.Min(at, _tabs.Count), t);
+		ToTab(t);
 	}
 
 	// ----- opening things
@@ -1004,8 +1162,9 @@ internal sealed partial class FilesWindow : Window
 		{
 			_foundBy = null;
 			// at once: the names of this very folder
-			string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-			FileEntry[] here = _list.Data.Place == place ? _list.Data.All.Where(e => Array.TrueForAll(words, w => e.Name.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToArray() : Array.Empty<FileEntry>();
+			FileWish wish = FileWish.Of(text);
+			string[] words = wish.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+			FileEntry[] here = _list.Data.Place == place && !wish.Nothing ? _list.Data.All.Where(e => wish.Is(e) && Array.TrueForAll(words, w => e.Name.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToArray() : Array.Empty<FileEntry>();
 			(_foundAll, _foundDone) = (here.Length, false);
 			Found(here, false);
 		}
@@ -1111,9 +1270,15 @@ internal sealed partial class FilesWindow : Window
 
 	internal void QaCloseTab(int i) => CloseTab(i);
 
+	internal void QaToTab(int i) => ToTab(_tabs[i]);
+
 	internal int QaTabCount => _tabs.Count;
 
 	internal FileWay QaWay => _way;
+
+	internal ContextMenu QaMenu(string kind) => kind switch { "ground" => GroundMenu(), "search" => SearchMenu(), "back" => WayBack(true), _ => MenuFor(_front, _front.Focused) };
+
+	internal string? QaTogether(string name) => _front.Focused is FileEntry f ? RenamedAll(f, name, _front.Picked.ToArray()) : "none";
 
 	internal FileDetails QaDetails => _details;
 

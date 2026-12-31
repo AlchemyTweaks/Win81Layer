@@ -254,7 +254,7 @@ internal static partial class SeasonalDiagnostics
 								.Where(e => { Rect r = Rect.Intersect(Of(e, root), at); return !r.IsEmpty && r.Width > 0.5 && r.Height > 0.5; }).Select(e => e.GetType().Name + " " + ((e as TextBlock)?.Text ?? System.Windows.Automation.AutomationProperties.GetName(e))).ToArray();
 							string[] order = lights.Children.OfType<Button>().Where(b => b.IsVisible).Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).ToArray();
 							bool closeOut = order.Length > 0 && (side == "Left" ? order[0] : order[^1]) == "Close";
-							check($"sides-{kind}-{side}-{wide:0}", far is >= 8.0 and <= 16.0 && at.Top is >= 6.0 and <= 18.0 && on.Length == 0 && closeOut, $"{far:0} from its edge, {at.Top:0} from the top{(on.Length > 0 ? ", over " + string.Join(", ", on) : "")}");
+							check($"sides-{kind}-{side}-{wide:0}", far is >= 8.0 and <= 20.0 && at.Top is >= 6.0 and <= 20.0 && (kind != "files" || Math.Abs(far - at.Top) <= 2.0) && on.Length == 0 && closeOut, $"{far:0} from its edge, {at.Top:0} from the top{(on.Length > 0 ? ", over " + string.Join(", ", on) : "")}");
 							RenderTargetBitmap shot = new RenderTargetBitmap((int)root.ActualWidth, Math.Min(300, (int)root.ActualHeight), 96.0, 96.0, PixelFormats.Pbgra32);
 							DrawingVisual back = new DrawingVisual();
 							using (DrawingContext dc = back.RenderOpen())

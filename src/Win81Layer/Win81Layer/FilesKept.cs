@@ -217,6 +217,109 @@ internal static class FilesKept
 	}
 }
 
+// What is asked for in the search of a window of files: words, and beside them "kind:pictures", "size:>10mb", "date:week", the
+// way Windows' File Explorer takes them too.
+internal sealed class FileWish
+{
+	internal static readonly (string Word, string Name, string[]? Ends)[] Kinds =
+	{
+		("folders", "Folders", null),
+		("pictures", "Pictures", new[] { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".avif", ".tif", ".tiff", ".svg", ".psd", ".cr2", ".nef", ".arw", ".dng" }),
+		("videos", "Videos", new[] { ".mp4", ".mov", ".mkv", ".avi", ".webm", ".wmv", ".m4v", ".mts" }),
+		("music", "Music", new[] { ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma" }),
+		("documents", "Documents", new[] { ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".csv", ".pptx", ".ppt", ".txt", ".md", ".rtf", ".odt", ".ods" }),
+		("programs", "Programs", new[] { ".exe", ".msi", ".bat", ".cmd", ".ps1" }),
+		("archives", "Archives", new[] { ".zip", ".7z", ".rar", ".iso", ".gz", ".tar" })
+	};
+
+	internal static readonly (string Word, string Name)[] Sizes = { (">1gb", "More than 1 GB"), (">100mb", "More than 100 MB"), (">10mb", "More than 10 MB"), ("<1mb", "Less than 1 MB"), ("0", "Empty") };
+
+	internal static readonly (string Word, string Name)[] Dates = { ("today", "Today"), ("yesterday", "Since yesterday"), ("week", "The last 7 days"), ("month", "The last 30 days"), ("year", "The last 12 months") };
+
+	internal string Text = "";
+
+	internal bool? Folders;
+
+	internal string[]? Ends;
+
+	private long _least = -1L, _most = long.MaxValue;
+
+	private DateTime _since = DateTime.MinValue;
+
+	internal bool Looks => _least >= 0L || _most < long.MaxValue || _since > DateTime.MinValue;   // more than the name has to be looked at
+
+	internal bool Nothing => Text.Length == 0 && Folders == null && !Looks;
+
+	internal static FileWish Of(string text)
+	{
+		FileWish w = new FileWish();
+		List<string> words = new List<string>();
+		foreach (string word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+		{
+			int at = word.IndexOf(':');
+			string value = at < 0 ? "" : word.Substring(at + 1).ToLowerInvariant();
+			switch (at < 0 ? "" : word.Substring(0, at).ToLowerInvariant())
+			{
+			case "kind" or "type":
+				if (value.Length > 1 && Array.Find(Kinds, k => k.Word.StartsWith(value, StringComparison.Ordinal) || k.Word.TrimEnd('s') == value) is { Word: not null } kind)
+				{
+					(w.Folders, w.Ends) = (kind.Ends == null, kind.Ends);
+				}
+				break;
+			case "size":
+				w.Size(value);
+				break;
+			case "date" or "modified" or "datemodified":
+				w._since = value switch { "today" => DateTime.Today, "yesterday" => DateTime.Today.AddDays(-1.0), "week" or "thisweek" => DateTime.Now.AddDays(-7.0), "month" or "thismonth" => DateTime.Now.AddDays(-30.0), "year" or "thisyear" => DateTime.Now.AddYears(-1),
+					_ => DateTime.TryParse(value.TrimStart('>', '='), out DateTime d) ? d : w._since };
+				break;
+			default:
+				words.Add(word);
+				break;
+			}
+		}
+		w.Text = string.Join(' ', words);
+		return w;
+	}
+
+	private void Size(string s)
+	{
+		string number = s.TrimStart('<', '>', '=');
+		int letters = number.Length;
+		while (letters > 0 && !char.IsAsciiDigit(number[letters - 1]))
+		{
+			letters--;
+		}
+		if (!double.TryParse(number.AsSpan(0, letters), NumberStyles.Float, CultureInfo.InvariantCulture, out double n))
+		{
+			return;
+		}
+		long bytes = (long)(n * number.Substring(letters) switch { "k" or "kb" => 1024.0, "m" or "mb" => 1048576.0, "g" or "gb" => 1073741824.0, _ => 1.0 });
+		if (s.StartsWith('<'))
+		{
+			_most = bytes - 1L;
+			_least = Math.Max(_least, 0L);
+		}
+		else if (s.StartsWith('>'))
+		{
+			_least = bytes;
+		}
+		else
+		{
+			(_least, _most) = (bytes, bytes);
+		}
+	}
+
+	internal bool Is(FileEntry e) => Is(e.Name, e.Folder, e.Size, e.Changed);
+
+	// Everything but the words.
+	internal bool Is(string name, bool folder, long size, DateTime changed)
+	{
+		return (Folders is not bool f || f == folder) && (Ends == null || Array.Exists(Ends, e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
+			&& (_least < 0L || (!folder && size >= _least)) && (folder ? _most == long.MaxValue : size <= _most) && changed >= _since;
+	}
+}
+
 // Finds names in a folder and in all below it: at once from the lists of file names when there are any for that drive, else by
 // going through the folders, and then what is found shows as it comes.
 internal static class FilesSearch
@@ -239,12 +342,18 @@ internal static class FilesSearch
 	internal static void Run(string place, string text, bool hidden, bool hideEnds, CancellationToken stop, Action<List<FileEntry>, long, bool> more)
 	{
 		string[] roots = place == FilePlace.Computer ? FileDrives.Read().Where(d => d.Type == DriveType.Fixed).Select(d => d.Path).ToArray() : new[] { place };
+		FileWish wish = FileWish.Of(text);
+		if (wish.Nothing)
+		{
+			more(new List<FileEntry>(), 0, true);
+			return;
+		}
 		List<FileEntry> all = new List<FileEntry>();
 		long count = 0;
 		List<string> walk = new List<string>();
 		foreach (string root in roots)
 		{
-			FileNames.Found? found = Listed(root, text, stop);
+			FileNames.Found? found = Listed(root, wish, stop);
 			if (stop.IsCancellationRequested)
 			{
 				return;
@@ -257,7 +366,11 @@ internal static class FilesSearch
 			count += found.Count;
 			foreach (FileNames.Hit h in found.Hits)
 			{
-				if (FileReader.One(h.Path, hideEnds) is FileEntry e && (hidden || !e.Hidden))
+				if (stop.IsCancellationRequested)
+				{
+					return;
+				}
+				if (FileReader.One(h.Path, hideEnds) is FileEntry e && (hidden || !e.Hidden) && wish.Is(e))
 				{
 					e.At = h.Path;
 					all.Add(e);
@@ -272,16 +385,16 @@ internal static class FilesSearch
 				return;
 			}
 		}
-		more(all, Math.Max(count, all.Count), walk.Count == 0);
+		more(all, wish.Looks ? all.Count : Math.Max(count, all.Count), walk.Count == 0);
 		if (walk.Count > 0)
 		{
-			Walk(walk, text, hidden, hideEnds, all, stop, more);
+			Walk(walk, wish, hidden, hideEnds, all, stop, more);
 		}
 	}
 
-	private static FileNames.Found? Listed(string root, string text, CancellationToken stop)
+	private static FileNames.Found? Listed(string root, FileWish wish, CancellationToken stop)
 	{
-		if (Folder(root) is not (char letter, uint rec) || NamesFile.Latest(FileNames.Folder, letter) == null)
+		if ((wish.Text.Length < 2 && wish.Ends == null) || Folder(root) is not (char letter, uint rec) || NamesFile.Latest(FileNames.Folder, letter) == null)
 		{
 			return null;
 		}
@@ -290,12 +403,34 @@ internal static class FilesSearch
 		{
 			names = _names ??= new FileNames();
 		}
-		return names.Open(new[] { letter }).Length > 0 ? null : names.Find(text, null, 400, stop, (letter, rec));
+		if (names.Open(new[] { letter }).Length > 0)
+		{
+			return null;
+		}
+		int most = wish.Looks ? 4000 : 400;
+		if (wish.Ends == null)
+		{
+			return names.Find(wish.Text, wish.Folders, most, stop, (letter, rec));
+		}
+		// a kind of file: each of its endings, one after the other
+		List<FileNames.Hit> hits = new List<FileNames.Hit>();
+		long count = 0;
+		double ms = 0.0;
+		foreach (string end in wish.Ends)
+		{
+			if (names.Find((wish.Text + " *" + end).Trim(), false, most, stop, (letter, rec)) is not FileNames.Found f)
+			{
+				return null;
+			}
+			hits.AddRange(f.Hits);
+			(count, ms) = (count + f.Count, ms + f.Ms);
+		}
+		return new FileNames.Found(hits, count, ms);
 	}
 
-	private static void Walk(List<string> roots, string text, bool hidden, bool hideEnds, List<FileEntry> all, CancellationToken stop, Action<List<FileEntry>, long, bool> more)
+	private static void Walk(List<string> roots, FileWish wish, bool hidden, bool hideEnds, List<FileEntry> all, CancellationToken stop, Action<List<FileEntry>, long, bool> more)
 	{
-		string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NameQuery.Fold).ToArray();
+		string[] words = wish.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NameQuery.Fold).ToArray();
 		long said = Environment.TickCount64;
 		int had = all.Count;
 		Queue<string> dirs = new Queue<string>(roots);
@@ -317,7 +452,7 @@ internal static class FilesSearch
 						dirs.Enqueue(i.FullName);
 					}
 					string name = NameQuery.Fold(i.Name);
-					if (Array.TrueForAll(words, w => w.StartsWith("*.", StringComparison.Ordinal) ? name.EndsWith(w.AsSpan(1), StringComparison.Ordinal) : name.Contains(w, StringComparison.Ordinal)))
+					if (wish.Is(i.Name, folder, (i as FileInfo)?.Length ?? 0L, i.LastWriteTime) && Array.TrueForAll(words, w => w.StartsWith("*.", StringComparison.Ordinal) ? name.EndsWith(w.AsSpan(1), StringComparison.Ordinal) : name.Contains(w, StringComparison.Ordinal)))
 					{
 						all.Add(new FileEntry { In = dir, Name = i.Name, At = i.FullName, Shown = FileReader.ShownName(i.Name, folder, hideEnds), Is = i.Attributes, Size = i is FileInfo f ? f.Length : 0L, Changed = i.LastWriteTime, Made = i.CreationTime });
 					}

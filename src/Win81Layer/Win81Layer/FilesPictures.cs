@@ -14,9 +14,9 @@ using System.Windows.Threading;
 
 namespace Win81Layer;
 
-// The icons and small pictures of a window of files. What is asked for last is what is seen now, so it is made first; each kind
-// of file has its icon once; and of the pictures of single files only as many are kept as fit in a few megabytes. Everything goes
-// when the window closes.
+// The icons and small pictures of the windows of files. Those on the screen come first, from the top down, several at a time; what
+// has been made once stays for every tab and window, as many as fit in some megabytes, so going back to a folder shows it whole
+// at once. Soon after the last window is closed everything goes.
 internal sealed class FilePictures
 {
 	private static readonly HashSet<string> Own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".lnk", ".ico", ".url", ".appref-ms", ".msc", ".scr", ".cpl", ".cur", ".ani" };
@@ -25,117 +25,344 @@ internal sealed class FilePictures
 
 	private const FileAttributes Away = (FileAttributes)0x441000;   // in the cloud only: looking into it would bring it down
 
-	private const long Room = 40L * 1024L * 1024L;
+	private const long Room = 64L * 1024L * 1024L, RoomClosed = 16L * 1024L * 1024L;
+
+	// ----- what has been made, for all windows (UI thread)
+
+	private sealed class Made
+	{
+		internal string Path = "";
+		internal int Px;
+		internal DateTime Changed;
+		internal long Size, Bytes;
+		internal ImageSource? Picture;   // null: it has none of its own
+		internal bool Thumb;
+		internal FileEntry? By;          // the entry that shows it
+	}
+
+	private sealed class SamePath : IEqualityComparer<(string Path, int Px)>
+	{
+		public bool Equals((string Path, int Px) a, (string Path, int Px) b) => a.Px == b.Px && a.Path.Equals(b.Path, StringComparison.OrdinalIgnoreCase);
+
+		public int GetHashCode((string Path, int Px) a) => StringComparer.OrdinalIgnoreCase.GetHashCode(a.Path) * 31 + a.Px;
+	}
+
+	private static readonly Dictionary<(string, int), LinkedListNode<Made>> Known = new Dictionary<(string, int), LinkedListNode<Made>>(new SamePath());
+
+	private static readonly LinkedList<Made> ByUse = new LinkedList<Made>();
+
+	private static readonly Dictionary<string, ImageSource?> Kinds = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
+
+	private static long _held;
+
+	private static int _open;
+
+	private static DispatcherTimer? _later;
+
+	internal static long Held => _held;
+
+	private static void Keep(FileEntry e, int px, ImageSource? picture, bool thumb)
+	{
+		string path = e.Path;
+		if (Known.Remove((path, px), out LinkedListNode<Made>? old))
+		{
+			_held -= old.Value.Bytes;
+			ByUse.Remove(old);
+		}
+		Made m = new Made { Path = path, Px = px, Changed = e.Changed, Size = e.Size, Picture = picture, Thumb = thumb, By = e, Bytes = 300L + (picture is BitmapSource b ? (long)b.PixelWidth * b.PixelHeight * 4L : 0L) };
+		Known[(path, px)] = ByUse.AddLast(m);
+		_held += m.Bytes;
+		Shrink(Room, e);
+	}
+
+	private static void Shrink(long room, FileEntry? but = null)
+	{
+		while (_held > room && ByUse.First is { } first && (but == null || !ReferenceEquals(first.Value.By, but)))
+		{
+			Made m = first.Value;
+			ByUse.RemoveFirst();
+			Known.Remove((m.Path, m.Px));
+			_held -= m.Bytes;
+			Leave(m);
+		}
+	}
+
+	private static void Leave(Made m)
+	{
+		if (m.By is FileEntry e && e.PictureFor == m.Px)
+		{
+			(e.Picture, e.PictureFor, e.Thumb) = (null, 0, false);
+		}
+		m.By = null;
+	}
+
+	private static bool Take(FileEntry e, int px)
+	{
+		if (!Known.TryGetValue((e.Path, px), out LinkedListNode<Made>? n) || n.Value.Changed != e.Changed || n.Value.Size != e.Size)
+		{
+			return false;
+		}
+		Made m = n.Value;
+		if (m.By != null && !ReferenceEquals(m.By, e))
+		{
+			Leave(m);   // (the same file in another tab or window; it is taken from here again when it is seen again)
+		}
+		m.By = e;
+		ByUse.Remove(n);
+		ByUse.AddLast(n);
+		(e.Picture, e.PictureFor, e.Thumb, e.Waits) = (m.Picture, px, m.Thumb && m.Picture != null, false);
+		return true;
+	}
+
+	// Another set of icons, other colours.
+	internal static void Forget()
+	{
+		Shrink(-1L);
+		lock (Kinds)
+		{
+			Kinds.Clear();
+		}
+	}
+
+	// ----- one window
+
+	private sealed class Asked
+	{
+		internal FileEntry E = null!;
+		internal int Px;
+		internal string Kind = "";
+	}
+
+	// What is to be made: the newest drawing first, and in it from the top down.
+	private sealed class Line
+	{
+		internal readonly LinkedList<Queue<Asked>> Wanted = new LinkedList<Queue<Asked>>();
+		internal int Count, Batch = -1, Working, Idle, Most;
+	}
+
+	private const int LingerMs = 1500;
 
 	private readonly Dispatcher _ui;
 
-	private readonly Action _came;
+	private readonly Action<bool> _came;
 
-	private readonly Dictionary<string, ImageSource?> _kinds = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
+	// Those Windows has kept; those that have to be made; and those Windows is to keep for the next time, once all is shown.
+	private readonly Line[] _lines = { new Line { Most = 3 }, new Line { Most = Math.Clamp(Environment.ProcessorCount / 2, 2, 6) }, new Line { Most = 1 } };
 
-	private readonly LinkedList<(FileEntry E, long Bytes)> _own = new LinkedList<(FileEntry, long)>();
+	private volatile bool _gone;
 
-	private readonly LinkedList<(FileEntry E, int Px, string Key)>[] _asked = { new(), new() };   // quick ones; those that have to be made
+	private bool _told, _toldSmall;
 
-	private readonly bool[] _busy = new bool[2];
-
-	private long _bytes;
-
-	private bool _gone, _told;
+	private int _batch;
 
 	private readonly string? _set;
 
-	internal FilePictures(Dispatcher ui, Action came)
+	internal FilePictures(Dispatcher ui, Action<bool> came)
 	{
 		(_ui, _came) = (ui, came);
 		_set = IconSets.Active(SettingsStore.FastSnapshot);
+		_open++;
+		_later?.Stop();
 	}
 
 	internal void Close()
 	{
-		_gone = true;
-		lock (_asked)
+		if (_gone)
 		{
-			_asked[0].Clear();
-			_asked[1].Clear();
+			return;
 		}
-		_kinds.Clear();
-		_own.Clear();
+		_gone = true;
+		foreach (Line l in _lines)
+		{
+			lock (l)
+			{
+				l.Wanted.Clear();
+				l.Count = 0;
+				Monitor.PulseAll(l);
+			}
+		}
+		if (--_open > 0)
+		{
+			return;
+		}
+		Shrink(RoomClosed);
+		if (_later == null)
+		{
+			_later = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(90.0) };
+			_later.Tick += delegate
+			{
+				_later!.Stop();
+				if (_open == 0)
+				{
+					Forget();
+					AfterWindow.Closed();
+				}
+			};
+		}
+		_later.Start();
 	}
 
 	internal static bool HasPicture(FileEntry e) => !e.Folder && Pictured.Contains(e.Ext);
 
+	// A new drawing begins: what it asks for goes before what was asked for earlier.
+	internal void Begin() => _batch++;
+
 	// What can be drawn of it now; what is missing comes later and Came is called.
-	internal ImageSource? Of(FileEntry e, int px)
+	internal ImageSource? Of(FileEntry e, int px) => Of(e, px, false);
+
+	// Not seen yet, but soon: made when nothing else is waiting.
+	internal void Soon(FileEntry e, int px)
 	{
+		if (e.PictureFor != px && e.Picture == null)
+		{
+			Of(e, px, true);
+		}
+	}
+
+	private ImageSource? Of(FileEntry e, int px, bool soon)
+	{
+		if (e.PictureFor == px && e.Picture != null)
+		{
+			return e.Picture;
+		}
 		string kind = KindOf(e, px);
 		if (e.PictureFor != px)
 		{
-			bool own = kind.Length == 0 || Own.Contains(e.Ext) || Pictured.Contains(e.Ext) || MayHaveOwn(e);
-			if (!own && _kinds.TryGetValue(kind, out ImageSource? known))
+			bool own = Own.Contains(e.Ext) || Pictured.Contains(e.Ext) || MayHaveOwn(e);
+			if (!own && Plain(kind) is ImageSource known)
 			{
 				(e.Picture, e.PictureFor) = (known, px);
 				return known;
 			}
-			e.PictureFor = px;
-			Ask(0, e, px, kind);
+			if (!own || !Take(e, px) || (e.Picture == null && Plain(kind) == null))
+			{
+				e.PictureFor = px;
+				e.Waits = px > 40 && e.Picture == null && HasPicture(e) && (e.Is & Away) == 0;
+				Ask(0, new Asked { E = e, Px = px, Kind = kind }, soon);
+			}
 		}
-		return e.Picture ?? (kind.Length > 0 && _kinds.TryGetValue(kind, out ImageSource? plain) ? plain : null);
+		return e.Picture ??= e.Waits ? null : Plain(kind);
+	}
+
+	private static ImageSource? Plain(string kind)
+	{
+		lock (Kinds)
+		{
+			return Kinds.TryGetValue(kind, out ImageSource? s) ? s : null;
+		}
 	}
 
 	private static bool MayHaveOwn(FileEntry e) => e.Folder && e.Role == null && (e.Is & (FileAttributes.ReadOnly | FileAttributes.System)) != 0;
 
-	private static string KindOf(FileEntry e, int px) => (e.Role != null ? "<" + e.Role + ">" : e.Folder ? "<folder>" : e.Ext.Length == 0 ? "<file>" : e.Ext) + "|" + px;
+	private string KindOf(FileEntry e, int px) => (e.Role != null ? "<" + e.Role + ">" : e.Folder ? "<folder>" : e.Ext.Length == 0 ? "<file>" : e.Ext) + "|" + px + "|" + _set;
 
-	private void Ask(int line, FileEntry e, int px, string kind)
+	private void Ask(int line, Asked a, bool soon)
 	{
-		lock (_asked)
+		Line l = _lines[line];
+		lock (l)
 		{
-			_asked[line].AddLast((e, px, kind));
-			if (_asked[line].Count > 700)
-			{
-				_asked[line].First!.Value.E.PictureFor = 0;   // passed by long ago; asked for again when it is seen again
-				_asked[line].RemoveFirst();
-			}
-			if (_busy[line])
+			if (_gone)
 			{
 				return;
 			}
-			_busy[line] = true;
+			if (soon)
+			{
+				if (l.Wanted.First is not { Value.Count: < 200 } first || l.Wanted.Count == 1)
+				{
+					first = l.Wanted.AddFirst(new Queue<Asked>());
+				}
+				first.Value.Enqueue(a);
+			}
+			else
+			{
+				if (l.Batch != _batch || l.Wanted.Count == 0)
+				{
+					l.Batch = _batch;
+					l.Wanted.AddLast(new Queue<Asked>());
+				}
+				l.Wanted.Last!.Value.Enqueue(a);
+			}
+			l.Count++;
+			while (l.Count > 700 && l.Wanted.Count > 1)
+			{
+				foreach (Asked old in l.Wanted.First!.Value)
+				{
+					old.E.PictureFor = 0;   // passed by long ago; asked for again when it is seen again
+				}
+				l.Count -= l.Wanted.First.Value.Count;
+				l.Wanted.RemoveFirst();
+			}
+			if (l.Idle > 0)
+			{
+				Monitor.Pulse(l);
+				if (l.Count <= l.Idle)
+				{
+					return;
+				}
+			}
+			if (l.Working >= l.Most)
+			{
+				return;
+			}
+			l.Working++;
 		}
 		// (thumbnails are the shell's work, which wants a thread of its kind)
-		Thread t = new Thread(() => Work(line)) { IsBackground = true, Name = "File pictures", Priority = ThreadPriority.BelowNormal };
+		Thread t = new Thread(() => Work(line)) { IsBackground = true, Name = "File pictures", Priority = line == 0 ? ThreadPriority.Normal : line == 1 ? ThreadPriority.BelowNormal : ThreadPriority.Lowest };
 		t.SetApartmentState(ApartmentState.STA);
 		t.Start();
 	}
 
+	private Asked? Next(Line l)
+	{
+		lock (l)
+		{
+			while (true)
+			{
+				if (_gone)
+				{
+					l.Working--;
+					return null;
+				}
+				while (l.Wanted.Last is { } last)
+				{
+					if (last.Value.TryDequeue(out Asked? a))
+					{
+						l.Count--;
+						return a;
+					}
+					l.Wanted.RemoveLast();
+				}
+				l.Idle++;
+				bool more = Monitor.Wait(l, LingerMs);
+				l.Idle--;
+				if (!more && l.Count == 0)
+				{
+					l.Working--;
+					return null;
+				}
+			}
+		}
+	}
+
 	private void Work(int line)
 	{
-		while (true)
+		if (line == 2)
 		{
-			(FileEntry E, int Px, string Kind) a;
-			lock (_asked)
-			{
-				if (_gone || _asked[line].Count == 0)
-				{
-					_busy[line] = false;
-					return;
-				}
-				a = _asked[line].Last!.Value;
-				_asked[line].RemoveLast();
-			}
-			ImageSource? own = null, kind = null;
-			bool thumb = false, haveKind;
-			lock (_kinds)
-			{
-				haveKind = _kinds.TryGetValue(a.Kind, out kind);
-			}
+			Late();
+			return;
+		}
+		while (Next(_lines[line]) is Asked a)
+		{
+			ImageSource? own = null, kind = Plain(a.Kind);
+			bool thumb = false, last = true, late = false;
 			try
 			{
 				string path = a.E.Path;
 				if (line == 1)
 				{
-					own = AppInventory.KeptThumbnail(path, a.Px, make: true);
+					own = Photo(path, a.Px);
+					late = own != null && a.E.Size > 400_000L;
+					own ??= AppInventory.KeptThumbnail(path, a.Px, make: true);
 					thumb = own != null;
 				}
 				else if (!a.E.Folder && Pictured.Contains(a.E.Ext))
@@ -145,7 +372,7 @@ internal sealed class FilePictures
 					// (what is kept can be far smaller than what is asked for: it is shown until the right one is made)
 					if ((own is not BitmapSource kept || Math.Max(kept.PixelWidth, kept.PixelHeight) < a.Px) && (a.E.Is & Away) == 0)
 					{
-						Ask(1, a.E, a.Px, a.Kind);
+						last = false;
 					}
 				}
 				else if (!a.E.Folder && Own.Contains(a.E.Ext) && (a.E.Is & Away) == 0)
@@ -156,10 +383,9 @@ internal sealed class FilePictures
 				{
 					own = AppInventory.ExactExtractIcon(file, index, a.Px) ?? AppInventory.ExactIconFile(file, a.Px);
 				}
-				if (own == null && !haveKind)
+				if (own == null && kind == null)
 				{
 					kind = KindPicture(a.E, a.Px);
-					haveKind = true;
 				}
 				own = own == null ? null : Fit(own, a.Px, thumb);
 			}
@@ -167,49 +393,168 @@ internal sealed class FilePictures
 			{
 				Logger.Log("Files: a picture: " + ex.Message);
 			}
-			if (own == null && line == 1)
+			_ui.BeginInvoke(DispatcherPriority.Render, (Action)(() => Put(a, own, thumb, kind, last)));
+			if (!last || late)
 			{
-				continue;
+				Ask(last ? 2 : 1, a, false);
 			}
-			bool made = haveKind && kind != null;
-			_ui.BeginInvoke(DispatcherPriority.Render, (Action)(() => Put(a.E, a.Px, a.Kind, own, thumb, made ? kind : null)));
 		}
 	}
 
-	private void Put(FileEntry e, int px, string kind, ImageSource? own, bool thumb, ImageSource? plain)
+	// Windows makes its own of the photographs that were shown, as in a folder of its Explorer: the next time they are only fetched.
+	private void Late()
+	{
+		SetThreadPriority(GetCurrentThread(), 0x00010000);   // THREAD_MODE_BACKGROUND_BEGIN: the disk too is asked last
+		while (Next(_lines[2]) is Asked a)
+		{
+			while (!_gone && (_lines[0].Count > 0 || _lines[1].Count > 0 || Lite.On))
+			{
+				Thread.Sleep(250);
+			}
+			if (!_gone)
+			{
+				AppInventory.KeptThumbnail(a.E.Path, 256, make: true);
+			}
+		}
+	}
+
+	private static readonly HashSet<string> Read = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".webp", ".tif", ".tiff" };
+
+	// A photograph made small here: Windows makes one after the other, this goes several at a time. null: Windows is to do it.
+	internal static BitmapSource? Photo(string path, int px)
+	{
+		string ext = Path.GetExtension(path);
+		if (!Read.Contains(ext))
+		{
+			return null;
+		}
+		try
+		{
+			using FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536);
+			BitmapFrame f = BitmapDecoder.Create(s, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+			int w = f.PixelWidth, h = f.PixelHeight, most = Math.Max(w, h);
+			bool jpeg = ext.StartsWith(".j", StringComparison.OrdinalIgnoreCase);
+			if (!jpeg && (long)w * h > 50_000_000L)
+			{
+				return null;
+			}
+			int turned = 1;
+			try
+			{
+				turned = jpeg && (f.Metadata as BitmapMetadata)?.GetQuery("System.Photo.Orientation") is ushort o ? o : 1;
+			}
+			catch (Exception ex) when (ex is NotSupportedException or ArgumentException or InvalidOperationException or IOException)
+			{
+			}
+			BitmapSource? small = null;
+			// The small picture the camera itself put into the file, if it is large enough and of the same shape
+			if (jpeg && px <= 160)
+			{
+				try
+				{
+					small = f.Thumbnail is BitmapSource t && Math.Max(t.PixelWidth, t.PixelHeight) >= px && Math.Abs((double)t.PixelWidth / t.PixelHeight - (double)w / h) < 0.02 ? t : null;
+				}
+				catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or IOException or FileFormatException)
+				{
+				}
+			}
+			if (small == null)
+			{
+				s.Position = 0L;
+				BitmapImage b = new BitmapImage();
+				b.BeginInit();
+				(b.CacheOption, b.CreateOptions, b.StreamSource) = (BitmapCacheOption.OnLoad, BitmapCreateOptions.IgnoreColorProfile, s);
+				if (most > px)
+				{
+					if (w >= h)
+					{
+						b.DecodePixelWidth = px;
+					}
+					else
+					{
+						b.DecodePixelHeight = px;
+					}
+				}
+				b.EndInit();
+				small = b;
+			}
+			most = Math.Max(small.PixelWidth, small.PixelHeight);
+			double k = most > px ? (double)px / most : 1.0;
+			if (turned > 1 || k < 1.0)
+			{
+				TransformGroup g = new TransformGroup();
+				g.Children.Add(new ScaleTransform(turned is 2 or 4 or 5 or 7 ? -k : k, k));
+				if (turned is 3 or 4 or 5 or 6 or 7 or 8)
+				{
+					g.Children.Add(new RotateTransform(turned is 3 or 4 ? 180.0 : turned is 5 or 8 ? 270.0 : 90.0));
+				}
+				small = new TransformedBitmap(small, g);
+			}
+			// (a picture of its own in the shape the screen is drawn from, without the file behind it)
+			BitmapSource flat = new CachedBitmap(new FormatConvertedBitmap(small, small.Format == PixelFormats.Bgr32 || small.Format == PixelFormats.Bgr24 || small.Format == PixelFormats.Rgb24 || small.Format == PixelFormats.Gray8 ? PixelFormats.Bgr32 : PixelFormats.Pbgra32, null, 0.0), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+			flat.Freeze();
+			return flat;
+		}
+		catch (Exception ex) when (ex is not OutOfMemoryException)
+		{
+			return null;   // (not a picture, or of a kind nothing here can read)
+		}
+	}
+
+	[DllImport("kernel32.dll")]
+	private static extern nint GetCurrentThread();
+
+	[DllImport("kernel32.dll")]
+	private static extern bool SetThreadPriority(nint thread, int priority);
+
+	private void Put(Asked a, ImageSource? own, bool thumb, ImageSource? plain, bool last)
 	{
 		if (_gone)
 		{
 			return;
 		}
+		FileEntry e = a.E;
 		if (plain != null)
 		{
-			lock (_kinds)
+			lock (Kinds)
 			{
-				_kinds[kind] = plain;
+				Kinds[a.Kind] = plain;
 			}
 		}
-		if (e.PictureFor == px)
+		if (e.PictureFor == a.Px)
 		{
-			e.Picture = own ?? plain ?? e.Picture;
-			e.Thumb = own != null && thumb;
-			if (own is BitmapSource b)
+			if (own != null)
 			{
-				long bytes = (long)b.PixelWidth * b.PixelHeight * 4L;
-				_own.AddLast((e, bytes));
-				_bytes += bytes;
-				while (_bytes > Room && _own.First is { } old && !ReferenceEquals(old.Value.E, e))
+				e.Came = e.Waits ? Environment.TickCount64 : 0L;
+				(e.Picture, e.Thumb, e.Waits) = (own, thumb, false);
+			}
+			else if (last || !e.Waits)
+			{
+				e.Waits &= !last;
+				e.Picture = plain ?? e.Picture;   // (what it had can be the small one of the list)
+			}
+			if (last)
+			{
+				bool plainly = ReferenceEquals(e.Picture, plain);
+				if (!plainly || Pictured.Contains(e.Ext) || Own.Contains(e.Ext) || MayHaveOwn(e))
 				{
-					_bytes -= old.Value.Bytes;
-					(old.Value.E.Picture, old.Value.E.PictureFor, old.Value.E.Thumb) = (null, 0, false);
-					_own.RemoveFirst();
+					Keep(e, a.Px, plainly ? null : e.Picture, e.Thumb);
 				}
 			}
 		}
+		_toldSmall |= a.Px <= 40;
 		if (!_told)
 		{
 			_told = true;
-			_ui.BeginInvoke(DispatcherPriority.Render, (Action)(() => { _told = false; if (!_gone) { _came(); } }));
+			_ui.BeginInvoke(DispatcherPriority.Render, (Action)delegate
+			{
+				bool small = _toldSmall;
+				_told = _toldSmall = false;
+				if (!_gone)
+				{
+					_came(small);
+				}
+			});
 		}
 	}
 

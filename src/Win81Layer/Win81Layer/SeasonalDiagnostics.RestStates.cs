@@ -258,7 +258,7 @@ internal static partial class SeasonalDiagnostics
                     bad.Add(got[^1]);
                 }
             }
-            Check("rest-override-art-muted", n >= 4 && passThrough && bad.Count == 0, $"art={n} passThrough={passThrough} " + (bad.Count == 0 ? string.Join(" ; ", got) : string.Join(" ; ", bad)));
+            Check("rest-override-art-muted", (n >= 4 || !AppIconOverrides.Bundled) && passThrough && bad.Count == 0, $"art={n} passThrough={passThrough} " + (bad.Count == 0 ? string.Join(" ; ", got) : string.Join(" ; ", bad)));
         }
     }
 

@@ -11,9 +11,12 @@ What the installation changes
   - its files: C:\Users\<you>\Win81Layer, its settings: AppData\Local\Win81Layer
   - three tasks in Task Scheduler that start it with Windows
   - its bar and Start menu take the place of Windows' own while it runs
+  - folders open in its own windows, also from the desktop and from other programs, only when you
+    choose its file windows in its settings
   - icons, sounds, pointers and colours of Windows, only when you choose others in its settings
     (or when your own look came with this package: a folder named "look" beside Install.cmd)
-What was there before is written down first (Win81Layer\before.json).
+What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not
+delete the folder by hand: only the uninstaller tells Windows that its own programs are back in place.
 
 If the shell does not come up well on a PC, the installation takes itself back.
 In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.

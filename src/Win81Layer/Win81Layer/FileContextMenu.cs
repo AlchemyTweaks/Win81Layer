@@ -78,9 +78,9 @@ internal static class FileContextMenu
 	}
 
 	// For the desktop: one icon or all the selected ones. showNative opens Windows' own menu at the same place.
-	internal static ContextMenu Build(DesktopPick pick, Action? showNative)
+	internal static ContextMenu Build(DesktopPick pick, Action? showNative, Action? properties = null, Action? rename = null)
 	{
-		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative)) : Build(pick.Path, pick.IsDir, null, showNative);
+		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative), properties, rename) : Build(pick.Path, pick.IsDir, null, showNative);
 	}
 
 	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null, Action? showNative = null, Here? here = null)
@@ -220,6 +220,7 @@ internal static class FileContextMenu
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		menu.Items.Add(Row("Cut", 0xE8C6, t => FileShell.Cut(t.Path)));
 		menu.Items.Add(Row("Copy", 0xE8C8, t => FileShell.Copy(t.Path)));
+		menu.Items.Add(Row("Copy path", 0xF0E3, t => FileShell.CopyPath(t.Path, quoted: false)));
 		if (isDir)
 		{
 			// Paste INTO the folder. Enabled per open, since the menu is cached; it does nothing when the clipboard has no files.
@@ -256,7 +257,10 @@ internal static class FileContextMenu
 			Only(t => t.Here == null || isLnk, Row(isLnk ? "Show what it opens" : "Open file location", 0xE838, t => FileShell.OpenLocation(t.Path))),
 			Only(t => t.Here?.Keep != null, Row("Keep it at the side", 0xE718, t => t.Here!.Keep!())),
 			Only(t => t.Here != null, Row("Show in Windows' File Explorer", 0xEC50, t => t.Here!.InWindows())),
-			Row("Copy path", 0xE8C8, t => FileShell.CopyPath(t.Path, quoted: true)),
+			Row("Copy path in quotes", 0xE9B1, t => FileShell.CopyPath(t.Path, quoted: true)),
+			Row("Copy name", 0xE8D2, t => FileShell.CopyText(Path.GetFileName(t.Path))),
+			Row("Copy to\u2026", 0xF413, t => FileShell.BringTo(t.All, move: false)),
+			Row("Move to\u2026", 0xE8DE, t => FileShell.BringTo(t.All, move: true)),
 			Row("Create shortcut", 0xE71B, t => FileShell.CreateShortcut(t.Path)));
 		if (!isDir)
 		{
@@ -277,7 +281,7 @@ internal static class FileContextMenu
 	}
 
 	// Several icons selected: every row acts on all of them, and says so.
-	private static ContextMenu BuildMany(MenuTarget target)
+	private static ContextMenu BuildMany(MenuTarget target, Action? properties, Action? rename)
 	{
 		IReadOnlyList<string> all = target.All;
 		string count = " " + all.Count + " items";
@@ -303,13 +307,23 @@ internal static class FileContextMenu
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		menu.Items.Add(TaskbarContextMenu.Leaf("Cut" + count, 0xE8C6, () => FileShell.Cut(all)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Copy" + count, 0xE8C8, () => FileShell.Copy(all)));
+		if (rename != null)
+		{
+			menu.Items.Add(TaskbarContextMenu.Leaf("Rename" + count, 0xE8AC, rename));
+		}
 		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Delete" + count, 0xE74D, () => Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), shift => FileShell.Recycle(all, forever: shift)));
 		menu.Items.Add(TaskbarContextMenu.Sep());
-		menu.Items.Add(TaskbarContextMenu.Leaf("Copy paths", 0xE8C8, () => FileShell.CopyPaths(all, quoted: true)));
+		menu.Items.Add(TaskbarContextMenu.Leaf("Copy paths", 0xF0E3, () => FileShell.CopyPaths(all, quoted: false)));
+		menu.Items.Add(TaskbarContextMenu.Leaf("Copy to\u2026", 0xF413, () => FileShell.BringTo(all, move: false)));
+		menu.Items.Add(TaskbarContextMenu.Leaf("Move to\u2026", 0xE8DE, () => FileShell.BringTo(all, move: true)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Share", 0xE72D, () => FileVerbs.Share(all)));
 		if (target.ShowNative != null)
 		{
 			menu.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, target.ShowNative));
+		}
+		if (properties != null)
+		{
+			menu.Items.Add(TaskbarContextMenu.Leaf("Properties", 0xE946, properties));
 		}
 		TaskbarContextMenu.ApplyTheme(menu);
 		return menu;

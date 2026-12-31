@@ -1138,18 +1138,24 @@ public sealed partial class PcSettingsWindow
 			_uiSetters[id] = delegate(string label) { t.IsChecked = label == "On"; };
 		}
 		Grid row = RowShell(t0, secondary, help, t, out _);
-		if (_pal.Kind == StyleKind.Windows7 && row.Children[0] is StackPanel words)
-		{
-			// a box to tick before the words; the words tick it too
-			t.Width = 16.0;
-			t.HorizontalAlignment = HorizontalAlignment.Left;
-			t.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
-			Grid.SetColumn(t, 0);
-			words.Margin = new Thickness(36.0, 0.0, 12.0, 0.0);
-			row.MouseLeftButtonUp += delegate { if (t.IsEnabled) { t.IsChecked = t.IsChecked != true; } };
-		}
+		BoxFirst(row, t);
 		Register(id, row);
 		return row;
+	}
+
+	// Windows 7: a box to tick before the words; the words tick it too.
+	private void BoxFirst(Grid row, ToggleButton t)
+	{
+		if (_pal.Kind != StyleKind.Windows7 || row.Children[0] is not StackPanel words)
+		{
+			return;
+		}
+		t.Width = 16.0;
+		t.HorizontalAlignment = HorizontalAlignment.Left;
+		t.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
+		Grid.SetColumn(t, 0);
+		words.Margin = new Thickness(36.0, 0.0, 12.0, 0.0);
+		row.MouseLeftButtonUp += delegate { if (t.IsEnabled) { t.IsChecked = t.IsChecked != true; } };
 	}
 
 	private ToggleButton CompactToggle(bool on, Action<bool> set)

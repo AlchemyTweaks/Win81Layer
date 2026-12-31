@@ -80,6 +80,8 @@
     <Resource Include="assets\**\*.png"
               Exclude="assets\Wallpapers\**\*.png;assets\Win81Icons\uwp\**\*.png;assets\Windows81\**\*.png;assets\pcsettings_gear.png;assets\start-bg.orig.png" />
     <Resource Include="assets\**\*.ico" Exclude="assets\Windows81\**\*.ico" />
+    <!-- without a set of one's own: simple pictures that were drawn for this project, under the same names -->
+    <Resource Include="ownart\**\*.*" Link="assets\%(RecursiveDir)%(Filename)%(Extension)" Condition="!Exists('assets\start-bg.png')" />
   </ItemGroup>
 
   <!-- loose content copied to output, loaded from disk at runtime -->

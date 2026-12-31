@@ -33,6 +33,24 @@ public static class NativeShell
 
 	private static bool _localSuspensionClaim;
 
+	// Windows waits for a host that it has just started: put to rest at that moment, it counts as hanging, and what comes after it
+	// waits too (measured: the programs of the sign-in never started). So a host first gets the time to come up.
+	private const int SettleMs = 10000;
+
+	// How many milliseconds are left of that time; `h` needs PROCESS_QUERY_LIMITED_INFORMATION.
+	internal static int Settling(nint h)
+	{
+		if (!GetProcessTimes(h, out long made, out _, out _, out _))
+		{
+			return 0;
+		}
+		long age = (DateTime.UtcNow.ToFileTimeUtc() - made) / 10000L;
+		return age is >= 0L and < SettleMs ? (int)(SettleMs - age) : 0;
+	}
+
+	[DllImport("kernel32.dll")]
+	private static extern bool GetProcessTimes(nint h, out long made, out long ended, out long kernel, out long user);
+
 	public static void TrimHosts()
 	{
 		PerfProbe.Refuse("NativeShell.TrimHosts");
@@ -47,7 +65,10 @@ public static class NativeShell
 					nint h = OpenProcess(1280u, inherit: false, (uint)p.Id);
 					if (h != IntPtr.Zero)
 					{
-						EmptyWorkingSet(h);
+						if (Settling(h) == 0)
+						{
+							EmptyWorkingSet(h);
+						}
 						CloseHandle(h);
 					}
 				}
@@ -195,9 +216,16 @@ public static class NativeShell
 				{
 					continue;   // never freeze a host that currently owns the foreground window
 				}
-				nint hs = OpenProcess(PROCESS_SUSPEND_RESUME, inherit: false, h.Pid);
+				nint hs = OpenProcess(PROCESS_SUSPEND_RESUME | 0x1000u, inherit: false, h.Pid);
 				if (hs == IntPtr.Zero)
 				{
+					continue;
+				}
+				if (Settling(hs) is > 0 and int left)
+				{
+					CloseHandle(hs);
+					NativeHostWarden.RequestPassAfter(left + 100, "settled");
+					watch.Add(h.Pid);
 					continue;
 				}
 				NtSuspendProcess(hs);
@@ -208,7 +236,7 @@ public static class NativeShell
 					EmptyWorkingSet(ht);
 					CloseHandle(ht);
 				}
-				Logger.Log($"Native host {Hosts[h.NameIndex]} re-suspended (respawn caught, pid {h.Pid}, {reason})");
+				Logger.Log($"Native host {Hosts[h.NameIndex]} {(reason == "settled" ? "suspended, it had the time to come up" : "re-suspended, respawn caught")} (pid {h.Pid}, {reason})");
 				watch.Add(h.Pid);
 			}
 			return watch;
@@ -276,9 +304,15 @@ public static class NativeShell
 					{
 						continue;   // never freeze a host that currently owns the foreground window
 					}
-					nint h = OpenProcess(2048u, inherit: false, (uint)p.Id);
+					nint h = OpenProcess(2048u | 0x1000u, inherit: false, (uint)p.Id);
 					if (h != IntPtr.Zero)
 					{
+						if (action == NtSuspendProcess && Settling(h) is > 0 and int left)
+						{
+							CloseHandle(h);
+							NativeHostWarden.RequestPassAfter(left + 100, "settled");
+							continue;
+						}
 						uint status = 0u;
 						int passes = 1;
 						if (action == NtResumeProcess)

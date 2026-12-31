@@ -384,6 +384,22 @@ internal static class FileShell
 		Work("copy path", delegate { Clipboard.SetDataObject(text, copy: true); });
 	}
 
+	internal static void CopyText(string text) => Work("copy text", delegate { Clipboard.SetDataObject(text, copy: true); });
+
+	// Into a folder that is chosen in Windows' own window for that.
+	internal static void BringTo(System.Collections.Generic.IReadOnlyList<string> paths, bool move)
+	{
+		Microsoft.Win32.OpenFolderDialog ask = new Microsoft.Win32.OpenFolderDialog { Title = move ? "Move to" : "Copy to" };
+		if (Path.GetDirectoryName(paths[0].TrimEnd('\\')) is string dir && Directory.Exists(dir))
+		{
+			ask.InitialDirectory = dir;
+		}
+		if (ask.ShowDialog() == true && ask.FolderName is { Length: > 0 } into)
+		{
+			Work(move ? "move to" : "copy to", delegate { Bring(System.Linq.Enumerable.ToArray(paths), into, move); });
+		}
+	}
+
 	internal static void Copy(string path)
 	{
 		Copy(new string[] { path });

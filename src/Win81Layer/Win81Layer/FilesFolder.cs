@@ -46,6 +46,10 @@ internal sealed class FileEntry
 
 	internal bool Thumb;           // the picture shows what is in the file: it is drawn with an edge
 
+	internal bool Waits;           // its picture is being made and there is nothing to show until then
+
+	internal long Came;            // and when it came after such a wait: it fades in
+
 	internal bool Folder => (Is & FileAttributes.Directory) != 0;
 
 	internal bool Hidden => (Is & FileAttributes.Hidden) != 0;

@@ -18,30 +18,70 @@ internal static class FileUndo
 {
 	internal sealed record Step(string What, Func<string?> Back);
 
-	private static readonly LinkedList<Step> Steps = new LinkedList<Step>();
+	private static readonly LinkedList<Step> Steps = new LinkedList<Step>(), Undone = new LinkedList<Step>();
 
-	private static bool _backwards;
+	// What is done while several things count as one, or while something is taken back: what takes that back again.
+	[ThreadStatic] private static List<Func<string?>>? _together;
 
 	internal static string? Next
 	{
 		get { lock (Steps) { return Steps.Last?.Value.What; } }
 	}
 
+	internal static string? NextAgain
+	{
+		get { lock (Steps) { return Undone.Last?.Value.What; } }
+	}
+
 	internal static Action<string>? Said;   // the window in front hears what came of it
 
 	private static void Add(string what, Func<string?> back)
 	{
-		if (_backwards)
+		if (_together != null)
 		{
+			_together.Add(back);
 			return;
 		}
 		lock (Steps)
 		{
-			Steps.AddLast(new Step(what, back));
-			if (Steps.Count > 30)
+			Undone.Clear();
+			Keep(Steps, new Step(what, back));
+		}
+	}
+
+	private static void Keep(LinkedList<Step> steps, Step s)
+	{
+		steps.AddLast(s);
+		if (steps.Count > 30)
+		{
+			steps.RemoveFirst();
+		}
+	}
+
+	// Does it, and gives what takes all of it back, the last first.
+	private static Func<string?>? Collect(Action act)
+	{
+		List<Func<string?>>? outer = _together;
+		List<Func<string?>> own = _together = new List<Func<string?>>();
+		try { act(); }
+		finally { _together = outer; }
+		return own.Count == 0 ? null : () =>
+		{
+			string? trouble = null;
+			for (int i = own.Count - 1; i >= 0; i--)
 			{
-				Steps.RemoveFirst();
+				trouble = own[i]() ?? trouble;
 			}
+			return trouble;
+		};
+	}
+
+	// Several things that count as one.
+	internal static void Group(string what, Action act)
+	{
+		if (Collect(act) is Func<string?> back)
+		{
+			Add(what, back);
 		}
 	}
 
@@ -80,6 +120,7 @@ internal static class FileUndo
 					Directory.CreateDirectory(dir);
 				}
 				FileShell.MoveEach(can.Select(m => (m.To, m.From)).ToArray());
+				Moved(can.Where(m => There(m.From)).Select(m => (m.To, m.From)).ToArray());
 				return can.Length < moved.Count ? (moved.Count - can.Length) + " could not go back: something else is in their place, or they are gone." : null;
 			});
 		}
@@ -91,8 +132,23 @@ internal static class FileUndo
 		{
 			Add(paths.Count == 1 ? "delete" : "delete of " + paths.Count + " items", () =>
 			{
-				int left = paths.Count(p => !PutBack(FileBin.Kept(p), p));
+				string[] back = paths.Where(p => PutBack(FileBin.Kept(p), p)).ToArray();
+				Returned(back);
+				int left = paths.Count - back.Length;
 				return left > 0 ? left + " could not come back: no longer in the Recycle Bin, or something else is in their place." : null;
+			});
+		}
+	}
+
+	// Out of the Recycle Bin again.
+	internal static void Returned(IReadOnlyList<string> paths)
+	{
+		if (paths.Count > 0)
+		{
+			Add("put back", () =>
+			{
+				FileShell.RecycleNow(paths.Where(There).ToArray(), false);
+				return null;
 			});
 		}
 	}
@@ -129,51 +185,63 @@ internal static class FileUndo
 		}
 	}
 
-	internal static void Back()
+	private static Step? Last(LinkedList<Step> of)
 	{
-		Step? s;
 		lock (Steps)
 		{
-			s = Steps.Last?.Value;
+			Step? s = of.Last?.Value;
 			if (s != null)
 			{
-				Steps.RemoveLast();
+				of.RemoveLast();
 			}
+			return s;
 		}
-		if (s == null)
+	}
+
+	// Takes a step of one list, and what takes it back goes to the other: undone things can be done again, and so on.
+	private static string? Turn(Step s, LinkedList<Step> to)
+	{
+		string? trouble = null;
+		if (Collect(delegate { trouble = s.Back(); }) is Func<string?> other)
+		{
+			lock (Steps) { Keep(to, new Step(s.What, other)); }
+		}
+		return trouble;
+	}
+
+	internal static void Back()
+	{
+		if (Last(Steps) is not Step s)
 		{
 			Said?.Invoke("Nothing to undo");
 			return;
 		}
-		FileShell.Work("undo " + s.What, delegate
-		{
-			string? trouble;
-			_backwards = true;
-			try { trouble = s.Back(); }
-			finally { _backwards = false; }
-			Application.Current?.Dispatcher.BeginInvoke((Action)(() => Said?.Invoke(trouble ?? "Undone: " + s.What)));
-		});
+		FileShell.Work("undo " + s.What, delegate { Told(Turn(s, Undone) ?? "Undone: " + s.What); });
 	}
 
-	internal static string? QaBack()
+	internal static void Again()
 	{
-		Step? s;
-		lock (Steps)
+		if (Last(Undone) is not Step s)
 		{
-			s = Steps.Last?.Value;
-			if (s != null)
-			{
-				Steps.RemoveLast();
-			}
+			Said?.Invoke("Nothing to do again");
+			return;
 		}
-		_backwards = true;
-		try { return s == null ? "nothing" : s.Back(); }
-		finally { _backwards = false; }
+		FileShell.Work("again " + s.What, delegate { Told(Turn(s, Steps) ?? "Done again: " + s.What); });
 	}
+
+	private static void Told(string what) => Application.Current?.Dispatcher.BeginInvoke((Action)(() => Said?.Invoke(what)));
+
+	internal static string? QaBack() => Last(Steps) is Step s ? Turn(s, Undone) : "nothing";
+
+	internal static string? QaAgain() => Last(Undone) is Step s ? Turn(s, Steps) : "nothing";
 
 	internal static void QaClear()
 	{
-		lock (Steps) { Steps.Clear(); }
+		lock (Steps)
+		{
+			Steps.Clear();
+			Undone.Clear();
+		}
 	}
 }
 
@@ -182,7 +250,9 @@ internal static class FilesDrag
 {
 	internal static bool Going { get; private set; }
 
-	internal static void Begin(FrameworkElement from, FileList list)
+	internal static bool Right { get; private set; }   // the right button holds what is dragged here: what to do with it is asked
+
+	internal static void Begin(FrameworkElement from, FileList list, bool right = false)
 	{
 		IReadOnlyList<FileEntry> picked = list.Picked;
 		string[] paths = picked.Where(e => e.Was == null).Select(e => e.Path).ToArray();
@@ -195,7 +265,15 @@ internal static class FilesDrag
 		data.SetData(DataFormats.UnicodeText, string.Join("\r\n", paths));
 		Ghost ghost = new Ghost(list, picked);
 		GiveFeedbackEventHandler follow = delegate { ghost.Follow(); };
-		QueryContinueDragEventHandler more = delegate { ghost.Follow(); };
+		QueryContinueDragEventHandler more = delegate(object _, QueryContinueDragEventArgs q)
+		{
+			ghost.Follow();
+			if (right)
+			{
+				q.Action = q.EscapePressed ? DragAction.Cancel : q.KeyStates.HasFlag(DragDropKeyStates.RightMouseButton) ? DragAction.Continue : DragAction.Drop;
+				q.Handled = true;
+			}
+		};
 		from.GiveFeedback += follow;
 		from.QueryContinueDrag += more;
 		Going = true;
@@ -230,10 +308,17 @@ internal static class FilesDrag
 		}
 	}
 
-	internal static DragDropEffects Effect(DragEventArgs e, string[] files, string? target) => Effect(e.KeyStates, e.AllowedEffects, files, target);
+	internal static DragDropEffects Effect(DragEventArgs e, string[] files, string? target)
+	{
+		if ((e.KeyStates & (DragDropKeyStates.LeftMouseButton | DragDropKeyStates.RightMouseButton)) != 0)   // (at the drop itself none is held any more)
+		{
+			Right = e.KeyStates.HasFlag(DragDropKeyStates.RightMouseButton);
+		}
+		return Effect(e.KeyStates, e.AllowedEffects, files, target, Right);
+	}
 
 	// Within a drive files move, to another one they are copied; Ctrl copies, Shift moves, Alt makes a shortcut.
-	internal static DragDropEffects Effect(DragDropKeyStates keys, DragDropEffects allowed, string[] files, string? target)
+	internal static DragDropEffects Effect(DragDropKeyStates keys, DragDropEffects allowed, string[] files, string? target, bool right = false)
 	{
 		if (target == null || files.Length == 0 || target == FilePlace.Computer)
 		{
@@ -254,7 +339,7 @@ internal static class FilesDrag
 			: files.All(f => string.Equals(Path.GetPathRoot(f), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase)) ? DragDropEffects.Move : DragDropEffects.Copy;
 		if (here && want == DragDropEffects.Move)
 		{
-			return DragDropEffects.None;
+			return right && allowed.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.None;
 		}
 		return allowed.HasFlag(want) ? want : allowed.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : allowed.HasFlag(DragDropEffects.Move) && !here ? DragDropEffects.Move : DragDropEffects.None;
 	}

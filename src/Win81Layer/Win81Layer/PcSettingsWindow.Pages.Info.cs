@@ -132,6 +132,7 @@ public sealed partial class PcSettingsWindow
 		});
 		t.IsEnabled = motionNow != null && animNow != null;
 		Grid row = RowShell(HubCatalog.Title("access.reducemotion"), "Launcher motion Reduced and Windows animations off", null, t, out _);
+		BoxFirst(row, t);
 		Register("access.reducemotion", row);
 		return row;
 	}
@@ -388,7 +389,7 @@ public sealed partial class PcSettingsWindow
 			{
 				if (drives.Children.Count > 0)
 				{
-					drives.Children.Add(new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(12.0, 0.0, 0.0, 0.0) });
+					drives.Children.Add(new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(12.0, 0.0, 12.0, 0.0) });
 				}
 				drives.Children.Add(DriveRow(d));
 			}

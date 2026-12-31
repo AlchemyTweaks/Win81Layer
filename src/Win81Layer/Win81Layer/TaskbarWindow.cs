@@ -6360,7 +6360,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				OpenFileLocation(exe);
 			}));
-			menu.Items.Add(TaskbarContextMenu.Leaf("Copy path", 59592, delegate
+			menu.Items.Add(TaskbarContextMenu.Leaf("Copy path", 0xF0E3, delegate
 			{
 				CopyToClipboard(exe);
 			}));
@@ -10557,7 +10557,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				{
 					OpenFileLocation(exe);
 				}));
-				more.Items.Add(TaskbarContextMenu.Leaf("Copy path", 59592, delegate
+				more.Items.Add(TaskbarContextMenu.Leaf("Copy path", 0xF0E3, delegate
 				{
 					CopyToClipboard(exe);
 				}));
@@ -11024,7 +11024,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				OpenFileLocation(exe);
 			}));
-			more.Items.Add(TaskbarContextMenu.Leaf("Copy path", 59592, delegate
+			more.Items.Add(TaskbarContextMenu.Leaf("Copy path", 0xF0E3, delegate
 			{
 				CopyToClipboard(exe);
 			}));

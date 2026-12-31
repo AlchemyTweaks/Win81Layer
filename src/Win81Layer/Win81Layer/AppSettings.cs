@@ -58,6 +58,9 @@ public sealed class AppSettings
 	// The launcher's own window for files opens for the folders that are opened from the launcher; off: Windows' File Explorer.
 	public bool OwnFiles { get; set; } = false;
 
+	// With OwnFiles: also a folder that is opened from the desktop or from another program (the registered command of FilesOnly).
+	public bool FilesOnly { get; set; } = true;
+
 	// "": as the shell looks; or mac, windows11, windows81, windows7.
 	public string FilesStyle { get; set; } = "";
 

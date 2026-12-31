@@ -115,6 +115,9 @@ internal static class AppIconOverrides
 
 	private static readonly Dictionary<string, Brush?> _brushCache = new Dictionary<string, Brush>(StringComparer.OrdinalIgnoreCase);
 
+	// (the build for others comes without these pictures)
+	internal static bool Bundled => Directory.Exists(BundledDir);
+
 	private static string BundledDir => Path.Combine(AppContext.BaseDirectory, "Assets", "Win81Icons", "uwp");
 
 	// Whether some icons of Windows' own apps are replaced: by the Windows 8.1 ones or by a set of the user's own.

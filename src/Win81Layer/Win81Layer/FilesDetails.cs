@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -56,6 +57,7 @@ internal sealed class FileDetails : FrameworkElement
 			if (IsVisible)
 			{
 				Count();
+				More();
 			}
 			else
 			{
@@ -93,6 +95,10 @@ internal sealed class FileDetails : FrameworkElement
 			_one = new FileEntry { At = place, Name = FilePlace.NameOf(place), Is = FileAttributes.Directory, Role = role };
 			_name = FileKnown.Of(place)?.Name ?? FilePlace.NameOf(place);
 			_kind = count.ToString("N0") + (count == 1 ? " item" : " items");
+			if (!FilePlace.IsMade(place))
+			{
+				_facts.Add(("Path", place));
+			}
 		}
 		else if (picked.Count == 1)
 		{
@@ -118,9 +124,13 @@ internal sealed class FileDetails : FrameworkElement
 				{
 					_facts.Add((_look.Mac ? "Created" : "Date created", FileReader.Date(e.Made)));
 				}
-				if (e.Was != null || e.At != null)
+				if (e.Was != null)
 				{
-					_facts.Add((e.Was != null ? "Was in" : "Where", e.Was ?? e.In));
+					_facts.Add(("Was in", e.Was));
+				}
+				else
+				{
+					_facts.Add(("Path", e.Path));
 				}
 				string marks = string.Join(", ", new[] { (e.Is & FileAttributes.ReadOnly) != 0 && !e.Folder ? "read-only" : "", e.Hidden ? "hidden" : "" }.Where(s => s.Length > 0));
 				if (marks.Length > 0)
@@ -143,8 +153,89 @@ internal sealed class FileDetails : FrameworkElement
 		if (IsVisible)
 		{
 			Count();
+			More();
 		}
 		InvalidateVisual();
+	}
+
+	private (string, string)[] _more = Array.Empty<(string, string)>();
+
+	private string _moreOf = "";
+
+	// What the file itself says: how large the picture is, how long the film, whose song. Asked away from the UI thread.
+	private void More()
+	{
+		string key = _key;
+		if (_moreOf == key)
+		{
+			return;
+		}
+		(_moreOf, _more) = (key, Array.Empty<(string, string)>());
+		if (_all.Count != 1 || _all[0] is not { Folder: false, Was: null } e || !FileFacts.Some(e.Ext) || ((int)e.Is & 0x441000) != 0)
+		{
+			return;
+		}
+		string path = e.Path;
+		Task.Run(async delegate
+		{
+			await Task.Delay(90);   // (going through a list with the keys)
+			if (_key != key)
+			{
+				return;
+			}
+			(string, string)[] facts = FileFacts.Of(path);
+			_ = Dispatcher.BeginInvoke((Action)delegate
+			{
+				if (_key == key && facts.Length > 0)
+				{
+					_more = facts;
+					InvalidateVisual();
+				}
+			});
+		});
+	}
+
+	// ----- a click on a line copies what it says
+
+	internal Action<string>? Copied;
+
+	private readonly List<(Rect At, string Value)> _lines = new List<(Rect, string)>();
+
+	private int _over = -1;
+
+	private int At(Point p) => _lines.FindIndex(l => l.At.Contains(p));
+
+	protected override void OnMouseMove(MouseEventArgs e)
+	{
+		base.OnMouseMove(e);
+		int i = At(e.GetPosition(this));
+		if (i != _over)
+		{
+			_over = i;
+			Cursor = i >= 0 ? Cursors.Hand : null;
+			ToolTip = i >= 0 ? "Click to copy" : null;
+			InvalidateVisual();
+		}
+	}
+
+	protected override void OnMouseLeave(MouseEventArgs e)
+	{
+		base.OnMouseLeave(e);
+		if (_over >= 0)
+		{
+			_over = -1;
+			InvalidateVisual();
+		}
+	}
+
+	protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+	{
+		base.OnMouseLeftButtonUp(e);
+		if (At(e.GetPosition(this)) is >= 0 and int i)
+		{
+			e.Handled = true;
+			Copied?.Invoke(_lines[i].Value);
+		}
 	}
 
 	// The size of chosen folders, once the choice rests for a moment.
@@ -224,7 +315,18 @@ internal sealed class FileDetails : FrameworkElement
 			yield return ("Size", QuickLookFile.Size(_bytes) + (_counted ? "" : " \u2026"));
 			yield return ("Contains", _files.ToString("N0") + (_files == 1 ? " file" : " files"));
 		}
-		foreach ((string, string) f in _facts)
+		foreach ((string, string) f in _facts.Where(f => f.What != "Path"))
+		{
+			yield return f;
+		}
+		if (_moreOf == _key)
+		{
+			foreach ((string, string) f in _more)
+			{
+				yield return f;
+			}
+		}
+		foreach ((string, string) f in _facts.Where(f => f.What == "Path"))
 		{
 			yield return f;
 		}
@@ -234,6 +336,7 @@ internal sealed class FileDetails : FrameworkElement
 	{
 		double w = ActualWidth, h = ActualHeight, dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, h));
+		_lines.Clear();
 		if (w < 40.0 || h < 20.0)
 		{
 			return;
@@ -255,6 +358,7 @@ internal sealed class FileDetails : FrameworkElement
 				{
 					double y = n == i ? h / 2.0 - 18.0 : h / 2.0 + 1.0;
 					OneLine what = new OneLine(facts[n].What + ":", _look.Face, 12.5, _look.Ink2, dpi), value = new OneLine(facts[n].Value, _look.Face, 12.5, _look.Ink, dpi, Math.Max(40.0, Math.Min(300.0, w - x - what.Width - 18.0)));
+					Mark(dc, new Rect(x - 5.0, y - 1.0, what.Width + value.Width + 16.0, 19.0), facts[n].Value);
 					what.Draw(dc, x, y);
 					value.Draw(dc, x + what.Width + 6.0, y);
 					most = Math.Max(most, what.Width + value.Width + 34.0);
@@ -264,9 +368,17 @@ internal sealed class FileDetails : FrameworkElement
 			return;
 		}
 		double side = 18.0, large = Math.Min(w - 2.0 * side, Math.Min(208.0, Math.Max(64.0, h * 0.42)));
-		double box = _one != null && FilePictures.HasPicture(_one) ? large : Math.Min(large, 128.0);
-		Picture(dc, new Rect(Math.Round((w - box) / 2.0), 20.0, box, box), dpi);
-		double top = 20.0 + box + 16.0;
+		double box = _one != null && FilePictures.HasPicture(_one) ? large : Math.Min(large, 128.0), tall = box;
+		(string What, string Value)[] all = Facts().Where(f => f.Item2.Length > 0).ToArray();
+		if (_one != null && FilePictures.HasPicture(_one) && _pictures.Of(_one, (int)Math.Round(box * dpi)) is BitmapSource seen && seen.PixelWidth > 0)
+		{
+			tall = Math.Clamp(Math.Round(box * seen.PixelHeight / seen.PixelWidth), 48.0, box);   // (a wide one leaves no hole below it)
+		}
+		// all there is to say comes before a large picture
+		double says = 20.0 + 16.0 + 19.0 + 34.0 + all.Length * 27.0 + (all.Any(f => f.What == "Path") ? 5.0 * 16.0 : 0.0) + 8.0;
+		tall = Math.Max(Math.Min(tall, 72.0), Math.Min(tall, h - says));
+		Picture(dc, new Rect(Math.Round((w - box) / 2.0), 20.0, box, tall), dpi);
+		double top = 20.0 + tall + 16.0;
 		foreach (OneLine l in OneLine.Wrap(_name, _look.Strong, 14.0, _look.Ink, dpi, w - 2.0 * side, 3))
 		{
 			l.Draw(dc, Math.Round((w - l.Width) / 2.0), top);
@@ -275,21 +387,25 @@ internal sealed class FileDetails : FrameworkElement
 		OneLine k = new OneLine(_kind, _look.Face, 12.5, _look.Ink2, dpi, w - 2.0 * side);
 		k.Draw(dc, Math.Round((w - k.Width) / 2.0), top + 2.0);
 		top += 34.0;
-		foreach ((string what, string value) in Facts())
+		foreach ((string what, string value) in all)
 		{
-			if (value.Length == 0)
-			{
-				continue;
-			}
 			dc.DrawRectangle(_look.Line, null, new Rect(side, top - 6.0, w - 2.0 * side, 1.0));
 			OneLine a = new OneLine(what, _look.Face, 12.0, _look.Ink2, dpi);
-			a.Draw(dc, side, top);
 			double room = w - 2.0 * side - a.Width - 14.0;
 			OneLine b = new OneLine(value, _look.Face, 12.0, _look.Ink, dpi, Math.Max(40.0, room));
-			if (b.Cut)
+			bool path = what == "Path";
+			OneLine[] wrapped = b.Cut || path ? OneLine.Wrap(value, _look.Face, 12.0, _look.Ink, dpi, w - 2.0 * side, path ? 5 : 3) : Array.Empty<OneLine>();
+			Mark(dc, new Rect(side - 7.0, top - 3.0, w - 2.0 * side + 14.0, wrapped.Length > 0 ? 17.0 + wrapped.Length * 16.0 + 7.0 : 23.0), value);
+			a.Draw(dc, side, top);
+			if (path)
+			{
+				OneLine sign = new OneLine("\uE8C8", _look.Signs, 12.0, _look.Ink2, dpi);
+				sign.Draw(dc, Math.Round(w - side - sign.Width), top + 2.0);
+			}
+			if (wrapped.Length > 0)
 			{
 				top += 17.0;
-				foreach (OneLine l in OneLine.Wrap(value, _look.Face, 12.0, _look.Ink, dpi, w - 2.0 * side, 3))
+				foreach (OneLine l in wrapped)
 				{
 					l.Draw(dc, side, top);
 					top += 16.0;
@@ -307,6 +423,17 @@ internal sealed class FileDetails : FrameworkElement
 			}
 		}
 	}
+
+	private void Mark(DrawingContext dc, Rect at, string value)
+	{
+		_lines.Add((at, value));
+		if (_over == _lines.Count - 1)
+		{
+			dc.DrawRoundedRectangle(_look.SideHover, null, at, _look.Round, _look.Round);
+		}
+	}
+
+	internal IReadOnlyList<(Rect At, string Value)> QaLines => _lines;
 
 	private void Picture(DrawingContext dc, Rect box, double dpi)
 	{

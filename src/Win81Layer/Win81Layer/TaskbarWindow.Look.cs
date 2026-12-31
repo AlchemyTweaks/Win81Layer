@@ -426,6 +426,8 @@ public partial class TaskbarWindow
 		return GetWindowRect(h, out RECT r) && r.right <= -1000 && r.bottom <= -1000;
 	}
 
+	internal FrameworkElement QaTrayRoot => TrayRoot;
+
 	internal (Rect App, Rect Tray, bool Shown) QaIslands()
 	{
 		FrameworkElement root = (FrameworkElement)base.Content;

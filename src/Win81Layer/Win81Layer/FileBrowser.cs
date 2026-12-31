@@ -32,8 +32,12 @@ internal static class FileBrowser
 		{
 			return false;
 		}
-		return Show(place, selectPath ?? file);
+		return Show(place, selectPath ?? file, path != null);
 	}
+
+	// Asked for by name from outside the launcher (FilesOnly): a folder's path, or Windows' name of This PC or the bin.
+	// `shown`: with the window it came into, on the UI thread.
+	internal static bool TryShowNamed(string name, Action<nint>? shown = null) => On && name.Length > 0 && FilePlace.Of(name, out string? file) is string place && Show(place, file, true, shown);
 
 	// The choice of Windows itself, "Open File Explorer to".
 	private static string? Beginning()
@@ -53,7 +57,8 @@ internal static class FileBrowser
 		}
 	}
 
-	private static bool Show(string place, string? pick)
+	// named: this very folder was asked for (it may come as a tab); else a new window, as Win+E gives one.
+	private static bool Show(string place, string? pick, bool named, Action<nint>? shown = null)
 	{
 		Dispatcher? ui = Application.Current?.Dispatcher;
 		if (ui == null)
@@ -62,11 +67,11 @@ internal static class FileBrowser
 		}
 		if (ui.CheckAccess())
 		{
-			return Now(place, pick);
+			return Now(place, pick, named, shown);
 		}
 		ui.BeginInvoke(DispatcherPriority.Input, (Action)delegate
 		{
-			if (!Now(place, pick))
+			if (!Now(place, pick, named, shown))
 			{
 				InWindows(place, pick);
 			}
@@ -74,11 +79,16 @@ internal static class FileBrowser
 		return true;
 	}
 
-	private static bool Now(string place, string? pick)
+	private static bool Now(string place, string? pick, bool named, Action<nint>? shown)
 	{
 		try
 		{
-			return FilesWindow.Open(place, pick) != null;
+			FilesWindow? w = named ? FilesWindow.Bring(place, pick) : FilesWindow.Open(place, pick);
+			if (w != null)
+			{
+				shown?.Invoke(w.Handle);
+			}
+			return w != null;
 		}
 		catch (Exception ex)
 		{
@@ -98,9 +108,9 @@ internal static class FileBrowser
 		{
 			if (Directory.Exists(path) && Path.GetDirectoryName(path.TrimEnd('\\')) is not { Length: > 0 })
 			{
-				return Show(path, null);
+				return Show(path, null, true);
 			}
-			return (File.Exists(path) || Directory.Exists(path)) && Path.GetDirectoryName(path.TrimEnd('\\')) is { Length: > 0 } parent && Show(parent, path);
+			return (File.Exists(path) || Directory.Exists(path)) && Path.GetDirectoryName(path.TrimEnd('\\')) is { Length: > 0 } parent && Show(parent, path, true);
 		}
 		catch
 		{
@@ -113,7 +123,7 @@ internal static class FileBrowser
 	{
 		try
 		{
-			return On && Path.IsPathFullyQualified(path) && Directory.Exists(path) && Show(Path.GetFullPath(path), null);
+			return On && Path.IsPathFullyQualified(path) && Directory.Exists(path) && Show(Path.GetFullPath(path), null, true);
 		}
 		catch
 		{

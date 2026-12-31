@@ -896,9 +896,9 @@ public sealed partial class ActionCenter
 		// "Airplane mode" does not fit the 73 DIP label width at 12 px SemiBold; the full name is the tooltip and automation name
 		AddMetroTile("airplane", "Airplane", System.Windows.Media.Color.FromRgb(207, 32, 86), ToggleAirplane, () => _airplaneStatus, () => _airplaneOn, () => _qaRadios ?? NetCaps.RadiosPresent, fullName: "Airplane mode");
 		// Windows' own notification center (Win+N); the launcher shows no notifications of its own
-		AddMetroTile("notifications", "Notifications", System.Windows.Media.Color.FromRgb(0, 174, 184), OpenNotificationCenter, () => string.Empty);
+		AddMetroTile("notifications", "Notifications", System.Windows.Media.Color.FromRgb(0, 174, 184), OpenNotificationCenter, () => Look.Premium ? NoticesOn() ? "On" : "Off" : string.Empty);
 		// tiles without a state show no status line
-		AddMetroTile("theme", "Theme", System.Windows.Media.Color.FromRgb(199, 35, 130), OpenMetroPersonalize, () => string.Empty);
+		AddMetroTile("theme", "Theme", System.Windows.Media.Color.FromRgb(199, 35, 130), OpenMetroPersonalize, () => Look.Premium ? ShellTheme.IsLight ? "Light" : DarkRest.IsOn ? "Dark rest" : "Dark" : string.Empty);
 		AddMetroTile("maps", "Maps", System.Windows.Media.Color.FromRgb(45, 183, 44), OpenMetroMaps, () => string.Empty, null, () => _extraTiles);
 		AddMetroTile("project", "Project", System.Windows.Media.Color.FromRgb(0, 126, 229), OpenProject, () => _projectConnected ? "Connected" : "Disconnected", () => _projectConnected);
 		AddMetroTile("connect", "Connect", System.Windows.Media.Color.FromRgb(100, 48, 210), OpenConnect, () => string.Empty, null, () => _extraTiles);
@@ -911,6 +911,20 @@ public sealed partial class ActionCenter
 
 	// Diagnostics: the Mac's round signs without its menu bar.
 	internal static bool? QaMac;
+
+	// Windows' own switch for all notifications, only read.
+	private static bool NoticesOn()
+	{
+		try
+		{
+			using Microsoft.Win32.RegistryKey? k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PushNotifications");
+			return k?.GetValue("ToastEnabled") is not 0;
+		}
+		catch
+		{
+			return true;
+		}
+	}
 
 	private static string FocusStatus()
 	{

@@ -24,6 +24,8 @@ internal sealed class FileColumn
 
 	internal double Width;
 
+	internal double More;   // what it takes besides when the names have room to spare (until its width is set by hand)
+
 	internal bool Right, Shown = true;
 }
 
@@ -130,9 +132,12 @@ internal sealed class FileList : Grid
 		get => _view;
 		set
 		{
-			_view = value;
-			_head.Visibility = value == FileView.Details && !Chevrons ? Visibility.Visible : Visibility.Collapsed;
-			Forget();
+			Visibility head = value == FileView.Details && !Chevrons ? Visibility.Visible : Visibility.Collapsed;
+			if (_view != value || _head.Visibility != head)
+			{
+				(_view, _head.Visibility) = (value, head);
+				Forget();
+			}
 			Measure();
 		}
 	}
@@ -186,20 +191,36 @@ internal sealed class FileList : Grid
 			{
 				had[KeyOf(e)] = e;
 			}
+			bool same = data.All.Length == Data.All.Length && data.Place == Data.Place;
 			for (int i = 0; i < data.All.Length; i++)
 			{
 				// (the same one stays, with its picture and with the one that is on its way)
 				FileEntry e = data.All[i];
 				if (had.Remove(KeyOf(e), out FileEntry? old) && old.Changed == e.Changed && old.Size == e.Size && old.Is == e.Is && old.Role == e.Role)
 				{
+					same &= ReferenceEquals(Data.All[same ? i : 0], old) && old.Shown == e.Shown && old.Note == e.Note && old.Full == e.Full;
 					(old.Shown, old.Note, old.Full, old.Made) = (e.Shown, e.Note, e.Full, e.Made);
 					data.All[i] = old;
+				}
+				else
+				{
+					same = false;
 				}
 			}
 			string? focus = Focused is FileEntry f ? KeyOf(f) : null;
 			HashSet<string> now = new HashSet<string>(data.All.Select(KeyOf), StringComparer.OrdinalIgnoreCase);
 			int before = _picked.Count;
 			_picked.RemoveWhere(k => !now.Contains(k));
+			if (same && data.Trouble == Data.Trouble && data.Groups.SequenceEqual(Data.Groups))
+			{
+				Data = data;   // nothing has changed: nothing is drawn
+				_head.InvalidateVisual();
+				if (pick != null)
+				{
+					Pick(pick, show: true);
+				}
+				return;
+			}
 			Data = data;
 			_focus = _anchor = focus == null ? -1 : Array.FindIndex(data.All, e => KeyOf(e).Equals(focus, StringComparison.OrdinalIgnoreCase));
 			offset = _slide.Target;
@@ -259,6 +280,20 @@ internal sealed class FileList : Grid
 		Chosen?.Invoke();
 	}
 
+	internal void PickThose(Func<FileEntry, bool> which)
+	{
+		_picked.Clear();
+		foreach (FileEntry e in Data.All)
+		{
+			if (which(e))
+			{
+				_picked.Add(KeyOf(e));
+			}
+		}
+		Again();
+		Chosen?.Invoke();
+	}
+
 	internal void PickOthers()
 	{
 		foreach (FileEntry e in Data.All)
@@ -283,6 +318,52 @@ internal sealed class FileList : Grid
 	}
 
 	internal void Again() => _body.InvalidateVisual();
+
+	// ----- a folder that comes: from the side it lies on, and quickly. It can be used from the first picture on.
+
+	private readonly Spring _come = new Spring(0.0, 0.17, 1.0, 0.006);
+
+	private double _comeFrom;
+
+	private TranslateTransform? _move;
+
+	internal void Come(int from)
+	{
+		if (!Motion.Enabled || !IsVisible || Window.GetWindow(this)?.WindowState == WindowState.Minimized)
+		{
+			return;
+		}
+		_come.Jump(1.0);
+		_come.Target = 0.0;
+		_comeFrom = from * (Look.Kind == StyleKind.Mac ? 26.0 : 16.0);
+		_body.RenderTransform = _move ??= new TranslateTransform();
+		Coming();
+		Frames.Run(Comes);
+	}
+
+	private bool Comes(double dt)
+	{
+		bool more = _come.Step(dt) && IsVisible;
+		if (more)
+		{
+			Coming();
+		}
+		else
+		{
+			_come.Jump(0.0);
+			_body.RenderTransform = null;
+			_body.Opacity = 1.0;
+		}
+		return more;
+	}
+
+	private void Coming()
+	{
+		_move!.X = Math.Round(_come.Value * _comeFrom);   // (whole pixels: letters stay sharp on the way)
+		_body.Opacity = 1.0 - 0.6 * _come.Value;
+	}
+
+	internal bool QaRests => _come.Resting && _body.RenderTransform is null or MatrixTransform && _body.Opacity == 1.0;
 
 	internal void Forget()
 	{
@@ -321,7 +402,13 @@ internal sealed class FileList : Grid
 			return;
 		}
 		_setting = true;
-		_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+		double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+		if (dpi != _dpi)
+		{
+			_dpi = dpi;
+			_lines.Clear();
+			_names.Clear();
+		}
 		double w = Wide - (_view is FileView.Icons or FileView.Tiles ? 12.0 : 0.0);
 		switch (_view)
 		{
@@ -394,12 +481,15 @@ internal sealed class FileList : Grid
 			}
 			take.RemoveAll(c => c.Kind == last);
 		}
-		double name = Math.Max(60.0, room - take.Sum(c => c.Width)), x = Pad + name;
+		double name = Math.Max(60.0, room - take.Sum(c => c.Width)), more = Math.Clamp(name - 340.0, 0.0, take.Sum(c => c.More));
+		name -= more;
+		double x = Pad + name;
 		_shown.Add((Columns[0], Pad, name));
 		foreach (FileColumn c in Columns.Skip(1).Where(take.Contains))
 		{
-			_shown.Add((c, x, c.Width));
-			x += c.Width;
+			double w = c.Width + (c.More > 0.0 ? Math.Round(more) : 0.0);
+			_shown.Add((c, x, w));
+			x += w;
 		}
 	}
 
@@ -1040,7 +1130,27 @@ internal sealed class FileList : Grid
 		int px = (int)Math.Round(box.Width * _dpi);
 		if (Pictures.Of(e, px) is not ImageSource s)
 		{
+			if (e.Waits)
+			{
+				// a quiet place for a photograph that is on its way
+				double q = Math.Round(box.Width * 0.12);
+				dc.DrawRoundedRectangle(Look.Row, null, new Rect(box.X + q, box.Y + q, box.Width - 2.0 * q, box.Height - 2.0 * q), 6.0, 6.0);
+			}
 			return;
+		}
+		bool fades = false;
+		if (e.Came != 0L)
+		{
+			double part = (Environment.TickCount64 - e.Came) / FadeMs;
+			if (part < 1.0 && Motion.Enabled)
+			{
+				fades = _fades = true;
+				dc.PushOpacity(0.15 + 0.85 * part);
+			}
+			else
+			{
+				e.Came = 0L;
+			}
 		}
 		double w = s is System.Windows.Media.Imaging.BitmapSource b ? b.PixelWidth / _dpi : s.Width, h = s is System.Windows.Media.Imaging.BitmapSource b2 ? b2.PixelHeight / _dpi : s.Height;
 		double k = Math.Min(1.0, Math.Min(box.Width / w, box.Height / h));
@@ -1055,7 +1165,47 @@ internal sealed class FileList : Grid
 		{
 			dc.DrawRectangle(null, Look.Hair, new Rect(at.X + 0.5, at.Y + 0.5, Math.Max(0.0, w - 1.0), Math.Max(0.0, h - 1.0)));
 		}
+		if (fades)
+		{
+			dc.Pop();
+		}
 	}
+
+	private const double FadeMs = 130.0;
+
+	private bool _fades;
+
+	private long _fadeUntil;
+
+	private bool Fade(double dt)
+	{
+		_body.InvalidateVisual();
+		return _body.IsVisible && Environment.TickCount64 < _fadeUntil;
+	}
+
+	// The next page is made ready while nothing else is to be done, so that scrolling meets pictures and not empty places.
+	private void Ahead()
+	{
+		_ahead = false;
+		if (_view != FileView.Icons || _icon < 40 || Count == 0)
+		{
+			return;
+		}
+		int px = (int)Math.Round(_icon * _dpi), left = 60;
+		double h = _body.ActualHeight;
+		int from = Math.Max(0, At(new Point(Pad + 2.0, h - 1.0), true)), to = Math.Min(Count - 1, At(new Point(Pad + 2.0, 2.0 * h), true) + _perRow);
+		for (int i = from; i <= to && left > 0; i++)
+		{
+			FileEntry e = Data.All[i];
+			if (e.PictureFor != px && FilePictures.HasPicture(e))
+			{
+				Pictures.Soon(e, px);
+				left--;
+			}
+		}
+	}
+
+	private bool _ahead;
 
 	// ----- the part that is seen
 
@@ -1127,11 +1277,23 @@ internal sealed class FileList : Grid
 		protected override void OnRender(DrawingContext dc)
 		{
 			dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, ActualWidth, ActualHeight));
+			_l.Pictures.Begin();
+			_l._fades = false;
 			using (DrawingContext rows = _rows.RenderOpen())
 			{
 				_l.Paint(rows);
 			}
 			Under();
+			if (_l._fades)
+			{
+				_l._fadeUntil = Environment.TickCount64 + (long)FadeMs + 60L;
+				Frames.Run(_l.Fade);
+			}
+			if (!_l._ahead && _l._view == FileView.Icons)
+			{
+				_l._ahead = true;
+				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)_l.Ahead);
+			}
 		}
 
 		private void Under()
@@ -1164,7 +1326,7 @@ internal sealed class FileList : Grid
 			}
 			FileEntry f = _l.Data.All[i];
 			string more = f.Drive ? f.Note ?? "" : (f.Folder ? "Folder" : f.Kind + ", " + QuickLookFile.Size(f.Size)) + (f.Changed.Year > 1980 ? "\n" + FileReader.Date(f.Changed) : "");
-			ToolTip = f.Name.Length > 0 && !f.Drive ? f.Name + "\n" + more : f.Shown + "\n" + more;
+			ToolTip = f.Name.Length > 0 && !f.Drive ? f.Name + "\n" + more + (f.Was == null ? "\n" + f.In : "") : f.Shown + "\n" + more;
 		}
 
 		private void Hover(int i)
@@ -1262,7 +1424,8 @@ internal sealed class FileList : Grid
 		{
 			base.OnMouseMove(e);
 			Point p = e.GetPosition(this);
-			if (_press is not Point from || e.LeftButton != MouseButtonState.Pressed)
+			bool right = e.RightButton == MouseButtonState.Pressed && e.LeftButton != MouseButtonState.Pressed && _on >= 0;
+			if (_press is not Point from || (e.LeftButton != MouseButtonState.Pressed && !right))
 			{
 				Hover(_l.At(p));
 				return;
@@ -1287,7 +1450,7 @@ internal sealed class FileList : Grid
 			_late = false;
 			ReleaseMouseCapture();
 			Hover(-1);
-			FilesDrag.Begin(this, _l);
+			FilesDrag.Begin(this, _l, right);
 		}
 
 		private Point _origin;
@@ -1632,7 +1795,7 @@ internal sealed class FileList : Grid
 			if (_size > 0 && e.LeftButton == MouseButtonState.Pressed)
 			{
 				// the edge follows the pointer; the name takes what is left
-				_l._shown[_size].Column.Width = Math.Clamp(_was - (x - _from), 56.0, 460.0);
+				(_l._shown[_size].Column.Width, _l._shown[_size].Column.More) = (Math.Clamp(_was - (x - _from), 56.0, 460.0), 0.0);
 				_l.Measure();
 				_l.Forget();
 				return;
@@ -1660,7 +1823,7 @@ internal sealed class FileList : Grid
 			_down = !edge && i >= 0;
 			if (edge)
 			{
-				(_size, _from, _was) = (i, e.GetPosition(this).X, _l._shown[i].Column.Width);
+				(_size, _from, _was) = (i, e.GetPosition(this).X, _l._shown[i].W);
 				CaptureMouse();
 			}
 			e.Handled = true;
@@ -1709,6 +1872,18 @@ internal sealed class FileList : Grid
 	internal void QaChoose(int i, bool range, bool toggle) => Choose(i, range, toggle, false);
 
 	internal void QaScroll(double y) => To(y, false);
+
+	internal IEnumerable<FileEntry> QaSeen()
+	{
+		for (int i = 0; i < Count; i++)
+		{
+			Rect r = RectOf(i);
+			if (r.Bottom > _top + 1.0 && r.Y < _top + _body.ActualHeight - 1.0)
+			{
+				yield return Data.All[i];
+			}
+		}
+	}
 
 	internal double QaHeight => _all;
 }

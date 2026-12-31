@@ -20,6 +20,16 @@ internal static class Program
 			Environment.ExitCode = FileNamesHelper.Run(args);   // writes the lists of file names for Quick Search and ends
 			return;
 		}
+		if (args.Length > 0 && args[0] == WindowsMenu.Switch)
+		{
+			Environment.ExitCode = WindowsMenu.Run(args);   // Windows' own menu for files, for the windows of files, and ends
+			return;
+		}
+		if (args.Length > 0 && args[0].TrimStart('-', '/').Equals("Embedding", StringComparison.OrdinalIgnoreCase))
+		{
+			Environment.ExitCode = FilesOnly.Stand();   // Windows asks for the command that opens folders and the launcher is not there
+			return;
+		}
 		if (Array.IndexOf(args, WarmStart.Switch) >= 0)
 		{
 			Environment.ExitCode = WarmStart.Run(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"));

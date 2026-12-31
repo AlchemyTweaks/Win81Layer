@@ -21,6 +21,9 @@ internal sealed class FilesLook
 
 	internal readonly Brush Page, Plain, Strip, Ink, Ink2, Row, Picked, PickedInk, PickedInk2, PickedFar, Line, Stripe, Accent, Bar, Side, SideInk, SideInk2, SideHover, SidePicked, SidePickedInk, Field, FieldEdge, Drop;
 
+	// The pieces of glass that lie on a Mac's window: their body, their rim (light from above), and the one that is chosen.
+	internal readonly Brush Glassy = Brushes.Transparent, Rim = Brushes.Transparent, Lifted = Brushes.Transparent, Sunk = Brushes.Transparent;
+
 	internal readonly Pen? RowEdge, PickedEdge, FarEdge;
 
 	internal readonly Pen Hair, DropEdge;
@@ -53,6 +56,9 @@ internal sealed class FilesLook
 		b.Freeze();
 		return b;
 	}
+
+	// Rows closer together, as the user wants them.
+	private static double Close => FilesKept.Get("close") == "1" ? 4.0 : 0.0;
 
 	private static Color Hex(int rgb) => Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
@@ -94,7 +100,7 @@ internal sealed class FilesLook
 		Plain = Page;
 		if (kind == StyleKind.Mac && Glass && WindowGlass.Whole && Page is SolidColorBrush flat)
 		{
-			Page = WindowGlass.Tint(flat.Color, Pal.Ink2, page: true);
+			Page = WindowGlass.Tint(flat.Color, Pal.Ink2);
 		}
 		Strip = Pal.HighContrast || Pal.Rest ? Pal.Page : Solid(kind == StyleKind.Windows7 ? Dark ? Hex(0x2A323D) : Hex(0xC3D6EC) : Dark ? Hex(0x181818) : Hex(0xE4E4E4));
 		Accent = Pal.ToggleOn;
@@ -115,7 +121,7 @@ internal sealed class FilesLook
 		{
 			(Picked, PickedInk, PickedInk2, PickedFar, Bar) = (SystemColors.HighlightBrush, SystemColors.HighlightTextBrush, SystemColors.HighlightTextBrush, SystemColors.HighlightBrush, Pal.Page);
 			(SidePicked, SidePickedInk) = (SystemColors.HighlightBrush, SystemColors.HighlightTextBrush);
-			(Round, RowH, SideRowH, HeadH) = (0.0, 26.0, 28.0, 26.0);
+			(Round, RowH, SideRowH, HeadH) = (0.0, 26.0 - Close, 28.0 - Close, 26.0);
 			return;
 		}
 		switch (kind)
@@ -129,9 +135,13 @@ internal sealed class FilesLook
 			Side = Glass ? WindowGlass.Tint(Pal.RailColor, Pal.RailInk2) : Pal.Rail;
 			(SideInk, SideInk2) = (Pal.RailInk, Pal.RailInk2);
 			SidePicked = Wash(0x20);
-			Field = Wash(0x0F);
-			FieldEdge = Brushes.Transparent;
-			(Round, RowH, SideRowH, HeadH) = (5.0, 24.0, 28.0, 25.0);
+			Glassy = Solid(Dark ? Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF));
+			Lifted = Solid(Dark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF));
+			Rim = Pal.Rest ? Line : Fall(Dark ? Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00), Dark ? Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2C, 0x00, 0x00, 0x00));
+			Sunk = Dark ? Glassy : Solid(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+			Field = Glassy;
+			FieldEdge = Rim;
+			(Round, RowH, SideRowH, HeadH) = (7.0, 28.0 - Close, 30.0 - Close, 28.0);
 			break;
 		case StyleKind.Windows11:
 			Picked = Tone(Dark ? (byte)0x3C : (byte)0x2E);
@@ -140,7 +150,7 @@ internal sealed class FilesLook
 			Side = Glass ? WindowGlass.Tint(Dark ? Hex(0x202020) : Hex(0xF3F3F3), Ink2) : Bar;
 			Field = Pal.Rest ? Pal.Field : Solid(Dark ? Hex(0x2D2D2D) : Colors.White);
 			FieldEdge = Wash(0x16);
-			(Round, RowH, SideRowH, HeadH) = (4.0, 28.0, 32.0, 28.0);
+			(Round, RowH, SideRowH, HeadH) = (4.0, 30.0 - Close, 32.0 - Close, 30.0);
 			break;
 		case StyleKind.Windows81:
 			Picked = Tone(Dark ? (byte)0x48 : (byte)0x38);
@@ -155,7 +165,7 @@ internal sealed class FilesLook
 			SidePicked = Tone(0x38);
 			Field = Page;
 			FieldEdge = Wash(0x34);
-			(Round, RowH, SideRowH, HeadH) = (0.0, 22.0, 24.0, 25.0);
+			(Round, RowH, SideRowH, HeadH) = (0.0, 22.0 - Close, 24.0 - Close, 25.0);
 			break;
 		default:
 			Picked = Fall(Mix(tone, Dark, 0.10), Mix(tone, Dark, 0.30));
@@ -170,7 +180,7 @@ internal sealed class FilesLook
 			SidePicked = Picked;
 			Field = Page;
 			FieldEdge = Wash(0x3C);
-			(Round, RowH, SideRowH, HeadH) = (3.0, 22.0, 24.0, 25.0);
+			(Round, RowH, SideRowH, HeadH) = (3.0, 22.0 - Close, 24.0 - Close, 25.0);
 			break;
 		}
 	}
@@ -274,6 +284,8 @@ internal sealed class FilesButton : Button
 		}
 	}
 
+	internal bool QaOnlySign => _word.Length == 0 && _sign.Length > 0 && !_menu;
+
 	private double Side => _word.Length > 0 ? 9.0 : 6.0;
 
 	protected override Size MeasureOverride(Size available)
@@ -317,7 +329,7 @@ internal sealed class FilesButton : Button
 
 	protected override void OnRender(DrawingContext dc)
 	{
-		double w = ActualWidth, h = ActualHeight, r = Round ? h / 2.0 : _look.Kind == StyleKind.Mac ? 6.0 : _look.Kind == StyleKind.Windows11 ? 4.0 : _look.Round;
+		double w = ActualWidth, h = ActualHeight, r = Round || _look.Kind == StyleKind.Mac ? h / 2.0 : _look.Kind == StyleKind.Windows11 ? 4.0 : _look.Round;
 		Rect all = new Rect(0.0, 0.0, w, h);
 		dc.DrawRectangle(Brushes.Transparent, null, all);
 		Make();

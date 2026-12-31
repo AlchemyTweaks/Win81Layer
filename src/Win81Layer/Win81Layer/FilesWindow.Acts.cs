@@ -104,14 +104,85 @@ internal sealed partial class FilesWindow
 
 	private void Rename()
 	{
-		if (_front.Picked.Count == 1)
+		FileEntry[] p = _front.Picked.Where(e => !e.Drive && e.Role == null && e.Was == null).ToArray();
+		if (p.Length > 0)
 		{
-			_front.Rename(_front.Picked[0]);
+			_together = p.Length > 1 ? p : null;
+			_front.Rename(_front.Focused is FileEntry f && Array.IndexOf(p, f) >= 0 ? f : p[0]);
+			if (p.Length > 1)
+			{
+				Say("One name for all " + p.Length.ToString("N0") + ": each gets a number behind it");
+			}
 		}
+	}
+
+	private FileEntry[]? _together;   // several that get one name
+
+	private HashSet<string>? _many;   // names that are chosen as soon as the folder shows them
+
+	// "Trip.jpg" for three of them: "Trip (1).jpg", "Trip (2).png", "Trip (3).jpg", as Windows does it.
+	private string? RenamedAll(FileEntry first, string name, FileEntry[] all)
+	{
+		string stem = first.Folder ? name : Path.GetFileNameWithoutExtension(name);
+		if (name != Path.GetFileName(name) || stem.Trim().Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+		{
+			Say("A name cannot be empty or contain \\ / : * ? \" < > |");
+			return "";
+		}
+		FileEntry[] order = all.Where(e => e != first).Prepend(first).ToArray();
+		int left = 0;
+		List<string> now = new List<string>();
+		FileUndo.Group("rename of " + all.Length + " items", delegate
+		{
+			int n = 1;
+			foreach (FileEntry e in order)
+			{
+				string dir = Path.GetDirectoryName(e.Path)!, to;
+				do
+				{
+					to = stem + " (" + n++ + ")" + (e.Folder ? "" : Path.GetExtension(e.Name));
+				}
+				while (!to.Equals(e.Name, StringComparison.OrdinalIgnoreCase) && FileUndo.There(Path.Combine(dir, to)));
+				if (to == e.Name || FileShell.TryRename(e.Path, to) == null)
+				{
+					now.Add(to);
+				}
+				else
+				{
+					left++;
+				}
+			}
+		});
+		Say(left == 0 ? all.Length.ToString("N0") + " items renamed. Ctrl+Z puts it back." : left + " could not be renamed: a program may be using them");
+		if (Finding)
+		{
+			Find();
+		}
+		else if (_front == _list)
+		{
+			_many = new HashSet<string>(now, StringComparer.OrdinalIgnoreCase);
+			Read(true, 0.0, now.FirstOrDefault());
+		}
+		else
+		{
+			ReadColumn(_front, Path.GetDirectoryName(first.Path)!, now.FirstOrDefault());
+		}
+		return null;
 	}
 
 	private string? Renamed(FileEntry e, string name)
 	{
+		FileEntry[]? all = _together;
+		_together = null;
+		if (all != null && _front.PickedCount == all.Length && Array.IndexOf(all, e) >= 0)
+		{
+			if (RenamedAll(e, name, all) is not string wrong)
+			{
+				return null;
+			}
+			_together = all;
+			return wrong;
+		}
 		string? trouble = FileShell.TryRename(e.Path, name);
 		if (trouble != null)
 		{
@@ -182,7 +253,9 @@ internal sealed partial class FilesWindow
 		(string Kept, string Was)[] back = _front.Picked.Where(e => e.Was != null).Select(e => (e.Path, Path.Combine(e.Was!, e.Name))).ToArray();
 		FileShell.Work("put back", delegate
 		{
-			int left = back.Count(b => !FileUndo.PutBack(b.Kept, b.Was));
+			string[] did = back.Where(b => FileUndo.PutBack(b.Kept, b.Was)).Select(b => b.Was).ToArray();
+			FileUndo.Returned(did);
+			int left = back.Length - did.Length;
 			Dispatcher.BeginInvoke((Action)delegate
 			{
 				Say(left == 0 ? back.Length == 1 ? "Back in " + Path.GetDirectoryName(back[0].Was) : back.Length + " items are back where they were" : left + " could not go back: something with the same name is there");
@@ -225,7 +298,18 @@ internal sealed partial class FilesWindow
 
 	private void Share() => FileVerbs.Share(Paths);
 
-	private void Properties() => FileShell.Properties(_front.PickedCount > 0 ? _front.Picked[0].Path : FilePlace.IsMade(_tab.Place) ? _tab.Place == FilePlace.Bin ? "::{645FF040-5081-101B-9F08-00AA002F954E}" : "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : _tab.Place);
+	private void Properties()
+	{
+		if (_front.PickedCount > 1 && Paths.Length == _front.PickedCount)
+		{
+			System.Drawing.Point at = System.Windows.Forms.Cursor.Position;
+			WindowsMenu.Show(Paths, ground: false, at.X, at.Y, all: false, "properties");   // one window for all of them
+			return;
+		}
+		PropertiesOfOne();
+	}
+
+	private void PropertiesOfOne() => FileShell.Properties(_front.PickedCount > 0 ? _front.Picked[0].Path : FilePlace.IsMade(_tab.Place) ? _tab.Place == FilePlace.Bin ? "::{645FF040-5081-101B-9F08-00AA002F954E}" : "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : _tab.Place);
 
 	private void CopyPath()
 	{
@@ -235,6 +319,106 @@ internal sealed partial class FilesWindow
 			FileShell.CopyPaths(p, quoted: false);
 			Say(p.Length == 1 ? "Path copied" : "Paths copied");
 		}
+	}
+
+	// A path, or a line of the details, onto the clipboard.
+	private void CopyThis(string text)
+	{
+		FileShell.CopyPath(text, quoted: false);
+		Say(Path.IsPathFullyQualified(text) ? "Path copied" : "Copied");
+	}
+
+	private void WayMenu(string path, UIElement at)
+	{
+		bool made = FilePlace.IsMade(path), file = !made && File.Exists(path);
+		string? kept = null;
+		try { kept = Clipboard.ContainsText() ? Clipboard.GetText().Trim().Trim('"') : null; }
+		catch { }
+		string? to = kept is { Length: > 2 and < 1000 } && Path.IsPathRooted(kept) ? kept : null;
+		ContextMenu m = Menu(
+			made ? null : Leaf("Copy path", 0xF0E3, () => CopyThis(path)),
+			made ? null : Leaf("Copy path in quotes", 0xE9B1, () => FileShell.CopyPath(path, quoted: true)),
+			Leaf("Type a path (Ctrl+L)", 0xE70F, () => Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)(() => _way.Type()))),
+			to != null ? Leaf("Paste and go there", 0xE77F, () => GoTyped(to)) : null,
+			TaskbarContextMenu.Sep(),
+			file ? null : Leaf("Open in a new tab", 0xE710, () => NewTab(path)),
+			made ? null : Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(file ? Path.GetDirectoryName(path)! : path, powershell: true)),
+			TaskbarContextMenu.Sep(),
+			TaskbarContextMenu.Check("Show the path as text (C:\\\u2026)", FileWay.Plainly, on =>
+			{
+				FilesKept.Set("way", on ? "text" : null);
+				foreach (FilesWindow w in Open_)
+				{
+					w._way.Again();
+				}
+			}));
+		m.PlacementTarget = at;
+		m.Placement = PlacementMode.MousePoint;
+		m.IsOpen = true;
+	}
+
+	// What narrows a search: written into the field as words, so it can be changed there as well.
+	private ContextMenu SearchMenu()
+	{
+		string now = _search.Text;
+		object Row(string key, string word, string name) => TaskbarContextMenu.Choice(name, now.Contains(key + ":" + word, StringComparison.OrdinalIgnoreCase), () => Narrow(key, word));
+		return Menu(
+			TaskbarContextMenu.Sub("Kind", 0xE8FD, FileWish.Kinds.Select(k => Row("kind", k.Word, k.Name)).ToArray()),
+			TaskbarContextMenu.Sub("Size", 0xE9A6, FileWish.Sizes.Select(s => Row("size", s.Word, s.Name)).ToArray()),
+			TaskbarContextMenu.Sub("Changed", 0xE787, FileWish.Dates.Select(d => Row("date", d.Word, d.Name)).ToArray()),
+			TaskbarContextMenu.Sep(),
+			Leaf("Clear", 0xE894, delegate
+			{
+				_search.Text = "";
+				_search.Focus();
+			}, now.Length > 0));
+	}
+
+	private void Narrow(string key, string word)
+	{
+		List<string> words = _search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+		bool had = words.RemoveAll(w => w.Equals(key + ":" + word, StringComparison.OrdinalIgnoreCase)) > 0;
+		words.RemoveAll(w => w.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase));
+		if (!had)
+		{
+			words.Add(key + ":" + word);
+		}
+		_search.Text = string.Join(' ', words) + (words.Count > 0 ? " " : "");
+		_search.CaretIndex = _search.Text.Length;
+		Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)(() => _search.Focus()));
+	}
+
+	// Windows' own menu for what is chosen, or for the folder.
+	private void NativeMenu(bool all, bool ground = false)
+	{
+		string[] p = ground ? Array.Empty<string>() : _front.Picked.Where(e => e.Was == null).Select(e => e.Path).ToArray();
+		System.Drawing.Point at = System.Windows.Forms.Cursor.Position;
+		if (p.Length > 0)
+		{
+			WindowsMenu.Show(p, ground: false, at.X, at.Y, all);
+		}
+		else if (_tab.Place != FilePlace.Bin)
+		{
+			WindowsMenu.Show(new[] { _tab.Place == FilePlace.Computer ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : _tab.Place }, ground: true, at.X, at.Y, all);
+		}
+	}
+
+	// Dropped with the right button: what is to happen is asked.
+	private void Drop(string[] files, string target, DragDropEffects how)
+	{
+		if (!FilesDrag.Right || target == FilePlace.Bin)
+		{
+			FilesDrag.Drop(files, target, how);
+			return;
+		}
+		ContextMenu m = Menu(
+			Leaf("Copy here", 0xE8C8, () => FilesDrag.Drop(files, target, DragDropEffects.Copy)),
+			Leaf("Move here", 0xE8DE, () => FilesDrag.Drop(files, target, DragDropEffects.Move)),
+			Leaf("Make shortcuts here", 0xE71B, () => FilesDrag.Drop(files, target, DragDropEffects.Link)),
+			TaskbarContextMenu.Sep(),
+			Leaf("Cancel", 0xE711, delegate { }));
+		m.Placement = PlacementMode.MousePoint;
+		Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate { m.IsOpen = true; });   // (the drop itself has to end first)
 	}
 
 	private void Peek()
@@ -268,6 +452,12 @@ internal sealed partial class FilesWindow
 		if (Uri.TryCreate(t, UriKind.Absolute, out Uri? u) && u.Scheme is "http" or "https" or "ms-settings")
 		{
 			FileShell.Open(t);
+			return;
+		}
+		// places only Windows can show: a computer of the network with its shares, and those of the shell itself
+		if (t.StartsWith(@"\\", StringComparison.Ordinal) || t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || t.StartsWith("::{", StringComparison.Ordinal))
+		{
+			FileBrowser.InWindows(t, null);
 			return;
 		}
 		Say("There is no \u201C" + t + "\u201D");
@@ -318,7 +508,10 @@ internal sealed partial class FilesWindow
 		{
 			switch (k)
 			{
-			case Key.T when !shift:
+			case Key.T when shift:
+				TabBack();
+				return true;
+			case Key.T:
 				NewTab(_tab.Place);
 				return true;
 			case Key.W:
@@ -378,6 +571,9 @@ internal sealed partial class FilesWindow
 			_search.Focus();
 			_search.SelectAll();
 			return true;
+		case Key.F11:
+			WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+			return true;
 		case Key.BrowserBack:
 			Back();
 			return true;
@@ -413,9 +609,16 @@ internal sealed partial class FilesWindow
 			case Key.V:
 				Paste();
 				return true;
-			case Key.Z:
+			case Key.Z when !shift:
 				FileUndo.Said = Say;
 				FileUndo.Back();
+				return true;
+			case Key.Z or Key.Y:
+				FileUndo.Said = Say;
+				FileUndo.Again();
+				return true;
+			case Key.D when !shift:
+				Delete(false);
 				return true;
 			case Key.N:
 				NewFolder();
@@ -618,6 +821,11 @@ internal sealed partial class FilesWindow
 		rows.Add(TaskbarContextMenu.Check("Details", _detailsOn, _ => DetailsSwitch()));
 		rows.Add(TaskbarContextMenu.Check("Hidden files", _hidden, _ => Hidden()));
 		rows.Add(TaskbarContextMenu.Check("Endings of names (.txt, .jpg)", !_ends, _ => Ends()));
+		rows.Add(TaskbarContextMenu.Check("Rows closer together", FilesKept.Get("close") == "1", on =>
+		{
+			FilesKept.Set("close", on ? "1" : null);
+			Restyle();
+		}));
 		rows.Add(TaskbarContextMenu.Check("Folders first", FilesKept.Get("mixed") != "1", on =>
 		{
 			FilesKept.Set("mixed", on ? null : "1");
@@ -642,6 +850,7 @@ internal sealed partial class FilesWindow
 		List<object> rows = FilesLook.Choices.Select(c => (object)TaskbarContextMenu.Choice(c.Name, now == c.Id, delegate
 		{
 			SettingsStore.Update(s => s.FilesStyle = c.Id);
+			FilesOnly.Follow();
 			Restyle();
 		})).ToList();
 		rows.Add(TaskbarContextMenu.Sep());
@@ -650,6 +859,7 @@ internal sealed partial class FilesWindow
 			Ask("Folders will open in Windows' own File Explorer. These windows come back in PC settings, under Files.", "Use it", delegate
 			{
 				SettingsStore.Update(s => s.OwnFiles = false);
+				FilesOnly.Follow();
 				InWindows();
 				foreach (FilesWindow w in Open_.ToArray())
 				{
@@ -667,6 +877,7 @@ internal sealed partial class FilesWindow
 		return Menu(
 			Kind == StyleKind.Mac ? TaskbarContextMenu.Sub("New", 0xE710, Real ? NewRows() : new object[] { TaskbarContextMenu.Disabled("Nothing can be made here") }) : null,
 			undo != null ? Leaf("Undo " + undo, 0xE7A7, delegate { FileUndo.Said = Say; FileUndo.Back(); }) : null,
+			FileUndo.NextAgain is string again ? Leaf("Redo " + again, 0xE7A6, delegate { FileUndo.Said = Say; FileUndo.Again(); }) : null,
 			TaskbarContextMenu.Sep(),
 			Kind == StyleKind.Mac ? Leaf("Cut", 0xE8C6, Cut, Any) : null,
 			Kind == StyleKind.Mac ? Leaf("Copy", 0xE8C8, Copy, Any) : null,
@@ -676,7 +887,7 @@ internal sealed partial class FilesWindow
 			Leaf("Select the others", 0xE8E6, _front.PickOthers, _front.Count > 0),
 			TaskbarContextMenu.Sep(),
 			Leaf("Keep this folder at the side", 0xE718, () => _side.Put(new[] { _tab.Place }, 999), !made && !FilesKept.Favourites().Contains(_tab.Place, StringComparer.OrdinalIgnoreCase)),
-			Leaf("Copy path", 0xE8C8, CopyPath, !made || Any),
+			Leaf("Copy path", 0xF0E3, CopyPath, !made || Any),
 			Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(_tab.Place, powershell: true), !made),
 			_tab.Place == FilePlace.Bin ? TaskbarContextMenu.EmptyBinRow() : null,
 			TaskbarContextMenu.Sep(),
@@ -694,7 +905,7 @@ internal sealed partial class FilesWindow
 		TaskbarContextMenu.Sep(),
 		Leaf("Select all", 0xE8B3, _front.PickAll, _front.Count > 0),
 		TaskbarContextMenu.Sep(),
-		Leaf("Delete", 0xE74D, () => Delete(false), Any), Leaf("Rename", 0xE8AC, Rename, One),
+		Leaf("Delete", 0xE74D, () => Delete(false), Any), Leaf("Rename", 0xE8AC, Rename, Any),
 		TaskbarContextMenu.Sep(),
 		TaskbarContextMenu.Sub("New", 0xE710, Real ? NewRows() : new object[] { TaskbarContextMenu.Disabled("Nothing can be made here") }),
 		TaskbarContextMenu.Sub("Sort by", 0xE8CB, SortRows()),
@@ -710,9 +921,9 @@ internal sealed partial class FilesWindow
 		TaskbarContextMenu.Sep(), Leaf("Close", 0xE8BB, Close));
 
 	private ContextMenu HomeMenu81() => Menu(
-		Leaf("Copy", 0xE8C8, Copy, Any), Leaf("Cut", 0xE8C6, Cut, Any), Leaf("Paste", 0xE77F, Paste, Real && DesktopShell.CanPaste()), Leaf("Copy path", 0xE8C8, CopyPath),
+		Leaf("Copy", 0xE8C8, Copy, Any), Leaf("Cut", 0xE8C6, Cut, Any), Leaf("Paste", 0xE77F, Paste, Real && DesktopShell.CanPaste()), Leaf("Copy path", 0xF0E3, CopyPath),
 		TaskbarContextMenu.Sep(),
-		Leaf("Delete", 0xE74D, () => Delete(false), Any), Leaf("Rename", 0xE8AC, Rename, One),
+		Leaf("Delete", 0xE74D, () => Delete(false), Any), Leaf("Rename", 0xE8AC, Rename, Any),
 		TaskbarContextMenu.Sub("New item", 0xE710, Real ? NewRows() : new object[] { TaskbarContextMenu.Disabled("Nothing can be made here") }),
 		FileUndo.Next is string undo ? Leaf("Undo " + undo, 0xE7A7, delegate { FileUndo.Said = Say; FileUndo.Back(); }) : null,
 		TaskbarContextMenu.Sep(),
@@ -767,7 +978,7 @@ internal sealed partial class FilesWindow
 			TaskbarContextMenu.Sep(),
 			own ? Leaf("Remove from the side", 0xE77A, () => _side.Remove(place)) : null,
 			place == FilePlace.Bin ? TaskbarContextMenu.EmptyBinRow() : null,
-			!made ? Leaf("Copy path", 0xE8C8, () => FileShell.CopyPath(place, quoted: false)) : null,
+			!made ? Leaf("Copy path", 0xF0E3, () => FileShell.CopyPath(place, quoted: false)) : null,
 			!made ? Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(place, powershell: true)) : null,
 			place.Length == 3 && Array.Find(FileDrives.Last, d => d.Path == place) is { Type: DriveType.Removable } ? Leaf("Eject", 0xF847, () => FileShell.Verb(place, "eject", null)) : null,
 			!made ? TaskbarContextMenu.Sep() : null,
@@ -817,32 +1028,12 @@ internal sealed partial class FilesWindow
 	private void FileMenu(FileList l, FileEntry? e, bool keys)
 	{
 		Front(l);
-		ContextMenu m;
-		IReadOnlyList<FileEntry> picked = l.Picked;
-		if (e == null)
+		if (!keys && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e?.Was == null && _tab.Place != FilePlace.Bin)
 		{
-			m = GroundMenu();
+			NativeMenu(all: true, ground: e == null);   // Shift and the right button: Windows' own at once
+			return;
 		}
-		else if (e.Was != null)
-		{
-			m = Menu(Leaf("Put back", 0xE7A7, PutBack), TaskbarContextMenu.Sep(), Leaf("Delete for good", 0xE74D, () => Delete(true)), TaskbarContextMenu.EmptyBinRow());
-		}
-		else if (e.Drive)
-		{
-			string place = e.Path;
-			m = Menu(Leaf("Open", 0xE838, () => Go(place)), Leaf("Open in a new tab", 0xE710, () => NewTab(place)), TaskbarContextMenu.Sep(),
-				Leaf("Keep it at the side", 0xE718, () => _side.Put(new[] { place }, 999)), Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(place, powershell: true)),
-				Array.Find(FileDrives.Last, d => d.Path == place) is { Type: DriveType.Removable } ? Leaf("Eject", 0xF847, () => FileShell.Verb(place, "eject", null)) : null,
-				TaskbarContextMenu.Sep(), Leaf("Properties", 0xE946, () => FileShell.Properties(place)));
-		}
-		else if (picked.Count > 1)
-		{
-			m = FileContextMenu.Build(new DesktopPick(e.Path, e.Folder, picked.Select(p => p.Path).ToArray()), null);
-		}
-		else
-		{
-			m = FileContextMenu.Build(e.Path, e.Folder, () => OpenOne(e, false), null, new FileContextMenu.Here(() => l.Rename(e), e.Folder ? () => NewTab(e.Path) : null, e.Folder ? () => _side.Put(new[] { e.Path }, 999) : null, () => FileBrowser.InWindows(Path.GetDirectoryName(e.Path) ?? "", e.Path), Finding ? () => Go(e.In, e.Name) : null));
-		}
+		ContextMenu m = MenuFor(l, e);
 		m.PlacementTarget = l;
 		if (keys && e != null && l.PlaceOf(e) is Rect at)
 		{
@@ -857,6 +1048,39 @@ internal sealed partial class FilesWindow
 		m.IsOpen = true;
 	}
 
+	private ContextMenu MenuFor(FileList l, FileEntry? e)
+	{
+		Action native = () => NativeMenu(all: false);
+		ContextMenu m;
+		IReadOnlyList<FileEntry> picked = l.Picked;
+		if (e == null)
+		{
+			m = GroundMenu();
+		}
+		else if (e.Was != null)
+		{
+			m = Menu(Leaf("Put back", 0xE7A7, PutBack), TaskbarContextMenu.Sep(), Leaf("Delete for good", 0xE74D, () => Delete(true)), TaskbarContextMenu.EmptyBinRow());
+		}
+		else if (e.Drive)
+		{
+			string place = e.Path;
+			m = Menu(Leaf("Open", 0xE838, () => Go(place)), Leaf("Open in a new tab", 0xE710, () => NewTab(place)), TaskbarContextMenu.Sep(),
+				Leaf("Copy path", 0xF0E3, () => CopyThis(place)), Leaf("Keep it at the side", 0xE718, () => _side.Put(new[] { place }, 999)), Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(place, powershell: true)),
+				Array.Find(FileDrives.Last, d => d.Path == place) is { Type: DriveType.Removable } ? Leaf("Eject", 0xF847, () => FileShell.Verb(place, "eject", null)) : null,
+				Leaf("Full Windows menu", 0xE8FD, native),
+				TaskbarContextMenu.Sep(), Leaf("Properties", 0xE946, () => FileShell.Properties(place)));
+		}
+		else if (picked.Count > 1)
+		{
+			m = FileContextMenu.Build(new DesktopPick(e.Path, e.Folder, picked.Select(p => p.Path).ToArray()), native, Properties, Rename);
+		}
+		else
+		{
+			m = FileContextMenu.Build(e.Path, e.Folder, () => OpenOne(e, false), native, new FileContextMenu.Here(() => l.Rename(e), e.Folder ? () => NewTab(e.Path) : null, e.Folder ? () => _side.Put(new[] { e.Path }, 999) : null, () => FileBrowser.InWindows(Path.GetDirectoryName(e.Path) ?? "", e.Path), Finding ? () => Go(e.In, e.Name) : null));
+		}
+		return m;
+	}
+
 	private ContextMenu GroundMenu()
 	{
 		if (_tab.Place == FilePlace.Bin)
@@ -867,14 +1091,32 @@ internal sealed partial class FilesWindow
 			TaskbarContextMenu.Sub("View", 0xE80A, ViewRows()), TaskbarContextMenu.Sub("Sort by", 0xE8CB, SortRows()), Leaf("Refresh", 0xE72C, () => Reload()),
 			TaskbarContextMenu.Sep(),
 			Leaf("Paste", 0xE77F, Paste, Real && DesktopShell.CanPaste()),
+			Real && DesktopShell.CanPaste() ? Leaf("Paste as shortcuts", 0xE71B, PasteLinks) : null,
 			FileUndo.Next is string undo ? Leaf("Undo " + undo, 0xE7A7, delegate { FileUndo.Said = Say; FileUndo.Back(); }) : null,
+			FileUndo.NextAgain is string again ? Leaf("Redo " + again, 0xE7A6, delegate { FileUndo.Said = Say; FileUndo.Again(); }) : null,
 			Real ? TaskbarContextMenu.Sub("New", 0xE710, NewRows()) : null,
 			TaskbarContextMenu.Sep(),
+			Real ? Leaf("Copy path", 0xF0E3, () => CopyThis(_tab.Place)) : null,
 			Real ? Leaf("Keep this folder at the side", 0xE718, () => _side.Put(new[] { _tab.Place }, 999)) : null,
 			Real ? Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(_tab.Place, powershell: true)) : null,
+			_tab.Place == FilePlace.Computer ? Leaf("Connect a network drive\u2026", 0xE8CE, () => TaskbarContextMenu.LaunchWith("rundll32.exe", "shell32.dll,SHHelpShortcuts_RunDLL Connect")) : null,
+			_tab.Place == FilePlace.Computer ? Leaf("Disk Management", 0xEDA2, () => TaskbarContextMenu.Launch("diskmgmt.msc")) : null,
 			Leaf("Show in Windows' File Explorer", 0xEC50, InWindows),
+			Leaf("Full Windows menu", 0xE8FD, () => NativeMenu(all: false, ground: true)),
 			TaskbarContextMenu.Sep(),
 			Leaf("Properties", 0xE946, Properties));
+	}
+
+	private void PasteLinks()
+	{
+		string[] files;
+		try { files = Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList().Cast<string>().ToArray() : Array.Empty<string>(); }
+		catch { files = Array.Empty<string>(); }
+		if (files.Length > 0)
+		{
+			Expect();
+			FilesDrag.Drop(files, _tab.Place, DragDropEffects.Link);
+		}
 	}
 
 	// ----- the view by columns: each folder opens beside the one it is in

@@ -137,6 +137,15 @@ public static class Look
 
 	public static Thickness FieldEdge => new Thickness(Premium ? 1.0 : 2.0);
 
+	// The button at the end of a field ("clear", "reveal"): what lights up under the pointer stays inside the field's round corner.
+	public static Thickness FieldChipMargin => Premium ? new Thickness(4.0, 3.0, 3.0, 3.0) : default;
+
+	public static CornerRadius FieldChipRadius => Round(5.0);
+
+	public static bool FieldQuiet => Premium;   // (seen from the styles, which cannot reach what is internal)
+
+	public static double FieldCross => Premium ? 1.5 : 2.5;
+
 	public static Thickness TipEdge => new Thickness(Premium ? 1.0 : 2.0);
 
 	public static double FocusRadius => Premium ? 8.0 : 0.0;

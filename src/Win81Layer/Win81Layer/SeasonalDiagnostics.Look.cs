@@ -236,6 +236,10 @@ internal static partial class SeasonalDiagnostics
 		{
 			return RunDaylight(outDir);
 		}
+		if (moreIcons.Contains("straight"))
+		{
+			return RunStraight(outDir);
+		}
 		AppSettings s = RestSettings(SettingsStore.Load());
 		s.TaskbarSize = "Large";
 		s.TaskbarAlignment = "Center";

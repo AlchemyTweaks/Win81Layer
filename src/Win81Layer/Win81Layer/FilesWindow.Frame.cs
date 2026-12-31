@@ -73,7 +73,9 @@ internal sealed partial class FilesWindow
 			Typed = GoTyped,
 			Inside = InsideMenu,
 			Dropped = Drop,
-			Left = delegate { _front.TakeKeys(); }
+			Left = delegate { _front.TakeKeys(); },
+			Copied = CopyThis,
+			Menu = WayMenu
 		};
 		_strip = new FileTabs(_look)
 		{
@@ -116,6 +118,16 @@ internal sealed partial class FilesWindow
 		if (on != null)
 		{
 			_marks.Add((b, on));
+		}
+		if (act == Back || act == Ahead)
+		{
+			bool back = act == Back;
+			b.Named(name + "\nThe right button shows where to");
+			b.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
+			{
+				e.Handled = true;
+				Below(WayBack(back), b);
+			};
 		}
 		return b;
 	}
@@ -172,10 +184,16 @@ internal sealed partial class FilesWindow
 	private Grid SearchBox(double width, double height)
 	{
 		Grid field = new Grid { Width = width, Height = height, VerticalAlignment = VerticalAlignment.Center };
-		field.Children.Add(new Border { Background = _look.Field, BorderBrush = _look.FieldEdge, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 6.0, StyleKind.Windows11 => 5.0, StyleKind.Windows7 => 2.0, _ => 0.0 }), SnapsToDevicePixels = true });
+		field.Children.Add(new Border { Background = _look.Field, BorderBrush = _look.FieldEdge, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => height / 2.0, StyleKind.Windows11 => 5.0, StyleKind.Windows7 => 2.0, _ => 0.0 }), SnapsToDevicePixels = true });
 		bool right = Kind is StyleKind.Windows81 or StyleKind.Windows7 or StyleKind.Windows11;
-		TextBlock lens = new TextBlock { Text = "\uE721", FontFamily = PcSettingsWindow.Glyphs, FontSize = 12.5, Foreground = _look.Ink2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(9.0, 0.0, 9.0, 0.0), IsHitTestVisible = false };
-		Thickness room = right ? new Thickness(9.0, 0.0, 28.0, 1.0) : new Thickness(28.0, 0.0, 8.0, 1.0);
+		TextBlock lens = new TextBlock { Text = "\uE721", FontFamily = PcSettingsWindow.Glyphs, FontSize = 12.5, Foreground = _look.Ink2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Padding = new Thickness(right ? 6.0 : 11.0, 4.0, right ? 9.0 : 6.0, 4.0), Background = Brushes.Transparent, Cursor = Cursors.Arrow, ToolTip = "Kind, size and date" };
+		AutomationProperties.SetName(lens, "Narrow the search");
+		lens.MouseLeftButtonDown += delegate(object _, MouseButtonEventArgs e)
+		{
+			e.Handled = true;
+			Below(SearchMenu(), lens);
+		};
+		Thickness room = right ? new Thickness(9.0, 0.0, 28.0, 1.0) : new Thickness(31.0, 0.0, 12.0, 1.0);
 		_cue = Text("Search", 13.0, _look.Ink2);
 		_cue.Margin = new Thickness(room.Left + 2.0, 0.0, room.Right, 1.0);
 		_cue.IsHitTestVisible = false;
@@ -260,8 +278,15 @@ internal sealed partial class FilesWindow
 		if (Kind != StyleKind.Windows7)
 		{
 			Grid details = new Grid { Visibility = Visibility.Collapsed };
-			details.Children.Add(_details);
-			details.Children.Add(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), IsHitTestVisible = false });
+			if (Kind == StyleKind.Mac)
+			{
+				details.Children.Add(Pane(_details, new Thickness(2.0, 2.0, 8.0, 2.0)));
+			}
+			else
+			{
+				details.Children.Add(_details);
+				details.Children.Add(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), IsHitTestVisible = false });
+			}
 			details.Children.Add(Edge(false));
 			_detailsHolder = details;
 			g.Children.Add(At(details, 0, 2));
@@ -303,25 +328,98 @@ internal sealed partial class FilesWindow
 		return b;
 	}
 
-	private void Sides()
+	// A pane of glass that lies on the window, with the light on its upper edge.
+	private Border Pane(UIElement inside, Thickness margin, Brush? body = null)
 	{
-		double w = ActualWidth > 0.0 ? ActualWidth : Width;
-		bool side = _sideOn && w >= 560.0, details = _detailsOn && (Kind == StyleKind.Windows7 || w >= (side ? _sideWidth : 0.0) + _detailsWidth + 260.0);
-		_sideColumn.Width = new GridLength(side ? _sideWidth : Kind == StyleKind.Mac ? 0.0 : 0.0);
-		_sideHolder.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
+		Border pane = new Border { Margin = margin, CornerRadius = new CornerRadius(PaneRound), Background = body ?? _look.Glassy, BorderBrush = _look.Rim, BorderThickness = new Thickness(1.0), Child = inside };
+		return pane;
+	}
+
+	private const double PaneRound = 12.0, PaneEdge = 8.0;
+
+	// Buttons that belong together, in one capsule of glass.
+	private Border Capsule(params UIElement[] parts) => new Border { Height = 32.0, CornerRadius = new CornerRadius(16.0), Background = _look.Glassy, BorderBrush = _look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(1.0), VerticalAlignment = VerticalAlignment.Center, Child = Row(parts) };
+
+	// The window's own colour everywhere but under the side, which has its own piece of glass.
+	private sealed class Ground : FrameworkElement
+	{
+		private readonly Brush _body;
+
+		private readonly Func<double> _side;
+
+		internal Ground(Brush body, Func<double> side)
+		{
+			(_body, _side) = (body, side);
+			IsHitTestVisible = false;
+		}
+
+		protected override void OnRender(DrawingContext dc)
+		{
+			Rect all = new Rect(RenderSize);
+			double w = _side();
+			if (w < 30.0 || all.Height < 40.0)
+			{
+				dc.DrawRectangle(_body, null, all);
+				return;
+			}
+			CombinedGeometry g = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(all), new RectangleGeometry(new Rect(PaneEdge + 0.5, PaneEdge + 0.5, w - PaneEdge - 1.0, all.Height - 2.0 * PaneEdge - 1.0), PaneRound, PaneRound));
+			g.Freeze();
+			dc.DrawGeometry(_body, null, g);
+		}
+	}
+
+	private Ground? _ground;
+
+	private readonly Spring _sideNow = new Spring(0.0, 0.26, 1.0, 0.5), _detailsNow = new Spring(0.0, 0.26, 1.0, 0.5);
+
+	private bool SidesMove(double dt)
+	{
+		bool more = _sideNow.Step(dt) | _detailsNow.Step(dt);
+		if (_over)
+		{
+			return false;
+		}
+		Widths(more);
+		return more;
+	}
+
+	private void Widths(bool moving)
+	{
+		double side = Math.Max(0.0, _sideNow.Value), details = Math.Max(0.0, _detailsNow.Value);
+		_sideColumn.Width = new GridLength(side);
+		_sideHolder.Visibility = side > 1.0 ? Visibility.Visible : Visibility.Collapsed;
 		if (_detailsRow != null)
 		{
-			_detailsRow.Height = new GridLength(details ? 64.0 : 0.0);
+			_detailsRow.Height = new GridLength(details);
 		}
 		else
 		{
-			_detailsColumn.Width = new GridLength(details ? _detailsWidth : 0.0);
+			_detailsColumn.Width = new GridLength(details);
 		}
-		_detailsHolder.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
+		_detailsHolder.Visibility = details > 1.0 ? Visibility.Visible : Visibility.Collapsed;
+		_ground?.InvalidateVisual();
+	}
+
+	private void Sides(bool gently = false)
+	{
+		double w = ActualWidth > 0.0 ? ActualWidth : Width;
+		bool side = _sideOn && w >= 560.0, details = _detailsOn && (Kind == StyleKind.Windows7 || w >= (side ? _sideWidth : 0.0) + _detailsWidth + 260.0);
+		(double sideTo, double detailsTo) = (side ? _sideWidth + (Kind == StyleKind.Mac ? PaneEdge : 0.0) : 0.0, details ? _detailsRow != null ? 64.0 : _detailsWidth : 0.0);
+		if (gently && Motion.Enabled && IsLoaded)
+		{
+			(_sideNow.Target, _detailsNow.Target) = (sideTo, detailsTo);
+			Frames.Run(SidesMove);
+		}
+		else if (_sideNow.Target != sideTo || _detailsNow.Target != detailsTo || _sideNow.Resting && _detailsNow.Resting)   // (a window that only changes its size does not stop the movement)
+		{
+			_sideNow.Jump(sideTo);
+			_detailsNow.Jump(detailsTo);
+			Widths(false);
+		}
 		if (Kind == StyleKind.Mac && _macRoom != null)
 		{
 			// without the side the three lights stand on the bar itself
-			_macRoom.Width = new GridLength(side || !_keys.AtLeft ? 0.0 : WindowButtons.MacRoom + 12.0);
+			_macRoom.Width = new GridLength(side || !_keys.AtLeft ? 0.0 : WindowButtons.MacRoom + 16.0);
 		}
 	}
 
@@ -337,7 +435,7 @@ internal sealed partial class FilesWindow
 		double lights = Kind == StyleKind.Mac && !_keys.AtLeft ? WindowButtons.MacRoom + 4.0 : 0.0;   // (what they take of the bar)
 		if (_macSearch != null)
 		{
-			_macSearch.Width = Math.Clamp(ActualWidth - _sideColumn.Width.Value - 296.0 - lights, 110.0, 176.0);
+			_macSearch.Width = Math.Clamp(ActualWidth - _sideNow.Target - 360.0 - lights, 110.0, 190.0);
 		}
 		foreach (FrameworkElement e in _firstToGo)
 		{
@@ -356,7 +454,7 @@ internal sealed partial class FilesWindow
 	{
 		_sideOn = !_sideOn;
 		FilesKept.Set("side on", _sideOn ? "1" : "0");
-		Sides();
+		Sides(true);
 		Marks();
 	}
 
@@ -364,7 +462,7 @@ internal sealed partial class FilesWindow
 	{
 		_detailsOn = !_detailsOn;
 		FilesKept.Set("details", _detailsOn ? "1" : "0");
-		Sides();
+		Sides(true);
 		Status();
 		Marks();
 	}
@@ -373,7 +471,6 @@ internal sealed partial class FilesWindow
 
 	private bool Any => _front.PickedCount > 0 && _front.Picked.All(e => !e.Drive && e.Was == null);
 
-	private bool One => _front.PickedCount == 1 && Any;
 
 	private StackPanel Row(params UIElement[] parts)
 	{
@@ -387,61 +484,67 @@ internal sealed partial class FilesWindow
 
 	private bool CanBack => _tab.Back.Count > 0 || Finding;
 
-	// ----- a Mac's: glass at the left from top to bottom, with the three lights on it when they stand at the left, one bar with everything else
+	// ----- a Mac's: one sheet of glass, and on it the side as a pane of its own, the buttons in capsules, the tabs in one long one
 
 	private Grid Mac()
 	{
 		Grid all = Columns(0.0, double.NaN);
 		_sideColumn = all.ColumnDefinitions[0];
 		bool left = _keys.AtLeft;
-		Grid side = Rows(left ? 50.0 : 12.0, double.NaN);   // (with the lights at the right the side begins at the top)
+		_ground = new Ground(_look.Page, () => _sideNow.Value);
+		all.Children.Add(At(_ground, 0, 0, 2));
+		Grid side = new Grid { ClipToBounds = true };
+		Grid inside = Rows(left ? 42.0 : 8.0, double.NaN, 6.0);   // (with the lights at the right the side begins at the top)
 		WindowChrome.SetIsHitTestVisibleInChrome(_side, !left);
-		side.Background = _look.Side;
-		side.Children.Add(At(_side, 1));
-		side.Children.Add(At(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 0.0, 1.0, 0.0), IsHitTestVisible = false }, 0, 0, 1, 2));
-		side.Children.Add(At(Edge(true), 0, 0, 1, 2));
+		inside.Children.Add(At(_side, 1));
+		side.Children.Add(Pane(inside, new Thickness(PaneEdge, PaneEdge, 0.0, PaneEdge), _look.Side));
+		side.Children.Add(Edge(true));
 		_sideHolder = side;
 		all.Children.Add(side);
 
-		Grid right = Rows(52.0, 0.0, double.NaN, 28.0);
-		right.Background = _look.Page;
+		Grid right = Rows(56.0, 0.0, double.NaN, 34.0);
 		_tabRow = right.RowDefinitions[1];
 		Grid bar = Columns(0.0, -1.0, double.NaN, -1.0, -1.0);
 		_macRoom = bar.ColumnDefinitions[0];
-		bar.Margin = new Thickness(8.0, 0.0, left ? 10.0 : WindowButtons.MacRoom + 14.0, 0.0);
-		bar.Children.Add(At(Row(Act(0xE76B, "", "Back (Alt+Left)", Back, () => CanBack), Act(0xE76C, "", "Forward (Alt+Right)", Ahead, () => _tab.Ahead.Count > 0)), 0, 1));
-		_title.Margin = new Thickness(10.0, 0.0, 12.0, 1.0);
+		bar.Margin = new Thickness(12.0, 4.0, left ? 12.0 : WindowButtons.MacRoom + 22.0, 0.0);
+		bar.Children.Add(At(Capsule(Act(0xE76B, "", "Back (Alt+Left)", Back, () => CanBack, space: 0.0), Act(0xE76C, "", "Forward (Alt+Right)", Ahead, () => _tab.Ahead.Count > 0, space: 0.0)), 0, 1));
+		_title.Margin = new Thickness(14.0, 0.0, 12.0, 1.0);
 		_title.IsHitTestVisible = false;
 		bar.Children.Add(At(_title, 0, 2));
 		// the three views, as one control
-		Border views = Spare(new Border { Background = _look.Field, CornerRadius = new CornerRadius(7.0), Padding = new Thickness(1.0), Margin = new Thickness(0.0, 0.0, 8.0, 0.0), VerticalAlignment = VerticalAlignment.Center, Child = Row(
+		Border views = Spare(Capsule(
 			Act(0xF0E2, "", "As icons (Ctrl+1)", () => ViewAs(FileView.Icons), on: () => _manner.View == FileView.Icons, space: 0.0),
 			Act(0xE8FD, "", "As a list (Ctrl+2)", () => ViewAs(FileView.Details), on: () => _manner.View == FileView.Details, space: 0.0),
-			Act(0xE89A, "", "As columns (Ctrl+3)", () => ViewAs(FileView.Columns), () => !FilePlace.IsMade(_tab.Place), () => _manner.View == FileView.Columns, space: 0.0)) }, 620.0);
-		bar.Children.Add(At(Row(views,
-			Spare(ActMenu(0xE8CB, "", "Order and groups", SortMenu), 680.0),
-			Spare(Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), 760.0),
-			ActMenu(0xE712, "", "More", MoreMenu)), 0, 3));
-		Grid search = _macSearch = SearchBox(176.0, 28.0);
+			Act(0xE89A, "", "As columns (Ctrl+3)", () => ViewAs(FileView.Columns), () => !FilePlace.IsMade(_tab.Place), () => _manner.View == FileView.Columns, space: 0.0)), 660.0);
+		Border more = Capsule(
+			Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place), space: 0.0),
+			Spare(ActMenu(0xE8CB, "", "Order and groups", SortMenu), 720.0),
+			Spare(Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), 790.0),
+			Spare(Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn, space: 0.0), 860.0),
+			ActMenu(0xE712, "", "More", MoreMenu));
+		more.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
+		bar.Children.Add(At(Row(views, more), 0, 3));
+		Grid search = _macSearch = SearchBox(190.0, 32.0);
 		search.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
 		bar.Children.Add(At(search, 0, 4));
 		right.Children.Add(bar);
-		_strip.Height = 30.0;
+		_strip.Height = 38.0;
 		_tabHolder = _strip;
-		_strip.Margin = new Thickness(6.0, 0.0, 6.0, 0.0);
+		_strip.Margin = new Thickness(12.0, 0.0, 10.0, 0.0);
 		right.Children.Add(At(_strip, 1));
 		Grid middle = Middle(sideToo: false);
-		Border under = new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Child = middle };
-		right.Children.Add(At(under, 2));
+		_host.Margin = new Thickness(6.0, 2.0, 2.0, 0.0);
+		right.Children.Add(At(middle, 2));
 		Grid foot = Columns(double.NaN, -1.0, -1.0);
+		foot.Margin = new Thickness(6.0, 0.0, 8.0, 2.0);
 		foot.Children.Add(_way);
 		_count.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
 		foot.Children.Add(At(_count, 0, 1));
 		foot.Children.Add(At(_zoom, 0, 2));
-		right.Children.Add(At(new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Child = foot }, 3));
+		right.Children.Add(At(foot, 3));
 		right.Children.Add(At(_askBox, 2));
 		all.Children.Add(At(right, 0, 1));
-		_keys.Stand(12.0, 16.0);
+		_keys.Stand(left ? 20.0 : 18.0, 20.0);   // on the line of the buttons, as far from the top as from the side
 		all.Children.Add(At(_keys, 0, 0, 2));
 		return all;
 	}
@@ -480,7 +583,7 @@ internal sealed partial class FilesWindow
 		StackPanel left = Row(
 			ActMenu(0xE710, "New", "New", NewMenu, () => Real), Space(),
 			Act(0xE8C6, "", "Cut (Ctrl+X)", Cut, () => Any), Act(0xE8C8, "", "Copy (Ctrl+C)", Copy, () => Any), Act(0xE77F, "", "Paste (Ctrl+V)", Paste, () => Real && DesktopShell.CanPaste()),
-			Act(0xE8AC, "", "Rename (F2)", Rename, () => One), Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), Act(0xE74D, "", "Delete (Delete)", () => Delete(false), () => Any), Space(),
+			Act(0xE8AC, "", "Rename (F2)", Rename, () => Any), Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), Act(0xE74D, "", "Delete (Delete)", () => Delete(false), () => Any), Space(),
 			ActMenu(0xE8CB, "Sort", "Order and groups", SortMenu), Spare(ActMenu(0xE80A, "View", "View", ViewMenu), 640.0), ActMenu(0xE712, "", "More", MoreMenu));
 		left.Margin = new Thickness(6.0, 0.0, 0.0, 0.0);
 		commands.Children.Add(left);
@@ -524,7 +627,7 @@ internal sealed partial class FilesWindow
 		_tabRow = all.RowDefinitions[3];
 		all.Background = _look.Page;
 		Grid title = new Grid { Background = _look.Bar };
-		StackPanel quick = Row(new Image { Source = Icon, Width = 16.0, Height = 16.0, Margin = new Thickness(8.0, 0.0, 5.0, 0.0) }, Act(0xE8F4, "", "New folder (Ctrl+Shift+N)", NewFolder, () => Real), Act(0xE946, "", "Properties (Alt+Enter)", Properties));
+		StackPanel quick = Row(new Image { Source = Icon, Width = 16.0, Height = 16.0, Margin = new Thickness(8.0, 0.0, 5.0, 0.0) }, Act(0xE8F4, "", "New folder (Ctrl+Shift+N)", NewFolder, () => Real), Act(0xE946, "", "Properties (Alt+Enter)", Properties), Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place)));
 		foreach (FilesButton b in quick.Children.OfType<FilesButton>())
 		{
 			(b.Height, b.SignSize) = (22.0, 12.0);
@@ -532,7 +635,7 @@ internal sealed partial class FilesWindow
 		quick.HorizontalAlignment = HorizontalAlignment.Left;
 		_title.FontWeight = FontWeights.Normal;
 		_title.HorizontalAlignment = HorizontalAlignment.Center;
-		_title.Margin = new Thickness(120.0, 0.0, 120.0, 0.0);
+		_title.Margin = new Thickness(150.0, 0.0, 120.0, 0.0);
 		_title.IsHitTestVisible = false;
 		title.Children.Add(_title);
 		title.Children.Add(quick);
@@ -604,7 +707,7 @@ internal sealed partial class FilesWindow
 		left.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
 		commands.Children.Add(left);
 		_count.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
-		StackPanel end = Row(_zoom, Spare(_count, 700.0), ActMenu(0xF0E2, "", "View", ViewMenu), Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn));
+		StackPanel end = Row(_zoom, Spare(_count, 700.0), Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place)), ActMenu(0xF0E2, "", "View", ViewMenu), Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn));
 		end.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
 		commands.Children.Add(At(end, 0, 1));
 		all.Children.Add(At(new Border { Background = _look.Bar, BorderBrush = _look.FieldEdge, BorderThickness = new Thickness(0.0, 1.0, 0.0, 1.0), Child = commands }, 1));

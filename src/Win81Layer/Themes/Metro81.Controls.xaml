@@ -326,10 +326,37 @@
     </Setter>
   </Style>
   <Style x:Key="Metro81.FieldButton" TargetType="Button" BasedOn="{StaticResource Metro81.Button}">
-    <Setter Property="MinWidth" Value="32" /><Setter Property="MinHeight" Value="32" />
+    <!-- As tall as the field, whatever that is (28 in PC settings, 36 elsewhere): with a height of its own it stood lower than the text. -->
+    <Setter Property="MinWidth" Value="32" /><Setter Property="MinHeight" Value="0" />
     <Setter Property="Width" Value="32" /><Setter Property="Padding" Value="0" />
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
-    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource MenuAccent}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.OnAccentInk}" /></Trigger></Style.Triggers>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border Background="Transparent">
+            <Border x:Name="Chip" Margin="{x:Static local:Look.FieldChipMargin}" CornerRadius="{x:Static local:Look.FieldChipRadius}" Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <MultiDataTrigger>
+        <MultiDataTrigger.Conditions>
+          <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+          <Condition Binding="{Binding Source={x:Static local:Look.FieldQuiet}}" Value="False" />
+        </MultiDataTrigger.Conditions>
+        <Setter Property="Background" Value="{DynamicResource MenuAccent}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.OnAccentInk}" />
+      </MultiDataTrigger>
+      <MultiDataTrigger>
+        <MultiDataTrigger.Conditions>
+          <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+          <Condition Binding="{Binding Source={x:Static local:Look.FieldQuiet}}" Value="True" />
+        </MultiDataTrigger.Conditions>
+        <Setter Property="Background" Value="{DynamicResource Metro81.HoverSurface}" />
+      </MultiDataTrigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="Metro81.TextBox" TargetType="TextBox" BasedOn="{StaticResource Metro81.Control}">
     <Setter Property="MinHeight" Value="36" /><Setter Property="Padding" Value="8,4" />
@@ -345,7 +372,7 @@
               <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" />
               <Button x:Name="Clear" Grid.Column="1" Style="{StaticResource Metro81.FieldButton}" AutomationProperties.Name="Clear text" ToolTip="Clear text"
                       Command="{x:Static local:MetroControlStyles81.ClearTextCommand}" CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
-                <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.5" />
+                <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="{x:Static local:Look.FieldCross}" />
               </Button>
             </Grid>
           </local:RimBorder>

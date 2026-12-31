@@ -712,6 +712,7 @@ public sealed partial class PcSettingsWindow
 		follow.Add(() => SetQuiet(t, !TrayChoice.Behind(SettingsStore.Current, app.Key, fromOverflow: false)));
 		Grid row = RowShell(app.Name, null, null, t, out TextBlock label);
 		(label.Parent as StackPanel)?.Children.Insert(0, new Image { Source = app.Image, Width = 16.0, Height = 16.0, Margin = new Thickness(0.0, 0.0, 10.0, 0.0), VerticalAlignment = VerticalAlignment.Center });
+		BoxFirst(row, t);
 		return row;
 	}
 

@@ -135,7 +135,8 @@ internal static partial class ContextMenuDiagnostics
 			File.Delete(Path.Combine(sub, "δύο.txt"));
 			File.Delete(pair[0]);
 			File.Delete(pair[1]);
-			await Act("copy-path", Menu(note), "Copy path", () => Clipboard.GetText() == "\"" + note + "\"", 1000);
+			await Act("copy-path", Menu(note), "Copy path", () => Clipboard.GetText() == note, 1000);
+			await Act("copy-path-quotes", Menu(note), "Copy path in quotes", () => Clipboard.GetText() == "\"" + note + "\"", 1000);
 
 			// delete
 			for (int i = 1; i <= 3; i++)
