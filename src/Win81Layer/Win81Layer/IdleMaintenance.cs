@@ -285,6 +285,10 @@ internal sealed class IdleMaintenance : IDisposable
 			_logged++;
 			Logger.Log($"[idle] trim ({reason}{(compact ? ", compacting" : "")}) inputIdle={(inputIdleMs == long.MaxValue ? "-" : (inputIdleMs / 1000) + "s")}");
 		}
+		if (OwnHandles.News() is string news)
+		{
+			Logger.Log("[idle] " + news);
+		}
 		ThreadPool.UnsafeQueueUserWorkItem(delegate
 		{
 			try

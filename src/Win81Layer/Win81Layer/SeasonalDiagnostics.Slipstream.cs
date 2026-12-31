@@ -41,10 +41,13 @@ internal static partial class SeasonalDiagnostics
 	private static int RunSlipstream(string outDir)
 	{
 		List<string> lines = new List<string>();
-		int bad = 0;
+		int bad = 0, events = 0;
 		void Check(string name, bool ok, string note = "")
 		{
 			bad += ok ? 0 : 1;
+			int now = OwnHandles.ByKind().GetValueOrDefault("Event");
+			note += now - events >= 30 ? "  [+" + (now - events) + " events]" : "";
+			events = now;
 			lines.Add((ok ? "PASS " : "FAIL ") + name + (note.Length > 0 ? "  " + note : ""));
 			File.WriteAllLines(Path.Combine(outDir, "slipstream-checks.txt"), lines);
 		}
