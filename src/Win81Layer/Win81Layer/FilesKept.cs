@@ -142,9 +142,15 @@ internal static class FilesKept
 
 	// ----- how a folder is shown
 
+	// Every folder shows in the view that was chosen last, whichever it was chosen in; or each keeps its own ("each"). This PC and
+	// the bin are no folders and always have their own. The order stays with the folder: names here, the newest first there.
+	internal static bool Each => Get("each") == "1";
+
+	private static FileManner Usual(StyleKind kind) => Get("view") is string all && FileManner.Of(all) is FileManner m ? m : new FileManner(kind == StyleKind.Mac ? FileView.Icons : FileView.Details, 64, FileSort.Name, false, FileGroup.None);
+
 	internal static FileManner Manner(string place, StyleKind kind)
 	{
-		if (Get("view:" + place) is string own && FileManner.Of(own) is FileManner m)
+		if ((Each || FilePlace.IsMade(place)) && Get("view:" + place) is string own && FileManner.Of(own) is FileManner m)
 		{
 			return m;
 		}
@@ -156,29 +162,89 @@ internal static class FilesKept
 		{
 			return new FileManner(FileView.Details, 64, FileSort.Changed, true, FileGroup.None);
 		}
-		if (FileKnown.Of(place)?.Role == "downloads")
+		bool downloads = FileKnown.Of(place)?.Role == "downloads";
+		if (!Each)
+		{
+			FileManner one = Usual(kind);
+			if (Get("order:" + place) is string order && FileManner.Of(order) is FileManner o)
+			{
+				return one with { Sort = o.Sort, Down = o.Down, Group = o.Group };
+			}
+			return downloads && Get("order") != "1" ? one with { Sort = FileSort.Changed, Down = true, Group = FileGroup.Changed } : one;
+		}
+		if (downloads)
 		{
 			return new FileManner(FileView.Details, 64, FileSort.Changed, true, FileGroup.Changed);
 		}
-		if (Get("view") is string all && FileManner.Of(all) is FileManner usual)
+		if (Get("view") == null)
 		{
-			return usual;
-		}
-		for (string? p = place; p != null; p = FilePlace.Above(p))
-		{
-			if (FileKnown.Of(p)?.Role is "pictures" or "videos")
+			for (string? p = place; p != null; p = FilePlace.Above(p))
 			{
-				return new FileManner(FileView.Icons, 96, FileSort.Name, false, FileGroup.None);
+				if (FileKnown.Of(p)?.Role is "pictures" or "videos")
+				{
+					return new FileManner(FileView.Icons, 96, FileSort.Name, false, FileGroup.None);
+				}
 			}
 		}
-		return new FileManner(kind == StyleKind.Mac ? FileView.Icons : FileView.Details, 64, FileSort.Name, false, FileGroup.None);
+		return Usual(kind);
 	}
 
-	internal static void Manner(string place, FileManner m) => Set("view:" + place, m.Text);
+	internal static void Manner(string place, FileManner m, StyleKind kind)
+	{
+		if (Each || FilePlace.IsMade(place))
+		{
+			Set("view:" + place, m.Text);
+			return;
+		}
+		FileManner was = Manner(place, kind);
+		if ((m.View, m.Icon) != (was.View, was.Icon))
+		{
+			Set("view", (Usual(kind) with { View = m.View, Icon = m.Icon }).Text);
+		}
+		if ((m.Sort, m.Down, m.Group) != (was.Sort, was.Down, was.Group))
+		{
+			Set("order:" + place, m.Text);
+		}
+	}
 
-	private static bool OfFolder(string key) => key.StartsWith("view:", StringComparison.OrdinalIgnoreCase);
+	// One view for all from now on, the one shown now; or each folder its own, and this one keeps what it has.
+	internal static void Together(bool all, string place, FileManner now, StyleKind kind)
+	{
+		Set("each", all ? null : "1");
+		if (!FilePlace.IsMade(place))
+		{
+			Manner(place, now, kind);
+		}
+	}
 
-	// How many folders are shown in a manner of their own.
+	internal static bool OwnOrder(string place, StyleKind kind)
+	{
+		(FileManner here, FileManner all) = (Manner(place, kind), Usual(kind));
+		return (here.Sort, here.Down, here.Group) != (all.Sort, all.Down, all.Group);
+	}
+
+	// The order of this folder for all of them.
+	internal static void OrderAll(FileManner m, StyleKind kind)
+	{
+		Drop(k => k.StartsWith("order:", StringComparison.OrdinalIgnoreCase));
+		Set("view", (Usual(kind) with { Sort = m.Sort, Down = m.Down, Group = m.Group }).Text);
+		Set("order", "1");
+	}
+
+	private static void Drop(Func<string, bool> which)
+	{
+		lock (typeof(FilesKept))
+		{
+			foreach (string k in All.Keys.Where(which).ToArray())
+			{
+				All.Remove(k);
+			}
+		}
+	}
+
+	private static bool OfFolder(string key) => key.StartsWith(Each ? "view:" : "order:", StringComparison.OrdinalIgnoreCase);
+
+	// How many folders have a view, or an order, of their own.
 	internal static int Folders
 	{
 		get
@@ -206,13 +272,7 @@ internal static class FilesKept
 	// This manner for every folder that has none by its kind.
 	internal static void Everywhere(FileManner m)
 	{
-		lock (typeof(FilesKept))
-		{
-			foreach (string k in All.Keys.Where(k => k.StartsWith("view:", StringComparison.OrdinalIgnoreCase) && !k.Contains("::", StringComparison.Ordinal)).ToArray())
-			{
-				All.Remove(k);
-			}
-		}
+		Drop(k => k.StartsWith("view:", StringComparison.OrdinalIgnoreCase) && !k.Contains("::", StringComparison.Ordinal));
 		Set("view", m.Text);
 	}
 }

@@ -305,6 +305,13 @@ public sealed class AppSettings
 	// Start, the menus and the panels: "Glass" (what is behind them, frosted; the default), "Clear" (lighter glass) or "Solid".
 	public string PanelGlass { get; set; } = "";
 
+	// What Windows' memory savers were like before the user switched them on here (see MemorySavers); empty: never touched.
+	public string MemorySaversBefore { get; set; } = "";
+
+	// When our own windows show their glass: always (empty, the default), "Front" (only the window in use, as Windows does by
+	// itself) or "Off" (a plain colour).
+	public string WindowGlassWhen { get; set; } = "";
+
 	// The apps' icons beside the clock: "All" on the bar, "Hidden" behind an arrow (an icon dragged out of it stays on the
 	// bar), or empty for the look's own habit (hidden in Premium, all in Classic).
 	public string TrayAppIcons { get; set; } = "";
@@ -346,6 +353,10 @@ public sealed class AppSettings
 
 	// The menu bar and the dock step aside for a maximized window, until the mouse rests on their edge of the screen.
 	public bool BarsMakeRoom { get; set; } = true;
+
+	// The dock (or the taskbar drawn as islands) keeps no strip of the screen for itself: windows reach down to the edge, and
+	// around it one sees them or the wallpaper.
+	public bool DockFloats { get; set; }
 
 	// The menu bar stays then all the same: such a window begins below it. (Under a fullscreen one it always goes.)
 	public bool MenuBarStays { get; set; }

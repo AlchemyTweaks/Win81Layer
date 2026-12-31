@@ -15,7 +15,7 @@ internal static class FileContextMenu
 	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false, Here? Here = null);
 
 	// In one of the launcher's own windows of files: what the window does itself.
-	internal sealed record Here(Action Rename, Action? Beside, Action? Keep, Action InWindows, Action? ToFolder);
+	internal sealed record Here(Action Rename, Action? Beside, Action? Apart, Action? Keep, Action InWindows, Action? ToFolder);
 
 	// A menu kept for its kind of item, with the rows that only some files of that kind show.
 	private sealed record CachedMenu(ContextMenu Menu, List<(MenuItem Row, Func<MenuTarget, bool> Fits)> Sometimes);
@@ -184,6 +184,7 @@ internal static class FileContextMenu
 		if (isDir)
 		{
 			menu.Items.Add(Only(t => t.Here?.Beside != null, Row("Open in a new tab", 0xE710, t => t.Here!.Beside!())));
+			menu.Items.Add(Only(t => t.Here?.Apart != null, Row("Open in a new window", 0xE78B, t => t.Here!.Apart!())));
 		}
 		menu.Items.Add(Only(t => t.Here?.ToFolder != null, Row("Show it in its folder", 0xE838, t => t.Here!.ToFolder!())));
 		if (isExe || isLnk)

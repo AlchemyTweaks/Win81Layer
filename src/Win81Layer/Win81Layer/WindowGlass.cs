@@ -10,14 +10,59 @@ namespace Win81Layer;
 
 // Live glass behind the side of our own windows. Windows' compositor makes it on the graphics card (Windows 11 22H2 and later)
 // and makes it again only when something behind the window changes, so it costs the shell nothing: the window leaves a part of
-// itself see-through, with a tint strong enough for its text to be read over a white page. Behind another window, on battery
-// saver or with Windows' transparency effects off, Windows shows a plain colour there by itself.
+// itself see-through, with a tint strong enough for its text to be read over a white page. On battery saver or with Windows'
+// transparency effects off, Windows shows a plain colour there by itself. It would do so behind every other window too; ours
+// keep their glass there (Stay), unless the user wants it only in front.
 internal static class WindowGlass
 {
 	// The tests, which never show glass otherwise.
 	internal static bool Qa;
 
-	internal static bool On => Qa || GlassBack.On && !SettingsStore.ReadOnlyDiagnostics && !Lite.On && Environment.OSVersion.Version.Build >= 22621;
+	internal static bool On => Qa || GlassBack.On && SettingsStore.FastSnapshot.WindowGlassWhen != OffId && !SettingsStore.ReadOnlyDiagnostics && !Lite.On && Environment.OSVersion.Version.Build >= 22621;
+
+	internal const string FrontId = "Front", OffId = "Off";
+
+	// ----- glass behind other windows as well
+
+	private static readonly System.Collections.Generic.Dictionary<nint, HwndSourceHook> Kept = new System.Collections.Generic.Dictionary<nint, HwndSourceHook>();
+
+	private static bool Always => SettingsStore.FastSnapshot.WindowGlassWhen != FrontId && !Slipstream.Resting;
+
+	// Windows draws the glass of a window that looks active. When ours is no longer the active one it is told to go on looking
+	// so; nothing else about being active changes, and the window itself knows it is not.
+	private static nint Stay(nint window, int what, nint w, nint l, ref bool handled)
+	{
+		if (what == 0x86 && w == 0 && Always)
+		{
+			handled = true;
+			DefWindowProcW(window, 0x86, 1, -1);
+			return 1;
+		}
+		if (what == 0x82)
+		{
+			Kept.Remove(window);
+		}
+		return 0;
+	}
+
+	// Another choice, a game began or ended: the windows that are not in front take their glass back or let it go.
+	internal static void Follow()
+	{
+		nint front = GetForegroundWindow();
+		foreach (nint h in new System.Collections.Generic.List<nint>(Kept.Keys))
+		{
+			if (h != front)
+			{
+				SendMessageW(h, 0x86, Always ? 1 : 0, -1);
+			}
+		}
+	}
+
+	internal static bool QaLooksActive(nint window)
+	{
+		WindowInfo i = new WindowInfo { Size = Marshal.SizeOf<WindowInfo>() };
+		return GetWindowInfo(window, ref i) && (i.Status & 1) != 0;
+	}
 
 	// What the window's frame has to be made with.
 	internal static Thickness Frame(bool on) => on ? new Thickness(-1.0) : new Thickness(0.0, 0.0, 0.0, Look.Premium ? 1.0 : 0.0);
@@ -34,6 +79,14 @@ internal static class WindowGlass
 			if (HwndSource.FromHwnd(window)?.CompositionTarget is HwndTarget target)
 			{
 				target.BackgroundColor = Colors.Transparent;
+			}
+			if (on && !Kept.ContainsKey(window) && HwndSource.FromHwnd(window) is HwndSource source)
+			{
+				source.AddHook(Kept[window] = Stay);   // (the last one added is asked first: before WindowChrome's)
+			}
+			else if (!on && Kept.Remove(window, out HwndSourceHook? hook))
+			{
+				HwndSource.FromHwnd(window)?.RemoveHook(hook);
 			}
 			int style = GetWindowLong(window, -16);
 			if (on && (style & 0x00040000) == 0)
@@ -139,8 +192,38 @@ internal static class WindowGlass
 		return b;
 	}
 
+	// Glass over a dark wallpaper has nothing to show, so it carries a light of its own: from above, gone where the files begin
+	// (the part that scrolls is drawn again with every picture and stays plain).
+	internal static Brush Light(bool dark, double tall)
+	{
+		LinearGradientBrush g = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(0.0, tall), MappingMode = BrushMappingMode.Absolute };
+		foreach ((double at, byte a) in dark ? new (double, byte)[] { (0.0, 0x1E), (0.35, 0x10), (1.0, 0x00) } : new (double, byte)[] { (0.0, 0x70), (0.35, 0x38), (1.0, 0x00) })
+		{
+			g.GradientStops.Add(new GradientStop(Color.FromArgb(a, 0xFF, 0xFF, 0xFF), at));
+		}
+		g.Freeze();
+		return g;
+	}
+
 	// For a window that never becomes the active one: Windows shows its glass only behind a window that looks active.
 	internal static void LooksActive(nint window) => SendMessageW(window, 0x86, 1, -1);
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct WindowInfo
+	{
+		internal int Size, L, T, R, B, Cl, Ct, Cr, Cb, Style, Ex, Status;
+		internal uint BorderX, BorderY;
+		internal ushort Kind, Version;
+	}
+
+	[DllImport("user32.dll")]
+	private static extern bool GetWindowInfo(nint window, ref WindowInfo info);
+
+	[DllImport("user32.dll")]
+	private static extern nint GetForegroundWindow();
+
+	[DllImport("user32.dll")]
+	private static extern nint DefWindowProcW(nint window, uint what, nint w, nint l);
 
 	[DllImport("user32.dll")]
 	private static extern nint SendMessageW(nint window, uint what, nint w, nint l);

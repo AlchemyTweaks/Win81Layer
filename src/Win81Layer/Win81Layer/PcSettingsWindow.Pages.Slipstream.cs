@@ -124,6 +124,24 @@ public partial class PcSettingsWindow
 		}, "Half a minute after its last window was minimized, a program's helpers get Windows' efficiency mode and a lower priority, and all of it memory that goes first when something else needs it. What plays or records sound, what is hard at work, calls, terminals and editors are left alone.",
 			secondary: rest.Length > 0 ? "Now: " + string.Join(", ", rest.Take(4)) + (rest.Length > 4 ? " and " + (rest.Length - 4) + " more" : "") : "As before the moment a window comes back"));
 
+		pg.Header("Memory");
+		MemorySavers.State savers = MemorySavers.Now;
+		FrameworkElement saver = ButtonRow("slipstream.savers", savers switch { MemorySavers.State.Off => "Switch on", MemorySavers.State.On => "On", _ => "Put back" }, delegate
+		{
+			MemorySavers.Set(savers == MemorySavers.State.Off, delegate { RebuildCurrentPage(); });
+		}, savers switch
+		{
+			MemorySavers.State.Off => "Switched off on this PC. Programs at rest hold more memory than they need to",
+			MemorySavers.State.On => "On, as Windows comes",
+			MemorySavers.State.AfterRestart => "Switched on here. Works in full after the next restart",
+			_ => "On since you switched them on here"
+		}, "Windows can compress the memory of programs at rest and keep one copy of pages that are equal. Its service SysMain does it, and many tweaks switch it off. On our test machine with 3 GB, Windows at rest took 180 to 490 MB less with it. It costs a little work of the processor now and then.");
+		if (savers == MemorySavers.State.On)
+		{
+			(saver.IsEnabled, saver.Opacity) = (false, 0.6);
+		}
+		pg.Add(saver);
+
 		pg.Header("Light mode");
 		pg.Add(ChoiceRow("slipstream.lite", new[] { "By itself", "Always", "Never" }, Math.Max(0, Array.IndexOf(Lite.Choices, s.LiteMode)), delegate(int i)
 		{

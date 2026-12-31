@@ -55,7 +55,7 @@ public partial class TaskbarWindow
 			GetClassName(window, cls, cls.Capacity);
 			string kind = cls.ToString();   // (the last one: Windows' keyboard, emoji and clipboard panels stand in a window as large as the screen)
 			bool passes = NeverFullscreenClass(kind) || kind == "Windows.UI.Core.CoreWindow" || IsClickThrough(GetWindowLong(window, -20));
-			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || (_roomGiven && ScreenRoom.IsMaximized(window)), passes));
+			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || ((_roomGiven || _noStrip) && ScreenRoom.IsMaximized(window)), passes));
 			return passes;   // the first one that counts is enough
 		}, IntPtr.Zero);
 		return list;
@@ -83,16 +83,26 @@ public partial class TaskbarWindow
 
 	// ----- the bars of the macOS style make room for a maximized window
 
-	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s) && !(role == BarRole.Menu && s.MenuBarStays);
+	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s) && !(role == BarRole.Menu && s.MenuBarStays) && !Floats(role, s);
+
+	// Windows go under this bar, which stays where it is: only as islands, with nothing between and around them.
+	internal static bool Floats(BarRole role, AppSettings s) => s.DockFloats && role != BarRole.Menu && Look.Premium && s.TaskbarPosition is not ("Left" or "Right");
+
+	// Whether it keeps a strip of the screen free for itself. One that floats or always hides takes no room from any window.
+	internal static bool KeepsStrip(BarRole role, AppSettings s) => role == BarRole.Menu || !(s.TaskbarAutoHide || Floats(role, s));
 
 	// Whether this bar does; and whether the mouse is watched closely now: while it rests on the edge of a hidden bar, or a
 	// bar that has come back lies over a window.
 	private bool _makesRoom, _quick;
 
-	// Whether maximized windows have the whole screen here, also beside a dock that hides by its own rule.
-	private bool _roomGiven;
+	// Whether maximized windows have the whole screen here, also beside a dock that hides by its own rule. And whether they
+	// reach the edge this bar lies on.
+	private bool _roomGiven, _noStrip;
 
 	private int QuickMs => _hidden ? 150 : 60;
+
+	// A bar that always hides, and nobody says when the mouse touches the edge: then it has to look.
+	private bool Blind => _autoHide && !HotCorners.EdgesSeen;
 
 	private long _edgeSince, _awaySince;
 
@@ -101,12 +111,15 @@ public partial class TaskbarWindow
 		AppSettings s = SettingsStore.Load();
 		_autoHide = s.TaskbarAutoHide && _role != BarRole.Menu;
 		_roomGiven = _role != BarRole.Whole && ScreenRoom.On(s);
-		_makesRoom = MakesRoom(_role, s) && !_autoHide;   // (a dock that always hides goes by its own rule)
-		if (_role == BarRole.Menu)
+		_noStrip = !KeepsStrip(_role, s);
+		_makesRoom = MakesRoom(_role, s) || _autoHide;
+		if (_role != BarRole.Dock)
 		{
-			HotCorners.WatchEdges(_roomGiven ? s.TaskbarPosition : null);
+			HotCorners.WatchEdges(_roomGiven || s.TaskbarAutoHide ? _role == BarRole.Whole ? s.TaskbarPosition : EdgeOfDock(s) : null);
 		}
 	}
+
+	private static string EdgeOfDock(AppSettings s) => s.TaskbarPosition is "Left" or "Right" ? s.TaskbarPosition : "Bottom";
 
 	// How long the mouse has to rest on the very edge: the dock comes at once. The menu bar only lets a mouse pass that
 	// brushes the top, and leaves a moment for the window's close button in the corner.
@@ -181,7 +194,7 @@ public partial class TaskbarWindow
 				NoteBack(asked, fromRight);
 			}
 		}
-		bool taken = ScreenRoom.IsTaken(_screen.Bounds, fresh);
+		bool taken = _autoHide || ScreenRoom.IsTaken(_screen.Bounds, fresh);
 		bool used = AnyTaskbarFlyoutOpen() || _pinDragging || System.Windows.Input.Mouse.Captured != null || ActionCenter.IsOpenOn(_screen.DeviceName);
 		if (_hidden)
 		{
@@ -242,7 +255,7 @@ public partial class TaskbarWindow
 
 	private void Quicken(bool on)
 	{
-		TimeSpan every = TimeSpan.FromMilliseconds(on ? QuickMs : _autoHide || _hiddenForFullscreen ? HiddenMs : 1000L);
+		TimeSpan every = TimeSpan.FromMilliseconds(on ? QuickMs : _hiddenForFullscreen || Blind ? HiddenMs : 1000L);
 		if (_quick != on || (on && _fastTimer != null && _fastTimer.Interval != every))
 		{
 			_quick = on;

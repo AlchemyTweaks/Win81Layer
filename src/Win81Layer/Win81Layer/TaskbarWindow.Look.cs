@@ -137,8 +137,8 @@ public partial class TaskbarWindow
 		{
 			LeftCluster.Effect = TrayRoot.Effect;
 		}
-		// beside a dock the mouse reaches what lies under it
-		base.Background = Headroom > 0.0 ? Brushes.Transparent : HasIslands || _role == BarRole.Menu ? Look.HitOnly : fill;
+		// beside a dock, and between islands that lie on a window, the mouse reaches what is under them
+		base.Background = Headroom > 0.0 || (_noStrip && HasIslands) ? Brushes.Transparent : HasIslands || _role == BarRole.Menu ? Look.HitOnly : fill;
 		base.Resources["TB.Lift1"] = base.Resources["TB.ClockHover"] = Lift(1, day);
 		base.Resources["TB.Lift2"] = Lift(2, day);
 		base.Resources["TB.Lift3"] = base.Resources["TB.ToolbarPressed"] = Lift(3, day);

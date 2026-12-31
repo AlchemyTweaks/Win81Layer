@@ -56,7 +56,7 @@ public partial class TaskbarWindow
 			TaskbarWorkArea.SetTop(_screen, thickPx);
 			return;
 		}
-		int free = thickPx - (int)Math.Round(Headroom * DpiScale());
+		int free = KeepsStrip(_role, SettingsStore.Current) ? thickPx - (int)Math.Round(Headroom * DpiScale()) : 0;
 		if (again)
 		{
 			TaskbarWorkArea.EnsureReserved(_screen, _position, free);
@@ -73,7 +73,7 @@ public partial class TaskbarWindow
 	private string EdgeFor(AppSettings s) => _role switch
 	{
 		BarRole.Menu => "Top",
-		BarRole.Dock => s.TaskbarPosition is "Left" or "Right" ? s.TaskbarPosition : "Bottom",
+		BarRole.Dock => EdgeOfDock(s),
 		_ => s.TaskbarPosition
 	};
 

@@ -505,6 +505,9 @@ public sealed class HotCorners : IDisposable
 	// The corners the hook reported last (its thread).
 	private volatile int _corners;
 
+	// Whether a mouse on a watched edge is told at once.
+	internal static bool EdgesSeen => _dockEdge != null && _live is { _armedMode: true, _blindPoll: false };
+
 	// The dock's edge next to the top one, null for none.
 	internal static void WatchEdges(string? dock)
 	{
@@ -529,6 +532,7 @@ public sealed class HotCorners : IDisposable
 			{
 				"Left" => new[] { left, top, b.Left + 2, bottom, EdgeBit },
 				"Right" => new[] { b.Right - 2, top, right, bottom, EdgeBit },
+				"Top" => System.Array.Empty<int>(),
 				_ => new[] { left, b.Bottom - 2, right, bottom, EdgeBit }
 			});
 		}

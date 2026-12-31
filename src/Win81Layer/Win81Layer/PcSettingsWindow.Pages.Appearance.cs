@@ -184,6 +184,15 @@ public sealed partial class PcSettingsWindow
 				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);   // (this window's own side)
 			}, "Glass is made once from what is behind a panel when it opens, so it costs nothing while the panel is up. Its light is held back so text stays readable over any window. The taskbar has its own choice under Desktop & taskbar.", width: 200.0));
+			string[] whenVals = { "", WindowGlass.FrontId, WindowGlass.OffId };
+			pg.Add(ChoiceRow("appearance.windowglass", new[] { "Always", "Only the window in front", "Off" }, Math.Max(0, Array.IndexOf(whenVals, s.WindowGlassWhen ?? "")), delegate(int i)
+			{
+				string v = whenVals[i];
+				SettingsStore.Update(delegate(AppSettings x) { x.WindowGlassWhen = v; });
+				WindowGlass.Follow();
+				FilesWindow.Restyle();
+				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);
+			}, "Files, Activity, Quick Look and this window. The graphics card makes it, and only when something behind it changes. It rests by itself on battery and while a game runs.", width: 200.0));
 		}
 		pg.Add(DrillRow("appearance.rest", null, delegate { Navigate("appearance/rest", null, push: true); }, "Wallpaper, pointers and calmer motion of Dark rest"));
 	}

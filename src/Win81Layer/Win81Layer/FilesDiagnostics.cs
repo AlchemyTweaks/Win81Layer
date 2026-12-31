@@ -468,9 +468,22 @@ internal static class FilesDiagnostics
 		// how it is kept
 		FileManner m = new FileManner(FileView.Tiles, 96, FileSort.Size, true, FileGroup.Kind);
 		Check("manner", FileManner.Of(m.Text) == m && FileManner.Of("x|y") == null);
-		FilesKept.Manner(root, m);
-		Check("manner-kept", FilesKept.Manner(root, StyleKind.Mac) == m && FilesKept.Manner(sub, StyleKind.Mac) != m);
-		FilesKept.Set("view:" + root, null);
+		FilesKept.Manner(root, m, StyleKind.Mac);
+		FileManner other1 = FilesKept.Manner(sub, StyleKind.Mac);
+		Check("manner-kept", FilesKept.Manner(root, StyleKind.Mac) == m && other1 == new FileManner(FileView.Tiles, 96, FileSort.Name, false, FileGroup.None), other1.Text);
+		Check("manner-made", FilesKept.Manner(FilePlace.Computer, StyleKind.Mac).View == FileView.Tiles && FilesKept.Manner(FilePlace.Bin, StyleKind.Mac).View == FileView.Details && FilesKept.Get("view:" + root) == null);
+		// one order for all, and back to each its own
+		FilesKept.OrderAll(m, StyleKind.Mac);
+		Check("manner-order", FilesKept.Manner(sub, StyleKind.Mac) == m && !FilesKept.OwnOrder(root, StyleKind.Mac));
+		FilesKept.Together(false, root, m with { View = FileView.Icons }, StyleKind.Mac);
+		FilesKept.Manner(sub, m with { View = FileView.Details }, StyleKind.Mac);
+		Check("manner-each", FilesKept.Each && FilesKept.Folders == 2 && FilesKept.Manner(root, StyleKind.Mac).View == FileView.Icons && FilesKept.Manner(sub, StyleKind.Mac).View == FileView.Details);
+		FilesKept.Together(true, sub, FilesKept.Manner(sub, StyleKind.Mac), StyleKind.Mac);
+		Check("manner-together", !FilesKept.Each && FilesKept.Manner(root, StyleKind.Mac).View == FileView.Details);
+		foreach (string k in new[] { "view", "order", "view:" + root, "view:" + sub, "order:" + root, "order:" + sub })
+		{
+			FilesKept.Set(k, null);
+		}
 
 		// which windows open
 		AppSettings s = new AppSettings { OwnFiles = true };
@@ -572,7 +585,10 @@ internal static class FilesDiagnostics
 		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
 		{
 			string n = kind.ToString().ToLowerInvariant() + "-";
-			FilesKept.Set("view:" + root, null);
+			foreach (string k in new[] { "view", "each", "tabs", "column width", "order:" + root })
+			{
+				FilesKept.Set(k, null);
+			}
 			FilesKept.Set("details", null);
 			FilesWindow w = Show(root, kind);
 			Check(n + "open", w.QaList.Count == 16 && w.Title == "window", w.QaList.Count + " items, " + w.QaStatus);
@@ -640,6 +656,7 @@ internal static class FilesDiagnostics
 			Check(n + "tab", Until(() => w.QaList.Data.Place == FilePlace.Computer) && w.QaTabCount == 2 && w.QaList.Data.All.Any(e => e.Drive));
 			w.QaCloseTab(1);
 			Check(n + "tab-closed", Until(() => w.QaList.Data.Place == root) && w.QaTabCount == 1);
+			Tabs(n, w, root, kind);
 			// the ways of showing them
 			foreach (FileView v in new[] { FileView.Icons, FileView.Tiles, FileView.Columns, FileView.Details })
 			{
@@ -651,6 +668,16 @@ internal static class FilesDiagnostics
 					int had = w.QaColumns;
 					w.QaList.Pick("Drafts", show: true);
 					Check(n + "column-opens", Until(() => w.QaColumns == had + 1) && w.Place == Path.Combine(root, "Drafts"), $"{had} -> {w.QaColumns}, {w.Place}");
+					// the edge of a column: the next one begins with the width given last, and two clicks fit the names
+					double first = w.QaColumnWidth(0), wide = w.QaColumnWidth(had - 1, 310.0), last = w.QaColumnWidth(had);
+					w.Up();
+					Until(() => w.QaColumns == had);
+					w.QaList.Pick("Assets", show: true);
+					Until(() => w.QaColumns == had + 1);
+					double next = w.QaColumnWidth(had), fits = w.QaColumnFits(had - 1), least = w.QaColumnWidth(had - 1, 10.0);
+					Check(n + "column-width", first == 226.0 && wide == 310.0 && last == 226.0 && next == 310.0 && FilesKept.Get("column width") == "120" && least == 120.0, $"{first} {wide} {last} {next} {least}");
+					Check(n + "column-fits", fits is > 130.0 and < 560.0, fits.ToString());
+					FilesKept.Set("column width", null);
 					w.Up();
 					Until(() => w.QaColumns == had);
 				}
@@ -676,6 +703,76 @@ internal static class FilesDiagnostics
 		g.Close();
 		Rest(30);
 	}
+
+	// Tabs and windows, and one view for all of them.
+	private static void Tabs(string n, FilesWindow w, string root, StyleKind kind)
+	{
+		string sub = Path.Combine(root, "Assets"), drafts = Path.Combine(root, "Drafts");
+		bool there = w.QaStrip;
+		FilesKept.Set("tabs", "0");
+		w.QaNewTab(sub);
+		w.QaCloseTab(1);
+		Until(() => w.QaList.Data.Place == root);
+		w.UpdateLayout();
+		bool gone = !w.QaStrip;
+		FilesKept.Set("tabs", null);
+		w.QaNewTab(sub);
+		Until(() => w.QaList.Data.Place == sub);
+		w.UpdateLayout();
+		Check(n + "tabs-there", there && w.QaStrip && (gone || kind == StyleKind.Windows11), $"{there} {gone} {w.QaStrip}");
+		string[] one = w.QaTabMenu(1), row = w.QaTabMenu(-1);
+		Check(n + "tabs-menu", one.Contains("New tab") && one.Contains("New window") && one.Contains("Close") && one.Contains("Move it to a window of its own") && row.Contains("Open the closed tab again") && !row.Contains("Close"), string.Join(", ", one) + " / " + string.Join(", ", row));
+		// drawn out of the row its name goes along; put back nothing has changed
+		w.QaTabs.QaTear(1, new Point(80.0, 90.0));
+		bool leaves = w.QaTabs.QaOut;
+		w.QaTabs.QaTear(1, new Point(80.0, 12.0));
+		bool back = !w.QaTabs.QaOut;
+		w.QaTabs.QaSettle();
+		// into another window, and out of it again into one of its own
+		FilesWindow other = Show(drafts, kind);
+		Until(() => other.QaList.Data.Place == drafts);
+		other.Left = -3000.0;
+		other.UpdateLayout();
+		w.QaTorn(1, other.QaTabs.PointToScreen(new Point(4.0, 10.0)));
+		bool joined = Until(() => w.QaTabCount == 1 && other.QaTabCount == 2 && other.Place == sub && other.QaList.Data.Place == sub && w.QaList.Data.Place == root);
+		Check(n + "tab-joins", leaves && back && joined, $"{leaves} {back} {w.QaTabCount} {other.QaTabCount} {other.Place}");
+		w.QaTorn(0, other.QaTabs.PointToScreen(new Point(500.0, 300.0)));   // (its only one, let go over nothing)
+		Check(n + "tab-alone", w.QaTabCount == 1 && FilesWindow.Live.Count == 2);
+		// the view chosen in one folder shows in the next one, in new windows, and in this one once it is used again
+		FileManner before = w.QaManner;
+		other.QaManner = other.QaManner with { View = FileView.Tiles };
+		other.Go(drafts);
+		bool next = Until(() => other.QaList.Data.Place == drafts && other.QaList.View == FileView.Tiles);
+		other.QaManner = other.QaManner with { Sort = FileSort.Size, Down = true };
+		other.Go(sub);
+		bool order = Until(() => other.QaList.Data.Place == sub) && other.QaManner.Sort == FileSort.Name;
+		FilesWindow third = Show(root, kind);
+		bool made = third.QaManner.View == FileView.Tiles;
+		third.Close();
+		Check(n + "view-everywhere", next && order && made && before.View != FileView.Tiles, $"next {next}, order stays {order}, new window {made}");
+		other.QaManner = other.QaManner with { View = before.View };
+		other.Close();
+		Rest(30);
+		// the glass of a window that is not in front
+		if (kind is StyleKind.Mac or StyleKind.Windows11)
+		{
+			FilesWindow g = Show(root, kind, glass: true);
+			WindowGlass.LooksActive(g.Handle);
+			bool on = WindowGlass.QaLooksActive(g.Handle);
+			SendMessageW(g.Handle, 0x86, 0, 0);
+			bool stays = WindowGlass.QaLooksActive(g.Handle);
+			FilesWindow plain = Show(root, kind);
+			WindowGlass.LooksActive(plain.Handle);
+			SendMessageW(plain.Handle, 0x86, 0, 0);
+			bool other_ = !WindowGlass.QaLooksActive(plain.Handle);
+			g.Close();
+			plain.Close();
+			Check(n + "glass-stays", on && stays && other_, $"{on} {stays}, without glass {other_}");
+		}
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern nint SendMessageW(nint window, uint what, nint w, nint l);
 
 	// ----- pictures
 
@@ -715,8 +812,10 @@ internal static class FilesDiagnostics
 			foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
 			{
 				string n = kind.ToString().ToLowerInvariant() + (dark ? "-dark-" : "-light-");
-				FilesKept.Set("view:" + root, new FileManner(FileView.Details, 64, FileSort.Name, false, FileGroup.None).Text);
+				FilesKept.Set("view", new FileManner(FileView.Details, 64, FileSort.Name, false, FileGroup.None).Text);
+				FilesKept.Set("order:" + root, null);
 				FilesKept.Set("details", null);
+				WindowGlass.Qa = kind == StyleKind.Mac;   // (its whole sheet is glass, and carries a light of its own)
 				FilesWindow w = Show(root, kind, glass: kind is StyleKind.Mac or StyleKind.Windows11 or StyleKind.Windows7, w: 1020.0, h: 600.0);
 				w.QaList.Pick("Contract signed.pdf", show: true);
 				Rest(450);
@@ -889,7 +988,7 @@ internal static class FilesDiagnostics
 				File.Copy(f, Path.Combine(folder, Path.GetFileName(f)), true);
 			}
 		}
-		FilesKept.Set("view:" + folder, new FileManner(FileView.Icons, 128, FileSort.Name, false, FileGroup.None).Text);
+		FilesKept.Set("view", new FileManner(FileView.Icons, 128, FileSort.Name, false, FileGroup.None).Text);
 		void Parts(string name, int threads, Func<string, bool> one)
 		{
 			string at = Path.Combine(_out, "parts " + name);

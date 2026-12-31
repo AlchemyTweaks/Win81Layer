@@ -50,6 +50,11 @@ internal static class PutAllBack
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
 		Step("free area of the screens", () => { TaskbarWorkArea.Restore(); return ""; });
 		Step("Windows' taskbar", () => { AppBar.ShowNativeTaskbar(); return ""; });
+		Step("Windows' memory savers", () =>
+		{
+			string before = SettingsStore.Load().MemorySaversBefore;
+			return string.IsNullOrEmpty(before) ? "never changed" : MemorySavers.Run(new[] { MemorySavers.Switch, "off", before }) == 0 ? "as before" : throw new InvalidOperationException("administrator rights are needed");
+		});
 		Step("start with Windows", () =>
 		{
 			Autostart.SetEnabled(false);

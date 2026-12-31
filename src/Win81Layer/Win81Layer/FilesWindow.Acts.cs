@@ -752,6 +752,13 @@ internal sealed partial class FilesWindow
 		return i;
 	}
 
+	private static MenuItem Keyed(string text, int sign, string keys, Action act, bool can = true)
+	{
+		MenuItem i = Leaf(text, sign, act, can);
+		i.InputGestureText = keys;
+		return i;
+	}
+
 	private object[] NewRows()
 	{
 		List<object> rows = new List<object>
@@ -803,6 +810,15 @@ internal sealed partial class FilesWindow
 			rows.Add(TaskbarContextMenu.Sep());
 			rows.Add(TaskbarContextMenu.Sub("Group by", 0xF168, Group(FileGroup.None, "Nothing"), Group(FileGroup.Changed, "Date"), Group(FileGroup.Kind, "Type")));
 		}
+		if (!Finding && !FilesKept.Each && !FilePlace.IsMade(_tab.Place) && FilesKept.OwnOrder(_tab.Place, Kind))
+		{
+			rows.Add(TaskbarContextMenu.Sep());
+			rows.Add(Leaf("Order every folder like this", 0xE8B3, delegate
+			{
+				FilesKept.OrderAll(_manner, Kind);
+				Say("Every folder has this order now");
+			}));
+		}
 		return rows.ToArray();
 	}
 
@@ -832,12 +848,20 @@ internal sealed partial class FilesWindow
 			Reload();
 		}));
 		rows.Add(TaskbarContextMenu.Sep());
-		rows.Add(Leaf("Show all folders like this", 0xE8B3, delegate
+		rows.Add(TaskbarContextMenu.Check("The same view in every folder", !FilesKept.Each, on =>
 		{
-			FilesKept.Everywhere(_manner);
-			FilesKept.Manner(_tab.Place, _manner);
-			Say("Folders without a view of their own kind look like this now");
-		}, !FilePlace.IsMade(_tab.Place)));
+			FilesKept.Together(on, _tab.Place, _manner, Kind);
+			Say(on ? "Every folder shows in this view" : "Each folder keeps the view it is given");
+		}));
+		if (FilesKept.Each)
+		{
+			rows.Add(Leaf("Show all folders like this", 0xE8B3, delegate
+			{
+				FilesKept.Everywhere(_manner);
+				FilesKept.Manner(_tab.Place, _manner, Kind);
+				Say("Folders without a view of their own kind look like this now");
+			}, !FilePlace.IsMade(_tab.Place)));
+		}
 		return rows.ToArray();
 	}
 
@@ -875,7 +899,10 @@ internal sealed partial class FilesWindow
 		string? undo = FileUndo.Next;
 		bool made = FilePlace.IsMade(_tab.Place);
 		return Menu(
-			Kind == StyleKind.Mac ? TaskbarContextMenu.Sub("New", 0xE710, Real ? NewRows() : new object[] { TaskbarContextMenu.Disabled("Nothing can be made here") }) : null,
+			Keyed("New tab", 0xE710, "Ctrl+T", () => NewTab(_tab.Place)),
+			Keyed("New window", 0xE78B, "Ctrl+N", () => Open(_tab.Place)),
+			TaskbarContextMenu.Sep(),
+			Kind == StyleKind.Mac ? TaskbarContextMenu.Sub("New", 0xE8F4, Real ? NewRows() : new object[] { TaskbarContextMenu.Disabled("Nothing can be made here") }) : null,
 			undo != null ? Leaf("Undo " + undo, 0xE7A7, delegate { FileUndo.Said = Say; FileUndo.Back(); }) : null,
 			FileUndo.NextAgain is string again ? Leaf("Redo " + again, 0xE7A6, delegate { FileUndo.Said = Say; FileUndo.Again(); }) : null,
 			TaskbarContextMenu.Sep(),
@@ -895,11 +922,12 @@ internal sealed partial class FilesWindow
 			StyleSub(),
 			Leaf("Show in Windows' File Explorer", 0xEC50, InWindows),
 			TaskbarContextMenu.Sep(),
-			Leaf("New window", 0xE78B, () => Open(_tab.Place)),
 			Leaf("Properties", 0xE946, Properties));
 	}
 
 	private ContextMenu OrganizeMenu() => Menu(
+		Keyed("New tab", 0xE710, "Ctrl+T", () => NewTab(_tab.Place)), Keyed("New window", 0xE78B, "Ctrl+N", () => Open(_tab.Place)),
+		TaskbarContextMenu.Sep(),
 		Leaf("Cut", 0xE8C6, Cut, Any), Leaf("Copy", 0xE8C8, Copy, Any), Leaf("Paste", 0xE77F, Paste, Real && DesktopShell.CanPaste()),
 		FileUndo.Next is string undo ? Leaf("Undo " + undo, 0xE7A7, delegate { FileUndo.Said = Say; FileUndo.Back(); }) : null,
 		TaskbarContextMenu.Sep(),
@@ -915,7 +943,7 @@ internal sealed partial class FilesWindow
 		Leaf("Properties", 0xE946, Properties), Leaf("Close", 0xE8BB, Close));
 
 	private ContextMenu FileMenu81() => Menu(
-		Leaf("New window", 0xE78B, () => Open(_tab.Place)), Leaf("New tab", 0xE710, () => NewTab(_tab.Place)),
+		Keyed("New tab", 0xE710, "Ctrl+T", () => NewTab(_tab.Place)), Keyed("New window", 0xE78B, "Ctrl+N", () => Open(_tab.Place)),
 		Leaf("Open terminal here", 0xE756, () => FileShell.TerminalHere(_tab.Place, powershell: true), !FilePlace.IsMade(_tab.Place)),
 		TaskbarContextMenu.Sep(), StyleSub(), Leaf("Show in Windows' File Explorer", 0xEC50, InWindows),
 		TaskbarContextMenu.Sep(), Leaf("Close", 0xE8BB, Close));
@@ -947,26 +975,44 @@ internal sealed partial class FilesWindow
 		m.IsOpen = true;
 	}
 
+	// i: the tab it was asked for on; below nought: the row itself, or its plus.
 	private void TabMenu(int i)
 	{
-		Tab t = _tabs[i];
-		ContextMenu m = Menu(
-			Leaf("Close", 0xE8BB, () => CloseTab(_tabs.IndexOf(t))),
-			Leaf("Close the others", 0xE8BB, delegate
-			{
-				_tabs.RemoveAll(x => x != t);
-				ToTab(t);
-				Titles();
-			}, _tabs.Count > 1),
-			Leaf("Into a window of its own", 0xE78B, delegate
-			{
-				Open(t.Place);
-				CloseTab(_tabs.IndexOf(t));
-			}, _tabs.Count > 1));
+		Tab? t = i >= 0 && i < _tabs.Count ? _tabs[i] : null;
+		ContextMenu m = TabMenuOf(t);
 		m.PlacementTarget = _strip;
 		m.Placement = PlacementMode.MousePoint;
 		m.IsOpen = true;
 	}
+
+	private ContextMenu TabMenuOf(Tab? t) => Menu(
+		Keyed("New tab", 0xE710, "Ctrl+T", () => NewTab((t ?? _tab).Place)),
+		Keyed("New window", 0xE78B, "Ctrl+N", () => Open((t ?? _tab).Place)),
+		_gone.Count > 0 ? Keyed("Open the closed tab again", 0xE7A7, "Ctrl+Shift+T", TabBack) : null,
+		TaskbarContextMenu.Sep(),
+		t != null ? Leaf("Move it to a window of its own", 0xE8A7, delegate
+		{
+			Release(t);
+			OpenTab(t, null);
+		}, _tabs.Count > 1) : null,
+		t != null && !FilePlace.IsMade(t.Place) ? Leaf("Copy path", 0xF0E3, () => CopyThis(t.Place)) : null,
+		TaskbarContextMenu.Sep(),
+		t != null ? Keyed("Close", 0xE8BB, "Ctrl+W", () => CloseTab(_tabs.IndexOf(t))) : null,
+		t != null ? Leaf("Close the others", 0xE8BB, delegate
+		{
+			_gone.AddRange(_tabs.Where(x => x != t).Select(x => (x, _tabs.IndexOf(x))));
+			_tabs.RemoveAll(x => x != t);
+			ToTab(t);
+			Titles();
+		}, _tabs.Count > 1) : null,
+		t == null && Kind != StyleKind.Windows11 ? TaskbarContextMenu.Check("Always show the row of tabs", FilesKept.Get("tabs") != "0", on =>
+		{
+			FilesKept.Set("tabs", on ? null : "0");
+			foreach (FilesWindow w in Open_)
+			{
+				w.Titles();
+			}
+		}) : null);
 
 	private void SideMenu(string place, bool own)
 	{
@@ -1076,7 +1122,7 @@ internal sealed partial class FilesWindow
 		}
 		else
 		{
-			m = FileContextMenu.Build(e.Path, e.Folder, () => OpenOne(e, false), native, new FileContextMenu.Here(() => l.Rename(e), e.Folder ? () => NewTab(e.Path) : null, e.Folder ? () => _side.Put(new[] { e.Path }, 999) : null, () => FileBrowser.InWindows(Path.GetDirectoryName(e.Path) ?? "", e.Path), Finding ? () => Go(e.In, e.Name) : null));
+			m = FileContextMenu.Build(e.Path, e.Folder, () => OpenOne(e, false), native, new FileContextMenu.Here(() => l.Rename(e), e.Folder ? () => NewTab(e.Path) : null, e.Folder ? () => Open(e.Path) : null, e.Folder ? () => _side.Put(new[] { e.Path }, 999) : null, () => FileBrowser.InWindows(Path.GetDirectoryName(e.Path) ?? "", e.Path), Finding ? () => Go(e.In, e.Name) : null));
 		}
 		return m;
 	}
@@ -1225,6 +1271,33 @@ internal sealed partial class FilesWindow
 		}
 	}
 
+	private double _columnWidth;
+
+	private double ColumnWidth
+	{
+		get => _columnWidth > 0.0 ? _columnWidth : _columnWidth = double.TryParse(FilesKept.Get("column width"), out double w) ? Math.Clamp(w, 120.0, 900.0) : 226.0;
+		set => _columnWidth = value;
+	}
+
+	internal double QaColumnWidth(int i, double? to = null)
+	{
+		Grid c = (Grid)_columnRow!.Children[i];
+		Grip g = c.Children.OfType<Grip>().First();
+		if (to is double w)
+		{
+			g.To(w, false);
+			g.Kept!();
+		}
+		return c.Width;
+	}
+
+	internal double QaColumnFits(int i)
+	{
+		Grid c = (Grid)_columnRow!.Children[i];
+		c.Children.OfType<Grip>().First().Twice!();
+		return c.Width;
+	}
+
 	private FileList AddColumn(string place, string? pick)
 	{
 		FileList l = NewList();
@@ -1232,14 +1305,69 @@ internal sealed partial class FilesWindow
 		l.View = FileView.Details;
 		l.Data = new FileReader.Listing(place, Array.Empty<FileEntry>(), Array.Empty<FileReader.Group>(), null, 0.0);
 		l.Empty = "";
-		l.Width = 226.0;
-		Border b = new Border { BorderBrush = _look.Line, BorderThickness = new Thickness(0.0, 0.0, 1.0, 0.0), Child = l };
+		// each column is as wide as its right edge is drawn; the next one begins with the width that was given last
+		Grid b = new Grid { Width = ColumnWidth };
+		l.Margin = new Thickness(0.0, 0.0, 1.0, 0.0);
+		b.Children.Add(l);
+		b.Children.Add(new Grip(this, _look.Line, _look.Ink2)
+		{
+			HorizontalAlignment = HorizontalAlignment.Right,
+			Margin = new Thickness(0.0, 0.0, -4.0, 0.0),
+			Line = 3.0,
+			ToolTip = "Drag to change the width, with Shift for all columns. Two clicks fit it to the names.",
+			Now = () => b.Width,
+			To = (w, all) =>
+			{
+				ColumnWidth = w = Math.Clamp(w, 120.0, 900.0);
+				foreach (Grid c in all ? _columnRow!.Children.OfType<Grid>() : new[] { b })
+				{
+					c.Width = w;
+				}
+			},
+			Kept = () => FilesKept.Set("column width", ColumnWidth.ToString("0")),
+			Twice = () => b.Width = Math.Clamp(Math.Ceiling(l.Wants()), 120.0, 640.0)
+		});
+		System.Windows.Controls.Panel.SetZIndex(b, 1000 - _columns.Count);   // (the edge reaches a little over the next column)
 		_columns.Add(l);
 		_columnRow!.Children.Add(b);
 		_columnWatches.Add(new FileWatch(place, Dispatcher, () => 300.0, delegate { ReadColumn(l, place, null); }));
 		ReadColumn(l, place, pick);
-		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { _columnRoom?.ScrollToRightEnd(); });
+		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)ColumnsToEnd);
 		return l;
+	}
+
+	// The newest column comes into view: gliding, from where the row stands.
+	private readonly Spring _columnsAt = new Spring(0.0, 0.2, 1.0, 0.4);
+
+	private void ColumnsToEnd()
+	{
+		if (_columnRoom is not { } room)
+		{
+			return;
+		}
+		if (!Motion.Enabled || !IsVisible || _columns.Count < 2)
+		{
+			room.ScrollToRightEnd();
+			return;
+		}
+		if (_columnsAt.Resting)
+		{
+			_columnsAt.Jump(room.HorizontalOffset);
+		}
+		_columnsAt.Target = room.ScrollableWidth;
+		Frames.Run(ColumnsGlide);
+	}
+
+	private bool ColumnsGlide(double dt)
+	{
+		if (_columnRoom is not { } room || _over)
+		{
+			_columnsAt.Jump(0.0);
+			return false;
+		}
+		bool more = _columnsAt.Step(dt);
+		room.ScrollToHorizontalOffset(Math.Round(_columnsAt.Value));
+		return more;
 	}
 
 	private void ReadColumn(FileList l, string place, string? pick, bool rename = false)

@@ -319,6 +319,17 @@ internal sealed class FileList : Grid
 
 	internal void Again() => _body.InvalidateVisual();
 
+	// How wide a column of the view by columns has to be for its longest name. (Of thousands only the longest are measured.)
+	internal double Wants()
+	{
+		double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip, wide = 0.0;
+		foreach (string name in Data.All.Select(e => e.Shown).OrderByDescending(n => n.Length).Take(60))
+		{
+			wide = Math.Max(wide, new OneLine(name, Look.Face, NameSize, Look.Ink, dpi).Width);
+		}
+		return wide + 2.0 * Pad + 12.0 + 18.0 + 34.0 + 4.0;
+	}
+
 	// ----- a folder that comes: from the side it lies on, and quickly. It can be used from the first picture on.
 
 	private readonly Spring _come = new Spring(0.0, 0.17, 1.0, 0.006);

@@ -1073,7 +1073,7 @@ internal static partial class PcHubDiagnostics
 	private static bool RowHeightsOk(PcSettingsWindow w)
 	{
 		w.QaRender(Path.Combine(_out, "layout-taskbar.png"), "taskbar", 980.0, 760.0);
-		FrameworkElement? row = w.QaRowElement("taskbar.autohide");
+		FrameworkElement? row = w.QaRowElement("taskbar.lock");
 		double h = row?.ActualHeight ?? -1;
 		_oneLine = h.ToString("0.#", CultureInfo.InvariantCulture);
 		return Math.Abs(h - PcSettingsWindow.RowH) < 0.5;

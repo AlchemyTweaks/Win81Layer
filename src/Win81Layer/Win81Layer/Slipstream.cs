@@ -443,6 +443,7 @@ internal static class Slipstream
 			return;
 		}
 		_resting = on;
+		System.Windows.Application.Current?.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)WindowGlass.Follow);
 		if (_told < 40 && (on || why.Length > 0))
 		{
 			_told++;

@@ -991,6 +991,10 @@ internal sealed class FileTabs : FrameworkElement
 
 	internal Action<int>? Menu;
 
+	internal Action<int, Point>? Torn;   // let go outside the row, at this point of the screen
+
+	internal Action<string[], string, DragDropEffects>? Dropped;
+
 	internal FileTabs(FilesLook look)
 	{
 		_look = look;
@@ -1027,6 +1031,16 @@ internal sealed class FileTabs : FrameworkElement
 		{
 			_glide.Jump(on);
 		}
+		// the row grows by a tab, or closes up
+		_long.Target = _tabs.Count;
+		if (Whole && count > 0 && count != _tabs.Count && Motion.Enabled && IsVisible && ActualWidth > 0.0)
+		{
+			Frames.Run(Grow);
+		}
+		else if (count != _tabs.Count || !Whole)
+		{
+			_long.Jump(_tabs.Count);
+		}
 		InvalidateMeasure();
 		InvalidateVisual();
 	}
@@ -1040,13 +1054,26 @@ internal sealed class FileTabs : FrameworkElement
 		return more;
 	}
 
+	private readonly Spring _long = new Spring(0.0, 0.24, 1.0, 0.004);   // how many tabs long the row is drawn
+
+	private bool Grow(double dt)
+	{
+		bool more = _long.Step(dt);
+		InvalidateVisual();
+		return more;
+	}
+
+	private double Drawn => Whole ? _long.Value : _tabs.Count;
+
 	private bool Whole => _look.Mac;   // on a Mac the tabs share the whole width
 
 	private double Plus => Whole ? 38.0 : 32.0;
 
+	private const double Widest = 232.0;   // (one tab alone would be a bar across the whole window)
+
 	private readonly Pen _rim;
 
-	private double Each(double w) => _tabs.Count == 0 ? 0.0 : Whole ? (w - Plus) / _tabs.Count : Math.Min(_look.Kind == StyleKind.Windows11 ? 220.0 : 190.0, Math.Max(60.0, (w - Plus) / _tabs.Count));
+	private double Each(double w) => _tabs.Count == 0 ? 0.0 : Whole ? Math.Min(Widest, (w - Plus) / _tabs.Count) : Math.Min(_look.Kind == StyleKind.Windows11 ? 220.0 : 190.0, Math.Max(60.0, (w - Plus) / _tabs.Count));
 
 	protected override Size MeasureOverride(Size a) => new Size(double.IsInfinity(a.Width) || !Whole ? Math.Min(a.Width, _tabs.Count * 220.0 + Plus) : a.Width, double.IsNaN(Height) ? 30.0 : Height);
 
@@ -1054,10 +1081,15 @@ internal sealed class FileTabs : FrameworkElement
 	{
 		double w = ActualWidth, h = ActualHeight, each = Each(w), dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		StyleKind k = _look.Kind;
+		if (k != StyleKind.Windows11)
+		{
+			dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, h));   // (the free part of the row can be held too)
+		}
 		if (Whole && _tabs.Count > 0)
 		{
-			double tall = h - 8.0, long_ = Math.Round(_tabs.Count * each), x = Math.Round(Math.Clamp(_glide.Value, -0.02, _tabs.Count - 0.98) * each);
+			double tall = h - 8.0, long_ = Math.Round(Drawn * each), x = Math.Round(Math.Clamp(_glide.Value, -0.02, _tabs.Count - 0.98) * each);
 			dc.DrawRoundedRectangle(_look.Sunk, _rim, new Rect(0.5, 2.5, Math.Max(0.0, long_ - 1.0), tall - 1.0), tall / 2.0, tall / 2.0);
+			dc.PushClip(new RectangleGeometry(new Rect(0.0, 0.0, long_, h)));
 			dc.DrawRoundedRectangle(_look.Pal.HighContrast ? _look.SidePicked : _look.Lifted, _look.Pal.HighContrast ? null : _rim, new Rect(x + 2.5, 4.5, Math.Max(0.0, Math.Round(each) - 5.0), tall - 5.0), tall / 2.0 - 2.0, tall / 2.0 - 2.0);
 		}
 		for (int i = 0; i < _tabs.Count; i++)
@@ -1091,9 +1123,23 @@ internal sealed class FileTabs : FrameworkElement
 				Rect box = new Rect(r.X + 0.5, on ? 1.5 : 3.5, r.Width - 1.0, h);
 				dc.DrawRectangle(on ? _look.Page : over ? _look.Row : _look.Bar, _look.FarEdge, box);
 			}
+			if (i == _drop)
+			{
+				Rect into = Whole ? new Rect(r.X + 3.0, 5.0, r.Width - 6.0, h - 14.0) : r;
+				dc.DrawRoundedRectangle(_look.Drop, _look.DropEdge, into, Whole ? into.Height / 2.0 : _look.Round, Whole ? into.Height / 2.0 : _look.Round);
+			}
 			OneLine name = new OneLine(_tabs[i].Name, _look.Face, 12.5, on ? _look.Ink : _look.Ink2, dpi, Math.Max(20.0, r.Width - 44.0));
-			name.Draw(dc, Math.Round(Whole ? r.X + (r.Width - name.Width) / 2.0 : r.X + 12.0), Math.Round(r.Y + (r.Height - name.Height) / 2.0) - (Whole ? 0.0 : 0.0));
-			if (over || (on && !Whole))
+			bool leaves = i == _dragged && _out;
+			if (leaves)
+			{
+				dc.PushOpacity(0.35);
+			}
+			name.Draw(dc, Math.Round(Whole ? r.X + (r.Width - name.Width) / 2.0 : r.X + 12.0), Math.Round(r.Y + (r.Height - name.Height) / 2.0));
+			if (leaves)
+			{
+				dc.Pop();
+			}
+			if ((over || (on && !Whole)) && !leaves)
 			{
 				Point m = CrossAt(r);
 				if (over && _cross)
@@ -1109,7 +1155,12 @@ internal sealed class FileTabs : FrameworkElement
 				dc.DrawRectangle(_look.Line, null, new Rect(r.X, 11.0, 1.0, h - 26.0));
 			}
 		}
+		if (Whole && _tabs.Count > 0)
+		{
+			dc.Pop();
+		}
 		Rect plus = PlusAt(w);
+		plus.X = Whole ? Math.Round(Drawn * each) : plus.X;
 		dc.DrawRectangle(Brushes.Transparent, null, plus);
 		if (Whole)
 		{
@@ -1175,7 +1226,11 @@ internal sealed class FileTabs : FrameworkElement
 		Point p = e.GetPosition(this);
 		int i = At(p, out bool cross);
 		bool plus = PlusAt(ActualWidth).Contains(p);
-		if (_dragged >= 0 && e.LeftButton == MouseButtonState.Pressed && Math.Abs(p.X - _from) > 8.0 && i >= 0 && i != _dragged)
+		if (_dragged >= 0 && e.LeftButton == MouseButtonState.Pressed)
+		{
+			Leaving(p);
+		}
+		if (_dragged >= 0 && !_out && e.LeftButton == MouseButtonState.Pressed && Math.Abs(p.X - _from) > 8.0 && i >= 0 && i != _dragged)
 		{
 			Moved?.Invoke(_dragged, i);
 			_dragged = i;
@@ -1184,7 +1239,7 @@ internal sealed class FileTabs : FrameworkElement
 		if (i != _hover || cross != _cross || plus != _plusOver)
 		{
 			(_hover, _cross, _plusOver) = (i, cross, plus);
-			ToolTip = plus ? "New tab (Ctrl+T)" : i >= 0 ? cross ? "Close tab (Ctrl+W)" : FilePlace.IsMade(_tabs[i].Place) ? null : _tabs[i].Place : null;
+			ToolTip = plus ? "New tab (Ctrl+T)\nThe right button shows more" : i >= 0 ? cross ? "Close tab (Ctrl+W)" : FilePlace.IsMade(_tabs[i].Place) ? null : _tabs[i].Place : null;
 			InvalidateVisual();
 		}
 	}
@@ -1203,6 +1258,19 @@ internal sealed class FileTabs : FrameworkElement
 		int i = At(p, out bool cross);
 		if (i < 0 && !PlusAt(ActualWidth).Contains(p))
 		{
+			// the free part of the row: two clicks make a tab, holding it moves the window
+			if (e.ChangedButton == MouseButton.Left && _look.Kind != StyleKind.Windows11)
+			{
+				e.Handled = true;
+				if (e.ClickCount == 2)
+				{
+					Added?.Invoke();
+				}
+				else if (Window.GetWindow(this) is { WindowState: WindowState.Normal } window && e.ButtonState == MouseButtonState.Pressed)
+				{
+					window.DragMove();
+				}
+			}
 			return;
 		}
 		e.Handled = true;
@@ -1232,26 +1300,116 @@ internal sealed class FileTabs : FrameworkElement
 	protected override void OnMouseUp(MouseButtonEventArgs e)
 	{
 		base.OnMouseUp(e);
-		_dragged = -1;
+		(int dragged, bool torn) = (_dragged, _out && e.ChangedButton == MouseButton.Left);
+		Settle();
 		ReleaseMouseCapture();
-		if (e.ChangedButton == MouseButton.Right && At(e.GetPosition(this), out _) is >= 0 and int i)
+		if (torn && dragged >= 0 && dragged < _tabs.Count)
 		{
 			e.Handled = true;
-			Menu?.Invoke(i);
+			Point at = PointToScreen(e.GetPosition(this));
+			Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, (Action)(() => Torn?.Invoke(dragged, at)));
+		}
+		else if (e.ChangedButton == MouseButton.Right)
+		{
+			e.Handled = true;
+			Menu?.Invoke(At(e.GetPosition(this), out _));
 		}
 	}
 
+	protected override void OnLostMouseCapture(MouseEventArgs e)
+	{
+		base.OnLostMouseCapture(e);
+		Settle();
+	}
+
+	// ----- a tab that is drawn out of the row: its name goes with the pointer
+
+	private bool _out;
+
+	private System.Windows.Controls.Primitives.Popup? _name;
+
+	private void Leaving(Point p)
+	{
+		bool out_ = p.Y < -22.0 || p.Y > ActualHeight + 22.0 || p.X < -60.0 || p.X > ActualWidth + 60.0;
+		if (out_ != _out)
+		{
+			_out = out_;
+			if (out_)
+			{
+				TextBlock text = new TextBlock { Text = _tabs[_dragged].Name, FontFamily = _look.Face.FontFamily, FontSize = 12.5, Foreground = _look.Ink, MaxWidth = 220.0, TextTrimming = TextTrimming.CharacterEllipsis };
+				Border card = new Border { Background = _look.Pal.Card, BorderBrush = _look.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(_look.Mac ? 14.0 : _look.Round), Padding = new Thickness(14.0, 5.0, 14.0, 6.0), Child = text };
+				_name = new System.Windows.Controls.Primitives.Popup { PlacementTarget = this, Placement = System.Windows.Controls.Primitives.PlacementMode.RelativePoint, AllowsTransparency = true, IsHitTestVisible = false, Child = card };
+			}
+			Close();
+			InvalidateVisual();
+		}
+		if (_name != null)
+		{
+			(_name.HorizontalOffset, _name.VerticalOffset) = (p.X + 14.0, p.Y + 12.0);
+			_name.IsOpen = true;
+		}
+
+		void Close()
+		{
+			if (!_out && _name != null)
+			{
+				_name.IsOpen = false;
+				_name = null;
+			}
+		}
+	}
+
+	private void Settle()
+	{
+		(_dragged, _out) = (-1, false);
+		if (_name != null)
+		{
+			_name.IsOpen = false;
+			_name = null;
+			InvalidateVisual();
+		}
+	}
+
+	// Whether this point of the screen lies on the row, and where a tab would come in there.
+	internal bool Holds(Point at)
+	{
+		Point p = PointFromScreen(at);
+		return p.X >= 0.0 && p.X <= ActualWidth && p.Y >= -6.0 && p.Y <= ActualHeight + 6.0;
+	}
+
+	internal int PlaceAt(Point at)
+	{
+		double each = Each(ActualWidth);
+		return each <= 0.0 ? 0 : (int)Math.Round(PointFromScreen(at).X / each);
+	}
+
+	internal bool QaOut => _out && _name is { IsOpen: true };
+
+	internal void QaTear(int i, Point p)
+	{
+		_dragged = i;
+		Leaving(p);
+	}
+
+	internal void QaSettle() => Settle();
+
 	private long _since;
 
-	private int _over = -1;
+	private int _over = -1, _drop = -1;
 
-	// files held over a tab bring it to the front
+	// files can be let go on a tab, which is its folder; held over it for a moment they bring it to the front
 	protected override void OnDragOver(DragEventArgs e)
 	{
 		base.OnDragOver(e);
-		e.Effects = DragDropEffects.None;
 		e.Handled = true;
 		int i = At(e.GetPosition(this), out _);
+		e.Effects = i >= 0 ? FilesDrag.Effect(e, FilesDrag.PathsOf(e.Data), _tabs[i].Place) : DragDropEffects.None;
+		int drop = e.Effects == DragDropEffects.None ? -1 : i;
+		if (drop != _drop)
+		{
+			_drop = drop;
+			InvalidateVisual();
+		}
 		long now = Environment.TickCount64;
 		if (i != _over)
 		{
@@ -1261,6 +1419,26 @@ internal sealed class FileTabs : FrameworkElement
 		{
 			_since = now;
 			Chosen?.Invoke(i);
+		}
+	}
+
+	protected override void OnDragLeave(DragEventArgs e)
+	{
+		base.OnDragLeave(e);
+		(_over, _drop) = (-1, -1);
+		InvalidateVisual();
+	}
+
+	protected override void OnDrop(DragEventArgs e)
+	{
+		base.OnDrop(e);
+		OnDragOver(e);
+		int i = _drop;
+		(_over, _drop) = (-1, -1);
+		InvalidateVisual();
+		if (i >= 0)
+		{
+			Dropped?.Invoke(FilesDrag.PathsOf(e.Data), _tabs[i].Place, e.Effects);
 		}
 	}
 

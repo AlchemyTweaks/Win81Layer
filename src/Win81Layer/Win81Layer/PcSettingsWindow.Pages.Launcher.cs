@@ -488,7 +488,6 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.BarsMakeRoom = on; });
 			TaskbarWindow.RaiseAutoHideChanged();
-			TaskbarWorkArea.NudgeWindows();
 		}, "With the menu bar and the dock. They come back when the mouse rests on the top or the bottom edge of the screen, when Start opens, and when no window is maximized any more.", secondary: "The menu bar and the dock step aside for them"));
 		pg.Add(ToggleRow("taskbar.menubarstays", s.MenuBarStays, TaskbarWindow.KeepMenuBar, "Maximized windows begin below the menu bar, and only the dock steps aside for them. A video or a game in fullscreen still gets the whole screen.", secondary: "Only a fullscreen window covers it"));
 		if (Look.Premium)
@@ -553,7 +552,15 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarAutoHide = on; });
 			TaskbarWindow.RaiseAutoHideChanged();
-		}, "Hide the taskbar until you point at its screen edge."));
+		}, "Hidden until the mouse touches its edge of the screen. No strip is kept for it: windows reach the edge, and it comes up over them.", secondary: "Windows get its place"));
+		if (Look.Premium)
+		{
+			pg.Add(ToggleRow("taskbar.floats", s.DockFloats, delegate(bool on)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.DockFloats = on; });
+				TaskbarWindow.RaiseAutoHideChanged();
+			}, "It stays where it is and windows go under it, so around it you see the app or the wallpaper and never an empty strip. It no longer steps aside for a maximized window; under a video or a game in fullscreen it still goes. For a taskbar at the bottom or the top.", secondary: "No strip of its own: around it you see the app or the wallpaper"));
+		}
 		pg.Add(ToggleRow("taskbar.lock", s.TaskbarLocked, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarLocked = on; });

@@ -116,6 +116,10 @@ internal sealed partial class FilesWindow : Window
 		w.Put();
 		w.ShowActivated = front;
 		w.Show();
+		if (front)
+		{
+			WindowUtil.ToFront(w);
+		}
 		return w;
 	}
 
@@ -160,7 +164,75 @@ internal sealed partial class FilesWindow : Window
 			SystemCommands.RestoreWindow(w);
 		}
 		w.Activate();
+		WindowUtil.ToFront(w);
 		return w;
+	}
+
+	// A tab that was drawn out of a window, or sent away by its menu: a window of its own, with the way it had gone. at: where it
+	// was let go, in the pixels of the screen.
+	private static void OpenTab(Tab t, Point? at)
+	{
+		FilesWindow w = new FilesWindow(t.Place, t.Pick, Stopwatch.GetTimestamp());
+		w._tabs[0] = w._tab = t;
+		w.Put();
+		w.WindowState = WindowState.Normal;
+		if (at is Point p)
+		{
+			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)p.X, (int)p.Y)).WorkingArea;
+			double k = MonitorDpi.ScaleFor(s);
+			w.Left = Math.Clamp(p.X / k - 120.0, s.Left / k, Math.Max(s.Left / k, s.Right / k - w.Width));
+			w.Top = Math.Clamp(p.Y / k - 24.0, s.Top / k, Math.Max(s.Top / k, s.Bottom / k - w.Height));
+		}
+		w.Titles();
+		w.Show();
+		WindowUtil.ToFront(w);
+	}
+
+	// The tab leaves this window, which ends with its last one.
+	private void Release(Tab t)
+	{
+		if (t == _tab)
+		{
+			(t.Offset, t.Pick) = (_front.Offset, _front.Focused is FileEntry f ? FileList.KeyOf(f) : null);
+		}
+		int i = _tabs.IndexOf(t);
+		if (_tabs.Count == 1)
+		{
+			Close();
+			return;
+		}
+		_tabs.RemoveAt(i);
+		if (t == _tab)
+		{
+			ToTab(_tabs[Math.Min(i, _tabs.Count - 1)]);
+		}
+		else
+		{
+			Titles();
+		}
+	}
+
+	// Drawn out of the row of tabs and let go: into the row of another of these windows, or into a window of its own.
+	private void TornOut(int i, Point at)
+	{
+		Tab t = _tabs[i];
+		FilesWindow? other = Open_.Find(x => x != this && x.WindowState != WindowState.Minimized && x._strip.IsVisible && x._strip.Holds(at));
+		if (other == null && _tabs.Count == 1)
+		{
+			return;   // (it has a window of its own)
+		}
+		Release(t);
+		if (other != null)
+		{
+			other._tabs.Insert(Math.Clamp(other._strip.PlaceAt(at), 0, other._tabs.Count), t);
+			other.ToTab(t);
+			other.Activate();
+			WindowUtil.ToFront(other);
+		}
+		else
+		{
+			OpenTab(t, at);
+		}
 	}
 
 	// Another program named files in a folder it has just opened here: these are chosen.
@@ -268,6 +340,13 @@ internal sealed partial class FilesWindow : Window
 				Reload();
 			}
 			_side.Drives();
+			// (another window may have changed how folders show)
+			if (!Finding && _handle != 0 && FilesKept.Manner(_tab.Place, Kind) is FileManner now && now != _manner)
+			{
+				_manner = now;
+				Marks();
+				Reload();
+			}
 		};
 		StateChanged += delegate
 		{
@@ -830,7 +909,7 @@ internal sealed partial class FilesWindow : Window
 	{
 		bool columns = _manner.View == FileView.Columns || m.View == FileView.Columns, order = m.Sort != _manner.Sort || m.Down != _manner.Down || m.Group != _manner.Group;
 		_manner = m;
-		FilesKept.Manner(_tab.Place, m);
+		FilesKept.Manner(_tab.Place, m, Kind);
 		Marks();
 		if (Finding)
 		{
@@ -843,7 +922,12 @@ internal sealed partial class FilesWindow : Window
 		}
 		else
 		{
+			bool other = _list.View != m.View || _list.IconPx != m.Icon;
 			Dress(_list, _tab.Place);
+			if (other)
+			{
+				_list.Come(0);
+			}
 		}
 	}
 
@@ -890,7 +974,7 @@ internal sealed partial class FilesWindow : Window
 		_way.Place = _tab.Place;
 		_side.At = _tab.Place;
 		_strip.Show(_tabs.Select(t => (FileKnown.Of(t.Place)?.Name ?? FilePlace.NameOf(t.Place), t.Place)), _tabs.IndexOf(_tab));
-		bool strip = Kind == StyleKind.Windows11 || _tabs.Count > 1 || FilesKept.Get("tabs") == "1";
+		bool strip = Kind == StyleKind.Windows11 || _tabs.Count > 1 || FilesKept.Get("tabs") != "0";
 		_tabHolder.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 		if (Kind != StyleKind.Windows11)
 		{
@@ -1273,6 +1357,12 @@ internal sealed partial class FilesWindow : Window
 	internal void QaToTab(int i) => ToTab(_tabs[i]);
 
 	internal int QaTabCount => _tabs.Count;
+
+	internal bool QaStrip => _tabHolder.Visibility == Visibility.Visible && _strip.ActualHeight > 0.0;
+
+	internal string[] QaTabMenu(int i) => TabMenuOf(i >= 0 ? _tabs[i] : null).Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header as string ?? "").ToArray();
+
+	internal void QaTorn(int i, Point at) => TornOut(i, at);
 
 	internal FileWay QaWay => _way;
 

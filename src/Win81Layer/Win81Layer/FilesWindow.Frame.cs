@@ -89,7 +89,9 @@ internal sealed partial class FilesWindow
 				_tabs.Insert(to, t);
 				Titles();
 			},
-			Menu = TabMenu
+			Menu = TabMenu,
+			Torn = TornOut,
+			Dropped = Drop
 		};
 		_zoom = new FileZoom(_look) { Chosen = px => ViewAs(FileView.Icons, px), Visibility = Visibility.Hidden, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 8.0, 0.0) };
 		_details = new FileDetails(_look, _pictures, flat: Kind == StyleKind.Windows7);
@@ -294,38 +296,129 @@ internal sealed partial class FilesWindow
 		return g;
 	}
 
-	private FrameworkElement Edge(bool side)
+	private FrameworkElement Edge(bool side) => new Grip(this, Brushes.Transparent, side ? _look.Mac ? _look.Lifted : _look.Ink2 : _look.Ink2)
 	{
-		Border b = new Border { Width = 6.0, Background = Brushes.Transparent, Cursor = Cursors.SizeWE, HorizontalAlignment = side ? HorizontalAlignment.Right : HorizontalAlignment.Left };
-		double from = 0.0, was = 0.0;
-		b.MouseLeftButtonDown += delegate(object _, MouseButtonEventArgs e)
+		HorizontalAlignment = side ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+		Turned = !side,
+		Now = () => side ? _sideWidth : _detailsWidth,
+		To = (w, _) =>
 		{
-			(from, was) = (e.GetPosition(this).X, side ? _sideWidth : _detailsWidth);
-			b.CaptureMouse();
-			e.Handled = true;
-		};
-		b.MouseMove += delegate(object _, MouseEventArgs e)
-		{
-			if (b.IsMouseCaptured)
+			if (side)
 			{
-				double by = e.GetPosition(this).X - from;
-				if (side)
-				{
-					_sideWidth = Math.Clamp(was + by, 120.0, Math.Min(460.0, ActualWidth - 260.0));
-				}
-				else
-				{
-					_detailsWidth = Math.Clamp(was - by, 180.0, Math.Min(560.0, ActualWidth - 300.0));
-				}
-				Sides();
+				_sideWidth = Math.Clamp(w, 120.0, Math.Min(460.0, ActualWidth - 260.0));
 			}
-		};
-		b.MouseLeftButtonUp += delegate
+			else
+			{
+				_detailsWidth = Math.Clamp(w, 180.0, Math.Min(560.0, ActualWidth - 300.0));
+			}
+			Sides();
+		},
+		Kept = () => FilesKept.Set(side ? "side width" : "details width", (side ? _sideWidth : _detailsWidth).ToString("0")),
+		Twice = delegate
 		{
-			b.ReleaseMouseCapture();
-			FilesKept.Set(side ? "side width" : "details width", (side ? _sideWidth : _detailsWidth).ToString("0"));
-		};
-		return b;
+			(_sideWidth, _detailsWidth) = side ? (Kind == StyleKind.Mac ? 196.0 : 214.0, _detailsWidth) : (_sideWidth, 260.0);
+			Sides(true);
+			FilesKept.Set(side ? "side width" : "details width", null);
+		}
+	};
+
+	// An edge that can be dragged. Under the pointer it shows as a line; two clicks put it back to what fits.
+	private sealed class Grip : FrameworkElement
+	{
+		private readonly UIElement _frame;
+
+		private readonly Brush _rest, _held;
+
+		private double _from, _was;
+
+		private bool _moved;
+
+		internal Func<double> Now = () => 0.0;
+
+		internal Action<double, bool> To = delegate { };   // the width, and whether Shift is held: all of them
+
+		internal Action? Kept, Twice;
+
+		internal bool Turned;   // wider to the left
+
+		internal double Line = -1.0;   // where the line is that it moves; below nought: in the middle
+
+		internal Grip(UIElement frame, Brush rest, Brush held)
+		{
+			(_frame, _rest, _held) = (frame, rest, held);
+			(Width, Cursor) = (8.0, Cursors.SizeWE);
+			WindowChrome.SetIsHitTestVisibleInChrome(this, true);
+		}
+
+		protected override void OnRender(DrawingContext dc)
+		{
+			dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+			double x = Line >= 0.0 ? Line : Math.Floor(ActualWidth / 2.0);
+			if (_rest != Brushes.Transparent)
+			{
+				dc.DrawRectangle(_rest, null, new Rect(x, 0.0, 1.0, ActualHeight));
+			}
+			if (IsMouseOver || IsMouseCaptured)
+			{
+				dc.PushOpacity(IsMouseCaptured ? 0.9 : 0.5);
+				dc.DrawRoundedRectangle(_held, null, new Rect(x - 1.0, 4.0, 3.0, Math.Max(0.0, ActualHeight - 8.0)), 1.5, 1.5);
+				dc.Pop();
+			}
+		}
+
+		protected override void OnMouseEnter(MouseEventArgs e)
+		{
+			base.OnMouseEnter(e);
+			InvalidateVisual();
+		}
+
+		protected override void OnMouseLeave(MouseEventArgs e)
+		{
+			base.OnMouseLeave(e);
+			InvalidateVisual();
+		}
+
+		protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+		{
+			base.OnMouseLeftButtonDown(e);
+			e.Handled = true;
+			if (e.ClickCount == 2)
+			{
+				Twice?.Invoke();
+				return;
+			}
+			(_from, _was, _moved) = (e.GetPosition(_frame).X, Now(), false);
+			CaptureMouse();
+			InvalidateVisual();
+		}
+
+		protected override void OnMouseMove(MouseEventArgs e)
+		{
+			base.OnMouseMove(e);
+			if (IsMouseCaptured)
+			{
+				double by = e.GetPosition(_frame).X - _from;
+				if (_moved || Math.Abs(by) >= 2.0)
+				{
+					_moved = true;
+					To(Math.Round(Turned ? _was - by : _was + by), Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+				}
+			}
+		}
+
+		protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+		{
+			base.OnMouseLeftButtonUp(e);
+			if (IsMouseCaptured)
+			{
+				ReleaseMouseCapture();
+				if (_moved)
+				{
+					Kept?.Invoke();
+				}
+			}
+			InvalidateVisual();
+		}
 	}
 
 	// A pane of glass that lies on the window, with the light on its upper edge.
@@ -347,9 +440,13 @@ internal sealed partial class FilesWindow
 
 		private readonly Func<double> _side;
 
-		internal Ground(Brush body, Func<double> side)
+		private readonly Brush? _light;
+
+		private readonly Pen? _rim;
+
+		internal Ground(Brush body, Func<double> side, Brush? light, Pen? rim)
 		{
-			(_body, _side) = (body, side);
+			(_body, _side, _light, _rim) = (body, side, light, rim);
 			IsHitTestVisible = false;
 		}
 
@@ -360,15 +457,32 @@ internal sealed partial class FilesWindow
 			if (w < 30.0 || all.Height < 40.0)
 			{
 				dc.DrawRectangle(_body, null, all);
+				Shine();
 				return;
 			}
 			CombinedGeometry g = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(all), new RectangleGeometry(new Rect(PaneEdge + 0.5, PaneEdge + 0.5, w - PaneEdge - 1.0, all.Height - 2.0 * PaneEdge - 1.0), PaneRound, PaneRound));
 			g.Freeze();
 			dc.DrawGeometry(_body, null, g);
+			Shine();
+
+			// light from above on the bar, and along the upper edge of the sheet
+			void Shine()
+			{
+				if (_light != null)
+				{
+					dc.DrawRectangle(_light, null, new Rect(0.0, 0.0, all.Width, Math.Min(all.Height, LightTall)));
+				}
+				if (_rim != null && all.Width > 40.0 && Window.GetWindow(this)?.WindowState != WindowState.Maximized)
+				{
+					dc.DrawRoundedRectangle(null, _rim, new Rect(0.5, 0.5, all.Width - 1.0, all.Height - 1.0), 7.5, 7.5);
+				}
+			}
 		}
 	}
 
 	private Ground? _ground;
+
+	private const double LightTall = 92.0;   // (where the files begin)
 
 	private readonly Spring _sideNow = new Spring(0.0, 0.26, 1.0, 0.5), _detailsNow = new Spring(0.0, 0.26, 1.0, 0.5);
 
@@ -472,15 +586,21 @@ internal sealed partial class FilesWindow
 	private bool Any => _front.PickedCount > 0 && _front.Picked.All(e => !e.Drive && e.Was == null);
 
 
-	private StackPanel Row(params UIElement[] parts)
+	private StackPanel Row(params UIElement?[] parts)
 	{
 		StackPanel p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-		foreach (UIElement e in parts)
+		foreach (UIElement? e in parts)
 		{
-			p.Children.Add(e);
+			if (e != null)
+			{
+				p.Children.Add(e);
+			}
 		}
 		return p;
 	}
+
+	// The row of tabs has a plus of its own; one in the bar only where that row comes with the second tab.
+	private UIElement? PlusInBar() => FilesKept.Get("tabs") != "0" ? null : Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place));
 
 	private bool CanBack => _tab.Back.Count > 0 || Finding;
 
@@ -491,7 +611,7 @@ internal sealed partial class FilesWindow
 		Grid all = Columns(0.0, double.NaN);
 		_sideColumn = all.ColumnDefinitions[0];
 		bool left = _keys.AtLeft;
-		_ground = new Ground(_look.Page, () => _sideNow.Value);
+		_ground = new Ground(_look.Page, () => _sideNow.Value, _look.Glass ? WindowGlass.Light(_look.Dark, LightTall) : null, _look.Glass ? new Pen(_look.Rim, 1.0) : null);
 		all.Children.Add(At(_ground, 0, 0, 2));
 		Grid side = new Grid { ClipToBounds = true };
 		Grid inside = Rows(left ? 42.0 : 8.0, double.NaN, 6.0);   // (with the lights at the right the side begins at the top)
@@ -517,7 +637,6 @@ internal sealed partial class FilesWindow
 			Act(0xE8FD, "", "As a list (Ctrl+2)", () => ViewAs(FileView.Details), on: () => _manner.View == FileView.Details, space: 0.0),
 			Act(0xE89A, "", "As columns (Ctrl+3)", () => ViewAs(FileView.Columns), () => !FilePlace.IsMade(_tab.Place), () => _manner.View == FileView.Columns, space: 0.0)), 660.0);
 		Border more = Capsule(
-			Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place), space: 0.0),
 			Spare(ActMenu(0xE8CB, "", "Order and groups", SortMenu), 720.0),
 			Spare(Act(0xE72D, "", "Share", Share, () => Any && _front.Picked.All(e => !e.Folder)), 790.0),
 			Spare(Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn, space: 0.0), 860.0),
@@ -627,7 +746,7 @@ internal sealed partial class FilesWindow
 		_tabRow = all.RowDefinitions[3];
 		all.Background = _look.Page;
 		Grid title = new Grid { Background = _look.Bar };
-		StackPanel quick = Row(new Image { Source = Icon, Width = 16.0, Height = 16.0, Margin = new Thickness(8.0, 0.0, 5.0, 0.0) }, Act(0xE8F4, "", "New folder (Ctrl+Shift+N)", NewFolder, () => Real), Act(0xE946, "", "Properties (Alt+Enter)", Properties), Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place)));
+		StackPanel quick = Row(new Image { Source = Icon, Width = 16.0, Height = 16.0, Margin = new Thickness(8.0, 0.0, 5.0, 0.0) }, Act(0xE8F4, "", "New folder (Ctrl+Shift+N)", NewFolder, () => Real), Act(0xE946, "", "Properties (Alt+Enter)", Properties), PlusInBar());
 		foreach (FilesButton b in quick.Children.OfType<FilesButton>())
 		{
 			(b.Height, b.SignSize) = (22.0, 12.0);
@@ -707,7 +826,7 @@ internal sealed partial class FilesWindow
 		left.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
 		commands.Children.Add(left);
 		_count.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
-		StackPanel end = Row(_zoom, Spare(_count, 700.0), Act(0xE710, "", "New tab (Ctrl+T)", () => NewTab(_tab.Place)), ActMenu(0xF0E2, "", "View", ViewMenu), Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn));
+		StackPanel end = Row(_zoom, Spare(_count, 700.0), PlusInBar(), ActMenu(0xF0E2, "", "View", ViewMenu), Act(0xE8A0, "", "Details (Alt+P)", DetailsSwitch, on: () => _detailsOn));
 		end.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
 		commands.Children.Add(At(end, 0, 1));
 		all.Children.Add(At(new Border { Background = _look.Bar, BorderBrush = _look.FieldEdge, BorderThickness = new Thickness(0.0, 1.0, 0.0, 1.0), Child = commands }, 1));

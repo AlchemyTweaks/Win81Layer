@@ -295,7 +295,7 @@ internal static partial class SeasonalDiagnostics
 			ShellTheme.ForceForTest(false);
 			hub.QaRender(Path.Combine(outDir, "settings-slipstream-light.png"), "slipstream", 1100.0, 1250.0);
 			hub.Close();
-			Check("settings-page", HubCatalog.Rows.Count(r => r.Page == "slipstream") == 10);
+			Check("settings-page", HubCatalog.Rows.Count(r => r.Page == "slipstream") == 11);
 		}
 		finally
 		{

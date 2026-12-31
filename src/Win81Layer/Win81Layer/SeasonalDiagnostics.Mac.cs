@@ -121,6 +121,13 @@ internal static partial class SeasonalDiagnostics
 		AppSettings stays = new AppSettings { MenuBar = true, TaskbarEnabled = true, MenuBarStays = true };
 		Check("menu-bar-stays", !TaskbarWindow.MakesRoom(BarRole.Menu, stays) && TaskbarWindow.MakesRoom(BarRole.Dock, stays) && ScreenRoom.On(stays) && !new AppSettings().MenuBarStays
 			&& ScreenRoom.Fit(Out(freeArea), freeArea, below) == Out(below) && !Fills(W(Out(below))));
+		// a dock that hides by itself or floats keeps no strip of the screen; the menu bar does, and so does a dock at the side
+		AppSettings hides = new AppSettings { MenuBar = true, TaskbarEnabled = true, TaskbarAutoHide = true }, floats = new AppSettings { MenuBar = true, TaskbarEnabled = true, DockFloats = true }, side = new AppSettings { MenuBar = true, TaskbarEnabled = true, DockFloats = true, TaskbarPosition = "Left" };
+		Check("no-strip", !TaskbarWindow.KeepsStrip(BarRole.Dock, hides) && TaskbarWindow.KeepsStrip(BarRole.Menu, hides) && !TaskbarWindow.KeepsStrip(BarRole.Dock, floats) && TaskbarWindow.KeepsStrip(BarRole.Menu, floats) && !TaskbarWindow.MakesRoom(BarRole.Dock, floats)
+			&& TaskbarWindow.KeepsStrip(BarRole.Dock, side) && TaskbarWindow.KeepsStrip(BarRole.Dock, two) && HotCorners.EdgesFor(new[] { on }, on, "Top").Length == 5);
+		// a window maximized down to that free edge is still a maximized one and not a film
+		System.Drawing.Rectangle toEdge = System.Drawing.Rectangle.FromLTRB(1912, 20, 3848, 1088);
+		Check("no-strip-maximized", !Fills(W(toEdge, plain: true)) && Fills(W(film)));
 		// the edges the mouse is noticed at: the very top and bottom of both screens, also pushed past them, and nowhere else
 		int[] edges = HotCorners.EdgesFor(new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080), on }, new System.Drawing.Rectangle(0, 0, 3840, 1080), "Bottom");
 		bool Edge(int x, int y) => HotCorners.ZoneMask(x, y, edges) != 0;

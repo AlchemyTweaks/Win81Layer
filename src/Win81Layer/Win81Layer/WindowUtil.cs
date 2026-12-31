@@ -110,6 +110,31 @@ internal static class WindowUtil
 		window.Activate();
 	}
 
+	// In front of whatever there is, also when something outside the launcher asked for this window (a folder on the desktop,
+	// "show in folder" of a program): Windows opens such a window behind the one in use. Where the front itself is refused, the
+	// window at least comes to lie on top of the others.
+	internal static bool ToFront(Window window)
+	{
+		nint h = new WindowInteropHelper(window).Handle;
+		if (h == IntPtr.Zero || SettingsStore.ReadOnlyDiagnostics || GetForegroundWindow() == h)
+		{
+			return true;
+		}
+		string before = ForegroundDescription();
+		ForceForeground(window);
+		bool front = GetForegroundWindow() == h;
+		if (!front)
+		{
+			SetWindowPos(h, -1, 0, 0, 0, 0, 0x0013);   // (topmost and at once not any more: above all the usual windows)
+			SetWindowPos(h, -2, 0, 0, 0, 0, 0x0013);
+		}
+		Logger.Log($"[foreground] {(front ? "taken from" : "refused, laid on top of")} {before}");
+		return front;
+	}
+
+	[DllImport("user32.dll")]
+	private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
+
 	// The message time of the input currently being dispatched (GetTickCount clock). Read inside a synchronous input
 	// handler, it is when the press happened, not when a later dispatcher hop runs.
 	internal static int MessageTime()
