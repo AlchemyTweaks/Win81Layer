@@ -151,7 +151,7 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
 			double glassMs = sw.Elapsed.TotalMilliseconds;
 			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
-			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }), ("f", new[] { "slack", "slack", "slack" }), ("g", new[] { "slack", "slack" }) })
+			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }), ("f", new[] { "slack", "slack", "slack" }), ("g", new[] { "slack", "slack" }), ("h", new[] { "claude", "drive", "sites" }), ("i", new[] { "focus", "world", "countdown" }), ("j", new[] { "battery", "chatgpt" }) })
 			{
 				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
 				double left = 60.0;

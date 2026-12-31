@@ -227,6 +227,7 @@ internal static class HubCatalog
 			new HubPage("appearance", "Appearance", "Εμφάνιση", 4, '', "#C72382", "theme colour color look accent wallpaper dark light|θέμα χρώμα εμφάνιση ταπετσαρία σκούρο φωτεινό"),
 			new HubPage("appearance/pointers", "Pointers", "Δείκτες", 0, '', "#C72382", "cursor pointer scheme alchemy|δείκτης κέρσορας", "appearance"),
 			new HubPage("appearance/frames", "Window frames", "Πλαίσια παραθύρων", 0, '', "#C72382", "composition aero glass transparency shadows|σύνθεση διαφάνεια σκιές", "appearance"),
+			new HubPage("appearance/colors", "Colours and ready looks", "Χρώματα και έτοιμα στυλ", 0, '\uE790', "#C72382", "colour color theme preset palette graphite midnight alchemy forest burgundy plum steel minimal|χρώματα θέμα παλέτα έτοιμα στυλ", "appearance"),
 			new HubPage("appearance/seasonal", "Seasonal options", "Επιλογές εποχών", 0, '', "#C72382", "halloween christmas season seasonal wallpaper pictures effects icons|εποχή εποχικά αποκριές χριστούγεννα ταπετσαρία εικόνες εφέ εικονίδια", "appearance"),
 			new HubPage("appearance/rest", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", 0, '', "#C72382", "dark rest night calm dim wallpaper|σκοτεινή ξεκούραση νύχτα ήρεμο θαμπό ταπετσαρία", "appearance"),
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
@@ -293,7 +294,9 @@ internal static class HubCatalog
 			"power.button" => power && caps?.PowerButtonPresent == true,
 			"power.sleepbutton" => power && caps?.SleepButtonPresent == true,
 			"power.lid" => power && caps?.LidPresent == true,
-			"taskbar.body" or "appearance.glass" => Look.Premium,
+			"taskbar.body" or "appearance.glass" or "appearance.colors" or "colors.ready" or "colors.tones" => Look.Premium,
+			"colors.putback" => !string.IsNullOrEmpty(SettingsStore.FastSnapshot.LookBefore),
+			"colors.hue" or "colors.tint" or "colors.accenthue" or "colors.accent" => Look.Premium && ColorThemes.IdOf(SettingsStore.FastSnapshot.ColorTheme) is ColorThemes.OwnId or ColorThemes.PictureId,
 			_ => true
 		};
 	}
@@ -350,6 +353,7 @@ internal static class HubCatalog
 		{
 			"pointers" => "appearance/pointers",
 			"frames" => "appearance/frames",
+			"colors" => "appearance/colors",
 			"experiments" => "launcher/experiments",
 			"diag" => "launcher/diagnostics",
 			"access" => "accessibility",
@@ -561,6 +565,14 @@ internal static class HubCatalog
 
 			// ---- Appearance
 			R("appearance.style", "Look", "Style", "Στυλ", "macos mac apple windows 8.1 windows 7 native original preset|στυλ εμφάνιση προφίλ", Dr),
+			R("appearance.colors", "Look", "Colours and ready looks", "Χρώματα και έτοιμα στυλ", "colour color theme preset palette brown|χρώμα θέμα παλέτα καφέ", Dr),
+			R("colors.ready", "Ready looks", "Ready looks", "Έτοιμα στυλ", "preset one click studio minimal alchemy midnight velvet grove|έτοιμο στυλ ένα κλικ", Cu),
+			R("colors.putback", "Ready looks", "Put my look back", "Επαναφορά του δικού μου στυλ", "undo preset restore|αναίρεση επαναφορά", Bt),
+			R("colors.tones", "Colours", "Colours of the launcher", "Χρώματα του launcher", "warm graphite alchemy midnight steel forest burgundy plum picture own|ζεστό γραφίτης χρώμα από εικόνα δικό μου", Cu),
+			R("colors.hue", "Colours", "Tone", "Τόνος", "hue surface background|απόχρωση φόντο", Sl),
+			R("colors.tint", "Colours", "How much of it", "Πόσο έντονος", "saturation strength|κορεσμός ένταση", Sl),
+			R("colors.accenthue", "Colours", "Accent", "Χρώμα έμφασης", "accent hue highlight|έμφαση απόχρωση", Sl),
+			R("colors.accent", "Colours", "How strong the accent is", "Πόσο έντονη η έμφαση", "accent strength|ένταση έμφασης", Sl),
 			R("appearance.look", "Look", "Look", "Όψη", "season halloween christmas dark rest normal theme|εποχή χριστούγεννα σκοτεινή ξεκούραση θέμα", Cu),
 			R("appearance.shelllook", "Look", "Shapes and corners", "Σχήματα και γωνίες", "premium rounded modern classic windows 8.1 square flat style design restart|στρογγυλεμένο μοντέρνο κλασικό επίπεδο σχεδίαση επανεκκίνηση", Sg),
 			R("appearance.seasonal", "Look", "Seasonal options", "Επιλογές εποχών", "halloween christmas wallpaper pictures effects icons|αποκριές χριστούγεννα ταπετσαρία εικόνες εφέ εικονίδια", Dr),

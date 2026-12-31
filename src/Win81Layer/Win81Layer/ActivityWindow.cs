@@ -296,6 +296,7 @@ internal sealed class ActivityWindow : Window
 			QaMark?.Invoke("handle");
 			nint h = new WindowInteropHelper(this).Handle;
 			Look.RoundWindow(h);
+			WindowGlass.Moves(h);
 			if (_glass)
 			{
 				WindowGlass.Put(h, _pal.Dark);
@@ -641,9 +642,9 @@ internal sealed class ActivityWindow : Window
 
 		if (_glass)
 		{
-			// the side is glass, the rest a plain page with a hairline between them
+			// the side is glass, the rest a page with a hairline between them
 			Border side = new Border { Background = WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2) };
-			Border page = new Border { Background = _pal.Page, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0) };
+			Border page = new Border { Background = WindowGlass.Whole ? WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2, page: true) : _pal.Page, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0) };
 			Grid.SetColumn(page, 1);
 			foreach (Border b in new[] { side, page })
 			{

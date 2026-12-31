@@ -128,7 +128,7 @@ internal sealed class WidgetGallery : SnapSurface
 		return all;
 	}
 
-	private static readonly Brush Over = WidgetTone.B(Color.FromArgb(0x18, 0xFF, 0xF1, 0xE2)), Chosen = WidgetTone.B(Color.FromArgb(0x26, 0xFF, 0xF1, 0xE2));
+	private static readonly Brush Over = WidgetTone.B(Look.Wash(0x18)), Chosen = WidgetTone.B(Look.Wash(0x26));
 
 	private static ControlTemplate Plate(double radius, Brush back)
 	{

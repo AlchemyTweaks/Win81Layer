@@ -165,6 +165,15 @@ public sealed class AppSettings
 	// flat, square Windows 8.1 look. Read once at start, so a change needs a restart.
 	public string ShellLook { get; set; } = "Premium";
 
+	// The tone of the launcher's dark colours (ColorThemes): "" or "warm", "graphite", "midnight" ..., "picture" or "own". The last
+	// two keep theirs in ColorOwn ("hue,tint,accent hue,accent"). Read once at start.
+	public string ColorTheme { get; set; } = "";
+
+	public string ColorOwn { get; set; } = "";
+
+	// What a ready look (LookPresets) replaced, until "Put mine back".
+	public string LookBefore { get; set; } = "";
+
 	public string StartPattern { get; set; } = "waves";
 
 	// Seasonal theme marker ("" = normal, "halloween", "christmas"). Written in the same save as the Start values it

@@ -16,6 +16,11 @@ internal static class FindDiagnostics
 	internal static int Run(string outDir, string[] more)
 	{
 		Directory.CreateDirectory(outDir);
+		if (more.Length > 0 && more[0] == "movement")
+		{
+			SettingsStore.DiagnosticsOverride = new AppSettings { ShellLook = Look.PremiumId, MenuBar = true, TaskbarEnabled = true };
+			return BloomDiagnostics.Run(outDir);
+		}
 		return more.Length > 1 && more[0] == "real" ? Real(outDir, more[1]) : Made(outDir) | Window(outDir);
 	}
 
@@ -277,7 +282,7 @@ internal static class FindDiagnostics
 	// A desktop with something on it: a dark picture, a light window with text and coloured things.
 	private static System.Windows.Media.Imaging.BitmapSource? _scene;
 
-	private static System.Windows.Media.Imaging.BitmapSource Behind(System.Drawing.Rectangle at)
+	internal static System.Windows.Media.Imaging.BitmapSource Behind(System.Drawing.Rectangle at)
 	{
 		if (_scene == null)
 		{

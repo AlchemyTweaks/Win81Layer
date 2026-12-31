@@ -85,6 +85,7 @@ internal sealed class AboutWindow : Window
 		{
 			nint h = new WindowInteropHelper(this).Handle;
 			Look.RoundWindow(h);
+			WindowGlass.Moves(h);
 			if (glass)
 			{
 				WindowGlass.Put(h, _pal.Dark);

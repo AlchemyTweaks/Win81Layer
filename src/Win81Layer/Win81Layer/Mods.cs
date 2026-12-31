@@ -81,18 +81,20 @@ internal static class Mods
 		("accent", "#7D5E49"), ("accentFill", "#86634B"), ("accentLine", "#CF9C74"), ("accentText", "#E0B793")
 	};
 
+	internal static IReadOnlyList<(string Name, string Hex)> PremiumTable => PremiumDefaults;
+
 	private static Dictionary<string, Color>? _colors;
 
 	internal static Color ThemeColor(string name)
 	{
 		_colors ??= ReadColors(ActiveFolder);
-		return _colors.TryGetValue(name, out Color c) ? c : Parse((Look.Premium ? PremiumDefaults : Defaults).First(d => d.Name == name).Hex);
+		return _colors.TryGetValue(name, out Color c) ? c : ColorThemes.Named(name) ?? Parse((Look.Premium ? PremiumDefaults : Defaults).First(d => d.Name == name).Hex);
 	}
 
 	// A colour written as text in one of the Dark rest tables: when it is one of the named colours, the user's version of it.
 	internal static Color Themed(string hex)
 	{
-		foreach ((string name, string normal) in Defaults)
+		foreach ((string name, string normal) in Look.Premium ? Defaults.Concat(PremiumDefaults) : Defaults)
 		{
 			if (hex.EndsWith(normal.Substring(1), StringComparison.OrdinalIgnoreCase) && (hex.Length == 7 || hex.StartsWith("#FF", StringComparison.OrdinalIgnoreCase)))
 			{

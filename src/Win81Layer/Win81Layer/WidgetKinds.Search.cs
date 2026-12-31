@@ -132,7 +132,7 @@ internal static class Browsers
 
 // ===== search: what is typed opens in the browser of the user's choice. Nothing is sent or kept while it is typed.
 
-internal sealed class SearchView : WidgetView
+internal class SearchView : WidgetView
 {
 	internal static readonly (string Id, string Name, string Web, string Images)[] Engines =
 	{
@@ -151,7 +151,7 @@ internal sealed class SearchView : WidgetView
 
 	internal static Action<Browsers.Browser?, string>? OpenForTest;
 
-	private Browsers.Browser? Chosen => Sample ? null : Browsers.Find(Item.Get("browser")) ?? Browsers.Default();
+	protected Browsers.Browser? Chosen => Sample ? null : Browsers.Find(Item.Get("browser")) ?? Browsers.Default();
 
 	private int Engine => Math.Max(0, Array.FindIndex(Engines, e => e.Id == Item.Get("engine")));
 
@@ -193,7 +193,12 @@ internal sealed class SearchView : WidgetView
 		};
 	}
 
-	private void Go(string? where = null)
+	// What the empty field says.
+	protected virtual string Says => "Search " + Engines[Engine].Name;
+
+	protected string Typed => _text?.Text ?? "";
+
+	protected virtual void Go(string? where = null)
 	{
 		string text = _text?.Text ?? "";
 		string? link = where == null ? Target(text, Engine) : Place(where, text, Engine);
@@ -201,6 +206,11 @@ internal sealed class SearchView : WidgetView
 		{
 			return;
 		}
+		Send(link);
+	}
+
+	protected void Send(string link)
+	{
 		if (OpenForTest != null)
 		{
 			OpenForTest(Chosen, link);
@@ -209,6 +219,12 @@ internal sealed class SearchView : WidgetView
 		{
 			Browsers.Open(Chosen, link);
 		}
+		Written();
+	}
+
+	// The field is empty again and the keys go back where they were.
+	protected void Written()
+	{
 		if (_text != null)
 		{
 			_text.Text = "";
@@ -218,20 +234,35 @@ internal sealed class SearchView : WidgetView
 
 	internal override FrameworkElement Build()
 	{
-		Browsers.Browser? b = Chosen;
-		string name = b?.Name ?? "Browser";
 		if (Size == "S")
 		{
-			return Bar(b);
+			return Bar();
 		}
 		DockPanel all = new DockPanel { Margin = new Thickness(16.0, 12.0, 16.0, 14.0), LastChildFill = false };
+		FrameworkElement head = Head("Search");
+		DockPanel.SetDock(head, Dock.Top);
+		all.Children.Add(head);
+		FrameworkElement line = Field(42.0, Says);
+		line.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
+		DockPanel.SetDock(line, Dock.Top);
+		all.Children.Add(line);
+		FrameworkElement places = Places(new[] { ("images", "Images", 0xE8B9), ("youtube", "YouTube", 0xE714), ("maps", "Maps", 0xE707) });
+		DockPanel.SetDock(places, Dock.Bottom);
+		all.Children.Add(places);
+		return all;
+	}
+
+	// The card's name and, at the end, the browser it opens in.
+	protected FrameworkElement Head(string says)
+	{
+		Browsers.Browser? b = Chosen;
 		DockPanel head = new DockPanel { LastChildFill = false, Height = 26.0 };
-		TextBlock title = Text("Search", 13.0, Tone.Accent, FontWeights.SemiBold);
+		TextBlock title = Text(says, 13.0, Tone.Accent, FontWeights.SemiBold);
 		title.VerticalAlignment = VerticalAlignment.Center;
 		head.Children.Add(title);
 		StackPanel who = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8.0, 0.0, 8.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
 		who.Children.Add(Icon(b, 16.0));
-		TextBlock label = Text(name, 12.0, Tone.Ink2);
+		TextBlock label = Text(b?.Name ?? "Browser", 12.0, Tone.Ink2);
 		label.MaxWidth = 130.0;
 		label.Margin = new Thickness(6.0, 0.0, 6.0, 1.0);
 		label.VerticalAlignment = VerticalAlignment.Center;
@@ -241,14 +272,14 @@ internal sealed class SearchView : WidgetView
 		browser.Margin = new Thickness(0.0, 0.0, 16.0, 0.0);   // (the cross that closes the card comes beside it)
 		DockPanel.SetDock(browser, Dock.Right);
 		head.Children.Add(browser);
-		DockPanel.SetDock(head, Dock.Top);
-		all.Children.Add(head);
-		FrameworkElement line = Field(42.0, "Search " + Engines[Engine].Name);
-		line.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
-		DockPanel.SetDock(line, Dock.Top);
-		all.Children.Add(line);
+		return head;
+	}
+
+	// The three small buttons at the foot.
+	protected FrameworkElement Places(IEnumerable<(string Id, string Says, int Glyph)> buttons)
+	{
 		UniformGrid places = new UniformGrid { Rows = 1, Height = 32.0, Margin = new Thickness(-3.0, 0.0, -3.0, 0.0) };
-		foreach ((string id, string says, int glyph) in new[] { ("images", "Images", 0xE8B9), ("youtube", "YouTube", 0xE714), ("maps", "Maps", 0xE707) })
+		foreach ((string id, string says, int glyph) in buttons)
 		{
 			StackPanel s = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 			s.Children.Add(new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Symbols, FontSize = 13.0, Foreground = Tone.Accent, VerticalAlignment = VerticalAlignment.Center });
@@ -260,20 +291,19 @@ internal sealed class SearchView : WidgetView
 			one.Margin = new Thickness(3.0, 0.0, 3.0, 0.0);
 			places.Children.Add(one);
 		}
-		DockPanel.SetDock(places, Dock.Bottom);
-		all.Children.Add(places);
-		return all;
+		return places;
 	}
 
 	// The small card is the field itself: a line to write on, and the browser it opens in.
-	private FrameworkElement Bar(Browsers.Browser? b)
+	protected FrameworkElement Bar()
 	{
+		Browsers.Browser? b = Chosen;
 		FrameworkElement icon = Icon(b, 22.0);
 		icon.HorizontalAlignment = HorizontalAlignment.Center;
 		Border browser = Press(icon, b == null ? "Choose the browser" : "Opens in " + b.Name + ". Click for another browser", ChooseBrowser, 18.0);
 		browser.Width = browser.Height = 36.0;
 		browser.Cursor = Cursors.Arrow;
-		return Field(52.0, "Search " + Engines[Engine].Name, browser);
+		return Field(52.0, Says, browser);
 	}
 
 	internal override double? CrossAt => Size == "S" ? 48.0 : null;
@@ -308,7 +338,7 @@ internal sealed class SearchView : WidgetView
 	}
 
 	// With something at its end it is the whole card, which draws the glass; otherwise a field in a card.
-	private FrameworkElement Field(double high, string says, FrameworkElement? end = null)
+	protected FrameworkElement Field(double high, string says, FrameworkElement? end = null)
 	{
 		Grid g = new Grid();
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(high * 0.9) });
@@ -353,7 +383,7 @@ internal sealed class SearchView : WidgetView
 		AutomationProperties.SetName(text, says);
 		Grid.SetColumn(text, 1);
 		g.Children.Add(text);
-		Button go = Round(0xE72A, Math.Min(32.0, high - 10.0), "Search", delegate { Go(); }, 12.0);
+		Button go = Round(0xE72A, Math.Min(32.0, high - 10.0), "Go", delegate { Go(); }, 12.0);
 		go.Margin = new Thickness(0.0, 0.0, 5.0, 0.0);
 		go.Visibility = Visibility.Collapsed;
 		Grid.SetColumn(go, 2);
@@ -393,7 +423,7 @@ internal sealed class SearchView : WidgetView
 
 	// ----- choices
 
-	private void Choose(string key, string? value)
+	protected void Choose(string key, string? value)
 	{
 		if (value == null)
 		{
@@ -407,7 +437,7 @@ internal sealed class SearchView : WidgetView
 		Owner?.Rebuild(Tone);
 	}
 
-	private MenuItem[] BrowserRows()
+	protected MenuItem[] BrowserRows()
 	{
 		Browsers.Browser? now = Browsers.Find(Item.Get("browser")), usual = Browsers.Default();
 		return Browsers.All().Select(b => TaskbarContextMenu.Choice(b.Name, now?.Id == b.Id, delegate { Choose("browser", b.Id); }))

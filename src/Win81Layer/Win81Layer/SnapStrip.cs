@@ -43,7 +43,7 @@ internal sealed class SnapStrip : FrameworkElement
 
 	private static Brush Frozen(byte a)
 	{
-		SolidColorBrush b = new SolidColorBrush(Color.FromArgb(a, 0xFF, 0xF1, 0xE2));
+		SolidColorBrush b = new SolidColorBrush(Look.Wash(a));
 		b.Freeze();
 		return b;
 	}

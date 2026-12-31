@@ -16,7 +16,7 @@ internal sealed class PanelShadow
 
 	internal static bool On => Qa || Look.Premium && !SettingsStore.ReadOnlyDiagnostics && SettingsStore.FastSnapshot.DeskCompShadows && !System.Windows.SystemParameters.HighContrast && !System.Windows.SystemParameters.IsRemoteSession;
 
-	private const int Steps = 6;
+	private const int Steps = 6, Later = 4;
 
 	internal static int QaUp { get; private set; }
 
@@ -53,7 +53,7 @@ internal sealed class PanelShadow
 				{
 					return;
 				}
-				_step = 0;
+				_step = Bloom.On ? -Later : 0;   // (once the panel has nearly its size)
 				QaUp++;
 			}
 			_at = QaAt = at;
@@ -100,13 +100,13 @@ internal sealed class PanelShadow
 
 	private void Turn()
 	{
-		_step = Math.Clamp(_step, 0, Steps);
-		if (_going && _step == 0)
+		_step = Math.Clamp(_step, -Later, Steps);
+		if (_going && _step <= 0)
 		{
 			End();
 			return;
 		}
-		Blend b = new Blend { Alpha = (byte)(255 * _step / Steps), Format = 1 };
+		Blend b = new Blend { Alpha = (byte)(255 * Math.Max(0, _step) / Steps), Format = 1 };
 		UpdateLayeredWindow(_window, 0, 0, 0, 0, 0, 0, ref b, 2);
 		if (!_going && _step == Steps)
 		{
@@ -166,7 +166,7 @@ internal sealed class PanelShadow
 			GdiFlush();
 			Point to = new Point(_at.X - side, _at.Y - side + down), from = default;
 			Size size = new Size(w, h);
-			Blend b = new Blend { Alpha = (byte)(255 * _step / Steps), Format = 1 };
+			Blend b = new Blend { Alpha = (byte)(255 * Math.Max(0, _step) / Steps), Format = 1 };
 			UpdateLayeredWindow(_window, screen, ref to, ref size, mem, ref from, 0, ref b, 2);
 		}
 		finally

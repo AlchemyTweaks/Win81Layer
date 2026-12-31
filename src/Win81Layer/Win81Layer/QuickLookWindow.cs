@@ -92,6 +92,7 @@ internal sealed class QuickLookWindow : Window
 		{
 			nint h = new WindowInteropHelper(this).Handle;
 			Look.RoundWindow(h);
+			WindowGlass.Moves(h);
 			SetWindowLongPtrW(h, -20, GetWindowLongPtrW(h, -20) | 0x08000000 | 0x80);   // (never active, not among the windows)
 			if (glass)
 			{

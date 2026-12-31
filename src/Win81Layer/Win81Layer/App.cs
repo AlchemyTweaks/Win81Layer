@@ -522,6 +522,17 @@ public partial class App : System.Windows.Application
 	// Look.Premium is read once at start.
 	internal static bool LookDiffers(AppSettings s) => Look.Premium == string.Equals(s.ShellLook, Look.ClassicId, StringComparison.OrdinalIgnoreCase);
 
+	// A ready look changed more than colours: what can follow at once does.
+	internal void ApplyLookPreset()
+	{
+		AppSettings s = SettingsStore.FastSnapshot;
+		Motion.Mode = Motion.Parse(s.MotionMode);
+		if (IsRunningShell)
+		{
+			Widgets.Apply(s.DesktopWidgets);
+		}
+	}
+
 	internal void RestartForLook()
 	{
 		if (LookDiffers(SettingsStore.FastSnapshot))
@@ -558,7 +569,7 @@ public partial class App : System.Windows.Application
 			{
 				_restarting = true;
 				Logger.Log("Restart: " + why);
-				Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--autostart --healed" + (_managed ? " --managed" : "") + (_pcSettings != null ? " --open-settings" : ""))
+				Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--autostart --healed" + (_managed ? " --managed" : "") + (_pcSettings != null ? " --open-settings --settings-page=" + _pcSettings.CurrentPage : ""))
 				{
 					UseShellExecute = false,
 					WorkingDirectory = AppContext.BaseDirectory
@@ -4180,7 +4191,8 @@ public partial class App : System.Windows.Application
 			ApplySnapLayouts(SettingsStore.FastSnapshot.SnapLayouts);
 			if (Array.IndexOf(e.Args, "--open-settings") >= 0)
 			{
-				OpenPcSettings("Launcher");   // it was open before the restart
+				// it was open before the restart, on this page
+				OpenPcSettings(Array.Find(e.Args, a => a.StartsWith("--settings-page=", StringComparison.Ordinal))?.Substring(16) is { Length: > 0 } page && HubCatalog.Pages.Any(p => p.Id == page) ? page : "Launcher");
 			}
 		}, DispatcherPriority.Background, Array.Empty<object>());
 		// Custom Win8.1 system icons are DISABLED (user directive): they kept fighting Windows' icon cache, so we always

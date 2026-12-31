@@ -1242,7 +1242,7 @@
                 <RowDefinition Height="Auto" />
               </Grid.RowDefinitions>
               <!-- the time (Light 32, the seconds Light 15 on the same baseline: equal 40 DIP block lines) and the date -->
-              <StackPanel Name="ClockHeaderPanel" Grid.Row="0" Margin="11,12,11,0">
+              <StackPanel Name="ClockHeaderPanel" Grid.Row="0" Margin="{x:Static local:Look.ClockHead}">
                 <StackPanel Orientation="Horizontal" Height="40">
                   <TextBlock Name="ClockBig" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI Light" FontSize="32" FontWeight="Light" LineHeight="40" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Top" />
                   <TextBlock Name="ClockSeconds" Foreground="{DynamicResource TB.FlyoutValueInk}" FontFamily="Segoe UI Light" FontSize="15" FontWeight="Light" LineHeight="40" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Top" Margin="6,0,0,0" />
@@ -1250,7 +1250,7 @@
                 <TextBlock Name="ClockFull" Foreground="{DynamicResource TB.FlyoutValueInk}" FontFamily="Segoe UI" FontSize="12" LineHeight="16" LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis" />
               </StackPanel>
               <!-- the month (12 px SemiBold) and its 32 DIP arrows, the next one ending at x = 364 -->
-              <Grid Name="CalendarNav" Grid.Row="1" Margin="11,8,11,0" Height="32">
+              <Grid Name="CalendarNav" Grid.Row="1" Margin="{x:Static local:Look.ClockMonth}" Height="32">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />

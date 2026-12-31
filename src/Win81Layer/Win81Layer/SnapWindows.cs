@@ -73,7 +73,7 @@ internal abstract class SnapSurface : Window
 	{
 		At = px;
 		Scale = scale;
-		Background = Body();
+		Background = Look.Premium && Body() is SolidColorBrush own ? WindowGlass.Float(this, own.Color, Ink2) : Body();
 		Width = px.Width / scale;
 		Height = px.Height / scale;
 		nint h = new WindowInteropHelper(this).EnsureHandle();

@@ -207,6 +207,28 @@ internal static partial class SeasonalDiagnostics
 		return rtb;
 	}
 
+	// The surfaces that show a tone best, in the colours of WIN81LAYER_COLORS (read once, so one run for each).
+	private static void LookTones(AppSettings s, string outDir)
+	{
+		string P(string name) => Path.Combine(outDir, name + ".png");
+		string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+		TaskbarWindow bar = new TaskbarWindow { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = TaskbarMetrics.BarHeight };
+		bar.Show();
+		SavePng(bar.QaLookStrip(1920.0, new[] { "explorer.exe", "System32\\notepad.exe", "System32\\cmd.exe", "regedit.exe" }.Select(n => Path.Combine(win, n)).ToArray(), out _, out _), P("bar"));
+		bar.QaRenderClockCalendar(P("clock"), FlyoutSample);
+		bar.QaRenderSoundFlyout(P("volume"), probes: false);
+		RenderContextMenu(P("menu"));
+		ActionCenter.QaMac = true;
+		ActionCenter.QaRenderMetro(P("actioncenter"), ActionCenterQaDevice.Laptop, currentTheme: true);
+		SavePng(new Win7StartMenu(() => AppInventory.LoadFromStartMenuLinks(), delegate { }).QaLook("main"), P("start"));
+		s.ColorTheme = Environment.GetEnvironmentVariable(ColorThemes.TestVariable) ?? "";
+		s.ColorOwn = "20,120,85,140";
+		s.LookBefore = LookPresets.Keep(s);
+		PcSettingsWindow hub = new PcSettingsWindow(null!) { Left = -6000.0, Top = -6000.0, ShowActivated = false, ShowInTaskbar = false };
+		hub.QaRender(P("settings"), "appearance/colors", 1100.0, 760.0);
+		hub.Close();
+	}
+
 	// moreIcons: shell paths of further apps for the icon sheet.
 	private static int RunLook(string outDir, string[] moreIcons)
 	{
@@ -231,6 +253,11 @@ internal static partial class SeasonalDiagnostics
 			(bool quickOk, string quick) = MenuAim.Qa();   // alone, off the screens
 			File.WriteAllText(Path.Combine(outDir, "look-checks.txt"), (quickOk ? "PASS " : "FAIL ") + "menu-aim  " + quick);
 			return quickOk ? 0 : 1;
+		}
+		if (Environment.GetEnvironmentVariable("WIN81LAYER_SNAP_FOCUS") == "tones")
+		{
+			LookTones(s, outDir);
+			return 0;
 		}
 		if (Environment.GetEnvironmentVariable("WIN81LAYER_SNAP_FOCUS") != null)
 		{

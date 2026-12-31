@@ -4095,6 +4095,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private static void ResetTrayCommandPopup(FrameworkElement root, TranslateTransform slide)
 	{
+		Bloom.Rest(root);
 		root.BeginAnimation(UIElement.OpacityProperty, null);
 		slide.BeginAnimation(TranslateTransform.XProperty, null);
 		slide.BeginAnimation(TranslateTransform.YProperty, null);
@@ -4338,6 +4339,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					if (fy < mon.Top) { fy = mon.Top; }
 					if (fy + mh > mon.Bottom) { fy = mon.Bottom - mh; }
 					SetWindowPos(hwndSource.Handle, IntPtr.Zero, fx, fy, 0, 0, 21u);
+					Bloom.From(menu, new System.Windows.Point((px - fx) / dx, (py - fy) / dy));
 					long click = WinKeyHook.DesktopClickStamp;
 					if (click != 0L)
 					{
@@ -7716,8 +7718,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	}
 
 	// The content back at rest (opacity 1, no offset, no clocks), for a closed flyout and before a QA render.
-	private static void ResetFlyoutContent(FrameworkElement content, TranslateTransform slide)
+	private void ResetFlyoutContent(FrameworkElement content, TranslateTransform slide)
 	{
+		FrameworkElement frame = FlyoutFrame(content);
+		Bloom.Rest(frame);
+		frame.Opacity = 1.0;
 		content.BeginAnimation(UIElement.OpacityProperty, null);
 		slide.BeginAnimation(TranslateTransform.XProperty, null);
 		slide.BeginAnimation(TranslateTransform.YProperty, null);
@@ -8187,6 +8192,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_networkClosing = false;
 		_networkEntering = false;
 		_networkEnterPending = null;
+		Bloom.Rest(NetworkFlyoutRoot);
 		NetworkFlyoutRoot.BeginAnimation(UIElement.OpacityProperty, null);
 		NetworkFlyoutSlide.BeginAnimation(TranslateTransform.XProperty, null);
 		NetworkFlyoutSlide.BeginAnimation(TranslateTransform.YProperty, null);

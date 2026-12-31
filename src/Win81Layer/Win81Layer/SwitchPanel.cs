@@ -50,6 +50,12 @@ internal sealed class SwitchPanel : Window
 
 	private readonly TranslateTransform _markAt = new TranslateTransform();
 
+	private readonly TranslateTransform _nameAt = new TranslateTransform();
+
+	private readonly Spring _run = new Spring(0.0, 0.22, 0.86);
+
+	private readonly Func<double, bool> _runs;
+
 	private readonly TextBlock _name = new TextBlock { FontSize = 14.0, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
 
 	private readonly RimBorder _card;
@@ -68,6 +74,13 @@ internal sealed class SwitchPanel : Window
 
 	private SwitchPanel()
 	{
+		_runs = dt =>
+		{
+			bool more = _run.Step(dt);
+			_markAt.X = _run.Value;
+			Under();
+			return more;
+		};
 		Title = "Apps";
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.NoResize;
@@ -81,6 +94,7 @@ internal sealed class SwitchPanel : Window
 		UseLayoutRounding = true;
 		FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
 		_mark.RenderTransform = _markAt;
+		_name.RenderTransform = _nameAt;
 		StackPanel all = new StackPanel();
 		all.Children.Add(_row);
 		all.Children.Add(_name);
@@ -254,12 +268,26 @@ internal sealed class SwitchPanel : Window
 		_name.MaxWidth = Math.Max(300.0, _row.Width);
 	}
 
+	// The name stands under the icon it belongs to, as far as the panel is wide enough for it.
+	private void Under()
+	{
+		_name.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		double wide = Math.Min(_name.DesiredSize.Width, _name.MaxWidth), room = Math.Max(0.0, (Math.Max(_row.Width, wide) - wide) / 2.0);
+		_nameAt.X = Math.Round(Math.Clamp(_run.Value + _cell / 2.0 - _row.Width / 2.0, -room, room));
+	}
+
 	private void Choose(int i, bool moved)
 	{
 		_at = i;
 		Say();
 		double to = i * _cell;
-		if (moved && IsVisible && Motion.Enabled)
+		if (moved && IsVisible && Bloom.On)
+		{
+			// (one piece of glass that runs to the next icon and keeps its speed when the key comes again)
+			_run.Target = to;
+			Frames.Run(_runs);
+		}
+		else if (moved && IsVisible && Motion.Enabled)
 		{
 			_markAt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(110.0)) { EasingFunction = Motion.Decelerate }, HandoffBehavior.SnapshotAndReplace);
 		}
@@ -267,6 +295,8 @@ internal sealed class SwitchPanel : Window
 		{
 			_markAt.BeginAnimation(TranslateTransform.XProperty, null);
 			_markAt.X = to;
+			_run.Jump(to);
+			Under();
 		}
 	}
 
@@ -290,7 +320,15 @@ internal sealed class SwitchPanel : Window
 		Left = Math.Round((screen.Left + screen.Width / 2.0) / m.M11 - ActualWidth / 2.0);
 		Top = Math.Round((screen.Top + screen.Height / 2.0) / m.M22 - ActualHeight / 2.0);
 		_card.TakeGlass(new System.Drawing.Rectangle((int)Math.Round(Left * m.M11), (int)Math.Round(Top * m.M22), (int)Math.Round(_card.ActualWidth * m.M11), (int)Math.Round(_card.ActualHeight * m.M22)));
-		BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(Motion.Enabled ? 60.0 : 1.0)));
+		if (Bloom.On)
+		{
+			Opacity = 1.0;
+			Bloom.Open(_card, new Point(_card.ActualWidth * 0.5, _card.ActualHeight * 0.5), 0.94, 0.2, 0.86);
+		}
+		else
+		{
+			BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(Motion.Enabled ? 60.0 : 1.0)));
+		}
 		if (_notes < 12 && !SettingsStore.ReadOnlyDiagnostics)
 		{
 			_notes++;
@@ -302,6 +340,19 @@ internal sealed class SwitchPanel : Window
 	{
 		if (!IsVisible)
 		{
+			return;
+		}
+		if (Bloom.On)
+		{
+			Bloom.Close(_card, delegate
+			{
+				if (!_up)
+				{
+					Hide();
+					_card.SetGlass(null, default);
+					_row.Children.Clear();
+				}
+			}, 0.96);
 			return;
 		}
 		DoubleAnimation away = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(Motion.Enabled ? 90.0 : 1.0));

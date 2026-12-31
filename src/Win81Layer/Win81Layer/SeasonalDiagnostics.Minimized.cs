@@ -85,7 +85,9 @@ internal static partial class SeasonalDiagnostics
 		check("hardware", f.Threads == Environment.ProcessorCount && f.Cores >= 1 && f.Cores <= f.Threads && f.Strong < f.Cores && f.MemoryMb > 0 && Hardware.Readers(true, 16) == 1 && Hardware.Readers(false, 2) == 2 && Hardware.Readers(false, 12) == 4, Hardware.Say(f, false) + "  |  " + Hardware.Say(new Hardware.Facts(12, 10, 2, 16384, false), true));
 		string? news = OwnHandles.News();
 		Dictionary<string, int> kinds = OwnHandles.ByKind();
-		check("own-handles", news != null && OwnHandles.News() == null && kinds.GetValueOrDefault("Event") > 5 && kinds.GetValueOrDefault("Thread") > 0 && !kinds.Keys.Any(k => k.StartsWith('?')), news ?? "");
+		string? second = OwnHandles.News();
+		string unknown = string.Join(",", kinds.Keys.Where(k => k.StartsWith('?')));
+		check("own-handles", news != null && second == null && kinds.GetValueOrDefault("Event") > 5 && kinds.GetValueOrDefault("Thread") > 0 && unknown.Length == 0, (news ?? "") + (second == null ? "" : " | " + second) + (unknown.Length == 0 ? "" : " | unknown " + unknown));
 		check("disks", !Hardware.Spins(@"\\server\share") && !Hardware.Spins(""), string.Join(" ", DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.Name[0] + (Hardware.Spins(d.Name) ? "=hard disk" : "=ssd"))));
 	}
 }

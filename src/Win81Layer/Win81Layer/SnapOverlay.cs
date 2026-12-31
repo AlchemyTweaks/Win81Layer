@@ -58,9 +58,15 @@ internal sealed class SnapOverlay : Window
 		base.Height = Math.Max(1.0, (double)physical.Height / _sy);
 		bool glass = ShellSkin.GlassOn;
 		// Win8.1 flat: square, stronger fill, solid accent border. Win7-Aero: rounded, softer fill + glow border.
-		_box.CornerRadius = new CornerRadius(glass ? 3.0 : 0.0);
+		_box.CornerRadius = new CornerRadius(Look.Premium ? 10.0 : glass ? 3.0 : 0.0);
 		_box.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(glass ? 64 : 96), accent.R, accent.G, accent.B));
 		_box.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(glass ? 216 : 255), accent.R, accent.G, accent.B));
+		if (Look.Premium)
+		{
+			_box.Background = Look.Lift3;
+			_box.BorderBrush = Look.Rim;
+			_box.BorderThickness = new Thickness(1.0);
+		}
 		if (!base.IsVisible)
 		{
 			Show();

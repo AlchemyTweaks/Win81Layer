@@ -130,6 +130,17 @@ internal sealed class LevelCard : Window
 			}
 		}
 		_leaving = false;
+		if (Bloom.On)
+		{
+			Opacity = 1.0;
+			if (opening || Bloom.Going(_card))
+			{
+				Bloom.Open(_card, new Point(_card.ActualWidth - 30.0, 0.0), 0.86);
+			}
+			_hide.Stop();
+			_hide.Start();
+			return;
+		}
 		BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, Motion.Dur(Motion.Tok.FadeInShort)), HandoffBehavior.SnapshotAndReplace);
 		_hide.Stop();
 		_hide.Start();
@@ -138,6 +149,17 @@ internal sealed class LevelCard : Window
 	private void Leave()
 	{
 		_leaving = true;
+		if (Bloom.On)
+		{
+			Bloom.Close(_card, delegate
+			{
+				if (_leaving)
+				{
+					Hide();
+				}
+			}, 0.9);
+			return;
+		}
 		DoubleAnimation a = new DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOutLong));
 		a.Completed += delegate
 		{

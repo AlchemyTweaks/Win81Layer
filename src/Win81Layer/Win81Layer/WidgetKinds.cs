@@ -27,11 +27,19 @@ internal sealed record WidgetKind(string Id, string Name, string About, int Glyp
 		new WidgetKind("calendar", "Calendar", "Today and the month. Turn the wheel over it for other months.", 0xE787, "SML", () => new CalendarView()),
 		new WidgetKind("weather", "Weather", "Now and the days ahead, for your city or another one.", 0xE706, "SML", () => new WeatherView()),
 		new WidgetKind("search", "Search", "Searches the web, or opens the address you type, in the browser you choose.", 0xE721, "SM", () => new SearchView(), Bar: true),
+		new WidgetKind("claude", "Claude", "Write to Claude from the desktop: it opens as a new chat, in the browser you choose or in Claude's own app.", 0xE8BD, "SM", () => new AskView("claude"), Bar: true),
+		new WidgetKind("chatgpt", "ChatGPT", "Write to ChatGPT, Gemini or Perplexity from the desktop. It opens as a new chat in the browser you choose.", 0xE8F2, "SM", () => new AskView("chatgpt"), Bar: true),
+		new WidgetKind("drive", "Google Drive", "A new document, sheet or slides with one click, your latest files and the room that is left.", 0xE753, "SML", () => new DriveView()),
+		new WidgetKind("sites", "Sites", "The sites you open every day. Drop a link on it to add one.", 0xE774, "SML", () => new SitesView()),
+		new WidgetKind("focus", "Focus timer", "A stretch of work, then a short rest. 25 and 5 minutes, or longer.", 0xE916, "SML", () => new FocusTimerView()),
 		new WidgetKind("music", "Now playing", "What is playing in any app, with its buttons.", 0xE8D6, "SML", () => new MusicView()),
 		new WidgetKind("apps", "Apps", "The apps you use at this hour, or the ones you choose. Drop an app on it to add it.", 0xE71D, "SML", () => new AppsView()),
 		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView()),
 		new WidgetKind("drives", "Drives", "How full each drive is. Click one to open it.", 0xEDA2, "SML", () => new DrivesView()),
 		new WidgetKind("notes", "Notes", "A sheet to write on. It is saved as you type.", 0xE70B, "SML", () => new NotesView()),
+		new WidgetKind("battery", "Batteries", "This laptop's battery and those of your wireless headphones, mouse and keyboard.", 0xE83F, "SML", () => new BatteryView()),
+		new WidgetKind("world", "World clock", "The time in other cities.", 0xE909, "SML", () => new WorldView()),
+		new WidgetKind("countdown", "Countdown", "The days left to New Year, to summer, or to a day of your own.", 0xEC92, "SML", () => new CountdownView()),
 		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView()),
 		new WidgetKind("github", "GitHub", "Reviews you are asked for, your issues and pull requests. Uses GitHub's own program (gh) if it is signed in, or a key of yours.", 0xE943, "SML", () => new GitHubView()),
 		new WidgetKind("linear", "Linear", "The issues assigned to you, with a key of yours.", 0xE9D5, "SML", () => new LinearView()),
@@ -207,6 +215,9 @@ internal sealed class WidgetRing : FrameworkElement
 
 	internal string? Middle;
 
+	// A share that is not a warning when it is nearly full.
+	internal bool Calm;
+
 	private double _share;
 
 	internal double Share
@@ -232,7 +243,7 @@ internal sealed class WidgetRing : FrameworkElement
 		}
 		Point c = new Point(ActualWidth / 2.0, ActualHeight / 2.0);
 		dc.DrawEllipse(null, new Pen(Tone.Track, thick), c, r, r);
-		Brush ink = _share >= 0.9 ? Hot : Tone.Accent;
+		Brush ink = _share >= 0.9 && !Calm ? Hot : Tone.Accent;
 		if (_share >= 0.999)
 		{
 			dc.DrawEllipse(null, new Pen(ink, thick), c, r, r);

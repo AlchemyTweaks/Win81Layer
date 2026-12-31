@@ -49,19 +49,39 @@ internal static unsafe class OwnHandles
 				// PROCESS_HANDLE_SNAPSHOT_INFORMATION: a count, a reserve, then 40 bytes for each handle
 				long count = *(long*)p;
 				Dictionary<uint, int> byType = new Dictionary<uint, int>();
-				Dictionary<uint, nint> one = new Dictionary<uint, nint>();
+				Dictionary<uint, List<nint>> some = new Dictionary<uint, List<nint>>();
 				for (long k = 0L; k < count && 16L + (k + 1L) * 40L <= size; k++)
 				{
 					byte* row = p + 16 + k * 40L;
 					uint type = *(uint*)(row + 28);
 					byType[type] = byType.GetValueOrDefault(type) + 1;
-					one[type] = *(nint*)row;
+					if (!some.TryGetValue(type, out List<nint>? list))
+					{
+						some[type] = list = new List<nint>();
+					}
+					if (list.Count < 6)
+					{
+						list.Add(*(nint*)row);
+					}
 				}
 				byte* name = stackalloc byte[1024];
 				foreach ((uint type, int many) in byType)
 				{
 					// the kind's name only, never the object's: asking a pipe for its name can wait for ever
-					string kind = NtQueryObject(one[type], 2, name, 1024u, out _) == 0 ? new string((char*)*(nint*)(name + 8), 0, *(ushort*)name / 2) : "?" + type;
+					// one of them may have been closed since the list was made: then the next one says what they are
+					int said = -1;
+					foreach (nint h in some[type])
+					{
+						if ((said = NtQueryObject(h, 2, name, 1024u, out _)) == 0)
+						{
+							break;
+						}
+					}
+					if (said == unchecked((int)0xC0000008) && many == 1)
+					{
+						continue;
+					}
+					string kind = said == 0 ? new string((char*)*(nint*)(name + 8), 0, *(ushort*)name / 2) : "?" + type;
 					kinds[kind] = kinds.GetValueOrDefault(kind) + many;
 				}
 				break;

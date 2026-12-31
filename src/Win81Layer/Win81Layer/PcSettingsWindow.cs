@@ -210,7 +210,12 @@ public sealed partial class PcSettingsWindow : Window
 		base.PreviewTextInput += OnPreviewText;
 		AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyBubble), handledEventsToo: false);
 		base.StateChanged += delegate { UpdateMaxGlyph(); };
-		base.SourceInitialized += delegate { Look.RoundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle, !_fullScreen); };
+		base.SourceInitialized += delegate
+		{
+			nint h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+			Look.RoundWindow(h, !_fullScreen);
+			WindowGlass.Moves(h);
+		};
 		ApplySkin();
 		HubCaps? cached = CachedCaps();
 		if (cached != null)
@@ -286,8 +291,7 @@ public sealed partial class PcSettingsWindow : Window
 		_rail.Background = _glassSide ? WindowGlass.Tint(_pal.RailColor, _pal.RailInk) : _pal.Rail;
 		_rail.BorderBrush = _pal.RailEdge;
 		_rail.BorderThickness = new Thickness(0.0, 0.0, _pal.RailEdge != null ? 1.0 : 0.0, 0.0);
-		_toolbar.Background = _pal.Page;
-		_contentHost.Background = _pal.Page;
+		_toolbar.Background = _contentHost.Background = _glassSide && WindowGlass.Whole && _pal.Page is SolidColorBrush solid ? WindowGlass.Tint(solid.Color, _pal.Ink2, page: true) : _pal.Page;
 		_pageTitle.Foreground = _pal.Ink;
 		ApplySearchLook();
 		RebuildSidebarItems();
@@ -1329,6 +1333,7 @@ public sealed partial class PcSettingsWindow : Window
 			"appearance" => AppearancePage(),
 			"appearance/pointers" => PointersPage(),
 			"appearance/frames" => FramesPage(),
+			"appearance/colors" => ColorsPage(),
 			"appearance/seasonal" => SeasonalOptionsPage(),
 			"appearance/rest" => RestOptionsPage(),
 			"taskbar" => TaskbarPage(),

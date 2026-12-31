@@ -832,7 +832,7 @@ internal sealed record WidgetTone(bool IsDark, Color Body, Brush Fill, Brush Ink
 
 	private static WidgetTone Make(bool dark, Color body, Color ink, Color ink2, Color accent)
 	{
-		Color lift = dark ? Color.FromRgb(0xFF, 0xF1, 0xE2) : Color.FromRgb(0x2A, 0x1C, 0x10);
+		Color lift = dark ? Look.Wash(255) : Color.FromRgb(0x2A, 0x1C, 0x10);
 		return new WidgetTone(dark, body, B(Color.FromArgb(0xF6, body.R, body.G, body.B)), B(ink), B(ink2), B(accent), B(Color.FromArgb((byte)(dark ? 0x14 : 0x0C), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x26 : 0x18), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x24 : 0x1C), lift.R, lift.G, lift.B)));
 	}
 

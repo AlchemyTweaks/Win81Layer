@@ -76,6 +76,55 @@ internal static partial class PerfProbeDiagnostics
 	}
 
 	// The first 144 Hz frame (6.94 ms) of each entrance, in Authentic: short travel settles visibly but starts softly.
+	// Every tone keeps the steps of the warm one: text as readable, each surface above the one below it, no cyan.
+	private static void UnitColorThemes()
+	{
+		string[] rise = { "canvas", "panel", "popup", "card", "field", "hover", "pressed" };
+		System.Collections.Generic.List<string> bad = new System.Collections.Generic.List<string>();
+		double least = 99.0, leastFill = 99.0;
+		System.Collections.Generic.List<(string, ColorThemes.Tone)> tones = ColorThemes.All.Select(t => (t.Id, t.Tone)).ToList();
+		for (int h = 0; h < 360; h += 20)
+		{
+			tones.Add(("own " + h, new ColorThemes.Tone(h, 3.0, (h + 120) % 360, 2.0)));
+			tones.Add(("deep " + h, new ColorThemes.Tone(h, 1.0, h, 1.0, 0.72)));
+		}
+		foreach ((string id, ColorThemes.Tone t) in tones)
+		{
+			System.Windows.Media.Color M(string n) => ColorThemes.Make(t, n);
+			double text = new[] { "canvas", "panel", "popup", "card", "field", "hover" }.Min(s => DarkRestPalette.Contrast(M("text"), M(s)));
+			double second = new[] { "canvas", "panel", "popup", "card" }.Min(s => DarkRestPalette.Contrast(M("text2"), M(s)));
+			double fill = DarkRestPalette.Contrast(M("text"), M("accentFill")), line = DarkRestPalette.Contrast(M("accentLine"), M("popup")), ink = DarkRestPalette.Contrast(M("accentText"), M("popup"));
+			bool up = rise.Zip(rise.Skip(1)).All(p => ColorMath.RelLuminance(M(p.First)) <= ColorMath.RelLuminance(M(p.Second)) + 0.0002);
+			least = Math.Min(least, Math.Min(text, second));
+			leastFill = Math.Min(leastFill, fill);
+			if (text < 9.0 || second < 6.0 || fill < 4.0 || line < 5.0 || ink < 7.0 || !up)
+			{
+				bad.Add($"{id}: text {text:0.0} second {second:0.0} fill {fill:0.0} line {line:0.0} ink {ink:0.0} up={up}");
+			}
+		}
+		UnitCheck("colour-themes-readable", bad.Count == 0, bad.Count == 0 ? $"{tones.Count} tones, least text {least:0.0}:1, least on the accent {leastFill:0.0}:1" : string.Join(" | ", bad.Take(6)));
+		(double l, double c, double hue) = ColorThemes.ToLch(System.Windows.Media.Color.FromRgb(0xCF, 0x9C, 0x74));
+		System.Windows.Media.Color back = ColorThemes.FromLch(l, c, hue);
+		bool round = Math.Abs(back.R - 0xCF) <= 1 && Math.Abs(back.G - 0x9C) <= 1 && Math.Abs(back.B - 0x74) <= 1;
+		ColorThemes.Tone kept = ColorThemes.Parse(ColorThemes.Text(ColorThemes.All[3].Tone)), junk = ColorThemes.Parse("x,1");
+		byte[] blue = Enumerable.Range(0, 400).SelectMany(i => new byte[] { 200, 60, 40, 255 }).ToArray(), grey = Enumerable.Range(0, 400).SelectMany(i => new byte[] { 90, 90, 90, 255 }).ToArray();
+		ColorThemes.Tone fromBlue = ColorThemes.FromPixels(blue), fromGrey = ColorThemes.FromPixels(grey);
+		UnitCheck("colour-themes-sums", round && Math.Abs(kept.Hue - 281.0) < 0.6 && kept.Tint == 2.7 && junk.Tint == 1.0 && Math.Abs(fromBlue.Hue - 265.0) <= 15.0 && fromGrey.Tint == 0.25 && ColorThemes.Of("nothing", "") == null && ColorThemes.IdOf(null) == "warm",
+			$"round trip {back}, blue picture -> {fromBlue.Hue:0}, grey -> {fromGrey.Tint}");
+		AppSettings s = new AppSettings { ColorTheme = "plum", TaskbarBody = "Solid", DesktopWidgets = true, MotionMode = "Authentic", MenuBar = true, TaskbarEnabled = true, TaskbarMagnify = true };
+		string before = LookPresets.Keep(s);
+		foreach (LookPresets.Preset p in LookPresets.All)
+		{
+			LookPresets.Apply(s, p);
+			if (LookPresets.Active(s) != p)
+			{
+				bad.Add(p.Id);
+			}
+		}
+		bool put = LookPresets.PutBack(s);
+		UnitCheck("ready-looks-come-and-go", bad.Count == 0 && put && LookPresets.Keep(s) == before && s.LookBefore == "" && !LookPresets.PutBack(s), string.Join(",", bad));
+	}
+
 	private static void UnitMotionFirstFrame()
 	{
 		const double frame = 1000.0 / 144.0;

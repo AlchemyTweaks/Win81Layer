@@ -278,6 +278,17 @@ public sealed class OsdWindow : Window
 			card.TakeGlass(new Rectangle((int)Math.Round((base.Left + card.Margin.Left) * sx), (int)Math.Round((base.Top + card.Margin.Top) * sy), (int)Math.Round(card.ActualWidth * sx), (int)Math.Round(card.ActualHeight * sy)));
 		}
 		_fadingOut = false;
+		if (Bloom.On && base.Content is RimBorder grows)
+		{
+			base.Opacity = 1.0;
+			if (opening || Bloom.Going(grows))
+			{
+				Bloom.Open(grows, new System.Windows.Point(grows.ActualWidth * 0.5, grows.ActualHeight * 0.5), 0.88);
+			}
+			_hide.Stop();
+			_hide.Start();
+			return;
+		}
 		// in over 83 ms linear (FadeInShort)
 		BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, Motion.Dur(Motion.Tok.FadeInShort)) { EasingFunction = Motion.Ease(Motion.Tok.FadeInShort) }, HandoffBehavior.SnapshotAndReplace);
 		_hide.Stop();
@@ -287,6 +298,17 @@ public sealed class OsdWindow : Window
 	private void FadeOut()
 	{
 		_fadingOut = true;
+		if (Bloom.On && base.Content is RimBorder goes)
+		{
+			Bloom.Close(goes, delegate
+			{
+				if (_fadingOut)
+				{
+					Hide();
+				}
+			}, 0.92);
+			return;
+		}
 		// out over 167 ms linear (FadeOutLong)
 		DoubleAnimation a = new DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOutLong)) { EasingFunction = Motion.Ease(Motion.Tok.FadeOutLong) };
 		a.Completed += delegate

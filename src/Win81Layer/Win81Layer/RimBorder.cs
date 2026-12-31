@@ -83,9 +83,10 @@ public class RimBorder : Border
 		Point at = PointToScreen(default);
 		for (DependencyObject? d = this; d != null; d = VisualTreeHelper.GetParent(d))
 		{
-			if (d is UIElement { RenderTransform: TranslateTransform t })
+			if (d is UIElement { RenderTransform: Transform t })
 			{
-				at.Offset(-t.X * m.M11, -t.Y * m.M22);
+				Vector aside = Bloom.Aside(t);
+				at.Offset(-aside.X * m.M11, -aside.Y * m.M22);
 			}
 		}
 		return at;
@@ -104,6 +105,20 @@ public class RimBorder : Border
 	private PanelShadow? _shadow;
 
 	private bool _watched;
+
+	// The shadow of a menu that begins to fade away goes with it.
+	internal static void Sink(DependencyObject of)
+	{
+		if (of is RimBorder b)
+		{
+			b._shadow?.Hide();
+			return;
+		}
+		if (VisualTreeHelper.GetChildrenCount(of) > 0)
+		{
+			Sink(VisualTreeHelper.GetChild(of, 0));
+		}
+	}
 
 	private void Lift(System.Drawing.Rectangle? place)
 	{

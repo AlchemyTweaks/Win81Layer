@@ -1421,6 +1421,7 @@ internal static partial class PerfProbeDiagnostics
 		UnitHeartbeat();
 		UnitWardenDryRun();
 		UnitMotionTokens();
+		UnitColorThemes();
 		UnitMotionFirstFrame();
 		UnitNativeHostsExcludeNotificationHost();
 		UnitTrayMenuMetrics();

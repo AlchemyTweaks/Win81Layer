@@ -114,6 +114,9 @@ public sealed partial class ActionCenter
 {
 	private sealed class MetroTile
 	{
+		// The round sign of the Mac's look: it carries the accent when the switch is on, not the whole card.
+		public SolidColorBrush? Chip;
+
 		public required string Id { get; init; }
 		public required Border Root { get; init; }
 		public required SolidColorBrush Fill { get; init; }
@@ -886,6 +889,9 @@ public sealed partial class ActionCenter
 		RefreshMetroTileStates(animate: false);
 	}
 
+	// Diagnostics: the Mac's round signs without its menu bar.
+	internal static bool? QaMac;
+
 	private void AddMetroTile(
 		string id,
 		string label,
@@ -932,9 +938,22 @@ public sealed partial class ActionCenter
 		Grid content = new Grid { Margin = TileContentMargin };
 		content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
 		content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-		icon.HorizontalAlignment = HorizontalAlignment.Left;
-		icon.VerticalAlignment = VerticalAlignment.Top;
-		content.Children.Add(icon);
+		SolidColorBrush? chip = null;
+		if (Look.Premium && (QaMac ?? (SettingsStore.FastSnapshot is AppSettings mac && TaskbarWindow.WantsMenuBar(mac))))
+		{
+			content.Margin = new Thickness(10.0, 9.0, 9.0, 7.0);
+			chip = new SolidColorBrush();
+			icon.Width = icon.Height = 16.0;
+			icon.HorizontalAlignment = HorizontalAlignment.Center;
+			icon.VerticalAlignment = VerticalAlignment.Center;
+			content.Children.Add(new Grid { Width = 26.0, Height = 26.0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { new System.Windows.Shapes.Ellipse { Fill = chip }, icon } });
+		}
+		else
+		{
+			icon.HorizontalAlignment = HorizontalAlignment.Left;
+			icon.VerticalAlignment = VerticalAlignment.Top;
+			content.Children.Add(icon);
+		}
 		Grid.SetRow(text, 1);
 		content.Children.Add(text);
 		Path check = CreateStrokePath("M 4,12 L 9,17 L 20,5", 2.2);
@@ -970,6 +989,7 @@ public sealed partial class ActionCenter
 			Label = labelText,
 			Status = statusText,
 			Icon = icon,
+			Chip = chip,
 			Check = check,
 			Scale = scale,
 			BaseColor = color,
@@ -1194,7 +1214,7 @@ public sealed partial class ActionCenter
 	{
 		bool on = false;
 		try { on = tile.IsOn?.Invoke() ?? false; } catch { }
-		tile.Check.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+		tile.Check.Visibility = on && tile.Chip == null ? Visibility.Visible : Visibility.Collapsed;
 		if (Look.Premium)
 		{
 			ApplyPremiumTile(tile, on, animate, hover);
@@ -1273,7 +1293,7 @@ public sealed partial class ActionCenter
 			return;
 		}
 		System.Windows.Media.Color body = _themeBackground.GradientStops[0].Color;
-		System.Windows.Media.Color light = System.Windows.Media.Color.FromRgb(0xFF, 0xF1, 0xE2);
+		System.Windows.Media.Color light = Look.Wash(255);
 		System.Windows.Media.Color accent = _restPalette
 			? DarkRestPalette.AccentColor
 			: HubPalette.UntilContrast(_accentTone, System.Windows.Media.Colors.White, 4.5, darker: true);
@@ -1282,6 +1302,11 @@ public sealed partial class ActionCenter
 		{
 			target = Mix(target, light, 0.07);
 		}
+		if (tile.Chip != null)
+		{
+			target = System.Windows.Media.Color.FromArgb((byte)(hover ? 0x2A : 0x18), light.R, light.G, light.B);
+			tile.Chip.Color = on ? accent : System.Windows.Media.Color.FromArgb(0x22, light.R, light.G, light.B);
+		}
 		bool off = tile.IsOn != null && !on;
 		System.Windows.Media.Brush ink = _restPalette ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White;
 		System.Windows.Media.Brush quiet = _restPalette ? DarkRestPalette.Ink2 : NormalValueInk;
@@ -1289,7 +1314,7 @@ public sealed partial class ActionCenter
 		{
 			tile.Label.Foreground = ink;
 		}
-		tile.Status.Foreground = on ? ink : quiet;
+		tile.Status.Foreground = on && tile.Chip == null ? ink : quiet;
 		tile.Icon.Opacity = off ? RestOffGlyphOpacity : 1.0;
 		tile.Fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
 		if (!animate || tile.Fill.Color == target)
@@ -1391,10 +1416,16 @@ public sealed partial class ActionCenter
 		// The window appears at its final position (its frame and body are static): only the content rises 12 DIP from the
 		// taskbar while it fades in. No BitmapCache, no scale.
 		_metroRoot.CacheMode = null;
-		System.Windows.Vector start = Motion.Enabled ? _toward * Motion.Distance(OpenTravel) : new System.Windows.Vector(0.0, 0.0);
+		bool bloom = Bloom.On;
+		if (bloom)
+		{
+			Bloom.Rest(_frame);
+			_frame.Opacity = 0.0;
+		}
+		System.Windows.Vector start = Motion.Enabled && !bloom ? _toward * Motion.Distance(OpenTravel) : new System.Windows.Vector(0.0, 0.0);
 		_slide.X = start.X;
 		_slide.Y = start.Y;
-		_metroRoot.Opacity = Motion.Enabled ? 0.0 : 1.0;
+		_metroRoot.Opacity = Motion.Enabled && !bloom ? 0.0 : 1.0;
 		// Show()+ForceForeground can bounce activation (WA_INACTIVE, then WA_ACTIVE again) while the foreground is handed over
 		// from another process; Start, which makes the same two calls from the same taskbar route, logs that bounce on ~1 in 8
 		// opens. Deactivated is raised synchronously inside these calls, so _showing tells its handler the bounce is ours.
@@ -1436,7 +1467,12 @@ public sealed partial class ActionCenter
 		double tookMs = System.Diagnostics.Stopwatch.GetElapsedTime(_shownStamp).TotalMilliseconds;
 		// took= stays a whole number (existing log miners parse it); precise= carries the sub-millisecond value.
 		Logger.Log($"Action Center: show via {_via} edge={_edge} {_placedPx.Width}x{_placedPx.Height}@{_placedPx.Left},{_placedPx.Top} active={base.IsActive} fg={ForegroundDescription()} took={(long)tookMs}ms precise={tookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}ms");
-		if (!Motion.Enabled)
+		if (bloom)
+		{
+			// (out of the corner it stands in, where its sign is)
+			Bloom.Open(_frame, new Point(_frame.ActualWidth - 40.0 - _toward.X * _frame.ActualWidth * 0.5, _frame.ActualHeight * (0.5 + _toward.Y * 0.5) + _toward.Y * 20.0), 0.88);
+		}
+		else if (!Motion.Enabled)
 		{
 			_slide.X = 0.0;
 			_slide.Y = 0.0;
@@ -1475,6 +1511,7 @@ public sealed partial class ActionCenter
 		StopMetroRefresh();
 		SmoothScroll.Stop(_tileScroll);
 		Hide();
+		Bloom.Rest(_frame);
 		_slide.BeginAnimation(TranslateTransform.XProperty, null);
 		_slide.BeginAnimation(TranslateTransform.YProperty, null);
 		_metroRoot.BeginAnimation(UIElement.OpacityProperty, null);
@@ -1497,6 +1534,17 @@ public sealed partial class ActionCenter
 		if (Motion.Mode == MotionMode.Off)
 		{
 			HardHide();
+			return;
+		}
+		if (Bloom.On)
+		{
+			Bloom.Close(_frame, delegate
+			{
+				if (generation == _animationGeneration && _dismissing)
+				{
+					HardHide();
+				}
+			}, 0.92);
 			return;
 		}
 		// a 100 ms linear fade while the content moves 6 DIP toward the taskbar with ACCELERATE; then HardHide

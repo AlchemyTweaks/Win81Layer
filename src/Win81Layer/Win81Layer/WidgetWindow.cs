@@ -222,6 +222,13 @@ internal sealed class WidgetWindow : Window
 		View = Make();
 	}
 
+	// The card's own buttons changed when it has something new to show.
+	internal void Soon()
+	{
+		Due = View.Next(Environment.TickCount64);
+		Widgets.Plan();
+	}
+
 	internal void Refresh(long now, bool idle)
 	{
 		try
@@ -408,7 +415,7 @@ internal sealed class WidgetWindow : Window
 	}
 
 	// Whether any of it can be seen: the middle and near the corners.
-	private bool Seen()
+	internal bool Seen()
 	{
 		nint own = Handle;
 		int dx = _at.Width / 5, dy = _at.Height / 5;

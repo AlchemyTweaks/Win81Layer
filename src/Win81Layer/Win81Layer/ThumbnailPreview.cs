@@ -101,7 +101,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				chrome = new SolidColorBrush(System.Windows.Media.Color.FromRgb(cc.R, cc.G, cc.B));
 			}
 			((Freezable)chrome).Freeze();
-			base.Background = chrome;
+			base.Background = Look.Premium && !ShellSkin.GlassOn ? WindowGlass.Float(this, System.Windows.Media.Color.FromRgb(cc.R, cc.G, cc.B), DarkRest.Visuals ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White) : chrome;
 			base.Resources["WindowAccent"] = new SolidColorBrush(StartAccent.Color());
 		}
 		catch

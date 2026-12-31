@@ -153,6 +153,10 @@ public sealed partial class PcSettingsWindow
 	{
 		pg.Header("Look");
 		pg.Add(DrillRow("appearance.style", ShellProfileManager.Known.ActiveProfileName, delegate { Navigate("launcher", "launcher.profile", push: true); }, "macOS, Windows 8.1, Windows 7 or Windows itself, with one click"));
+		if (Look.Premium)
+		{
+			pg.Add(DrillRow("appearance.colors", ColorThemes.NameOf(s), delegate { Navigate("appearance/colors", null, push: true); }, "Ready looks with one click, other colours, or your own"));
+		}
 		StackPanel look = new StackPanel();
 		_seasonTiles = new WrapPanel { Orientation = Orientation.Horizontal };
 		_seasonTilesGen = _buildGen;

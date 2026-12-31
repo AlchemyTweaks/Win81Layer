@@ -125,6 +125,11 @@ public static class Look
 
 	public static Thickness PopupPadding => Premium ? new Thickness(4.0) : default;
 
+	// The time and the month stand over the signs of the row below them.
+	public static Thickness ClockHead => Premium ? new Thickness(19.0, 12.0, 19.0, 0.0) : new Thickness(11.0, 12.0, 11.0, 0.0);
+
+	public static Thickness ClockMonth => Premium ? new Thickness(19.0, 8.0, 11.0, 0.0) : new Thickness(11.0, 8.0, 11.0, 0.0);
+
 	public static Thickness MenuListPadding => Premium ? new Thickness(4.0) : new Thickness(0.0, 3.0, 0.0, 3.0);
 
 	public static Thickness FieldEdge => new Thickness(Premium ? 1.0 : 2.0);
@@ -212,10 +217,13 @@ public static class Look
 
 	// ----- light
 
-	// A panel's edge: a thin rim that catches light at the top and fades towards the bottom.
-	public static readonly Brush Rim = Vertical(Color.FromArgb(0x34, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x14, 0xFF, 0xF4, 0xE8));
+	private static Color Light(byte alpha, byte r, byte g, byte b) => ColorThemes.Light(alpha, Color.FromRgb(r, g, b));
 
-	// Glass catches more light along its edge.
+	// What lifts a dark surface: light in the tone of the chosen colours.
+	internal static Color Wash(byte alpha) => Light(alpha, 0xFF, 0xF1, 0xE2);
+
+	// A panel's edge: a thin rim that catches light at the top and fades towards the bottom.
+	public static readonly Brush Rim = Vertical(Light(0x34, 0xFF, 0xF4, 0xE8), Light(0x14, 0xFF, 0xF4, 0xE8));
 
 	// A dark hairline outside, light caught just inside it, most of it above: what tells a pane of glass from a painted one.
 	internal static void GlassEdge(DrawingContext dc, Rect at, double r, bool dark)
@@ -239,10 +247,10 @@ public static class Look
 	private static Brush Lit(byte top, byte side, byte foot)
 	{
 		LinearGradientBrush b = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(0.0, 1.0) };
-		b.GradientStops.Add(new GradientStop(Color.FromArgb(top, 0xFF, 0xFA, 0xF4), 0.0));
-		b.GradientStops.Add(new GradientStop(Color.FromArgb(side, 0xFF, 0xFA, 0xF4), 0.35));
-		b.GradientStops.Add(new GradientStop(Color.FromArgb(side, 0xFF, 0xFA, 0xF4), 0.8));
-		b.GradientStops.Add(new GradientStop(Color.FromArgb(foot, 0xFF, 0xFA, 0xF4), 1.0));
+		b.GradientStops.Add(new GradientStop(Light(top, 0xFF, 0xFA, 0xF4), 0.0));
+		b.GradientStops.Add(new GradientStop(Light(side, 0xFF, 0xFA, 0xF4), 0.35));
+		b.GradientStops.Add(new GradientStop(Light(side, 0xFF, 0xFA, 0xF4), 0.8));
+		b.GradientStops.Add(new GradientStop(Light(foot, 0xFF, 0xFA, 0xF4), 1.0));
 		b.Freeze();
 		return b;
 	}
@@ -250,14 +258,14 @@ public static class Look
 	// The strip at a glass panel's foot: a little darker than the glass.
 	internal static readonly Brush Dim = Solid(Color.FromArgb(0x26, 0x00, 0x00, 0x00));
 
-	internal static readonly Brush RimSoft = Vertical(Color.FromArgb(0x26, 0xFF, 0xF4, 0xE8), Color.FromArgb(0x0E, 0xFF, 0xF4, 0xE8));
+	internal static readonly Brush RimSoft = Vertical(Light(0x26, 0xFF, 0xF4, 0xE8), Light(0x0E, 0xFF, 0xF4, 0xE8));
 
 	// Fills over any dark surface, by how strongly they lift it.
-	internal static readonly Brush Lift1 = Solid(Color.FromArgb(0x12, 0xFF, 0xF1, 0xE2));
+	internal static readonly Brush Lift1 = Solid(Wash(0x12));
 
-	internal static readonly Brush Lift2 = Solid(Color.FromArgb(0x1E, 0xFF, 0xF1, 0xE2));
+	internal static readonly Brush Lift2 = Solid(Wash(0x1E));
 
-	internal static readonly Brush Lift3 = Solid(Color.FromArgb(0x30, 0xFF, 0xF1, 0xE2));
+	internal static readonly Brush Lift3 = Solid(Wash(0x30));
 
 	// Nearly nothing, but not nothing: a layered window passes clicks through pixels with no colour at all.
 	internal static readonly Brush HitOnly = Solid(Color.FromArgb(0x01, 0x00, 0x00, 0x00));
@@ -270,12 +278,16 @@ public static class Look
 		static byte Up(byte v) => (byte)Math.Min(255, v + 5);
 	}
 
-	// A neutral grey with the launcher's warmth in it; a colour that already has a hue is left as it is.
+	// A neutral grey with the launcher's tone in it; a colour that already has a hue is left as it is.
 	internal static Color Warm(Color c)
 	{
 		if (!Premium || c.R != c.G || c.G != c.B || c.R == 0 || c.R == 255)
 		{
 			return c;
+		}
+		if (ColorThemes.Now is ColorThemes.Tone tone)
+		{
+			return ColorThemes.Tinted(c, tone);
 		}
 		return Color.FromArgb(c.A, Mul(c.R, 1.07), Mul(c.G, 1.0), Mul(c.B, 0.92));
 

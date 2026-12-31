@@ -50,13 +50,14 @@ internal static class MenuMotion
 		}
 		_hooked = true;
 		MenuAim.Hook();
+		Bloom.Hook();
 		EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(OnMenuOpened));
 		EventManager.RegisterClassHandler(typeof(MenuItem), MenuItem.SubmenuOpenedEvent, new RoutedEventHandler(OnSubmenuOpened));
 		try
 		{
 			ResourceDictionary res = Application.Current.Resources;
 			res[SystemParameters.MenuPopupAnimationKey] = PopupAnimation.None;
-			res[SystemParameters.ToolTipPopupAnimationKey] = PopupAnimation.None;
+			res[SystemParameters.ToolTipPopupAnimationKey] = Bloom.On ? PopupAnimation.Fade : PopupAnimation.None;
 		}
 		catch (Exception ex)
 		{
@@ -80,6 +81,12 @@ internal static class MenuMotion
 				Settle(menu);
 				return;
 			}
+			if (Bloom.On)
+			{
+				Bloom.Open(menu, Corner(menu), MenuSmall, MenuTime, 0.86);
+				Bloom.FadeAway(menu);
+				return;
+			}
 			double dy = kind == MotionKind.Full ? Motion.Distance(DirectionFromCursor(menu) * Distance) : 0.0;
 			Play(menu, 0.0, dy);
 		}
@@ -88,6 +95,16 @@ internal static class MenuMotion
 			Logger.Log("MenuMotion: menu entrance: " + ex.Message);
 			Settle(menu);
 		}
+	}
+
+	internal const double MenuSmall = 0.93, MenuTime = 0.22;
+
+	// Where a menu grows from: the pointer when that opened it, else the corner it hangs from.
+	private static Point Corner(FrameworkElement menu)
+	{
+		Point p = Bloom.Pointer(menu);
+		bool near = p.X >= -24.0 && p.Y >= -24.0 && p.X <= menu.ActualWidth + 24.0 && p.Y <= menu.ActualHeight + 24.0;
+		return near ? new Point(Math.Clamp(p.X, 0.0, menu.ActualWidth), Math.Clamp(p.Y, 0.0, menu.ActualHeight)) : new Point(0.0, 0.0);
 	}
 
 	// +1 (the menu rises) when it opened above the cursor, -1 when below it; a menu opened from the keyboard (the cursor
@@ -150,6 +167,12 @@ internal static class MenuMotion
 						// -4 (slides right) when it opened to the right of its parent, +4 when it opened to the left
 						Point childLeft = child.PointToScreen(new Point(0.0, 0.0));
 						Point parentMid = item.PointToScreen(new Point(item.ActualWidth * 0.5, 0.0));
+						if (Bloom.On && child is FrameworkElement list)
+						{
+							Point beside = Bloom.Middle(list, item);
+							Bloom.Open(list, new Point(childLeft.X >= parentMid.X ? 0.0 : list.ActualWidth, Math.Clamp(beside.Y, 0.0, list.ActualHeight)), MenuSmall, MenuTime, 0.86);
+							return;
+						}
 						dx = Motion.Distance(childLeft.X >= parentMid.X ? -Distance : Distance);
 					}
 					Play(child, dx, 0.0);
@@ -208,6 +231,14 @@ internal static class MenuMotion
 				Settle(child);
 				return;
 			}
+			if (Bloom.On && child is FrameworkElement root)
+			{
+				Point at = Bloom.Pointer(root);
+				bool near = at.X >= -60.0 && at.Y >= -60.0 && at.X <= root.ActualWidth + 60.0 && at.Y <= root.ActualHeight + 60.0;
+				Bloom.Open(root, new Point(near && dx == 0.0 ? at.X : dx == 0.0 ? root.ActualWidth * 0.5 : dx > 0.0 ? root.ActualWidth : 0.0,
+					near && dx != 0.0 ? at.Y : dx != 0.0 ? root.ActualHeight * 0.5 : dy > 0.0 ? root.ActualHeight : 0.0), 0.9, 0.26, 0.82);
+				return;
+			}
 			Play(child, Motion.Distance(dx), Motion.Distance(dy));
 		}
 		catch (Exception ex)
@@ -251,6 +282,7 @@ internal static class MenuMotion
 	// Final values at once (Motion Off, a failure, a popup already closed).
 	private static void Settle(UIElement target)
 	{
+		Bloom.Rest(target as FrameworkElement);
 		target.BeginAnimation(UIElement.OpacityProperty, null);
 		target.Opacity = 1.0;
 		TranslateTransform? tt = ExistingTranslate(target);

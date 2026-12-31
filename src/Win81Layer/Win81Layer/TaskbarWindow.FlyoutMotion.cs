@@ -30,6 +30,12 @@ public partial class TaskbarWindow
 		};
 	}
 
+	// With the springs the whole panel moves, its frame and its glass too, out of the sign it belongs to.
+	private FrameworkElement FlyoutFrame(FrameworkElement content) => ReferenceEquals(content, VolumeContent) ? VolumeFlyoutRoot : ReferenceEquals(content, ClockContent) ? ClockFlyoutRoot : content;
+
+	private FrameworkElement? FlyoutOwner(FrameworkElement content) => (ReferenceEquals(content, VolumeContent) ? VolumePopup : ReferenceEquals(content, ClockContent) ? ClockPopup : ReferenceEquals(content, NetworkFlyoutRoot) ? NetPopup
+		: ReferenceEquals(content, SoundCommandRoot) ? SoundCommandPopup : ReferenceEquals(content, NetworkCommandRoot) ? NetworkCommandPopup : null)?.PlacementTarget as FrameworkElement;
+
 	// Before IsOpen: hidden at the entrance's start position, so the popup's first frame is already transparent.
 	private void FlyoutPrepare(FrameworkElement root, TranslateTransform slide)
 	{
@@ -37,6 +43,13 @@ public partial class TaskbarWindow
 		slide.BeginAnimation(TranslateTransform.XProperty, null);
 		slide.BeginAnimation(TranslateTransform.YProperty, null);
 		root.CacheMode = null;
+		if (Bloom.On)
+		{
+			root.Opacity = 1.0;
+			slide.X = slide.Y = 0.0;
+			FlyoutFrame(root).Opacity = 0.0;
+			return;
+		}
 		bool animate = Motion.Enabled;
 		System.Windows.Vector start = TowardTaskbar(Motion.Distance(FlyoutEnterDistance));
 		root.Opacity = animate ? 0.0 : 1.0;
@@ -48,6 +61,22 @@ public partial class TaskbarWindow
 	// on opacity 1 and offset 0. settled runs once the entrance is over (or at once when there is none).
 	private void FlyoutEnter(FrameworkElement root, TranslateTransform slide, Func<bool> stillCurrent, Action? settled)
 	{
+		if (Bloom.On)
+		{
+			(FrameworkElement frame, FrameworkElement? of) = (FlyoutFrame(root), FlyoutOwner(root));
+			Bloom.Open(frame, Bloom.Middle(frame, of), 0.86);
+			DispatcherTimer quiet = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260.0 * Motion.Factor) };
+			quiet.Tick += delegate
+			{
+				quiet.Stop();
+				if (stillCurrent())
+				{
+					settled?.Invoke();
+				}
+			};
+			quiet.Start();
+			return;
+		}
 		double fromOpacity = root.Opacity;
 		double fromX = slide.X;
 		double fromY = slide.Y;
@@ -98,6 +127,11 @@ public partial class TaskbarWindow
 	// The exit: fade out over 100 ms linear while moving 6 DIP toward the taskbar with ACCELERATE; done runs at the end.
 	private void FlyoutExit(FrameworkElement root, TranslateTransform slide, Action done)
 	{
+		if (Bloom.On)
+		{
+			Bloom.Close(FlyoutFrame(root), done, 0.92);
+			return;
+		}
 		root.CacheMode = null;
 		System.Windows.Vector to = TowardTaskbar(Motion.Distance(FlyoutExitDistance));
 		DoubleAnimation fade = new DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOut))
@@ -266,6 +300,11 @@ public partial class TaskbarWindow
 		slide.Y = 0.0;
 		if (!Motion.Enabled)
 		{
+			return;
+		}
+		if (Bloom.On)
+		{
+			Bloom.Open(root, Bloom.Middle(root, FlyoutOwner(root)), 0.9, 0.24, 0.84);
 			return;
 		}
 		System.Windows.Vector start = TowardTaskbar(Motion.Distance(MenuMotion.Distance));
