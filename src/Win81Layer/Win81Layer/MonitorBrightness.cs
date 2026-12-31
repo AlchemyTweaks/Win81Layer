@@ -21,12 +21,6 @@ internal static class MonitorBrightness
 
 	private static readonly object _throttleLock = new object();
 
-	[DllImport("user32.dll")]
-	private static extern nint GetDesktopWindow();
-
-	[DllImport("user32.dll")]
-	private static extern nint MonitorFromWindow(nint hwnd, uint flags);
-
 	[DllImport("dxva2.dll")]
 	private static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(nint h, out uint n);
 
@@ -42,53 +36,19 @@ internal static class MonitorBrightness
 	[DllImport("dxva2.dll")]
 	private static extern bool DestroyPhysicalMonitors(uint n, [In] PHYSICAL_MONITOR[] arr);
 
-	private static bool TryOpen(out PHYSICAL_MONITOR[] arr, out uint n)
-	{
-		arr = Array.Empty<PHYSICAL_MONITOR>();
-		n = 0u;
-		nint hmon = MonitorFromWindow(GetDesktopWindow(), 2u);
-		if (hmon == IntPtr.Zero || !GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, out n) || n == 0)
-		{
-			return false;
-		}
-		arr = new PHYSICAL_MONITOR[n];
-		return GetPhysicalMonitorsFromHMONITOR(hmon, n, arr);
-	}
+	// The main screen, which the sliders outside PC Settings belong to.
+	private static string Main => System.Windows.Forms.Screen.PrimaryScreen?.DeviceName ?? "";
 
-	public static int Get()
-	{
-		try
-		{
-			if (!TryOpen(out PHYSICAL_MONITOR[] arr, out uint n))
-			{
-				return -1;
-			}
-			try
-			{
-				if (GetMonitorBrightness(arr[0].h, out var _, out var cur, out var max) && max != 0)
-				{
-					return (int)Math.Round((double)cur * 100.0 / (double)max);
-				}
-				return -1;
-			}
-			finally
-			{
-				DestroyPhysicalMonitors(n, arr);
-			}
-		}
-		catch
-		{
-			return -1;
-		}
-	}
+	public static int Get() => Get(Main);
 
+	// A slider under the user's hand. A screen takes one order in about 50 ms and nothing makes that shorter, so only the
+	// newest value goes out, and the screen is not asked for its range before each movement: that cost as much as an order.
 	public static void SetThrottled(int percent)
 	{
 		SettingsGuard.ThrowIfReadOnly("brightness");
-		percent = Math.Clamp(percent, 0, 100);
 		lock (_throttleLock)
 		{
-			_target = percent;
+			_target = Math.Clamp(percent, 0, 100);
 			if (_busy)
 			{
 				return;
@@ -97,90 +57,28 @@ internal static class MonitorBrightness
 		}
 		Task.Run(delegate
 		{
-			try
+			string main = Main;
+			int written = -1;
+			while (true)
 			{
-				if (!TryOpen(out PHYSICAL_MONITOR[] arr, out uint n))
+				int target;
+				lock (_throttleLock)
 				{
-					lock (_throttleLock)
+					target = _target;
+					if (target == written)
 					{
 						_busy = false;
 						return;
 					}
 				}
-				try
-				{
-					if (!GetMonitorBrightness(arr[0].h, out var min, out var _, out var max) || max <= min)
-					{
-						lock (_throttleLock)
-						{
-							_busy = false;
-							return;
-						}
-					}
-					int num = -1;
-					while (true)
-					{
-						int target;
-						lock (_throttleLock)
-						{
-							target = _target;
-							if (target == num)
-							{
-								_busy = false;
-								break;
-							}
-						}
-						num = target;
-						try
-						{
-							SetMonitorBrightness(arr[0].h, (uint)((double)min + (double)((max - min) * target) / 100.0));
-						}
-						catch
-						{
-						}
-					}
-				}
-				finally
-				{
-					DestroyPhysicalMonitors(n, arr);
-				}
-			}
-			catch
-			{
-				lock (_throttleLock)
-				{
-					_busy = false;
-				}
+				written = target;
+				try { Set(main, target); }
+				catch (Exception ex) { Logger.Log("brightness: " + ex.Message); }
 			}
 		});
 	}
 
-	public static void Set(int percent)
-	{
-		SettingsGuard.ThrowIfReadOnly("brightness");
-		percent = Math.Clamp(percent, 0, 100);
-		try
-		{
-			if (!TryOpen(out PHYSICAL_MONITOR[] arr, out uint n))
-			{
-				return;
-			}
-			try
-			{
-				if (GetMonitorBrightness(arr[0].h, out var min, out var _, out var max) && max > min)
-				{
-					SetMonitorBrightness(arr[0].h, (uint)((double)min + (double)((max - min) * percent) / 100.0));
-				}
-			}
-			finally
-			{
-				DestroyPhysicalMonitors(n, arr);
-			}
-		}
-		catch
-		{
-		}
-	}
+	public static void Set(int percent) => Set(Main, percent);
 
 	// ---- Per monitor (PC Settings' Displays page): the GDI device name ("\.\DISPLAY1") picks the monitor ----
 
@@ -260,6 +158,7 @@ internal static class MonitorBrightness
 			{
 				if (GetMonitorBrightness(arr[0].h, out uint min, out uint cur, out uint max) && max > min)
 				{
+					_ranges[device] = (min, max);
 					return (int)Math.Round((double)(cur - min) * 100.0 / (double)(max - min));
 				}
 				return -1;
@@ -289,6 +188,9 @@ internal static class MonitorBrightness
 
 	private static OpenMonitor _open;
 
+	// What each screen said its lowest and highest values are.
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (uint Min, uint Max)> _ranges = new(StringComparer.OrdinalIgnoreCase);
+
 	private static readonly object _openLock = new object();
 
 	private static System.Threading.Timer _closeTimer;
@@ -317,7 +219,8 @@ internal static class MonitorBrightness
 						ScheduleClose();
 						return true;
 					}
-					// the handle went stale (the monitor was switched or re-enumerated): open it again once
+					// the handle went stale (the monitor was switched or re-enumerated): open it again once, and ask it again
+					_ranges.TryRemove(device, out _);
 					CloseOpen();
 				}
 				return false;
@@ -345,12 +248,16 @@ internal static class MonitorBrightness
 		{
 			return null;
 		}
-		if (!GetMonitorBrightness(arr[0].h, out uint min, out uint _, out uint max) || max <= min)
+		if (!_ranges.TryGetValue(device, out (uint Min, uint Max) range))
 		{
-			DestroyPhysicalMonitors(n, arr);
-			return null;
+			if (!GetMonitorBrightness(arr[0].h, out uint min, out uint _, out uint max) || max <= min)
+			{
+				DestroyPhysicalMonitors(n, arr);
+				return null;
+			}
+			_ranges[device] = range = (min, max);
 		}
-		_open = new OpenMonitor { Device = device, Arr = arr, N = n, Min = min, Max = max, LastUse = Environment.TickCount64 };
+		_open = new OpenMonitor { Device = device, Arr = arr, N = n, Min = range.Min, Max = range.Max, LastUse = Environment.TickCount64 };
 		return _open;
 	}
 

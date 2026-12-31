@@ -127,6 +127,10 @@ public partial class Win81Window : Window, IComponentConnector
 			ApplyAccent();
 			ApplyChromeMode();
 			ApplyOwnedCorner();
+			if (ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip)
+			{
+				System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(WindowEdges.Hook);
+			}
 		};
 		base.Loaded += delegate
 		{

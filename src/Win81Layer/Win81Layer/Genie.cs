@@ -11,8 +11,8 @@ namespace Win81Layer;
 
 // Where a minimized window goes. Windows asks the shell for the place just before it moves the window, and its own picture
 // of it then flies there: with the place of the app's icon in our bar that costs nothing. With the macOS style a window whose
-// button or icon is clicked is poured into the icon: the compositor draws it in strips, nothing of it is copied, and the
-// thread and the window for it exist only for that quarter of a second.
+// button or icon is clicked is poured into the icon, and pours out of it again when it comes back: the compositor draws it
+// in strips, nothing of it is copied, and the thread and the window for it exist only for that part of a second.
 internal static class Genie
 {
 	internal enum How
@@ -33,7 +33,7 @@ internal static class Genie
 		_ => How.Scale
 	};
 
-	private const double Lasts = 300.0;
+	private const double Lasts = 460.0, BackLasts = 370.0;
 
 	// One window that is about to be minimized: its strips are made while it still stands there, and Windows' own movement
 	// is called off for it. That works only beforehand, which is why any other minimized window shrinks into its icon.
@@ -42,7 +42,12 @@ internal static class Genie
 		internal nint Window;
 		internal bool Minimize;
 		internal Rectangle Icon;
+		internal Rectangle From;   // coming back: where it stood
+		internal Action? Back;     // coming back: what brings it, on the bars' thread
 	}
+
+	// Where each window that was poured away stood, and what Windows says of its place while it is away.
+	private static readonly System.Collections.Generic.Dictionary<nint, (Rectangle From, Placement Kept)> _away = new();
 
 	private static Turn? _turn;
 
@@ -130,21 +135,56 @@ internal static class Genie
 	private static bool Begin(nint window, Rectangle icon, bool minimize)
 	{
 		if (_turn != null || IsIconic(window) || !IsWindowVisible(window) || IsHungAppWindow(window) || ShellProfileManager.StandsBack(SettingsStore.FastSnapshot)
-			|| !SystemParameters.MinimizeAnimation || SystemParameters.IsRemoteSession || SystemParameters.PowerLineStatus == System.Windows.PowerLineStatus.Offline)
+			|| !Allowed)
 		{
 			return false;
 		}
-		Turn t = new Turn { Window = window, Minimize = minimize, Icon = icon };
+		return Start(new Turn { Window = window, Minimize = minimize, Icon = icon });
+	}
+
+	private static bool Allowed => SystemParameters.MinimizeAnimation && !SystemParameters.IsRemoteSession && (SystemParameters.PowerLineStatus != System.Windows.PowerLineStatus.Offline || !PowerStatus.Read().saver);
+
+	// A window that was poured away comes back the same way; back is what shows it and brings it to the front, once it is
+	// all there. False: the caller does that at once.
+	internal static bool Restore(nint window, Action back)
+	{
+		(Rectangle From, Placement Kept) was;
+		lock (_away)
+		{
+			if (!_away.Remove(window, out was))
+			{
+				return false;
+			}
+		}
+		Placement now = new Placement { Size = Marshal.SizeOf<Placement>() };
+		if (_turn != null || !Pours || !Allowed || !IsIconic(window) || IsHungAppWindow(window) || !GetWindowPlacement(window, ref now)
+			|| now.Normal.Box != was.Kept.Normal.Box || (now.Flags & 2) != (was.Kept.Flags & 2) || PlaceOf(window) is not Rectangle icon)
+		{
+			return false;
+		}
+		return Start(new Turn { Window = window, Icon = icon, From = was.From, Back = back });
+	}
+
+	private static bool Start(Turn t)
+	{
 		if (Interlocked.CompareExchange(ref _turn, t, null) != null)
 		{
 			return false;
 		}
-		double lasts = Lasts * Motion.Dur(Motion.Tok.FadeInShort).TimeSpan.TotalMilliseconds / Motion.TokMs(Motion.Tok.FadeInShort, MotionMode.Authentic);
+		System.Windows.Threading.Dispatcher bars = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+		double lasts = (t.Back == null ? Lasts : BackLasts) * Motion.Dur(Motion.Tok.FadeInShort).TimeSpan.TotalMilliseconds / Motion.TokMs(Motion.Tok.FadeInShort, MotionMode.Authentic);
 		new Thread(() =>
 		{
 			try
 			{
-				Play(t, lasts);
+				if (t.Back == null)
+				{
+					Play(t, lasts);
+				}
+				else
+				{
+					Return(t, lasts, bars);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -153,9 +193,18 @@ internal static class Genie
 			finally
 			{
 				_turn = null;
+				Bring(t, bars);   // whatever happened, it comes back
 			}
 		}) { IsBackground = true, Name = "Genie", Priority = ThreadPriority.AboveNormal }.Start();
 		return true;
+	}
+
+	private static void Bring(Turn t, System.Windows.Threading.Dispatcher bars)
+	{
+		if (Interlocked.Exchange(ref t.Back, null) is Action back)
+		{
+			bars.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, back);
+		}
 	}
 
 	internal static double Ease(double x)
@@ -167,8 +216,9 @@ internal static class Genie
 	// One strip at a moment (0 to 1): the lower edge runs ahead into the icon, the sides follow it in a bend, the top comes last.
 	internal static Rectangle Strip(Rectangle from, Rectangle icon, double p, int i, int of)
 	{
-		double x0 = from.Left, x1 = from.Right, y0 = from.Top, y1 = from.Bottom, ty = icon.Top + icon.Height / 2.0, tl = icon.Left + icon.Width * 0.12, tr = icon.Right - icon.Width * 0.12;
-		double bend = Ease(p / 0.45), low = y1 + (ty - y1) * Ease(p / 0.5), top = y0 + (ty - y0) * Math.Pow(Math.Clamp((p - 0.22) / 0.78, 0.0, 1.0), 1.8);
+		double x0 = from.Left, x1 = from.Right, y0 = from.Top, y1 = from.Bottom, ty = icon.Top + icon.Height * 0.4, tl = icon.Left + icon.Width * 0.12, tr = icon.Right - icon.Width * 0.12;
+		double late = Math.Clamp((p - 0.2) / 0.8, 0.0, 1.0);
+		double bend = Ease(p / 0.5), low = y1 + (ty - y1) * Ease(p / 0.5), top = y0 + (ty - y0) * (0.5 * late * late + 0.5 * Ease(late));
 		double a = top + (low - top) * i / of, b = top + (low - top) * (i + 1) / of, u = Ease(((a + b) / 2.0 - y0) / Math.Max(1.0, ty - y0)) * bend;
 		int l = (int)Math.Round(x0 + (tl - x0) * u), r = (int)Math.Round(x1 + (tr - x1) * u);
 		return Rectangle.FromLTRB(l, (int)Math.Round(a), Math.Max(l + 1, r), (int)Math.Round(b));
@@ -191,24 +241,20 @@ internal static class Genie
 			}
 			Rectangle from = at.Box, screen = m.Whole.Box;
 			// no picture of its own, above everything, never in the way of the mouse or the focus
-			canvas = CreateWindowEx(0x00200000 | 0x8 | 0x20 | 0x80000 | 0x80 | 0x08000000, "Static", "", 0x88000000u, screen.Left, screen.Top, screen.Width, screen.Height, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-			SetLayeredWindowAttributes(canvas, 0u, 255, 2u);
+			canvas = Canvas(screen);
 			if (canvas == IntPtr.Zero || DwmRegisterThumbnail(canvas, window, out nint first) != 0)
 			{
 				return;
 			}
-			strips = new nint[Math.Clamp(from.Height / 9, 20, 96)];
+			strips = new nint[Many(from.Height)];
 			strips[0] = first;
 			if (DwmQueryThumbnailSourceSize(first, out System.Drawing.Size shown) != 0 || shown.Width < 40 || shown.Height < 24)
 			{
 				return;
 			}
-			for (int i = 1; i < strips.Length; i++)
-			{
-				DwmRegisterThumbnail(canvas, window, out strips[i]);
-			}
-			// from here on they stand exactly over the window and show what it shows, so nothing is missing for a moment when it goes
-			Put(strips, shown, from, t.Icon, screen, 0.0);
+			// from here on the first of them stands exactly over the window and shows what it shows, so nothing is missing for a
+			// moment when it goes; the others are made meanwhile
+			Whole(first, shown, from, screen);
 			ShowWindow(canvas, 8);
 			NextFrame();
 			quiet = DwmSetWindowAttribute(window, 3, ref on, 4) == 0;
@@ -216,12 +262,13 @@ internal static class Genie
 			{
 				return;
 			}
-			double ready = Since(), let = ready;
 			if (t.Minimize)
 			{
 				ShowWindowAsync(window, 6);
 				sent = true;
 			}
+			Fill(strips, canvas, window);
+			double ready = Since(), let = ready;
 			while (!IsIconic(window))
 			{
 				NextFrame();
@@ -233,6 +280,18 @@ internal static class Genie
 				if (Since() - let > 400.0 || Since() > 3000.0 || !IsWindowVisible(window))
 				{
 					return;   // (the button was let go of somewhere else)
+				}
+			}
+			Placement kept = new Placement { Size = Marshal.SizeOf<Placement>() };
+			if (GetWindowPlacement(window, ref kept))
+			{
+				lock (_away)
+				{
+					if (_away.Count > 60)
+					{
+						_away.Clear();
+					}
+					_away[window] = (from, kept);
 				}
 			}
 			double begun = Since(), before = begun, longest = 0.0;
@@ -264,18 +323,129 @@ internal static class Genie
 			{
 				DwmSetWindowAttribute(window, 3, ref off, 4);
 			}
-			foreach (nint s in strips)
+			Clear(strips, canvas);
+		}
+	}
+
+	// The way back: out of the icon and up to where it stood, quick at first and gently at the end. The window itself comes
+	// under the strips once they cover all of it, and they go when it has been drawn.
+	private static void Return(Turn t, double lasts, System.Windows.Threading.Dispatcher bars)
+	{
+		long asked = System.Diagnostics.Stopwatch.GetTimestamp();
+		double Since() => System.Diagnostics.Stopwatch.GetElapsedTime(asked).TotalMilliseconds;
+		nint window = t.Window, canvas = IntPtr.Zero;
+		nint[] strips = Array.Empty<nint>();
+		int on = 1, off = 0;
+		bool quiet = false;
+		try
+		{
+			MonitorFacts m = new MonitorFacts { Size = Marshal.SizeOf<MonitorFacts>() };
+			if (!GetMonitorInfo(MonitorFromRect(new Edges(t.From), 2u), ref m) || !Inside(t.Icon, m.Whole.Box))
 			{
-				if (s != IntPtr.Zero)
+				return;
+			}
+			Rectangle screen = m.Whole.Box;
+			canvas = Canvas(screen);
+			if (canvas == IntPtr.Zero || DwmRegisterThumbnail(canvas, window, out nint first) != 0)
+			{
+				return;
+			}
+			strips = new nint[Many(t.From.Height)];
+			strips[0] = first;
+			// (a program may have let go of its picture while it was away)
+			if (DwmQueryThumbnailSourceSize(first, out System.Drawing.Size shown) != 0 || Math.Abs(shown.Width - t.From.Width) > 40 || Math.Abs(shown.Height - t.From.Height) > 40)
+			{
+				return;
+			}
+			Fill(strips, canvas, window);
+			quiet = DwmSetWindowAttribute(window, 3, ref on, 4) == 0;
+			if (!quiet)
+			{
+				return;
+			}
+			Put(strips, shown, t.From, t.Icon, screen, 1.0);
+			ShowWindow(canvas, 8);
+			NextFrame();
+			double begun = Since(), before = begun, longest = 0.0;
+			int frames = 0;
+			while (true)
+			{
+				NextFrame();
+				Pump();
+				double now = Since(), p = 1.0 - Math.Min(1.0, (now - begun) / lasts);
+				longest = Math.Max(longest, now - before);
+				before = now;
+				frames++;
+				Put(strips, shown, t.From, t.Icon, screen, p);
+				if (p <= 0.0)
 				{
-					DwmUnregisterThumbnail(s);
+					break;
 				}
 			}
-			if (canvas != IntPtr.Zero)
+			Bring(t, bars);
+			double full = Since();
+			while (IsIconic(window) && Since() - full < 500.0)
 			{
-				DestroyWindow(canvas);
+				NextFrame();
+				Pump();
+			}
+			double there = Since();
+			while (Since() - there < 40.0)   // it draws itself anew, under its own picture
+			{
+				NextFrame();
+				Pump();
+			}
+			QaLast = $"back: {strips.Length} strips ready in {begun:0.0} ms, {frames} frames in {full - begun:0} ms, longest {longest:0.0} ms, window there {there - full:0.0} ms later";
+			Note(QaLast);
+		}
+		finally
+		{
+			if (quiet)
+			{
+				DwmSetWindowAttribute(window, 3, ref off, 4);
+			}
+			Clear(strips, canvas);
+		}
+	}
+
+	private static nint Canvas(Rectangle screen)
+	{
+		nint canvas = CreateWindowEx(0x00200000 | 0x8 | 0x20 | 0x80000 | 0x80 | 0x08000000, "Static", "", 0x88000000u, screen.Left, screen.Top, screen.Width, screen.Height, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+		SetLayeredWindowAttributes(canvas, 0u, 255, 2u);
+		return canvas;
+	}
+
+	// A strip is a straight piece of a bent side: four pixels of height are too little to be seen as a step.
+	internal static int Many(int height) => Math.Clamp(height / 4, 24, 280);
+
+	private static void Fill(nint[] strips, nint canvas, nint window)
+	{
+		for (int i = 1; i < strips.Length; i++)
+		{
+			DwmRegisterThumbnail(canvas, window, out strips[i]);
+		}
+	}
+
+	private static void Clear(nint[] strips, nint canvas)
+	{
+		foreach (nint s in strips)
+		{
+			if (s != IntPtr.Zero)
+			{
+				DwmUnregisterThumbnail(s);
 			}
 		}
+		if (canvas != IntPtr.Zero)
+		{
+			DestroyWindow(canvas);
+		}
+	}
+
+	private static void Whole(nint strip, System.Drawing.Size shown, Rectangle from, Rectangle screen)
+	{
+		from.Offset(-screen.Left, -screen.Top);
+		Piece look = new Piece { What = 1u | 2u | 4u | 8u, To = new Edges(from), From = new Edges(new Rectangle(default, shown)), Opacity = 255, Visible = 1 };
+		DwmUpdateThumbnailProperties(strip, ref look);
 	}
 
 	// It is poured downwards only.
@@ -291,6 +461,7 @@ internal static class Genie
 
 	private static void Put(nint[] strips, System.Drawing.Size shown, Rectangle from, Rectangle icon, Rectangle screen, double p)
 	{
+		byte strength = (byte)Math.Round(255.0 * (1.0 - Ease((p - 0.86) / 0.14)));   // it melts into the icon instead of ending on it
 		for (int i = 0; i < strips.Length; i++)
 		{
 			Rectangle to = Strip(from, icon, p, i, strips.Length);
@@ -300,7 +471,7 @@ internal static class Genie
 				What = 1u | 2u | 4u | 8u,
 				To = new Edges(to),
 				From = new Edges(Rectangle.FromLTRB(0, shown.Height * i / strips.Length, shown.Width, shown.Height * (i + 1) / strips.Length)),
-				Opacity = 255,
+				Opacity = strength,
 				Visible = to.Height > 0 ? 1 : 0
 			};
 			DwmUpdateThumbnailProperties(strips[i], ref look);
@@ -378,6 +549,16 @@ internal static class Genie
 		public uint More;
 	}
 
+	[StructLayout(LayoutKind.Sequential)]
+	private struct Placement
+	{
+		public int Size, Flags, Show;
+		public Point Min, Max;
+		public Edges Normal;
+	}
+
+	[DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint window, ref Placement place);
+	[DllImport("user32.dll")] private static extern nint MonitorFromRect(in Edges place, uint flags);
 	[DllImport("user32.dll")] private static extern bool IsIconic(nint window);
 	[DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint window, uint flags);
 	[DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(nint monitor, ref MonitorFacts info);

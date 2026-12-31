@@ -2015,6 +2015,7 @@ public sealed partial class PcSettingsWindow : Window
 			WindowGlass.Put(_hwnd, WindowGlass.IsDark(_pal.RailColor));
 		}
 		HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+		HwndSource.FromHwnd(_hwnd)?.AddHook(WindowEdges.Hook);
 		if (!_themeSubscribed)
 		{
 			_themeSubscribed = true;

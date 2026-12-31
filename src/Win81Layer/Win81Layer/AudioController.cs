@@ -23,6 +23,12 @@ public sealed class AudioController
 		AudioEndpointService.Shared.SetVolume(Math.Clamp(scalar, 0f, 1f));
 	}
 
+	// While a bar is being moved.
+	public void SetVolumeSoon(float scalar)
+	{
+		AudioEndpointService.Shared.SetVolumeSoon(scalar);
+	}
+
 	public void SetMute(bool mute)
 	{
 		SettingsGuard.ThrowIfReadOnly("mute");

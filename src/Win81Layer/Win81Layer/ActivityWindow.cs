@@ -301,6 +301,7 @@ internal sealed class ActivityWindow : Window
 				WindowGlass.Put(h, _pal.Dark);
 			}
 			HwndSource.FromHwnd(h)?.AddHook(PcSettingsWindow.FillsTheRoom);
+			HwndSource.FromHwnd(h)?.AddHook(WindowEdges.Hook);
 		};
 		PreviewKeyDown += OnKey;
 		PreviewTextInput += delegate(object _, TextCompositionEventArgs e)

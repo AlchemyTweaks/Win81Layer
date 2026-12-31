@@ -6644,7 +6644,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			QaAudioSink.Add("volume:" + pct.ToString(CultureInfo.InvariantCulture));
 			return;
 		}
-		_audio.SetVolume((float)pct / 100f);
+		_audio.SetVolumeSoon((float)pct / 100f);
 	}
 
 	private void AudioSetMute(bool mute)

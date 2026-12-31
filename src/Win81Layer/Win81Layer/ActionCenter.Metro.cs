@@ -682,7 +682,7 @@ public sealed partial class ActionCenter
 			// Reflect the new level immediately (dragging volume up unmutes in Windows, so muted=false while > 0).
 			UpdateVolumeSliderIcon((int)Math.Round(e.NewValue), false);
 			if (_syncingSliders) return;
-			try { _audio.SetVolume((float)(e.NewValue / 100.0)); } catch { }
+			try { _audio.SetVolumeSoon((float)(e.NewValue / 100.0)); } catch { }
 		};
 		_sliderHost.Children.Add(volumeRow);
 		BuildOutputs();
@@ -712,8 +712,18 @@ public sealed partial class ActionCenter
 		{
 			return;
 		}
-		_volumeIconHost.Child = RestTinted(CreateVolumeGlyph(VolumeWaves(pct, muted), muted, SliderIconSize));
+		int look = muted ? -1 : VolumeWaves(pct, muted);
+		if (_volumeIconHost.Child is FrameworkElement { Tag: int drawn } && drawn == look && _iconInk == _restPalette)
+		{
+			return;
+		}
+		_iconInk = _restPalette;
+		FrameworkElement icon = RestTinted(CreateVolumeGlyph(VolumeWaves(pct, muted), muted, SliderIconSize));
+		icon.Tag = look;
+		_volumeIconHost.Child = icon;
 	}
+
+	private bool _iconInk;   // the palette the volume icon was drawn for
 
 	// The level variants of the speaker, on the same thresholds as the tray and the OSD (Win81AssetResolver.VolumeSemantic).
 	internal static int VolumeWaves(int pct, bool muted)
@@ -767,9 +777,13 @@ public sealed partial class ActionCenter
 		{
 			return;
 		}
-		FrameworkElement icon = RestTinted(CreateMetroIcon("brightness", SliderIconSize));
+		if (_brightnessIconHost.Child is not FrameworkElement { Tag: bool ink } icon || ink != _restPalette)
+		{
+			icon = RestTinted(CreateMetroIcon("brightness", SliderIconSize));
+			icon.Tag = _restPalette;
+			_brightnessIconHost.Child = icon;
+		}
 		icon.Opacity = 0.45 + 0.55 * Math.Clamp((double)level / 100.0, 0.0, 1.0);
-		_brightnessIconHost.Child = icon;
 	}
 
 	// A freshly made white vector glyph in the soft ink while Dark rest is on.

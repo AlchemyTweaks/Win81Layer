@@ -160,6 +160,10 @@ public static class WindowList
 		{
 			if (IsIconic(hwnd))
 			{
+				if (Genie.Restore(hwnd, () => TryActivate(hwnd)))
+				{
+					return true;
+				}
 				ShowWindowAsync(hwnd, SW_RESTORE);
 			}
 			// A window with a modal dialog up is disabled; the dialog is what must come forward (as Alt+Tab does).
@@ -206,7 +210,7 @@ public static class WindowList
 
 	public static void Restore(nint hwnd)
 	{
-		if (hwnd != IntPtr.Zero)
+		if (hwnd != IntPtr.Zero && !Genie.Restore(hwnd, () => Restore(hwnd)))
 		{
 			ShowWindowAsync(hwnd, SW_RESTORE);
 		}

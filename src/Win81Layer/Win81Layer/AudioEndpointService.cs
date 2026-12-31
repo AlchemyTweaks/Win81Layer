@@ -64,7 +64,17 @@ internal sealed class AudioEndpointService
 
 	private int _subscribers;
 
-	private Guid _ctx = Guid.Empty;
+	// Our own writes carry this, so their echoes can be told from a change made elsewhere.
+	private static readonly Guid Ours = new Guid("6b0f2f0e-5a3c-4c1e-9a57-3c0f6a2f9d11");
+
+	private Guid _ctx = Ours;
+
+	// A bar that is being moved: the newest level that still has to be written (below 0: none), and whether a thread writes.
+	private readonly object _soonGate = new object();
+
+	private float _soon = -1f;
+
+	private bool _writing;
 
 	private static long _comReads;
 
@@ -302,9 +312,13 @@ internal sealed class AudioEndpointService
 		}
 	}
 
-	private void OnVolumeEvent(Endpoint e, float level, bool muted)
+	private void OnVolumeEvent(Endpoint e, float level, bool muted, Guid by)
 	{
-		e.Level = level;
+		// the echo of a level the bar has already left behind would pull it back
+		if (by != Ours || !Volatile.Read(ref _writing))
+		{
+			e.Level = level;
+		}
 		e.Muted = muted;
 		try
 		{
@@ -476,6 +490,60 @@ internal sealed class AudioEndpointService
 			}
 		}
 		catch
+		{
+			Invalidate();
+		}
+	}
+
+	// For a bar under the user's hand: the new level counts at once for everyone who asks, and another thread tells Windows,
+	// always the newest one. The hand never waits for the audio service, and nothing queues up behind it.
+	internal void SetVolumeSoon(float scalar)
+	{
+		SettingsGuard.ThrowIfReadOnly("volume");
+		Endpoint? e = Resolve(capture: false);
+		if (e?.Volume == null)
+		{
+			return;
+		}
+		scalar = Math.Clamp(scalar, 0f, 1f);
+		lock (_soonGate)
+		{
+			_soon = scalar;
+			if (e.CallbackPtr != IntPtr.Zero)
+			{
+				e.Level = scalar;
+			}
+			if (_writing)
+			{
+				return;
+			}
+			_writing = true;
+		}
+		ThreadPool.UnsafeQueueUserWorkItem(delegate
+		{
+			while (true)
+			{
+				float next;
+				lock (_soonGate)
+				{
+					next = _soon;
+					_soon = -1f;
+					if (next < 0f)
+					{
+						_writing = false;
+						return;
+					}
+				}
+				try { WriteVolume(next); }
+				catch (Exception ex) { Logger.Log("volume: " + ex.Message); }
+			}
+		}, null);
+	}
+
+	private void WriteVolume(float scalar)
+	{
+		Endpoint? e = Resolve(capture: false);
+		if (e?.Volume != null && e.Volume.SetMasterVolumeLevelScalar(scalar, ref _ctx) != 0)
 		{
 			Invalidate();
 		}
@@ -738,7 +806,7 @@ internal sealed class AudioEndpointService
 				// AUDIO_VOLUME_NOTIFICATION_DATA: GUID guidEventContext; BOOL bMuted; float fMasterVolume; ...
 				bool muted = Marshal.ReadInt32(data, 16) != 0;
 				float level = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(data, 20));
-				_owner.OnVolumeEvent(_endpoint, level, muted);
+				_owner.OnVolumeEvent(_endpoint, level, muted, Marshal.PtrToStructure<Guid>(data));
 			}
 			catch
 			{

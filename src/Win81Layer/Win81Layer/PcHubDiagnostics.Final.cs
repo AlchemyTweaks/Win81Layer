@@ -574,7 +574,7 @@ internal static partial class PcHubDiagnostics
 			object? render = typeof(AudioEndpointService).GetField("_render", F)?.GetValue(a);
 			MethodInfo? volume = typeof(AudioEndpointService).GetMethod("OnVolumeEvent", F);
 			MethodInfo? device = typeof(AudioEndpointService).GetMethod("OnDeviceEvent", F);
-			volume?.Invoke(a, new object?[] { render, 0.5f, false });
+			volume?.Invoke(a, new object?[] { render, 0.5f, false, Guid.Empty });
 			int afterVolume = devices;
 			int allAfterVolume = all;
 			device?.Invoke(a, new object[] { false });

@@ -71,8 +71,28 @@ public sealed partial class ActionCenter
 			panel.ApplyMetroRuntimeSnapshot(old);
 			fresh = v.Value == 10.0;
 		}
+		// what one step of a moved bar costs the panel, with the icon drawn anew each time and only when it changes
+		double[] cost = new double[2];
+		if (panel._volume is MetroSlider moved)
+		{
+			panel._syncingSliders = true;
+			for (int way = 0; way < 4; way++)
+			{
+				long t = System.Diagnostics.Stopwatch.GetTimestamp();
+				for (int i = 0; i <= 100; i++)
+				{
+					if (way % 2 == 0)
+					{
+						panel._volumeIconHost.Child = null;
+					}
+					moved.Value = i;
+					panel._metroRoot.UpdateLayout();
+				}
+				cost[way % 2] = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMilliseconds / 101.0;
+			}
+		}
 		panel.Close();
-		return (held == places.Length && still && follows && low && high && late && fresh, $"held={held}/{places.Length} knobStays={still} follows={follows} ends={low}/{high} lateReadingIgnored={late} readsWhenFresh={fresh}");
+		return (held == places.Length && still && follows && low && high && late && fresh, $"held={held}/{places.Length} knobStays={still} follows={follows} ends={low}/{high} lateReadingIgnored={late} readsWhenFresh={fresh} step={cost[0]:0.00}->{cost[1]:0.00} ms");
 	}
 
 	internal static ActionCenterQaMetrics QaRenderMetro(string outPath, ActionCenterQaDevice device, bool currentTheme = false, double maxHeightDip = double.PositiveInfinity, double widthDip = PanelWidthDip, List<AudioDevice>? outputs = null, Action<ActionCenter>? then = null)

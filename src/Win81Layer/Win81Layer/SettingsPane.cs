@@ -1924,7 +1924,7 @@ public sealed class SettingsPane : Window
 		slider.SetResourceReference(FrameworkElement.StyleProperty, "Metro81.SliderDark");   // pattern 19, dark surface
 		slider.ValueChanged += delegate(object _, RoutedPropertyChangedEventArgs<double> e)
 		{
-			_audio.SetVolume((float)(e.NewValue / 100.0));
+			_audio.SetVolumeSoon((float)(e.NewValue / 100.0));
 			OsdService.ShowVolume((int)Math.Round(e.NewValue), _audio.GetMute());
 		};
 		mute.Click += delegate

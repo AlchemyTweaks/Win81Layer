@@ -122,6 +122,15 @@ internal static partial class SeasonalDiagnostics
 		}
 		whole = At(0.0).All(r => r.Left == 300 && r.Right == 1200) && At(0.0)[0].Top == 100 && At(0.0)[59].Bottom == 700;
 		check("pour-shape", whole && inside && joined && At(1.0).All(r => r.Height == 0 && r.Left >= 940 && r.Right <= 988) && At(0.5)[59].Width < 60 && At(0.5)[0].Width > 700, $"{At(0.5)[0].Width} and {At(0.5)[59].Width} wide half way");
+		check("pour-strips", Genie.Many(1052) == 263 && Genie.Many(60) == 24 && Genie.Many(4000) == 280, "");
+
+		// ----- taking a window of our own at its corner
+		int Grip(double x, double y, double s = 1.0) => WindowEdges.At(x, y, 900.0 * s, 600.0 * s, s);
+		bool corners = Grip(2, 2) == 13 && Grip(15, 1) == 13 && Grip(1, 15) == 13 && Grip(897, 2) == 14 && Grip(885, 1) == 14 && Grip(898, 15) == 14
+			&& Grip(2, 597) == 16 && Grip(9, 590) == 16 && Grip(15, 598) == 16 && Grip(897, 597) == 17 && Grip(890, 590) == 17 && Grip(898, 585) == 17;
+		bool sides = Grip(2, 300) == 10 && Grip(898, 300) == 11 && Grip(450, 2) == 12 && Grip(450, 598) == 15;
+		bool insideGrip = Grip(450, 300) == 0 && Grip(9, 9) == 0 && Grip(880, 20) == 0 && Grip(-1, 5) == 0 && Grip(900, 5) == 0;
+		check("edges", corners && sides && insideGrip && Grip(28, 2, 1.5) == 13 && Grip(1335, 885, 1.5) == 17, $"{corners} {sides} {insideGrip}");
 		System.Drawing.Rectangle desk = new System.Drawing.Rectangle(0, 0, 1920, 1080);
 		check("pour-where", Genie.Inside(icon, desk) && !Genie.Inside(new System.Drawing.Rectangle(4, 100, 48, 48), desk) && !Genie.Inside(new System.Drawing.Rectangle(2100, 1020, 48, 48), desk)
 			&& Genie.IsMinimize(8, null, 10.0, 200.0) && !Genie.IsMinimize(9, true, 10.0, 60.0) && !Genie.IsMinimize(20, null, 10.0, 20.0) && Genie.IsMinimize(2, true, 10.0, 115.0) && !Genie.IsMinimize(2, false, 10.0, 70.0)
@@ -338,7 +347,12 @@ internal static partial class SeasonalDiagnostics
 			}
 			else if (i % 12 == 8)
 			{
-				ShowWindowAsync(window, 4);
+				bool out1 = Genie.Restore(window, () => ShowWindowAsync(window, 4));
+				lines.Add(out1 ? "poured back" : "left to Windows");
+				if (!out1)
+				{
+					ShowWindowAsync(window, 4);
+				}
 			}
 			Rest(100);
 			if (Genie.QaLast.Length > 0)
