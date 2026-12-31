@@ -15,6 +15,8 @@ internal static class FileBrowser
 {
 	internal static bool? ForTest;
 
+	internal static Action<string, string?>? QaShown;   // tests: what is asked for, and nothing opens
+
 	internal static bool On => ForTest ?? Wanted(SettingsStore.FastSnapshot);
 
 	// In the native profile Windows keeps its own, unless a style was chosen for files.
@@ -60,6 +62,11 @@ internal static class FileBrowser
 	// named: this very folder was asked for (it may come as a tab); else a new window, as Win+E gives one.
 	private static bool Show(string place, string? pick, bool named, Action<nint>? shown = null)
 	{
+		if (QaShown is { } ask)
+		{
+			ask(place, pick);
+			return true;
+		}
 		Dispatcher? ui = Application.Current?.Dispatcher;
 		if (ui == null)
 		{
@@ -131,6 +138,13 @@ internal static class FileBrowser
 		}
 	}
 
+	// File Explorer by the name Windows has for it among its apps: so are its pin, its tile and its place in lists kept.
+	internal static bool IsExplorerApp(string? launchPath)
+	{
+		string t = (launchPath ?? "").Trim().Trim('"');
+		return (t.StartsWith(AppLauncher.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase) ? t.Substring(AppLauncher.AppsFolderPrefix.Length) : t).Equals(AppLauncher.ExplorerId, StringComparison.OrdinalIgnoreCase);
+	}
+
 	internal static bool TryHandleExplorerLaunch(string launchPath, string? arguments, bool asAdmin)
 	{
 		if (asAdmin || !On || string.IsNullOrWhiteSpace(launchPath))
@@ -145,6 +159,10 @@ internal static class FileBrowser
 		catch
 		{
 			return false;
+		}
+		if (IsExplorerApp(launchPath) && string.IsNullOrWhiteSpace(arguments))
+		{
+			return TryShow();
 		}
 		if (!file.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
 		{

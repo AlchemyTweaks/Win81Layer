@@ -1687,54 +1687,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					Icon = icon
 				};
 				_allTiles.Add(tile);
-				if (!string.IsNullOrEmpty(p.ExePath))
-				{
-					_pinsByExe[p.ExePath] = tile;
-					// Also index by exe filename so a running window folds into this pin when the pinned FULL
-					// path drifts (Squirrel app-*\ versions like Discord; Chrome per-user/machine installs).
-					// Skip explorer.exe (File Explorer folds by its stable exact path; Control Panel / This PC
-					// must keep splitting by AUMID) and the shared-host exes (they host several distinct apps
-					// under one filename). On a collision between two DIFFERENT pins, null the entry so an
-					// ambiguous filename never folds the wrong window — those pins keep exact-path matching.
-					string pinExeName = System.IO.Path.GetFileName(p.ExePath);
-					if (!string.IsNullOrEmpty(pinExeName) && !IsExplorerHost(p.ExePath) && !IsSharedHostExe(p.ExePath))
-					{
-						if (_pinsByExeName.TryGetValue(pinExeName, out PinnedTile existingByName))
-						{
-							if (existingByName != tile)
-							{
-								_pinsByExeName[pinExeName] = null;
-							}
-						}
-						else
-						{
-							_pinsByExeName[pinExeName] = tile;
-						}
-					}
-				}
-				string aumid = tile.Aumid;
-				if (aumid != null)
-				{
-					_pinsByAumid[aumid] = tile;
-				}
-				// shell:AppsFolder pins (ExePath == null) whose LIVE windows expose NO AppUserModel.ID on Win11
-				// (File Explorer, Task Manager) cannot fold by exact path OR by AUMID (the window AUMID is empty, so
-				// _pinsByAumid never matches). Map the pin's known AUMID to its backing process exe filename so a
-				// running window folds by filename instead. (Control Panel / This PC are explorer.exe with an empty
-				// AUMID too and are indistinguishable from File Explorer here, so they fold into the File Explorer
-				// pin — better than a permanent duplicate.)
-				if (string.IsNullOrEmpty(p.ExePath))
-				{
-					string shellExe = ShellPinExeName(tile.Aumid);
-					if (!string.IsNullOrEmpty(shellExe))
-					{
-						if (_pinsByExeName.TryGetValue(shellExe, out PinnedTile exByName))
-						{
-							if (exByName != tile) { _pinsByExeName[shellExe] = null; }
-						}
-						else { _pinsByExeName[shellExe] = tile; }
-					}
-				}
+				IndexPin(p, tile);
 				if (string.IsNullOrEmpty(p.GroupName))
 				{
 					_pinItems.Add(tile);
@@ -10898,6 +10851,59 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(down + Motion.Time(Motion.Tok.MoveShort)), Motion.Decelerate));
 		st.BeginAnimation(ScaleTransform.ScaleXProperty, anim, HandoffBehavior.SnapshotAndReplace);
 		st.BeginAnimation(ScaleTransform.ScaleYProperty, anim, HandoffBehavior.SnapshotAndReplace);
+	}
+
+	// By what an open window finds its pin.
+	private void IndexPin(PinnedApp p, PinnedTile tile)
+	{
+		if (!string.IsNullOrEmpty(p.ExePath))
+		{
+			_pinsByExe[p.ExePath] = tile;
+			// Also index by exe filename so a running window folds into this pin when the pinned FULL
+			// path drifts (Squirrel app-*\ versions like Discord; Chrome per-user/machine installs).
+			// Skip explorer.exe (File Explorer folds by its stable exact path; Control Panel / This PC
+			// must keep splitting by AUMID) and the shared-host exes (they host several distinct apps
+			// under one filename). On a collision between two DIFFERENT pins, null the entry so an
+			// ambiguous filename never folds the wrong window — those pins keep exact-path matching.
+			string pinExeName = System.IO.Path.GetFileName(p.ExePath);
+			if (!string.IsNullOrEmpty(pinExeName) && !IsExplorerHost(p.ExePath) && !IsSharedHostExe(p.ExePath))
+			{
+				if (_pinsByExeName.TryGetValue(pinExeName, out PinnedTile existingByName))
+				{
+					if (existingByName != tile)
+					{
+						_pinsByExeName[pinExeName] = null;
+					}
+				}
+				else
+				{
+					_pinsByExeName[pinExeName] = tile;
+				}
+			}
+		}
+		string aumid = tile.Aumid;
+		if (aumid != null)
+		{
+			_pinsByAumid[aumid] = tile;
+		}
+		// shell:AppsFolder pins (ExePath == null) whose LIVE windows expose NO AppUserModel.ID on Win11
+		// (File Explorer, Task Manager) cannot fold by exact path OR by AUMID (the window AUMID is empty, so
+		// _pinsByAumid never matches). Map the pin's known AUMID to its backing process exe filename so a
+		// running window folds by filename instead. (Control Panel / This PC are explorer.exe with an empty
+		// AUMID too and are indistinguishable from File Explorer here, so they fold into the File Explorer
+		// pin — better than a permanent duplicate.)
+		if (string.IsNullOrEmpty(p.ExePath))
+		{
+			string shellExe = ShellPinExeName(tile.Aumid);
+			if (!string.IsNullOrEmpty(shellExe))
+			{
+				if (_pinsByExeName.TryGetValue(shellExe, out PinnedTile exByName))
+				{
+					if (exByName != tile) { _pinsByExeName[shellExe] = null; }
+				}
+				else { _pinsByExeName[shellExe] = tile; }
+			}
+		}
 	}
 
 	private void ActivateOrLaunch(PinnedTile tile)

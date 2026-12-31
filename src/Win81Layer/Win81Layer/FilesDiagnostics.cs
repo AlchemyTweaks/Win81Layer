@@ -84,6 +84,7 @@ internal static class FilesDiagnostics
 					break;
 				default:
 					Pieces();
+					Pinned();
 					OnlyOurs();
 					Windows();
 					break;
@@ -521,6 +522,47 @@ internal static class FilesDiagnostics
 	private static string AutomationName(DependencyObject o) => System.Windows.Automation.AutomationProperties.GetName(o);
 
 	private static void Press(FilesWindow w, Key k) => w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+
+	// File Explorer pinned to the bar in any of its forms: the same pin, the picture of the set, the launcher's own windows
+	// at a click, and an open one under it.
+	private static void Pinned()
+	{
+		string root = Made("pinned"), id = AppLauncher.AppsFolderPrefix + AppLauncher.ExplorerId;
+		PinnedApp fromWindow = new PinnedApp { Name = "explorer", LaunchPath = OwnWindows.Explorer, ExePath = OwnWindows.Explorer };
+		PinnedApp ofFolder = new PinnedApp { Name = "Work", LaunchPath = OwnWindows.Explorer, Args = "\"" + root + "\"", ExePath = OwnWindows.Explorer };
+		bool changed = AppLauncher.NormalizePinnedApp(fromWindow), again = AppLauncher.NormalizePinnedApp(fromWindow), other = AppLauncher.NormalizePinnedApp(ofFolder);
+		Check("pin-one-form", changed && !again && fromWindow.Name == "File Explorer" && fromWindow.Aumid == AppLauncher.ExplorerId && fromWindow.LaunchPath == id && !other && ofFolder.LaunchPath == OwnWindows.Explorer && ofFolder.Name == "Work",
+			$"{fromWindow.Name} {fromWindow.LaunchPath}; {ofFolder.Name} {ofFolder.LaunchPath}");
+		Check("pin-is-explorer", FileBrowser.IsExplorerApp(id) && FileBrowser.IsExplorerApp(AppLauncher.ExplorerId) && !FileBrowser.IsExplorerApp(AppLauncher.AppsFolderPrefix + "Microsoft.Windows.ControlPanel") && !FileBrowser.IsExplorerApp(OwnWindows.Explorer) && !FileBrowser.IsExplorerApp(null));
+		// a click on it: every form asks for a window of ours (none is opened here), and with ours off none does
+		List<string> asked = new List<string>();
+		bool? was = FileBrowser.ForTest;
+		FileBrowser.QaShown = (place, _) => asked.Add(place);
+		try
+		{
+			FileBrowser.ForTest = true;
+			bool byName = FileBrowser.TryHandleExplorerLaunch(id, null, false), byFile = FileBrowser.TryHandleExplorerLaunch(OwnWindows.Explorer, null, false), byFolder = FileBrowser.TryHandleExplorerLaunch(OwnWindows.Explorer, ofFolder.Args, false);
+			bool admin = FileBrowser.TryHandleExplorerLaunch(id, null, true);
+			FileBrowser.ForTest = false;
+			bool off = FileBrowser.TryHandleExplorerLaunch(id, null, false);
+			Check("pin-opens-ours", byName && byFile && byFolder && !admin && !off && asked.Count == 3 && asked[0] == asked[1] && asked[2] == root, $"{byName} {byFile} {byFolder} {admin} {off}: {string.Join(" | ", asked)}");
+		}
+		finally
+		{
+			(FileBrowser.ForTest, FileBrowser.QaShown) = (was, null);
+		}
+		FilesWindow open = Show(root, StyleKind.Mac);
+		TaskbarWindow bar = new TaskbarWindow(BarRole.Dock) { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = 70.0 };
+		bar.Show();
+		foreach ((string n, PinnedApp pin) in new[] { ("form", fromWindow), ("name-only", new PinnedApp { Name = "File Explorer", LaunchPath = id, Aumid = AppLauncher.ExplorerId }) })
+		{
+			(bool under, int buttons, ImageSource? icon) = bar.QaUnderPin(pin, open.Handle);
+			Check("pin-window-" + n, under && buttons == 0 && icon != null, $"under it {under}, buttons beside it {buttons}");
+		}
+		bar.Close();
+		open.Close();
+		Rest(60);
+	}
 
 	private static void Windows()
 	{

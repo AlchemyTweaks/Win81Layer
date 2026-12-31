@@ -154,7 +154,7 @@ public static class AppLauncher
 		}
 	}
 
-	private const string AppsFolderPrefix = "shell:AppsFolder\\";
+	internal const string AppsFolderPrefix = "shell:AppsFolder\\", ExplorerId = "Microsoft.Windows.Explorer";
 
 	private static readonly object IdentityGate = new object();
 
@@ -238,7 +238,7 @@ public static class AppLauncher
 			{
 				// File Explorer tile: ask the running Explorer for a window instead of spawning a process (falls through
 				// unchanged when LaunchTo has no fixed folder or we are off an STA thread).
-				if (string.Equals(aumid, "Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase)
+				if (string.Equals(aumid, ExplorerId, StringComparison.OrdinalIgnoreCase)
 					&& string.IsNullOrWhiteSpace(args)
 					&& FileShell.TryOpenExplorerWindow())
 				{
@@ -338,6 +338,16 @@ public static class AppLauncher
 			return false;
 		}
 		string? aumid = ResolveAumid(pin.Name, pin.LaunchPath, pin.Aumid);
+		// explorer.exe with nothing after it is File Explorer: pinned from an open window it had the name of the file, and
+		// no set of icons knew it. (A pin with a folder behind it stays what it is.)
+		if (string.IsNullOrWhiteSpace(aumid) && string.IsNullOrWhiteSpace(pin.Args) && string.Equals((pin.LaunchPath ?? "").Trim().Trim('"'), OwnWindows.Explorer, StringComparison.OrdinalIgnoreCase))
+		{
+			aumid = ExplorerId;
+			if (string.IsNullOrWhiteSpace(pin.Name) || pin.Name.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+			{
+				pin.Name = "File Explorer";
+			}
+		}
 		if (string.IsNullOrWhiteSpace(aumid) && IsWindowsAppsPath(pin.ExePath))
 		{
 			aumid = ResolveAumid(pin.Name, pin.ExePath, null);

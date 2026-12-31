@@ -303,6 +303,23 @@ public partial class TaskbarWindow
 		return rtb;
 	}
 
+	// Pinned like this, does the open window stand under the pin? Else it has a button of its own.
+	internal (bool Under, int Buttons, ImageSource? Icon) QaUnderPin(PinnedApp pin, nint window)
+	{
+		_pinItems.Clear();
+		_allTiles.Clear();
+		_groups.Clear();
+		_pinsByExe.Clear();
+		_pinsByExeName.Clear();
+		_pinsByAumid.Clear();
+		PinnedTile tile = new PinnedTile { Name = pin.Name, LaunchPath = pin.LaunchPath, Args = pin.Args, ExePath = pin.ExePath, AumidExplicit = pin.Aumid, Icon = CachedPinIcon(pin) };
+		_allTiles.Add(tile);
+		_pinItems.Add(tile);
+		IndexPin(pin, tile);
+		ApplyLive(GatherLive(0, (uint)System.Environment.ProcessId, "", false, 0, true).FindAll(w => w.Hwnd == window), 0, false);
+		return (tile.IsRunning && tile.RunningHwnds.Contains(window), _tasks.Count, tile.Icon);
+	}
+
 	private System.Collections.Generic.IEnumerable<RimBorder> QaGlassPanels() => new[] { NetworkFlyoutRoot, VolumeFlyoutRoot, ClockFlyoutRoot };
 
 	internal System.Collections.Generic.IEnumerable<string> QaWithoutGlass() => System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(QaGlassPanels(), p => !p.HasGlass), p => p.Name);
