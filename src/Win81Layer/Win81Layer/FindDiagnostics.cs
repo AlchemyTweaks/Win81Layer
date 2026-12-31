@@ -118,7 +118,10 @@ internal static class FindDiagnostics
 		QuickSearch.QaFind = q => q.StartsWith("word", StringComparison.OrdinalIgnoreCase)
 			? new FileNames.Found(Enumerable.Range(1, 60).Select(i => new FileNames.Hit(i % 3 == 0 ? $@"D:\Work\Clients\Word {i}" : i % 3 == 1 ? $@"C:\Users\me\Documents\Word notes {i}.docx" : $@"C:\Windows\word{i}.dll", i % 3 == 0 ? $"Word {i}" : i % 3 == 1 ? $"Word notes {i}.docx" : $"word{i}.dll", i % 3 == 0, 900 - i)).ToList(), 2439, 5.0)
 			: new FileNames.Found(new List<FileNames.Hit>(), 0, 1.0);
+		GlassBack.QaScreen = Behind;
+		QuickSearchWindow.QaStill = true;   // the pictures are taken at chosen moments
 		QuickSearchWindow w = new QuickSearchWindow { Left = -4000.0, Top = -4000.0, ShowActivated = false };
+		w.QaEnter(-4000, -4000, null);
 		w.Show();
 		void Rest(int ms)
 		{
@@ -127,43 +130,116 @@ internal static class FindDiagnostics
 			System.Windows.Threading.Dispatcher.PushFrame(f);
 			t.Stop();
 		}
-		void Shot(string name)
+		System.Windows.Media.Imaging.RenderTargetBitmap Look2(double scale)
 		{
 			w.UpdateLayout();
-			System.Windows.Media.Imaging.RenderTargetBitmap r = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.ActualWidth * 2, (int)w.ActualHeight * 2, 192.0, 192.0, System.Windows.Media.PixelFormats.Pbgra32);
+			System.Windows.Media.Imaging.RenderTargetBitmap r = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(w.ActualWidth * scale), (int)(w.ActualHeight * scale), 96.0 * scale, 96.0 * scale, System.Windows.Media.PixelFormats.Pbgra32);
 			System.Windows.Media.DrawingVisual v = new System.Windows.Media.DrawingVisual();
 			using (System.Windows.Media.DrawingContext d = v.RenderOpen())
 			{
-				d.DrawRectangle(w.Background, null, new System.Windows.Rect(0.0, 0.0, w.ActualWidth, w.ActualHeight));
-				d.DrawRectangle(new System.Windows.Media.VisualBrush(w.QaView) { ViewboxUnits = System.Windows.Media.BrushMappingMode.Absolute, Viewbox = new System.Windows.Rect(0.0, 0.0, w.ActualWidth, w.ActualHeight) }, null, new System.Windows.Rect(0.0, 0.0, w.ActualWidth, w.ActualHeight));
+				d.DrawImage(Behind(new System.Drawing.Rectangle(-4000, -4000, (int)w.ActualWidth, (int)w.ActualHeight)), new System.Windows.Rect(0.0, 0.0, w.ActualWidth, w.ActualHeight));
 			}
 			r.Render(v);
+			r.Render(w.QaView);
+			return r;
+		}
+		void Save(System.Windows.Media.Imaging.BitmapSource r, string name)
+		{
 			System.Windows.Media.Imaging.PngBitmapEncoder png = new System.Windows.Media.Imaging.PngBitmapEncoder();
 			png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(r));
 			using FileStream o = File.Create(Path.Combine(outDir, name + ".png"));
 			png.Save(o);
 		}
+		void Shot(string name)
+		{
+			w.QaSettle();
+			Save(Look2(2.0), name);
+		}
+		// A row of moments, one below the other.
+		void Film(string name, double tall, params int[] at)
+		{
+			System.Windows.Media.DrawingVisual v = new System.Windows.Media.DrawingVisual();
+			int now = 0;
+			using (System.Windows.Media.DrawingContext d = v.RenderOpen())
+			{
+				for (int i = 0; i < at.Length; i++)
+				{
+					for (; now < at[i]; now += 4)
+					{
+						w.QaStep(0.004);
+					}
+					System.Windows.Media.Imaging.CroppedBitmap part = new System.Windows.Media.Imaging.CroppedBitmap(Look2(1.0), new System.Windows.Int32Rect(0, 0, (int)w.ActualWidth, (int)tall));
+					d.DrawImage(part, new System.Windows.Rect(i % 3 * (w.ActualWidth + 6.0), i / 3 * (tall + 6.0), w.ActualWidth, tall));
+				}
+			}
+			System.Windows.Media.Imaging.RenderTargetBitmap all = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(3 * (w.ActualWidth + 6.0)), (int)((at.Length + 2) / 3 * (tall + 6.0)), 96.0, 96.0, System.Windows.Media.PixelFormats.Pbgra32);
+			all.Render(v);
+			Save(all, name);
+		}
+		Check("window-button", w.QaCard.Width == w.QaCard.Height, $"{w.QaCard}");
 		Rest(80);
+		Film("opening", 150.0, 8, 40, 72, 104, 136, 168, 216, 264, 400);
 		Shot("empty");
-		double small = w.ActualHeight;
+		double small = w.QaCard.Height;
 		w.QaType("word");
 		Rest(500);
+		Film("unfolding", 560.0, 24, 64, 104, 144, 200, 300);
 		Shot("word");
 		IReadOnlyList<QuickItem> items = w.QaItems;
 		Check("window-order", items[0].Title == "Word" && items[0].App != null && items[1].Title == "WordPad" && items.Any(i => i.Path != null) && items[^1].Do != null, string.Join(", ", items.Take(8).Select(i => i.Title)));
 		int weak = items.ToList().FindIndex(i => i.Title == "Password Safe"), file = items.ToList().FindIndex(i => i.Path != null);
 		Check("window-weak-later", weak > file && file > 0, $"{file} before {weak}");
-		Check("window-size", small < 70.0 && w.ActualHeight is > 440.0 and < 500.0 && w.ActualWidth == 640.0, $"{small:0} and {w.ActualHeight:0}");
-		w.QaType("word", 3);
+		Check("window-size", small == 58.0 && w.QaCard.Height is > 440.0 and < 500.0 && w.QaCard.Width == 640.0, $"{small:0} and {w.QaCard.Height:0}");
+		// the line chosen slides on, and the rest of its name stands behind what was typed
+		w.QaKey(System.Windows.Input.Key.Down);
+		double from = w.QaMoves.Glow;
+		w.QaStep(0.03);
+		double way = w.QaMoves.Glow;
+		string rest = w.QaMoves.Ghost;
+		Save(Look2(2.0), "chosen-moving");
+		w.QaSettle();
+		Check("window-slide", from == 0.0 && way is > 2.0 and < 44.0 && w.QaMoves.Glow == 46.0 && rest == "Pad" && w.QaMoves.Tell.StartsWith("Open"), $"{from:0}, {way:0.0}, {w.QaMoves.Glow:0}, {rest}, {w.QaMoves.Tell}");
+		w.QaKey(System.Windows.Input.Key.Right);
 		Rest(60);
+		Check("window-complete", w.QaText == "WordPad", w.QaText);
+		w.QaType("word", 3);
+		w.QaStep(0.04);
+		Rest(60);
+		Shot("folders");
 		Check("window-kinds", w.QaItems.All(i => i.Path != null), $"{w.QaItems.Count}");
+		w.QaType("nothing like this", 2);
+		Rest(100);
+		w.QaSettle();
+		w.QaKey(System.Windows.Input.Key.Enter);
+		w.QaStep(0.04);
+		double aside = Math.Abs(w.QaMoves.Shake);
+		w.QaSettle();
+		Shot("nothing");
+		Check("window-no", w.QaItems.Count == 0 && aside > 3.0 && w.QaMoves.Shake == 0.0, $"{w.QaItems.Count} lines, {aside:0.0} aside");
 		w.QaType("12*7");
 		Rest(200);
-		Check("window-answer", w.QaItems[0].Title == "84", w.QaItems[0].Title);
+		Check("window-answer", w.QaItems[0].Title == "84" && w.QaMoves.Tell.StartsWith("Copy"), w.QaItems[0].Title);
+		Shot("answer");
 		w.QaType("mouse");
 		Rest(300);
 		Shot("mouse");
 		Check("window-settings", w.QaItems.Any(i => i.Setting != null), string.Join(", ", w.QaItems.Take(4).Select(i => i.Title)));
+		// what one picture costs while it moves, drawn as the bars are (without the graphics card)
+		w.QaEnter(-4000, -4000, new System.Windows.Point(-3200.0, -3100.0));
+		double paint = 0.0;
+		Stopwatch one = new Stopwatch();
+		for (int i = 0; i < 60; i++)
+		{
+			one.Restart();
+			w.QaStep(0.007);
+			w.UpdateLayout();
+			paint = Math.Max(paint, one.Elapsed.TotalMilliseconds);
+		}
+		Check("window-light", paint < 5.0, $"{paint:0.00} ms at most for a picture on the thread of the bars");
+		w.QaSettle();
+		Check("window-home", w.QaCard.Width == 640.0 && w.QaCard.Height == 58.0, $"{w.QaCard}");
+		QuickSearchWindow.QaStill = false;
+		Rest(30);
 		// how long a letter holds up the thread of the bars, and when its results are there
 		double held = 0.0, there = 0.0;
 		for (int i = 0; i < 20; i++)
@@ -180,10 +256,52 @@ internal static class FindDiagnostics
 			there += t2.Elapsed.TotalMilliseconds;
 		}
 		Check("window-typing", held / 20.0 < 8.0 && there / 20.0 < 60.0, $"{held / 20.0:0.0} ms for each letter, results after {there / 20.0:0.0} ms");
+		// going: the picture of it, then gone
+		w.QaType("word");
+		Rest(500);
+		QuickSearchWindow.QaStill = true;
+		w.Leave();
+		Film("going", 560.0, 16, 40, 72);
+		QuickSearchWindow.QaStill = false;
+		for (int i = 0; i < 100 && w.QaStep(0.01); i++)
+		{
+		}
+		Check("window-gone", !w.IsVisible, "");
 		w.Close();
+		GlassBack.QaScreen = null;
 		Check("wanted", QuickSearch.Wanted(new AppSettings()) && !QuickSearch.Wanted(new AppSettings { ShellLook = Look.ClassicId }) && QuickSearch.Wanted(new AppSettings { ShellLook = Look.ClassicId, SearchStyle = "Window" }) && !QuickSearch.Wanted(new AppSettings { SearchStyle = "Pane" }), "");
 		File.WriteAllLines(Path.Combine(outDir, "window.txt"), lines);
 		return good ? 0 : 1;
+	}
+
+	// A desktop with something on it: a dark picture, a light window with text and coloured things.
+	private static System.Windows.Media.Imaging.BitmapSource? _scene;
+
+	private static System.Windows.Media.Imaging.BitmapSource Behind(System.Drawing.Rectangle at)
+	{
+		if (_scene == null)
+		{
+			System.Windows.Media.DrawingVisual v = new System.Windows.Media.DrawingVisual();
+			using (System.Windows.Media.DrawingContext d = v.RenderOpen())
+			{
+				d.DrawRectangle(new System.Windows.Media.LinearGradientBrush(System.Windows.Media.Color.FromRgb(0x1C, 0x2A, 0x4A), System.Windows.Media.Color.FromRgb(0x7A, 0x33, 0x4E), 35.0), null, new System.Windows.Rect(0.0, 0.0, 760.0, 600.0));
+				d.DrawEllipse(System.Windows.Media.Brushes.Goldenrod, null, new System.Windows.Point(120.0, 110.0), 90.0, 90.0);
+				d.DrawRoundedRectangle(System.Windows.Media.Brushes.WhiteSmoke, null, new System.Windows.Rect(330.0, 30.0, 400.0, 520.0), 8.0, 8.0);
+				for (int i = 0; i < 22; i++)
+				{
+					d.DrawRectangle(i % 7 == 3 ? System.Windows.Media.Brushes.SteelBlue : System.Windows.Media.Brushes.DimGray, null, new System.Windows.Rect(350.0, 60.0 + i * 22.0, 200.0 + i * 53 % 160, 6.0));
+				}
+				d.DrawRectangle(System.Windows.Media.Brushes.SeaGreen, null, new System.Windows.Rect(40.0, 330.0, 220.0, 160.0));
+			}
+			System.Windows.Media.Imaging.RenderTargetBitmap r = new System.Windows.Media.Imaging.RenderTargetBitmap(760, 600, 96.0, 96.0, System.Windows.Media.PixelFormats.Pbgra32);
+			r.Render(v);
+			r.Freeze();
+			_scene = r;
+		}
+		int x = Math.Clamp(at.X + 4000, 0, 700), y = Math.Clamp(at.Y + 4000, 0, 540);
+		System.Windows.Media.Imaging.CroppedBitmap c = new System.Windows.Media.Imaging.CroppedBitmap(_scene, new System.Windows.Int32Rect(x, y, Math.Min(at.Width, 760 - x), Math.Min(at.Height, 600 - y)));
+		c.Freeze();
+		return c;
 	}
 
 	private static int Real(string outDir, string folder)

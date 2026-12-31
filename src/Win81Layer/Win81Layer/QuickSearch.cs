@@ -29,7 +29,12 @@ internal static class QuickSearch
 	// Which of the two searches the search button and Win+S open: the window of the premium look or the 8.1 pane.
 	internal static bool Wanted(AppSettings s) => s.SearchStyle == InWindow || (s.SearchStyle != InPane && s.ShellLook != Look.ClassicId);
 
-	internal static bool IsOpen => _window?.IsVisible == true;
+	internal static bool IsOpen => _window is { IsVisible: true, Leaving: false };
+
+	// The middle of the sign that was clicked (device pixels): the search comes out of it.
+	internal static void From(System.Windows.Point at) => _from = (at, Environment.TickCount64);
+
+	private static (System.Windows.Point At, long When) _from = (default, long.MinValue / 2);
 
 	internal static bool FilesOn => SettingsStore.FastSnapshot.SearchFileNames && !SettingsStore.ReadOnlyDiagnostics;
 
@@ -51,7 +56,8 @@ internal static class QuickSearch
 	{
 		_letGo?.Stop();
 		_window ??= new QuickSearchWindow();
-		_window.Come(text);
+		_window.Come(text, Environment.TickCount64 - _from.When < 700L ? _from.At : null);
+		_from.When = long.MinValue / 2;
 		if (FilesOn)
 		{
 			Files();

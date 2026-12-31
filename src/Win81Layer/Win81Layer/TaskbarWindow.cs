@@ -12285,6 +12285,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			PulsePress(sender as UIElement);
 		}
+		if (sender is FrameworkElement { IsLoaded: true } sign)
+		{
+			QuickSearch.From(sign.PointToScreen(new System.Windows.Point(sign.ActualWidth * 0.5, (sign.ActualHeight + (IsDockSign(sign) ? Headroom : 0.0)) * 0.5)));
+		}
 		RaiseSearch();
 	}
 

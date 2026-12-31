@@ -16,7 +16,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using System.Windows.Shell;
 using System.Windows.Threading;
 
 namespace Win81Layer;
@@ -24,7 +23,7 @@ namespace Win81Layer;
 // One thing that was found.
 internal sealed class QuickItem
 {
-	internal string Title = "", Detail = "", Glyph = "";
+	internal string Title = "", Detail = "", Glyph = "", Verb = "Open";
 
 	internal string? Path;      // a file or a folder
 
@@ -37,9 +36,14 @@ internal sealed class QuickItem
 	internal Action? Do;        // an answer or a search in the web
 }
 
+// The search of the launcher: a round glass button that opens into a field, and the field into a list. Everything in it moves
+// on springs (Springs.cs), can be used from the first moment, and turns round wherever it is when it is closed half way.
 internal sealed class QuickSearchWindow : Window
 {
-	private const double Wide = 640.0, FieldTall = 58.0, RowTall = 46.0, FootTall = 32.0;
+	private const double Wide = 640.0, FieldTall = 58.0, StripTall = 40.0, RowTall = 46.0, Pad = 10.0, Full = FieldTall + StripTall + Rows * RowTall + Pad;
+
+	// room around it for its shadow and for a spring that passes its target
+	private const double Side = 60.0, Head = 44.0, Below = 60.0;
 
 	private const int Rows = 8, Most = 100;
 
@@ -49,19 +53,25 @@ internal sealed class QuickSearchWindow : Window
 
 	private readonly HubPalette _pal = HubPalette.Compute();
 
-	private readonly Brush _accent;
+	private readonly Brush _accent, _soft, _lit;
 
 	private readonly TextBox _box;
 
-	private readonly TextBlock _cue, _kindText, _hints, _count;
+	private readonly TextBlock _cue, _ghost, _count, _none, _sign, _tell;
 
-	private readonly Border _foot, _line, _thumb;
+	private readonly Border _clear, _glow, _kindGlow;
 
-	private readonly Canvas _list;
+	private readonly Canvas _root, _inside, _strip, _list;
+
+	private readonly Border _thumb;
+
+	private readonly SearchGlass _pane;
 
 	private readonly Row[] _rows = new Row[Rows];
 
-	private readonly Grid _all;
+	private readonly TextBlock[] _kindWords = new TextBlock[Kinds.Length];
+
+	private readonly double[] _kindAt = new double[Kinds.Length], _kindWide = new double[Kinds.Length];
 
 	private List<QuickItem> _items = new List<QuickItem>();
 
@@ -79,82 +89,136 @@ internal sealed class QuickSearchWindow : Window
 
 	private readonly Icons _icons;
 
+	// ----- what moves
+
+	private readonly Spring _w = new Spring(Wide, 0.34, 0.80), _h = new Spring(FieldTall, 0.32, 0.86), _grow = new Spring(1.0, 0.26, 0.82, 0.002);
+
+	private readonly Spring _x = new Spring(0.0, 0.32, 0.92), _y = new Spring(0.0, 0.32, 0.92);
+
+	private readonly Spring _glowY = new Spring(0.0, 0.20, 0.86), _segX = new Spring(0.0, 0.28, 0.82), _segW = new Spring(0.0, 0.28, 0.82);
+
+	private readonly Spring _shake = new Spring(0.0, 0.15, 0.24), _slide = new Spring(0.0, 0.26, 0.90);
+
+	private double _seen = 1.0, _since = 10.0, _busyFor = -1.0, _look, _turn, _far;
+
+	private readonly ScaleTransform _scale = new ScaleTransform(1.0, 1.0, Side + Wide * 0.5, Head + FieldTall * 0.5);
+
+	private readonly TranslateTransform _aside = new TranslateTransform(), _fieldAt = new TranslateTransform(), _endAt = new TranslateTransform(), _signAt = new TranslateTransform(), _listAt = new TranslateTransform(), _glowAt = new TranslateTransform(), _segAt = new TranslateTransform();
+
+	private readonly RectangleGeometry _clip = new RectangleGeometry();
+
+	private (int X, int Y) _home;
+
+	private double _k = 1.0;
+
+	private nint _before;
+
 	internal QuickSearchWindow()
 	{
 		Title = "Quick Search";
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.NoResize;
+		AllowsTransparency = true;
+		Background = Brushes.Transparent;
 		ShowInTaskbar = false;
 		Topmost = true;
 		UseLayoutRounding = true;
 		WindowStartupLocation = WindowStartupLocation.Manual;
-		Width = Wide;
-		Height = FieldTall;
+		Width = Wide + 2.0 * Side;
+		Height = Head + Full + Below;
 		FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		bool glass = WindowGlass.On && !_pal.HighContrast;
-		Background = glass ? WindowGlass.Tint(((SolidColorBrush)_pal.Page).Color, _pal.Ink2) : _pal.Page;
 		Foreground = _pal.Ink;
 		_accent = _pal.SelectedBar ?? _pal.ToggleOn;
+		bool dark = _pal.Page is not SolidColorBrush { Color: Color page } || WindowGlass.IsDark(page);
+		_soft = _pal.HighContrast ? _pal.Card : dark ? Look.Lift1 : Faint(0x0E);
+		_lit = _pal.HighContrast ? _pal.RowHover : dark ? Look.Lift3 : Faint(0x18);
 		_icons = new Icons(Dispatcher);
-		WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = WindowGlass.Frame(glass), CornerRadius = default, UseAeroCaptionButtons = false });
+		_pane = new SearchGlass { Body = _pal.Page, Dark = dark, Radius = Look.Premium ? 29.0 : 0.0, IsHitTestVisible = false };
 
-		_box = new TextBox { Background = Brushes.Transparent, BorderThickness = default, Foreground = _pal.Ink, CaretBrush = _pal.Ink, FontSize = 19.0, VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = default, FocusVisualStyle = null, MaxLength = 300, Template = Plain() };
+		_box = new TextBox { Width = Wide - 62.0 - 52.0, Height = FieldTall, Background = Brushes.Transparent, BorderThickness = default, Foreground = _pal.Ink, CaretBrush = _accent, SelectionBrush = _accent, FontSize = 20.0, VerticalContentAlignment = VerticalAlignment.Center, Padding = default, FocusVisualStyle = null, MaxLength = 300, Template = Plain() };
 		AutomationProperties.SetName(_box, "Search");
-		_cue = new TextBlock { Text = "Search apps, files and settings", FontSize = 19.0, Foreground = _pal.Ink2, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Margin = new Thickness(2.0, 0.0, 0.0, 0.0) };
-		_kindText = new TextBlock { FontSize = 12.0, Foreground = _pal.Ink2, VerticalAlignment = VerticalAlignment.Center };
-		Border kind = new Border { Child = _kindText, Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.PillRadius, Padding = new Thickness(11.0, 3.0, 11.0, 4.0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = "What to look for (Tab)" };
-		kind.MouseEnter += delegate { kind.Background = _pal.RowHover; };
-		kind.MouseLeave += delegate { kind.Background = _pal.Card; };
-		kind.MouseLeftButtonUp += delegate { NextKind(1); };
-		Grid field = new Grid { Height = FieldTall, Margin = new Thickness(20.0, 0.0, 16.0, 0.0) };
-		field.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34.0) });
-		field.ColumnDefinitions.Add(new ColumnDefinition());
-		field.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		field.Children.Add(new TextBlock { Text = "\uE721", FontFamily = Signs, FontSize = 17.0, Foreground = _pal.Ink2, VerticalAlignment = VerticalAlignment.Center });
-		Grid.SetColumn(_box, 1);
-		Grid.SetColumn(_cue, 1);
-		Grid.SetColumn(kind, 2);
-		field.Children.Add(_cue);
-		field.Children.Add(_box);
-		field.Children.Add(kind);
+		TextBlock Line(string text) => new TextBlock { Text = text, Width = Wide - 64.0 - 52.0, FontSize = 20.0, Foreground = _pal.Ink2, IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis };
+		_cue = Line("Search apps, files and settings");
+		_ghost = Line("");
+		_sign = new TextBlock { Text = "\uE721", FontFamily = Signs, FontSize = 18.0, Foreground = _pal.Ink2, Width = FieldTall, TextAlignment = TextAlignment.Center, IsHitTestVisible = false, RenderTransform = _signAt };
+		_clear = new Border { Width = 22.0, Height = 22.0, CornerRadius = new CornerRadius(11.0), Background = _lit, Cursor = Cursors.Hand, ToolTip = "Clear", Opacity = 0.0, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5), Child = new TextBlock { Text = "\uE711", FontFamily = Signs, FontSize = 9.0, Foreground = _pal.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+		_clear.RenderTransform = new TransformGroup { Children = { new ScaleTransform(0.5, 0.5), _endAt } };
+		_clear.MouseLeftButtonUp += delegate { _box.Clear(); _box.Focus(); };
+		Canvas words = new Canvas { RenderTransform = _fieldAt };
+		Put(words, _cue, 64.0, Middle(_cue));
+		Put(words, _ghost, 64.0, Middle(_cue));
+		Put(words, _box, 62.0, -1.0);
+		Put(words, _sign, 0.0, Middle(_sign));
 
-		_line = new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(16.0, 0.0, 16.0, 0.0) };
-		_list = new Canvas { Height = Rows * RowTall, Background = Brushes.Transparent, ClipToBounds = true, Margin = new Thickness(0.0, 6.0, 0.0, 2.0) };
+		// the kinds: one track with a lighter piece of glass that slides to the one chosen
+		_strip = new Canvas();
+		Border track = new Border { Height = 28.0, CornerRadius = Look.Round(14.0), Background = _soft };
+		_kindGlow = new Border { Height = 24.0, CornerRadius = Look.Round(12.0), Background = _lit, BorderBrush = Look.Premium && dark ? Look.RimSoft : null, BorderThickness = new Thickness(Look.Premium && dark ? 1.0 : 0.0), RenderTransform = _segAt };
+		Put(_strip, track, 16.0, 1.0);
+		Put(_strip, _kindGlow, 0.0, 3.0);
+		double next = 18.0;
+		for (int i = 0; i < Kinds.Length; i++)
+		{
+			int kind = i;
+			TextBlock t = _kindWords[i] = new TextBlock { Text = Kinds[i], FontSize = 12.0, TextAlignment = TextAlignment.Center, IsHitTestVisible = false };
+			t.Measure(new Size(200.0, 40.0));
+			_kindAt[i] = next;
+			_kindWide[i] = Math.Ceiling(t.DesiredSize.Width) + 24.0;
+			t.Width = _kindWide[i];
+			Border hit = new Border { Width = _kindWide[i], Height = 28.0, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+			AutomationProperties.SetName(hit, Kinds[i]);
+			hit.MouseLeftButtonDown += (_, e) => { NextKind(kind - _kind); e.Handled = true; };
+			Put(_strip, hit, next, 1.0);
+			Put(_strip, t, next, 15.0 - Math.Round(t.DesiredSize.Height * 0.5) - 0.5);
+			next += _kindWide[i];
+		}
+		track.Width = next + 2.0 - 16.0;
+		_count = new TextBlock { FontSize = 12.0, Foreground = _pal.Ink2, Width = 260.0, TextAlignment = TextAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
+		Put(_strip, _count, Wide - 20.0 - 260.0, 6.0);
+
+		_list = new Canvas { Width = Wide, Height = Rows * RowTall, Background = Brushes.Transparent, RenderTransform = _listAt };
+		_tell = new TextBlock { FontSize = 11.5, Foreground = _pal.Ink2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 14.0, 1.0) };
+		_glow = new Border { Width = Wide - 20.0, Height = RowTall - 2.0, CornerRadius = Look.Round(13.0), Background = _lit, BorderBrush = _kindGlow.BorderBrush, BorderThickness = _kindGlow.BorderThickness, Child = _tell, IsHitTestVisible = false, RenderTransform = _glowAt };
+		Put(_list, _glow, 10.0, 1.0);
 		for (int i = 0; i < Rows; i++)
 		{
-			_rows[i] = new Row(this) { Width = Wide - 16.0, Height = RowTall - 2.0 };
-			Canvas.SetLeft(_rows[i], 8.0);
-			Canvas.SetTop(_rows[i], i * RowTall + 1.0);
-			_list.Children.Add(_rows[i]);
+			_rows[i] = new Row(this) { Width = Wide - 20.0, Height = RowTall - 2.0 };
+			Put(_list, _rows[i], 10.0, i * RowTall + 1.0);
 		}
+		_none = new TextBlock { Text = "Nothing found", FontSize = 13.5, Foreground = _pal.Ink2, Width = Wide, TextAlignment = TextAlignment.Center, Visibility = Visibility.Collapsed };
+		Put(_list, _none, 0.0, 12.0);
 		_thumb = new Border { Width = 3.0, CornerRadius = new CornerRadius(1.5), Background = _pal.ScrollThumb, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-		Canvas.SetLeft(_thumb, Wide - 6.0);
-		_list.Children.Add(_thumb);
-		_hints = new TextBlock { FontSize = 11.5, Foreground = _pal.Ink2, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-		_count = new TextBlock { FontSize = 11.5, Foreground = _pal.Ink2, VerticalAlignment = VerticalAlignment.Center };
-		DockPanel foot = new DockPanel { Margin = new Thickness(20.0, 0.0, 20.0, 3.0) };
-		DockPanel.SetDock(_count, Dock.Right);
-		foot.Children.Add(_count);
-		foot.Children.Add(_hints);
-		_foot = new Border { Height = FootTall, Child = foot };
-		StackPanel all = new StackPanel();
-		all.Children.Add(field);
-		all.Children.Add(_line);
-		all.Children.Add(_list);
-		all.Children.Add(_foot);
-		_all = new Grid();
-		_all.Children.Add(all);
-		Content = _all;
+		Put(_list, _thumb, Wide - 6.0, 0.0);
+
+		_inside = new Canvas { Width = Wide, Height = Full, Background = Brushes.Transparent, Clip = _clip };
+		Put(_inside, words, 0.0, 0.0);
+		Put(_inside, _clear, Wide - 18.0 - 22.0, (FieldTall - 22.0) * 0.5);
+		Put(_inside, _strip, 0.0, FieldTall);
+		Put(_inside, _list, 0.0, FieldTall + StripTall);
+		_root = new Canvas { Width = Width, Height = Height, RenderTransform = new TransformGroup { Children = { _scale, _aside } } };
+		_pane.Width = Width;
+		_pane.Height = Height;
+		_root.Children.Add(_pane);
+		Put(_root, _inside, Side, Head);
+		Content = _root;
+		_segX.Jump(_kindAt[0]);
+		_segW.Jump(_kindWide[0]);
 		SetKind(0);
+		Paint();
 
 		_box.TextChanged += delegate
 		{
-			_cue.Visibility = _box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+			bool any = _box.Text.Length > 0;
+			_cue.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+			ShowClear(any);
 			_moved = false;
+			Ghost();
 			Refresh();
 		};
+		_box.SelectionChanged += delegate { Ghost(); };
 		PreviewKeyDown += OnKey;
+		PreviewKeyUp += delegate { Tell(); };
 		_list.MouseWheel += (_, e) => Scroll(-Math.Sign(e.Delta) * 3);
 		Deactivated += delegate
 		{
@@ -166,13 +230,28 @@ internal sealed class QuickSearchWindow : Window
 		SourceInitialized += delegate
 		{
 			nint h = new WindowInteropHelper(this).Handle;
-			Look.RoundWindow(h);
 			SetWindowLongPtrW(h, -20, GetWindowLongPtrW(h, -20) | 0x80);   // (not among the windows of Alt+Tab)
-			if (glass)
-			{
-				WindowGlass.Put(h, _pal.Dark);
-			}
 		};
+
+		static void Put(Canvas on, FrameworkElement what, double x, double y)
+		{
+			Canvas.SetLeft(what, x);
+			Canvas.SetTop(what, y);
+			on.Children.Add(what);
+		}
+
+		static double Middle(TextBlock t)
+		{
+			t.Measure(new Size(2000.0, 200.0));
+			return Math.Round((FieldTall - t.DesiredSize.Height) * 0.5) - (t.FontFamily == Signs ? 0.0 : 1.0);
+		}
+	}
+
+	private static Brush Faint(byte much)
+	{
+		SolidColorBrush b = new SolidColorBrush(Color.FromArgb(much, 0x00, 0x00, 0x00));
+		b.Freeze();
+		return b;
 	}
 
 	private static ControlTemplate Plain()
@@ -184,22 +263,30 @@ internal sealed class QuickSearchWindow : Window
 
 	// ----- coming and going
 
-	internal void Come(string? text)
+	internal bool Leaving => _leaving;
+
+	// from: the middle of what was clicked to open it (device pixels): it comes out of that.
+	internal void Come(string? text, Point? from = null)
 	{
-		_leaving = false;
-		System.Drawing.Rectangle screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).Bounds;
 		if (!IsVisible)
 		{
-			_box.Text = "";
-			_mouse = new Point(-1.0, -1.0);
-			SetKind(0);
-			Fold(open: false);
+			_before = GetForegroundWindow();
+			System.Drawing.Rectangle screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).Bounds;
 			nint h = new WindowInteropHelper(this).EnsureHandle();
 			double s = MonitorDpi.ScaleFor(screen);
-			s = s <= 0.0 ? 1.0 : s;
-			SetWindowPos(h, IntPtr.Zero, screen.Left + (int)((screen.Width - Wide * s) / 2.0), screen.Top + (int)(screen.Height * 0.2), 0, 0, 0x0015);   // (its size stays)
-			_all.BeginAnimation(OpacityProperty, !Motion.Enabled ? null : new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(90.0)));
+			_k = s <= 0.0 ? 1.0 : s;
+			_home = (screen.Left + (int)((screen.Width - Width * _k) * 0.5), screen.Top + (int)(screen.Height * 0.2 - Head * _k));
+			Enter(from);
+			SetWindowPos(h, IntPtr.Zero, _home.X + (int)(_x.Value * _k), _home.Y + (int)(_y.Value * _k), 0, 0, 0x0015);   // (its size stays)
+			Through(h, false);
 			Show();
+		}
+		else if (_leaving)
+		{
+			_leaving = false;
+			Through(new WindowInteropHelper(this).Handle, false);
+			_box.Text = "";
+			Aim(Wide, FieldTall, 1.0);
 		}
 		WindowUtil.ForceForeground(this);
 		_box.Focus();
@@ -209,10 +296,54 @@ internal sealed class QuickSearchWindow : Window
 			_box.Text = text;
 		}
 		_box.SelectAll();
-		SystemSearchIndex.Ensure(synchronous: false, Dispatcher, delegate { if (IsVisible) { Refresh(); } });
+		SystemSearchIndex.Ensure(synchronous: false, Dispatcher, delegate { if (IsVisible && !_leaving) { Refresh(); } });
 	}
 
-	internal void Leave()
+	// How it starts out: a round button where it was asked for.
+	private void Enter(Point? from)
+	{
+		_leaving = false;
+		_box.Text = "";
+		_mouse = new Point(-1.0, -1.0);
+		SetKind(0);
+		_segX.Jump(_kindAt[0]);
+		_segW.Jump(_kindWide[0]);
+		_shake.Jump(0.0);
+		_slide.Jump(0.0);
+		_h.Jump(FieldTall);
+		_pane.GlassAt = new Rect(Side, Head, Wide, Full);
+		_pane.Glass = GlassBack.Behind(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round(Head * _k), (int)Math.Round(Wide * _k), (int)Math.Round(Full * _k)), _pal.Page);
+		_x.Jump(0.0);
+		_y.Jump(0.0);
+		_far = 0.0;
+		if (!Motion.AllowScale)
+		{
+			_w.Jump(Wide);
+			_grow.Jump(1.0);
+			_seen = Motion.Enabled ? 0.0 : 1.0;
+		}
+		else
+		{
+			_w.Jump(FieldTall);
+			_grow.Jump(from == null ? 0.72 : 0.5);
+			_grow.Target = 1.0;
+			_seen = 0.0;
+			if (from is Point p)
+			{
+				_x.Value = (p.X - _home.X) / _k - (Side + Wide * 0.5);
+				_y.Value = (p.Y - _home.Y) / _k - (Head + FieldTall * 0.5);
+				_far = Math.Sqrt(_x.Value * _x.Value + _y.Value * _y.Value);
+			}
+			if (_far < 40.0)
+			{
+				_w.Target = Wide;
+			}
+		}
+		Paint();
+		Move();
+	}
+
+	internal void Leave(bool toOpen = false)
 	{
 		if (_leaving || !IsVisible)
 		{
@@ -220,22 +351,175 @@ internal sealed class QuickSearchWindow : Window
 		}
 		_leaving = true;
 		_stop.Cancel();
-		Hide();
+		_busyFor = -1.0;
+		QuickSearch.Left();
+		if (!Motion.AllowScale || !Look.Premium)
+		{
+			Gone();
+			return;
+		}
+		nint h = new WindowInteropHelper(this).Handle;
+		Through(h, true);
+		if (!toOpen && _before != 0 && GetForegroundWindow() == h)
+		{
+			SetForegroundWindow(_before);   // the keys go where they went before, at once
+		}
+		Aim(FieldTall, FieldTall, 0.6);
+	}
+
+	private void Gone()
+	{
+		if (IsVisible)
+		{
+			Hide();
+		}
 		_box.Text = "";
 		_items.Clear();
 		_icons.Forget();
-		QuickSearch.Left();
+		_pane.Glass = null;
+	}
+
+	// While it goes, the mouse reaches what is behind it.
+	private static void Through(nint h, bool on) => SetWindowLongPtrW(h, -20, on ? GetWindowLongPtrW(h, -20) | 0x20 : GetWindowLongPtrW(h, -20) & ~(nint)0x20);
+
+	private void Aim(double w, double h, double grow)
+	{
+		(_w.Target, _h.Target, _grow.Target) = (w, h, grow);
+		if (!Motion.AllowScale)
+		{
+			_w.Jump(w);
+			_h.Jump(h);
+			_grow.Jump(grow);
+			Paint();
+		}
+		Move();
+	}
+
+	internal static bool QaStill;
+
+	private void Move()
+	{
+		if (!QaStill)
+		{
+			Frames.Run(Step);
+		}
+	}
+
+	private bool Step(double seconds)
+	{
+		double dt = seconds / Math.Max(0.06, Motion.Factor);
+		bool more = false;
+		if (_leaving)
+		{
+			dt *= 1.5;   // going is shorter than coming
+		}
+		_seen = Math.Clamp(_seen + (_leaving ? -dt / 0.16 : dt / 0.07), 0.0, 1.0);
+		more |= _seen is > 0.0 and < 1.0;
+		more |= _x.Step(dt) | _y.Step(dt);
+		if (_far > 0.0 && !_leaving && Math.Sqrt(_x.Value * _x.Value + _y.Value * _y.Value) < _far * 0.62)
+		{
+			_far = 0.0;
+			_w.Target = Wide;   // on its way it begins to open
+		}
+		more |= _w.Step(dt) | _h.Step(dt) | _grow.Step(dt) | _glowY.Step(dt) | _segX.Step(dt) | _segW.Step(dt) | _shake.Step(dt) | _slide.Step(dt);
+		if (_since < 1.0)
+		{
+			_since += dt;
+			more = true;
+		}
+		// the glass looks around while names are still being looked for
+		bool busy = !_leaving && (_busyFor >= 0.0 || _say.Length > 0);
+		if (_busyFor >= 0.0)
+		{
+			_busyFor += seconds;
+		}
+		_look = Math.Clamp(_look + (busy && (_busyFor > 0.15 || _say.Length > 0) ? dt / 0.2 : -dt / 0.2), 0.0, 1.0);
+		_turn = _look > 0.0 ? _turn + dt * 2.0 * Math.PI / 0.95 : 0.0;
+		more |= busy || _look > 0.0;
+		Paint();
+		if (_leaving && _seen <= 0.0)
+		{
+			Gone();
+			return false;
+		}
+		return more;
+	}
+
+	private int _atX = int.MinValue, _atY;
+
+	private void Paint()
+	{
+		double w = Math.Max(FieldTall * 0.6, _w.Value), h = Math.Max(FieldTall * 0.6, _h.Value), left = (Wide - w) * 0.5;
+		_pane.Draw(new Rect(Side + left, Head, w, h), _k);
+		bool settled = _w.Resting && _h.Resting && w == Wide;
+		if (settled != (_inside.Clip == null))
+		{
+			_inside.Clip = settled ? null : _clip;
+		}
+		if (!settled)
+		{
+			_clip.Rect = new Rect(left, 0.0, w, h);
+			_clip.RadiusX = _clip.RadiusY = Math.Min(_pane.Radius, Math.Min(w, h) * 0.5);
+		}
+		_fieldAt.X = left;
+		_endAt.X = -left;
+		double open = Math.Clamp((w - FieldTall) / (Wide - FieldTall) * 1.7 - 0.6, 0.0, 1.0);
+		_box.Opacity = _ghost.Opacity = open;
+		_cue.Opacity = open * 0.85;
+		_scale.ScaleX = _scale.ScaleY = _grow.Value;
+		_aside.X = _shake.Value;
+		_root.Opacity = _seen;
+		(_signAt.X, _signAt.Y) = (Math.Cos(_turn) * 2.4 * _look, Math.Sin(_turn) * 2.4 * _look);
+
+		double below = Math.Clamp((h - FieldTall) / 60.0, 0.0, 1.0);
+		_strip.Opacity = below;
+		_strip.Visibility = _list.Visibility = below > 0.0 ? Visibility.Visible : Visibility.Hidden;
+		_segAt.X = _segX.Value;
+		_kindGlow.Width = Math.Max(4.0, _segW.Value);
+		_glowAt.Y = _glowY.Value;
+		_listAt.X = _slide.Value;
+		_list.Opacity = below * (1.0 - Math.Min(0.6, Math.Abs(_slide.Value) / 40.0));
+		for (int i = 0; i < Rows; i++)
+		{
+			double p = Math.Clamp((_since - i * 0.022) / 0.22, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p) * (1.0 - p);
+			_rows[i].Come(1.0 - rest, rest * 12.0);
+		}
+		_glow.Opacity = Math.Clamp(_since / 0.12, 0.0, 1.0);
+
+		int x = _home.X + (int)Math.Round(_x.Value * _k), y = _home.Y + (int)Math.Round(_y.Value * _k);
+		if (IsVisible && (x != _atX || y != _atY))
+		{
+			SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
+		}
+		(_atX, _atY) = (x, y);
+	}
+
+	private void ShowClear(bool on)
+	{
+		if (_clear.IsHitTestVisible == on)
+		{
+			return;
+		}
+		_clear.IsHitTestVisible = on;
+		Duration d = new Duration(TimeSpan.FromMilliseconds(Motion.Enabled ? 140.0 * Motion.Factor : 1.0));
+		ScaleTransform s = (ScaleTransform)((TransformGroup)_clear.RenderTransform).Children[0];
+		(s.CenterX, s.CenterY) = (0.0, 0.0);
+		_clear.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1.0 : 0.0, d));
+		DoubleAnimation grow = new DoubleAnimation(on ? 1.0 : 0.5, d) { EasingFunction = Motion.Decelerate };
+		s.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+		s.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
 	}
 
 	internal void Say(string what)
 	{
 		_say = what;
 		Foot();
+		Move();
 	}
 
 	internal void NamesCame()
 	{
-		if (IsVisible && _box.Text.Trim().Length > 1)
+		if (IsVisible && !_leaving && _box.Text.Trim().Length > 1)
 		{
 			Refresh();
 		}
@@ -244,24 +528,51 @@ internal sealed class QuickSearchWindow : Window
 	private void SetKind(int kind)
 	{
 		_kind = kind;
-		_kindText.Text = Kinds[kind];
+		for (int i = 0; i < Kinds.Length; i++)
+		{
+			_kindWords[i].Foreground = i == kind ? _pal.Ink : _pal.Ink2;
+		}
+		(_segX.Target, _segW.Target) = (_kindAt[kind], _kindWide[kind]);
+		if (!Motion.AllowScale)
+		{
+			_segX.Jump(_segX.Target);
+			_segW.Jump(_segW.Target);
+		}
 	}
 
 	private void NextKind(int by)
 	{
-		SetKind((_kind + by + Kinds.Length) % Kinds.Length);
+		if (by == 0)
+		{
+			return;
+		}
+		int to = ((_kind + by) % Kinds.Length + Kinds.Length) % Kinds.Length;
+		if (Motion.AllowScale)
+		{
+			_slide.Value = to > _kind ? 26.0 : -26.0;   // the list comes from the side the choice went to
+		}
+		SetKind(to);
 		_moved = false;
 		Refresh();
+		Move();
 	}
 
-	private void Fold(bool open)
+	private bool Unfolded => _h.Target > FieldTall + 1.0;
+
+	// rows: -1 the field alone, 0 the field and the kinds
+	private void Fold(int rows)
 	{
-		double tall = open ? FieldTall + 1.0 + 8.0 + Rows * RowTall + FootTall : FieldTall;
-		_line.Visibility = _list.Visibility = _foot.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-		if (Math.Abs(Height - tall) > 0.5)
+		double tall = rows < 0 ? FieldTall : FieldTall + StripTall + rows * RowTall + (rows > 0 ? Pad : 2.0);
+		if (tall == _h.Target)
 		{
-			Height = tall;
+			return;
 		}
+		if (rows >= 0 && !Unfolded)
+		{
+			_since = Motion.AllowScale ? 0.0 : 10.0;
+			_glowY.Jump(_glowY.Target);
+		}
+		Aim(Wide, tall, 1.0);
 	}
 
 	// ----- finding
@@ -275,7 +586,17 @@ internal sealed class QuickSearchWindow : Window
 		{
 			_items = new List<QuickItem>();
 			_found = 0;
-			Fold(open: false);
+			_shown = "";
+			_busyFor = -1.0;
+			_wait = null;
+			Fold(_kind == 0 ? -1 : 0);
+			if (_kind != 0)
+			{
+				Draw();
+				_none.Visibility = Visibility.Collapsed;
+			}
+			Ghost();
+			Foot();
 			return;
 		}
 		int kind = _kind;
@@ -295,12 +616,15 @@ internal sealed class QuickSearchWindow : Window
 		if (!all.IsCompleted)
 		{
 			Put();
+			_busyFor = 0.0;
+			Move();
 			try { await all; } catch { }
 			if (stop.IsCancellationRequested)
 			{
 				return;
 			}
 		}
+		_busyFor = -1.0;
 		Put();
 		void Put()
 		{
@@ -338,7 +662,7 @@ internal sealed class QuickSearchWindow : Window
 		List<QuickItem> before = new List<QuickItem>(), after = new List<QuickItem>();
 		if (_kind == 0 && Answer(text) is EntityCard card)
 		{
-			before.Add(new QuickItem { Title = card.Name, Detail = card.TypeLabel + "   (Enter copies it)", Glyph = "\uE8EF", Do = () => { try { Clipboard.SetText(card.Name); } catch (ExternalException) { } } });
+			before.Add(new QuickItem { Title = card.Name, Detail = card.TypeLabel, Verb = "Copy", Glyph = "\uE8EF", Do = () => { try { Clipboard.SetText(card.Name); } catch (ExternalException) { } } });
 		}
 		if (_kind is 0 or 1 && QuickSearch.Apps != null)
 		{
@@ -368,11 +692,11 @@ internal sealed class QuickSearchWindow : Window
 		list.AddRange(named.Skip(3));
 		if (_kind is 0 or 2 or 3 && (QuickSearch.NoNames || !SettingsStore.FastSnapshot.SearchFileNames))
 		{
-			list.Add(new QuickItem { Title = "Look for files named \u201C" + text + "\u201D", Detail = "Windows Search", Glyph = "\uE8B7", Do = () => CharmListPane.Launch("search-ms:query=" + Uri.EscapeDataString(text)) });
+			list.Add(new QuickItem { Title = "Look for files named \u201C" + text + "\u201D", Detail = "Windows Search", Verb = "Look", Glyph = "\uE8B7", Do = () => CharmListPane.Launch("search-ms:query=" + Uri.EscapeDataString(text)) });
 		}
 		if (_kind == 0)
 		{
-			list.Add(new QuickItem { Title = "Search the web for \u201C" + text + "\u201D", Detail = SettingsStore.FastSnapshot.PlaceSearchEngine, Glyph = "\uE774", Do = () => WebOpen.Url(PlaceSearchService.BuildWebSearchUrl(text, SettingsStore.FastSnapshot.PlaceSearchEngine)) });
+			list.Add(new QuickItem { Title = "Search the web for \u201C" + text + "\u201D", Detail = SettingsStore.FastSnapshot.PlaceSearchEngine, Verb = "Search", Glyph = "\uE774", Do = () => WebOpen.Url(PlaceSearchService.BuildWebSearchUrl(text, SettingsStore.FastSnapshot.PlaceSearchEngine)) });
 		}
 		_found = (files?.Count ?? 0) + before.Count + after.Count;
 		_items = list;
@@ -384,24 +708,85 @@ internal sealed class QuickSearchWindow : Window
 			_at = Math.Max(0, again);
 			_top = Math.Clamp(_at - Rows + 1, 0, Math.Max(0, list.Count - Rows));
 		}
-		Fold(open: true);
 		Draw();
+		Fold(Math.Clamp(list.Count, 1, Rows));
 		Foot();
+		_shown = text;
+		if (_wait is ModifierKeys with)
+		{
+			_wait = null;
+			if (list.Count > 0)
+			{
+				Open(list[_at], with);   // Enter was faster than the answer
+			}
+		}
 	}
 
-	private void Foot()
+	private string _shown = "", _rest = "", _restOf = "";
+
+	private ModifierKeys? _wait;
+
+	private void Foot() => _count.Text = _say.Length > 0 ? _say : _items.Count == 0 || _found == 0 ? "" : _found == 1 ? "1 result" : _found.ToString("N0") + " results";
+
+	// The rest of the name of what is chosen, behind what was typed.
+	private void Ghost()
 	{
-		bool reading = _say.Length > 0;
-		_hints.Text = reading ? _say : "\u2191\u2193 select    \u21B5 open    Ctrl+\u21B5 folder    Right-click menu    Esc close";
-		_count.Text = _items.Count == 0 ? "" : _found == 1 ? "1 result" : _found.ToString("N0") + " results";
+		string text = _box.Text, rest = "";
+		if (text.Length is > 0 and < 40 && _box.SelectionLength == 0 && _box.CaretIndex == text.Length && _at < _items.Count && _items[_at] is { Do: null } i && i.Title.Length > text.Length && i.Title.StartsWith(text, StringComparison.OrdinalIgnoreCase))
+		{
+			rest = i.Title[text.Length..];
+		}
+		if (rest == _rest && text == _restOf)
+		{
+			return;
+		}
+		(_rest, _restOf) = (rest, text);
+		_ghost.Inlines.Clear();
+		if (rest.Length > 0)
+		{
+			_ghost.Inlines.Add(new System.Windows.Documents.Run(text) { Foreground = Brushes.Transparent });
+			_ghost.Inlines.Add(new System.Windows.Documents.Run(rest));
+		}
+	}
+
+	private string _told = "";
+
+	// What Enter does with the line chosen, and with Ctrl or Ctrl+Shift held.
+	private void Tell()
+	{
+		ModifierKeys with = Keyboard.Modifiers;
+		bool ctrl = (with & ModifierKeys.Control) != 0, shift = (with & ModifierKeys.Shift) != 0;
+		QuickItem? i = _at < _items.Count ? _items[_at] : null;
+		string say = i == null ? "" : i.Do != null || FileOf(i) == null || !ctrl ? i.Verb : !shift ? "Show in folder" : i.Folder ? i.Verb : "Run as administrator";
+		if (say == _told)
+		{
+			return;
+		}
+		_told = say;
+		_tell.Inlines.Clear();
+		if (say.Length > 0)
+		{
+			_tell.Inlines.Add(new System.Windows.Documents.Run(say + "   "));
+			_tell.Inlines.Add(new System.Windows.Documents.Run("\uE751") { FontFamily = Signs, FontSize = 12.0, BaselineAlignment = BaselineAlignment.Center });
+		}
 	}
 
 	private void Draw()
 	{
+		_glow.Visibility = _items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+		_none.Visibility = _items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+		_glowY.Target = (_at - _top) * RowTall;
+		if (!Motion.AllowScale || !Unfolded)
+		{
+			_glowY.Jump(_glowY.Target);
+		}
+		Ghost();
+		Tell();
+		Move();
 		for (int i = 0; i < Rows; i++)
 		{
 			int k = _top + i;
-			_rows[i].Put(k < _items.Count ? _items[k] : null, k == _at);
+			_rows[i].Put(k < _items.Count ? _items[k] : null);
 		}
 		if (_items.Count > Rows)
 		{
@@ -454,7 +839,17 @@ internal sealed class QuickSearchWindow : Window
 			case Key.PageDown: Go(_at + Rows - 1); break;
 			case Key.PageUp: Go(_at - Rows + 1); break;
 			case Key.Tab: NextKind(with == ModifierKeys.Shift ? -1 : 1); break;
+			case Key.Enter when _box.Text.Trim() is { Length: > 0 } typed && typed != _shown: _wait = with; break;
 			case Key.Enter when item != null: Open(item, with); break;
+			case Key.Enter:
+				_shake.Speed = Motion.AllowScale ? 460.0 : 0.0;   // no: a shake of the head
+				Move();
+				break;
+			case Key.Right when _rest.Length > 0 && with == ModifierKeys.None:
+				_box.Text = _items[_at].Title;
+				_box.CaretIndex = _box.Text.Length;
+				break;
+			case Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift: Tell(); return;
 			case Key.Apps when item != null: Menu(item, _rows[_at - _top], keyboard: true); break;
 			case Key.F10 when with == ModifierKeys.Shift && item != null: Menu(item, _rows[_at - _top], keyboard: true); break;
 			case Key.C when with == ModifierKeys.Control && _box.SelectionLength == 0 && item?.Path != null: FileShell.CopyPath(item.Path, quoted: false); break;
@@ -467,7 +862,7 @@ internal sealed class QuickSearchWindow : Window
 
 	private void Open(QuickItem i, ModifierKeys with)
 	{
-		Leave();
+		Leave(toOpen: i.Verb != "Copy");
 		try
 		{
 			string? file = FileOf(i);
@@ -535,7 +930,7 @@ internal sealed class QuickSearchWindow : Window
 	{
 		private readonly QuickSearchWindow _of;
 
-		private readonly Border _mark = new Border { Width = 3.0, Height = 18.0, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+		private readonly TranslateTransform _low = new TranslateTransform();
 
 		private readonly Image _icon = new Image { Width = 28.0, Height = 28.0, Stretch = Stretch.Uniform };
 
@@ -552,22 +947,20 @@ internal sealed class QuickSearchWindow : Window
 		internal Row(QuickSearchWindow of)
 		{
 			_of = of;
-			CornerRadius = Look.RowRadius;
+			RenderTransform = _low;
 			Background = Brushes.Transparent;
 			Cursor = Cursors.Hand;
 			RenderOptions.SetBitmapScalingMode(_icon, BitmapScalingMode.HighQuality);
-			_mark.Background = of._accent;
 			_title.Foreground = of._pal.Ink;
 			_detail.Foreground = of._pal.Ink2;
 			_sign.Foreground = of._pal.Ink2;
 			Grid g = new Grid();
 			g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54.0) });
 			g.ColumnDefinitions.Add(new ColumnDefinition());
-			StackPanel words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 14.0, 1.0) };
+			StackPanel words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 130.0, 1.0) };
 			words.Children.Add(_title);
 			words.Children.Add(_detail);
 			Grid.SetColumn(words, 1);
-			g.Children.Add(_mark);
 			g.Children.Add(_icon);
 			g.Children.Add(_sign);
 			g.Children.Add(words);
@@ -619,11 +1012,19 @@ internal sealed class QuickSearchWindow : Window
 			}
 		}
 
-		internal void Put(QuickItem? i, bool on)
+		// How far it is on its way in.
+		internal void Come(double seen, double low)
+		{
+			if (Opacity != seen || _low.Y != low)
+			{
+				Opacity = seen;
+				_low.Y = low;
+			}
+		}
+
+		internal void Put(QuickItem? i)
 		{
 			Visibility = i == null ? Visibility.Collapsed : Visibility.Visible;
-			Background = on ? _of._pal.RowHover : Brushes.Transparent;
-			_mark.Visibility = on ? Visibility.Visible : Visibility.Hidden;
 			if (ReferenceEquals(i, _item))
 			{
 				return;
@@ -796,15 +1197,41 @@ internal sealed class QuickSearchWindow : Window
 			Refresh();
 		}
 		_box.Text = text;
+		_box.CaretIndex = text.Length;
 		_at = Math.Min(at, Math.Max(0, _items.Count - 1));
 		Draw();
 	}
 
 	internal IReadOnlyList<QuickItem> QaItems => _items;
 
-	internal FrameworkElement QaView => _all;
+	internal FrameworkElement QaView => _root;
+
+	internal Size QaCard => new Size(_w.Value, _h.Value);
+
+	internal void QaEnter(int x, int y, Point? from)
+	{
+		_home = (x, y);
+		Enter(from);
+	}
+
+	internal bool QaStep(double seconds) => Step(seconds);
+
+	internal void QaSettle()
+	{
+		for (int i = 0; i < 400 && Step(0.01); i++)
+		{
+		}
+	}
+
+	internal void QaKey(Key key) => OnKey(this, new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, key) { RoutedEvent = PreviewKeyDownEvent });
+
+	internal string QaText => _box.Text;
+
+	internal (double Glow, double Shake, string Tell, string Ghost) QaMoves => (_glowY.Value, _shake.Value, _told, _rest);
 
 	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
 	[DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint window, int index);
 	[DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint window, int index, nint value);
 }

@@ -30,8 +30,9 @@ internal sealed class SwitchPanel : Window
 	// On by itself with the menu bar (the macOS style); the choice in PC settings goes before that.
 	internal static bool On => SettingsStore.FastSnapshot is AppSettings s && (s.AppCards ?? TaskbarWindow.WantsMenuBar(s));
 
-	// Whether it answers now: over a game or a film Windows' own is left alone.
-	internal static bool May() => On && !Slipstream.Resting && !TaskbarWindow.AnyFullscreenForeground();
+	// Whether it answers now: over a game Windows' own is left alone. A film over a whole screen is no reason to: Windows' own
+	// would come up instead, and on the other screen.
+	internal static bool May() => On && !Slipstream.Resting;
 
 	internal static readonly SwitchKeys Keys = new SwitchKeys();
 

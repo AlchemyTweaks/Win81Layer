@@ -1,0 +1,153 @@
+#nullable enable
+
+using System;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace Win81Layer;
+
+// The body of the search: a pane of glass with its shadow, of whatever size it has in this picture. It only draws; growing from
+// a round button to the whole list measures and arranges nothing.
+internal sealed class SearchGlass : FrameworkElement
+{
+	internal const double Reach = 44.0, Down = 14.0;   // how far the shadow goes, and how much lower than the pane it lies
+
+	private Rect _card;
+
+	private double _k = 1.0;
+
+	private BitmapSource? _shade;
+
+	private Brush[]? _parts;
+
+	private double _madeFor;
+
+	internal double Radius = 29.0;
+
+	internal Brush Body = Brushes.Black;
+
+	internal bool Dark = true;
+
+	// What is behind the largest pane there can be, and where that one lies.
+	internal ImageSource? Glass;
+
+	internal Rect GlassAt;
+
+	internal void Draw(Rect card, double k)
+	{
+		// whole pixels of the screen: the edge stays sharp while it moves
+		double l = Math.Round(card.Left * k) / k, r = Math.Round(card.Right * k) / k, b = Math.Round(card.Bottom * k) / k, t = Math.Round(card.Top * k) / k;
+		Rect at = new Rect(l, t, Math.Max(0.0, r - l), Math.Max(0.0, b - t));
+		if (at != _card || k != _k)
+		{
+			(_card, _k) = (at, k);
+			InvalidateVisual();
+		}
+	}
+
+	protected override void OnRender(DrawingContext dc)
+	{
+		if (_card.Width < 4.0 || _card.Height < 4.0)
+		{
+			return;
+		}
+		double r = Math.Min(Radius, Math.Min(_card.Width, _card.Height) * 0.5);
+		if (Radius > 0.0)
+		{
+			Shade(dc);
+		}
+		Brush body = Body;
+		if (Glass != null && GlassAt.Width > 0.0)
+		{
+			double kx = Glass.Width / GlassAt.Width, ky = Glass.Height / GlassAt.Height;
+			Rect view = new Rect((_card.X - GlassAt.X) * kx, (_card.Y - GlassAt.Y) * ky, _card.Width * kx, _card.Height * ky);
+			view.Intersect(new Rect(0.5, 0.5, Math.Max(0.5, Glass.Width - 1.0), Math.Max(0.5, Glass.Height - 1.0)));
+			if (!view.IsEmpty)
+			{
+				ImageBrush glass = new ImageBrush(Glass) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = view };
+				glass.Freeze();
+				body = glass;
+			}
+		}
+		dc.DrawRoundedRectangle(body, null, _card, r, r);
+		Look.GlassEdge(dc, _card, r, Dark);
+	}
+
+	// One small soft picture in nine parts: the corners as they are, the sides drawn out.
+	private void Shade(DrawingContext dc)
+	{
+		if (_parts == null || _madeFor != _k)
+		{
+			_madeFor = _k;
+			_shade = Soft((int)Math.Round(Reach * _k), (int)Math.Round(Radius * _k));
+			_parts = new Brush[9];
+			double n = _shade.PixelWidth, c = (n - 1.0) / 2.0;
+			for (int i = 0; i < 9; i++)
+			{
+				double Of(int j) => j == 0 ? 0.0 : j == 1 ? c : c + 1.0;
+				double Long(int j) => j == 1 ? 1.0 : c;
+				ImageBrush b = new ImageBrush(_shade) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(Of(i % 3), Of(i / 3), Long(i % 3), Long(i / 3)) };
+				b.Freeze();
+				_parts[i] = b;
+			}
+		}
+		double corner = (_shade!.PixelWidth - 1.0) / 2.0 / _k, reach = Math.Round(Reach * _k) / _k, down = Math.Round(Down * _k) / _k;
+		Rect all = new Rect(_card.X - reach, _card.Y - reach + down, _card.Width + 2.0 * reach, _card.Height + 2.0 * reach);
+		double cw = Math.Min(corner, all.Width * 0.5), ch = Math.Min(corner, all.Height * 0.5);
+		for (int i = 0; i < 9; i++)
+		{
+			if (i == 4)
+			{
+				continue;   // (under the pane)
+			}
+			double x = i % 3 == 0 ? all.X : i % 3 == 1 ? all.X + cw : all.Right - cw, y = i / 3 == 0 ? all.Y : i / 3 == 1 ? all.Y + ch : all.Bottom - ch;
+			double w = i % 3 == 1 ? all.Width - 2.0 * cw : cw, h = i / 3 == 1 ? all.Height - 2.0 * ch : ch;
+			if (w > 0.0 && h > 0.0)
+			{
+				dc.DrawRectangle(_parts[i], null, new Rect(x, y, w, h));
+			}
+		}
+	}
+
+	// A round-cornered box, blurred: three running averages each way.
+	private static BitmapSource Soft(int reach, int round)
+	{
+		int n = 2 * (reach + round) + 1, wide = Math.Max(1, reach / 3 - 1);
+		float[] a = new float[n * n], b = new float[n * n];
+		double middle = (n - 1) * 0.5;
+		for (int y = 0; y < n; y++)
+		{
+			for (int x = 0; x < n; x++)
+			{
+				a[y * n + x] = (float)Math.Clamp(round + 0.5 - Math.Sqrt((x - middle) * (x - middle) + (y - middle) * (y - middle)), 0.0, 1.0);
+			}
+		}
+		for (int pass = 0; pass < 6; pass++)
+		{
+			// along the rows, and turned on its side each time
+			for (int y = 0; y < n; y++)
+			{
+				float sum = 0.0f;
+				for (int x = -wide; x < n; x++)
+				{
+					sum += x + wide < n ? a[y * n + x + wide] : 0.0f;
+					sum -= x - wide - 1 >= 0 ? a[y * n + x - wide - 1] : 0.0f;
+					if (x >= 0)
+					{
+						b[x * n + y] = sum / (2 * wide + 1);
+					}
+				}
+			}
+			(a, b) = (b, a);
+		}
+		byte[] px = new byte[n * n * 4];
+		for (int i = 0; i < a.Length; i++)
+		{
+			px[i * 4 + 3] = (byte)Math.Clamp(a[i] * 0.62f * 255.0f + 0.5f, 0.0f, 255.0f);
+		}
+		BitmapSource made = BitmapSource.Create(n, n, 96.0, 96.0, PixelFormats.Pbgra32, null, px, n * 4);
+		made.Freeze();
+		return made;
+	}
+}
