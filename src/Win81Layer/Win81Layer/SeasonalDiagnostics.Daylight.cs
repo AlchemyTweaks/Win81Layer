@@ -120,6 +120,21 @@ internal static partial class SeasonalDiagnostics
 					bar.QaRenderClockCalendar(P($"{style}-{mode}-clock"), FlyoutSample);
 					bar.QaRenderSoundFlyout(P($"{style}-{mode}-volume"), probes: false);
 					bar.QaRenderNetworkFlyout(P($"{style}-{mode}-network"), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
+					// the windows of a program above its button (without their live pictures, which Windows itself draws)
+					ThumbnailPreview preview = new ThumbnailPreview();
+					Border panel = preview.QaFill(new List<(nint, ImageSource?, string)> { (0, white, "First window"), (0, black, "Second window") });
+					preview.Content = null;
+					Border on = new Border { Background = preview.Background is SolidColorBrush tint ? new SolidColorBrush(Color.FromRgb(tint.Color.R, tint.Color.G, tint.Color.B)) : preview.Background, Child = panel, UseLayoutRounding = true };
+					on.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+					on.Arrange(new Rect(on.DesiredSize));
+					on.UpdateLayout();
+					RenderTargetBitmap shown = new RenderTargetBitmap((int)Math.Ceiling(on.ActualWidth), (int)Math.Ceiling(on.ActualHeight), 96.0, 96.0, PixelFormats.Pbgra32);
+					shown.Render(on);
+					SavePng(shown, P($"{style}-{mode}-preview"));
+					byte[] dots = new byte[shown.PixelWidth * shown.PixelHeight * 4];
+					shown.CopyPixels(dots, shown.PixelWidth * 4, 0);
+					double title = Stands(dots, shown.PixelWidth, shown.PixelHeight, new Rect(30.0, 8.0, 90.0, 20.0));
+					Check($"preview {style} {mode}", title >= 4.5, $"title {title:0.0}");
 					ActionCenter.QaMac = style == "mac";
 					List<AudioDevice> outputs = new List<AudioDevice> { new AudioDevice { Id = "a", Name = "Speakers (one)", IsDefault = true }, new AudioDevice { Id = "b", Name = "Headphones (two)" } };
 					ActionCenter.QaRenderMetro(P($"{style}-{mode}-actioncenter"), ActionCenterQaDevice.Laptop, currentTheme: true, outputs: outputs);
@@ -150,6 +165,20 @@ internal static partial class SeasonalDiagnostics
 				}
 			}
 			Check("tones-of-light-panels", all, worst);
+			// a switch that is on, on a dark panel: its sign reads and it stands out from one that is off
+			double sign = 99.0, apart = 99.0;
+			for (int hue = 0; hue < 360; hue += 15)
+			{
+				foreach ((double l, double c) in new[] { (0.15, 0.02), (0.35, 0.10), (0.62, 0.18), (0.95, 0.03), (0.33, 0.01) })
+				{
+					Color accent = ColorThemes.FromLch(l, c, hue), top = ActionCenter.NormalTones(accent, accent, false).BodyTop;
+					Color card = Color.FromRgb((byte)(top.R + (255 - top.R) * 0.08), (byte)(top.G + (255 - top.G) * 0.08), (byte)(top.B + (255 - top.B) * 0.08));
+					Color tone = ActionCenter.OnTone(accent, card, day: false, out bool bright);
+					sign = Math.Min(sign, FlyoutPalette.Contrast(bright ? Daylight.InkColor : Colors.White, tone));
+					apart = Math.Min(apart, FlyoutPalette.Contrast(tone, card));
+				}
+			}
+			Check("switch-that-is-on", sign >= 4.5 && apart >= 1.9, $"sign {sign:0.0}, from its card {apart:0.0}");
 			LightSides(P, Check);
 		}
 		SettingsStore.DiagnosticsOverride = null;

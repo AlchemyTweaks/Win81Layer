@@ -80,16 +80,33 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 	public void ShowFor(List<(nint Hwnd, ImageSource? Icon, string Title)> items, Rect anchorPx, double dpiX, double dpiY, string edge = "Bottom")
 	{
 		Unregister();
-		Cells.Children.Clear();
-		_boxes.Clear();
 		if (items.Count == 0)
 		{
+			Cells.Children.Clear();
+			_boxes.Clear();
 			Hide();
 			return;
 		}
+		Fill(items);
+		Show();
+		Place(anchorPx, dpiX, dpiY, edge);
+	}
+
+	// QA: the panel with these windows, without showing it.
+	internal Border QaFill(List<(nint Hwnd, ImageSource? Icon, string Title)> items)
+	{
+		Fill(items);
+		return (Border)base.Content;
+	}
+
+	private void Fill(List<(nint Hwnd, ImageSource? Icon, string Title)> items)
+	{
+		Cells.Children.Clear();
+		_boxes.Clear();
+		bool day = Daylight.On;
 		try
 		{
-			System.Windows.Media.Color cc = TaskbarTheme.ChromeColor();
+			System.Windows.Media.Color cc = day ? Daylight.Body(TaskbarTheme.ChromeColor()) : TaskbarTheme.ChromeColor();
 			System.Windows.Media.Brush chrome;
 			if (ShellSkin.GlassOn)
 			{
@@ -101,7 +118,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				chrome = new SolidColorBrush(System.Windows.Media.Color.FromRgb(cc.R, cc.G, cc.B));
 			}
 			((Freezable)chrome).Freeze();
-			base.Background = Look.Premium && !ShellSkin.GlassOn ? WindowGlass.Float(this, System.Windows.Media.Color.FromRgb(cc.R, cc.G, cc.B), DarkRest.Visuals ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White) : chrome;
+			base.Background = Look.Premium && !ShellSkin.GlassOn ? WindowGlass.Float(this, System.Windows.Media.Color.FromRgb(cc.R, cc.G, cc.B), DarkRest.Visuals ? DarkRestPalette.Ink : day ? Daylight.Ink : System.Windows.Media.Brushes.White) : chrome;
 			base.Resources["WindowAccent"] = new SolidColorBrush(StartAccent.Color());
 		}
 		catch
@@ -151,7 +168,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 			{
 				hp.Children.Add(new System.Windows.Controls.Image
 				{
-					Source = it.Icon,
+					Source = day ? Daylight.Visible(it.Icon) : it.Icon,
 					Width = 16.0,
 					Height = 16.0,
 					Margin = new Thickness(0.0, 0.0, 6.0, 0.0)
@@ -160,7 +177,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 			hp.Children.Add(new TextBlock
 			{
 				Text = it.Title,
-				Foreground = DarkRest.Visuals ? DarkRestPalette.Ink : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 240, 240)),
+				Foreground = DarkRest.Visuals ? DarkRestPalette.Ink : day ? Daylight.Ink : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 240, 240)),
 				FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
 				FontSize = 12.0,
 				VerticalAlignment = VerticalAlignment.Center,
@@ -177,7 +194,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				Width = 22.0,
 				Height = 22.0,
 				HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
-				Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(208, 208, 208)),
+				Foreground = day ? Daylight.Ink2 : new SolidColorBrush(System.Windows.Media.Color.FromRgb(208, 208, 208)),
 				Cursor = System.Windows.Input.Cursors.Hand,
 				Background = System.Windows.Media.Brushes.Transparent,
 				BorderThickness = new Thickness(0.0),
@@ -240,7 +257,7 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				row.Children.Add(next);
 				Border mediaBar = new Border
 				{
-					Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(46, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
+					Background = day ? Daylight.Low1 : new SolidColorBrush(System.Windows.Media.Color.FromArgb(46, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
 					CornerRadius = new CornerRadius(5.0),
 					Margin = new Thickness(0.0, 5.0, 0.0, 1.0),
 					HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
@@ -251,7 +268,10 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 			Cells.Children.Add(Look.Premium ? Card(cell) : cell);
 			_boxes.Add((box, it.Hwnd));
 		}
-		Show();
+	}
+
+	private void Place(Rect anchorPx, double dpiX, double dpiY, string edge)
+	{
 		UpdateLayout();
 		double w = base.ActualWidth;
 		double h = base.ActualHeight;
@@ -292,37 +312,42 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 		{
 			Register(dpiX, dpiY);
 		}, (DispatcherPriority)6, Array.Empty<object>());
-		static System.Windows.Controls.Button Media(string glyph)
+	}
+
+	private static System.Windows.Controls.Button Media(string glyph)
+	{
+		return new System.Windows.Controls.Button
 		{
-			return new System.Windows.Controls.Button
-			{
-				Content = glyph,
-				FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
-				FontSize = 14.0,
-				Width = 40.0,
-				Height = 28.0,
-				Foreground = DarkRest.Visuals ? DarkRestPalette.Ink : System.Windows.Media.Brushes.White,
-				Background = System.Windows.Media.Brushes.Transparent,
-				BorderThickness = new Thickness(0.0),
-				Cursor = System.Windows.Input.Cursors.Hand,
-				FocusVisualStyle = null,
-				Template = MediaButtonTemplate()
-			};
-		}
+			Content = glyph,
+			FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+			FontSize = 14.0,
+			Width = 40.0,
+			Height = 28.0,
+			Foreground = DarkRest.Visuals ? DarkRestPalette.Ink : Daylight.On ? Daylight.Ink : System.Windows.Media.Brushes.White,
+			Background = System.Windows.Media.Brushes.Transparent,
+			BorderThickness = new Thickness(0.0),
+			Cursor = System.Windows.Input.Cursors.Hand,
+			FocusVisualStyle = null,
+			Template = MediaButtonTemplate()
+		};
 	}
 
 	private static System.Windows.Style? _cardStyle;
+
+	private static bool _cardDay;
 
 	// One window of the premium preview: its title and picture on a card that lights up under the pointer. Only the colour
 	// changes, so the live picture (placed by the window manager in fixed pixels) never moves.
 	private static Border Card(StackPanel cell)
 	{
-		if (_cardStyle == null)
+		bool day = Daylight.On;
+		if (_cardStyle == null || _cardDay != day)
 		{
+			_cardDay = day;
 			System.Windows.Style s = new System.Windows.Style(typeof(Border));
 			s.Setters.Add(new Setter(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent));
 			Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-			hover.Setters.Add(new Setter(Border.BackgroundProperty, Look.Lift2));
+			hover.Setters.Add(new Setter(Border.BackgroundProperty, day ? Daylight.Low2 : Look.Lift2));
 			s.Triggers.Add(hover);
 			s.Seal();
 			_cardStyle = s;

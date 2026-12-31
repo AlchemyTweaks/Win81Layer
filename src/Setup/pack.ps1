@@ -1,6 +1,7 @@
 # Makes the package that Install.cmd belongs to. Pure ASCII.
-#   pack.ps1 -out <new folder> -x64 <publish folder> [-arm64 <publish folder>] [-look <folder with settings.json and mods>]
-param([Parameter(Mandatory)][string]$out,[string]$x64='',[string]$arm64='',[string]$look='')
+#   pack.ps1 -out <new folder> -x64 <publish folder> [-arm64 <publish folder>] [-look <folder with settings.json and mods>] [-client]
+#   -client: without the "assets" folder, whose Windows 8.1 pictures belong to Microsoft and are not ours to hand on.
+param([Parameter(Mandatory)][string]$out,[string]$x64='',[string]$arm64='',[string]$look='',[switch]$client)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression; Add-Type -AssemblyName System.IO.Compression.FileSystem
 if(Test-Path $out){ "there is already something at $out"; exit 2 }
@@ -12,7 +13,7 @@ foreach($b in @('x64',$x64),@('arm64',$arm64)){
   $zip="$out\$kind.zip"; $fs=[IO.File]::Open($zip,'CreateNew'); $z=New-Object IO.Compression.ZipArchive($fs,'Create'); $n=0
   foreach($f in Get-ChildItem -LiteralPath $from -Recurse -File){
     $rel=$f.FullName.Substring($from.TrimEnd('\').Length+1)
-    if($rel -match '^(boot|golden|mods)\\' -or $rel -match '\.pdb$'){ continue }
+    if($rel -match '^(boot|golden|mods)\\' -or $rel -match '\.pdb$' -or ($client -and $rel -match '^assets\\')){ continue }
     $e=$z.CreateEntry($rel.Replace('\','/'),'Optimal'); $e.LastWriteTime=$f.LastWriteTime
     $in=[IO.File]::OpenRead($f.FullName); $o=$e.Open(); $in.CopyTo($o); $o.Dispose(); $in.Dispose(); $n++ }
   $z.Dispose(); $fs.Dispose()

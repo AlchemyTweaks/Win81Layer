@@ -73,6 +73,8 @@ internal static class WindowGlass
 	// Whole windows of glass and not only their side: with the Mac's look.
 	internal static bool Whole => On && (Qa || SettingsStore.FastSnapshot is AppSettings s && TaskbarWindow.WantsMenuBar(s));
 
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, System.Runtime.CompilerServices.StrongBox<bool>> Floats = new();
+
 	// A panel of ours that never becomes the active window (previews, the places for windows): glass from edge to edge.
 	// Called each time it is about to show; answers with what its background has to be.
 	internal static Brush Float(Window w, Color body, Brush text)
@@ -83,17 +85,18 @@ internal static class WindowGlass
 			plain.Freeze();
 			return plain;
 		}
+		bool dark = IsDark(body);
 		if (System.Windows.Shell.WindowChrome.GetWindowChrome(w) == null)
 		{
 			System.Windows.Shell.WindowChrome.SetWindowChrome(w, new System.Windows.Shell.WindowChrome { CaptionHeight = 0.0, ResizeBorderThickness = default, GlassFrameThickness = Frame(true), CornerRadius = default, UseAeroCaptionButtons = false });
 			nint handle = new WindowInteropHelper(w).Handle;
 			if (handle != 0)
 			{
-				Put(handle, IsDark(body));
+				Put(handle, dark);
 			}
 			else
 			{
-				w.SourceInitialized += delegate { Put(new WindowInteropHelper(w).Handle, IsDark(body)); };
+				w.SourceInitialized += delegate { Put(new WindowInteropHelper(w).Handle, dark); };
 			}
 			w.IsVisibleChanged += delegate
 			{
@@ -103,6 +106,11 @@ internal static class WindowGlass
 				}
 			};
 		}
+		else if (Floats.TryGetValue(w, out System.Runtime.CompilerServices.StrongBox<bool>? was) && was.Value != dark)
+		{
+			Put(new WindowInteropHelper(w).Handle, dark);   // (Windows went from dark to light or back since it was last shown)
+		}
+		Floats.GetOrCreateValue(w).Value = dark;
 		return Tint(body, text);
 	}
 

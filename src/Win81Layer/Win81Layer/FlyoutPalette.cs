@@ -26,7 +26,18 @@ internal static class FlyoutPalette
 		{
 			s = Math.Min(s, 0.20);
 		}
-		if (s < 0.06)
+		if (Look.Premium && !rest && s < 0.25)
+		{
+			// a colour that is nearly grey stays quiet: it neither turns red (or blue) nor does its hue, which is only chance, show
+			saturationFloor = Math.Min(saturationFloor, s < 0.06 ? 0.10 : 0.10 + (s - 0.06) * 1.6);
+			if (s < 0.06)
+			{
+				h = 0.08;
+				s = 0.0;
+			}
+			s = Math.Clamp(Math.Max(s, saturationFloor), 0.0, 0.84);
+		}
+		else if (s < 0.06)
 		{
 			if (saturationFloor >= 0.4)
 			{

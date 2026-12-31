@@ -196,13 +196,14 @@ public partial class TaskbarWindow
 	{
 		bool glass = GlassBack.On;
 		base.Resources["TB.NetworkInner"] = glass ? Brushes.Transparent : base.Resources["TB.NetworkBackground"];
+		if (DarkRest.Visuals ? glass : Look.Premium && !Daylight.On)   // (the coloured tiles belong to Windows 8.1)
+		{
+			base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Look.Lift1;
+			base.Resources["TB.NetworkBorder"] = base.Resources["TB.SoundBorder"];
+		}
 		if (glass)
 		{
 			base.Resources["TB.NetworkHeader"] = Lift(1, Daylight.On);
-			if (DarkRest.Visuals || (Look.Premium && !Daylight.On))   // (the coloured tiles belong to Windows 8.1)
-			{
-				base.Resources["TB.NetworkWifiTile"] = base.Resources["TB.NetworkConnectionsTile"] = base.Resources["TB.NetworkTroubleshootTile"] = Look.Lift1;
-			}
 			base.Resources["TB.NetworkFooter"] = base.Resources["TB.SoundFooter"] = base.Resources["TB.ClockFooter"] = Daylight.On ? Daylight.Dim : Look.Dim;
 		}
 	}

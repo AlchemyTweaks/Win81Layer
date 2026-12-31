@@ -1224,8 +1224,9 @@ public sealed partial class ActionCenter
 	// renderer (NetIcons81), the same as the tray/flyout/charms, so a single network state maps to a single icon everywhere.
 	private void UpdateWifiTileIcon(MetroTile tile)
 	{
-		if (_lastNet == null && InkKind == _wifiInk) return;   // keep the initial glyph until the first real snapshot: that avoids a red-x flash on open
-		_wifiInk = InkKind;
+		int look = InkKind * 4 + (_dayPalette && _wifiOn ? 1 : 0) + (WifiOnBright ? 2 : 0);
+		if (_lastNet == null && look == _wifiInk) return;   // keep the initial glyph until the first real snapshot: that avoids a red-x flash on open
+		_wifiInk = look;
 		if (tile.Icon is Viewbox { Child: Canvas canvas })
 		{
 			foreach (UIElement child in canvas.Children)
@@ -1256,6 +1257,11 @@ public sealed partial class ActionCenter
 				? NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, 32, white, white)
 				: NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.NotConnected, 0, 32, Daylight.InkColor, Daylight.Shade(0x99));
 		}
+		System.Windows.Media.Color unlit = TileUnlitInk, idle = TileIdleInk;
+		if (WifiOnBright)
+		{
+			(white, unlit, idle) = (Daylight.InkColor, Daylight.Shade(0x55), Daylight.Shade(0x99));
+		}
 		if (!_wifiOn)
 		{
 			// Radio off -> soft Wi-Fi arcs + red badge (the reference set's "Wi-Fi Off").
@@ -1265,10 +1271,10 @@ public sealed partial class ActionCenter
 		if (net != null && net.Kind == NetKind.Wifi)
 		{
 			// Wi-Fi is the active link -> real signal bars + limited/no-internet overlay.
-			return NetIcons81.Draw(NetworkIconKind.Wifi, net.EffectiveIconState, net.Bars, 32, white, TileUnlitInk);
+			return NetIcons81.Draw(NetworkIconKind.Wifi, net.EffectiveIconState, net.Bars, 32, white, unlit);
 		}
 		// Radio on but connected via something else (or nothing) -> idle Wi-Fi arcs, no bars.
-		return NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 0, 32, white, TileIdleInk);
+		return NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 0, 32, white, idle);
 	}
 
 	private void ApplyMetroTileVisual(MetroTile tile, bool animate, bool hover)
@@ -1344,6 +1350,38 @@ public sealed partial class ActionCenter
 		}, HandoffBehavior.SnapshotAndReplace);
 	}
 
+	// The colour of a switch that is on. It carries a white sign, so it may not be too light; on a dark panel a dark accent
+	// would look like a switch that is off, so it is lifted until it stands out from its card. An accent that is nearly grey,
+	// or one that cannot stand out that way, gives a bright switch with a dark sign, the colour of the sliders below.
+	internal static System.Windows.Media.Color OnTone(System.Windows.Media.Color accent, System.Windows.Media.Color card, bool day, out bool bright)
+	{
+		bright = false;
+		System.Windows.Media.Color white = System.Windows.Media.Colors.White, c = HubPalette.UntilContrast(accent, white, 4.5, darker: true);
+		for (int i = 0; i < 40 && !day && FlyoutPalette.Contrast(c, card) < 2.0; i++)
+		{
+			System.Windows.Media.Color next = Mix(c, white, 0.03);
+			if (FlyoutPalette.Contrast(white, next) < 4.5)
+			{
+				break;
+			}
+			c = next;
+		}
+		if (!day)
+		{
+			ColorMath.RgbToHsl(accent.R / 255.0, accent.G / 255.0, accent.B / 255.0, out _, out double colour, out _);
+			bright = colour < 0.15 || FlyoutPalette.Contrast(c, card) < 1.9;
+		}
+		return bright ? FlyoutPalette.Brighten(accent) : c;
+	}
+
+	private System.Windows.Media.Color OnTone(out bool bright)
+	{
+		bright = false;
+		return _restPalette ? DarkRestPalette.AccentColor : OnTone(_accentTone, Mix(_themeBackground?.GradientStops[0].Color ?? System.Windows.Media.Colors.Black, Look.Wash(255), 0.08), _dayPalette, out bright);
+	}
+
+	private bool WifiOnBright => Look.Premium && _wifiOn && OnTone(out bool bright) is var _ && bright;
+
 	// The premium look: every tile is the same quiet card and only a switch that is on carries the accent, so what is on
 	// reads at a glance.
 	private void ApplyPremiumTile(MetroTile tile, bool on, bool animate, bool hover)
@@ -1355,9 +1393,8 @@ public sealed partial class ActionCenter
 		}
 		System.Windows.Media.Color body = _themeBackground.GradientStops[0].Color;
 		System.Windows.Media.Color light = _dayPalette ? Daylight.Shade(255) : Look.Wash(255);
-		System.Windows.Media.Color accent = _restPalette
-			? DarkRestPalette.AccentColor
-			: HubPalette.UntilContrast(_accentTone, System.Windows.Media.Colors.White, 4.5, darker: true);
+		System.Windows.Media.Color accent = OnTone(out bool bright);
+		bool darkSign = on && bright;
 		System.Windows.Media.Color target = on ? accent : Mix(body, light, _dayPalette ? 0.06 : 0.08);
 		if (hover)
 		{
@@ -1369,12 +1406,17 @@ public sealed partial class ActionCenter
 			tile.Chip.Color = on ? accent : System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? 0x1A : 0x22), light.R, light.G, light.B);
 		}
 		bool off = tile.IsOn != null && !on;
-		bool lit = !_dayPalette || (on && tile.Chip == null);   // (white words: a dark panel, or a light one's card that carries the accent)
+		bool lit = _dayPalette ? on && tile.Chip == null : !(darkSign && tile.Chip == null);   // (white words: a dark panel, or a light one's card that carries the accent)
 		System.Windows.Media.Brush ink = _restPalette ? DarkRestPalette.Ink : lit ? System.Windows.Media.Brushes.White : Daylight.Ink;
 		System.Windows.Media.Brush quiet = _restPalette ? DarkRestPalette.Ink2 : lit ? NormalValueInk : Daylight.Ink2;
 		if (_dayPalette)
 		{
 			Daylight.Tint(tile.Icon, on ? System.Windows.Media.Brushes.White : Daylight.Ink);
+			Daylight.Tint(tile.Check, lit ? System.Windows.Media.Brushes.White : Daylight.Ink);
+		}
+		else if (!_restPalette)
+		{
+			Daylight.Tint(tile.Icon, darkSign ? Daylight.Ink : System.Windows.Media.Brushes.White);
 			Daylight.Tint(tile.Check, lit ? System.Windows.Media.Brushes.White : Daylight.Ink);
 		}
 		if (tile.Label != null)
