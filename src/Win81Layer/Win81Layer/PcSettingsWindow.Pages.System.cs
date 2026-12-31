@@ -1087,14 +1087,24 @@ public sealed partial class PcSettingsWindow
 				card.Children.Add(head);
 				card.Children.Add(Separator());
 				string device = m.Device.Length > 0 ? m.Device : m.Name;
-				card.Children.Add(BrightnessSlider(n == 0 ? "displays.brightness" : "displays.brightness:" + m.Name, "Brightness", device));
+				FrameworkElement? bright = null;
+				bright = BrightnessSlider(n == 0 ? "displays.brightness" : "displays.brightness:" + m.Name, "Brightness", device, delegate
+				{
+					int at = card.Children.IndexOf(bright);
+					if (at >= 0)
+					{
+						card.Children.RemoveAt(at);
+						card.Children.Insert(at, SoftBrightness("Brightness", device));
+					}
+				});
+				card.Children.Add(bright);
 				monitors.Children.Add(LooseCard(card, 0.0));
 				n++;
 			}
 		});
 		pg.Header("Arrangement");
 		pg.Add(LinkRow("displays.settings", "Resolution, scale, orientation and multiple displays"));
-		pg.Add(LinkRow("displays.nightlight"));
+		pg.Add(DrillRow("displays.evening", EveningLight.Status(), delegate { Navigate("displays/evening", null, push: true); }, "Warmer screens from sunset to sunrise"));
 		pg.Header("More");
 		pg.Add(LinkRow("displays.advanced"));
 		pg.Add(LinkRow("displays.graphics"));

@@ -115,6 +115,9 @@ internal static class SoundSets
 		}
 	}
 
+	// The sound of a notification as it is now.
+	internal static void Ring() => Play(Active(SettingsStore.FastSnapshot) is string own ? Own + own : "");
+
 	// The sound of a notification as the choice has it, once: so a choice is heard.
 	internal static void Play(string choice)
 	{

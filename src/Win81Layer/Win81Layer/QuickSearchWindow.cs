@@ -671,6 +671,13 @@ internal sealed class QuickSearchWindow : Window
 				(SearchScore.Name(a.Name, text.ToLowerInvariant()) >= SearchScore.WordStart || _kind == 1 ? before : after).Add(new QuickItem { Title = a.Name, Detail = "Application", App = a });
 			}
 		}
+		if (_kind is 0 or 4)
+		{
+			foreach ((string title, string detail, char glyph, Action act) in ModeMenu.Find(text))
+			{
+				before.Add(new QuickItem { Title = title, Detail = detail, Glyph = glyph.ToString(), Verb = title.StartsWith("Start", StringComparison.Ordinal) ? "Start" : "Do", Do = act });
+			}
+		}
 		return (before, after);
 	}
 

@@ -309,7 +309,7 @@ internal static partial class SeasonalDiagnostics
 		about.Close();
 		check("about", facts.Length == 6 && facts.All(f => f.Item2.Length > 0) && AboutWindow.Short("Intel(R) Core(TM) i7-14700K CPU @ 3.40GHz") == "Intel Core i7-14700K" && AboutWindow.Short("AMD Ryzen 7 7800X3D 8-Core Processor") == "AMD Ryzen 7 7800X3D 8-Core", facts.Count(f => f.Item2.Length > 0) + " of 6 facts read");
 		ContextMenu logo = TaskbarWindow.LogoMenu();
-		check("logo-menu", string.Join("|", logo.Items.OfType<MenuItem>().Select(m => m.Header)) == "About This PC|System Settings\u2026|Task Manager|Bar and dock settings\u2026|Sleep|Restart|Shut Down|Lock Screen", string.Join("|", logo.Items.OfType<MenuItem>().Select(m => m.Header)));
+		check("logo-menu", string.Join("|", logo.Items.OfType<MenuItem>().Select(m => m.Header)) == "About This PC|System Settings\u2026|Task Manager|Bar and dock settings\u2026|Focus and modes|Sleep|Restart|Shut Down|Lock Screen", string.Join("|", logo.Items.OfType<MenuItem>().Select(m => m.Header)));
 	}
 
 	// --mactest <dir> explorer <window>: what is chosen in that Explorer window, and how many things on the desktop. Reads only.

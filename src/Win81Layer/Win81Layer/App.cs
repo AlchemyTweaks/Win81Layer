@@ -1695,6 +1695,14 @@ public partial class App : System.Windows.Application
 			FilesDiagnostics.Begin(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--modestest"))
+		{
+			// The modes and the evening light, on screens and with hands that are not real. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			ModesDiagnostics.Begin(this, e.Args);
+			return;
+		}
 		if (e.Args.Contains("--mactest"))
 		{
 			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.
@@ -3727,6 +3735,21 @@ public partial class App : System.Windows.Application
 		};
 		Slipstream.SurfaceOpen = AnyShellSurfaceOpen;
 		Slipstream.Begin();
+		WorkModes.Changed += delegate
+		{
+			TaskbarWindow.ShowMode();
+			ActionCenter.TilesChanged();
+		};
+		EveningLight.Told += delegate { ((DispatcherObject)this).Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)ActionCenter.TilesChanged); };
+		// (once the start is over: neither is worth making the bars wait for)
+		DispatcherTimer modes = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2.5) };
+		modes.Tick += delegate
+		{
+			modes.Stop();
+			EveningLight.Begin();
+			WorkModes.Begin();
+		};
+		modes.Start();
 		_shellClock.ModeChanged = delegate(ShellClock.Mode was, ShellClock.Mode now)
 		{
 			Habits.Away(now != ShellClock.Mode.Active && now != ShellClock.Mode.Playing);
@@ -3748,6 +3771,7 @@ public partial class App : System.Windows.Application
 					NativeHostWarden.RequestPass("wake");
 				}
 				_hotCorners?.CheckNow();
+				EveningLight.ScreensChanged();
 			}
 		};
 		_profileSignalWatched = ShellProfileChangeSignal.Watch(delegate
@@ -3760,6 +3784,7 @@ public partial class App : System.Windows.Application
 		UiStallWatch.Start(((DispatcherObject)this).Dispatcher);
 		SystemEvents.DisplaySettingsChanged += delegate
 		{
+			EveningLight.ScreensChanged();
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
 				TaskbarManager? taskbar = _taskbar;
@@ -5939,6 +5964,8 @@ public partial class App : System.Windows.Application
 		try { SnapLayouts.Instance?.Dispose(); } catch { }
 		try { _shellClock?.Dispose(); } catch { }
 		try { Slipstream.Stop(); } catch { }
+		try { WorkModes.Stop(_restarting); } catch { }
+		try { EveningLight.End(_restarting); } catch { }
 		try { _idleMaintenance?.Dispose(); } catch { }
 		try
 		{

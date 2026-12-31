@@ -993,7 +993,7 @@ public sealed partial class PcSettingsWindow : Window
 			return;
 		}
 		List<NavEntry> shown = _entries.Where(e => e.Visible && e.Page != null).ToList();
-		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 25.0, 30.0);
+		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 24.0, 30.0);
 		foreach (NavEntry e in shown)
 		{
 			e.Item.Height = row;
@@ -1316,6 +1316,8 @@ public sealed partial class PcSettingsWindow : Window
 			"devices" => DevicesPage(),
 			"sound" => SoundPage(),
 			"displays" => DisplaysPage(),
+			"displays/evening" => EveningPage(),
+			"modes" => ModesPage(),
 			"power" => PowerPage(),
 			"mouse" => MousePage(),
 			"keyboard" => KeyboardPage(),

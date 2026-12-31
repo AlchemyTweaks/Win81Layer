@@ -269,6 +269,29 @@ internal static class Widgets
 		}
 	}
 
+	private static bool _back;
+
+	// A mode that wants nothing on the desktop: the cards go out of sight and come back as they were.
+	internal static void StepBack(bool on)
+	{
+		if (_back == on)
+		{
+			return;
+		}
+		_back = on;
+		foreach (WidgetWindow w in Open)
+		{
+			w.Visibility = on ? Visibility.Hidden : Visibility.Visible;
+			if (!on)
+			{
+				w.Order();
+			}
+		}
+		Plan();
+	}
+
+	internal static bool Back => _back;
+
 	// ----- what the user does
 
 	internal static WidgetItem? Add(string kind, string size, Screen? on = null)

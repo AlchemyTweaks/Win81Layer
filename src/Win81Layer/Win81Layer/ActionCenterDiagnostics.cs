@@ -70,7 +70,7 @@ internal static class ActionCenterDiagnostics
 				bool sizesOk = premium || (chrome == 71.0 && tileH == 66.0 && gap == 4.0 && ActionCenter.TileColumns == 4);
 				int desktopRows = premium ? 2 : 1;
 				double shortest = premium ? 330.0 : 260.0;
-				string[] desktopOrder = { "bluetooth", "notifications", "theme", "project" };
+				string[] desktopOrder = premium ? new[] { "bluetooth", "notifications", "theme", "project", "focus", "nightlight" } : new[] { "bluetooth", "notifications", "theme", "project" };
 				var checks = new Dictionary<string, bool>
 				{
 					["panel-width-376"] = metrics.All(m => m.WidthDiu == 376.0),
@@ -86,9 +86,9 @@ internal static class ActionCenterDiagnostics
 						&& laptop.SlidersAndFooterInside && desktop.SlidersAndFooterInside && laptop.TileScrollableHeightDiu <= 0.5 && desktop.TileScrollableHeightDiu <= 0.5,
 					["anchoring-per-edge"] = anchoringOk,
 					["four-column-reference-order"] = metrics.All(m => m.TileColumns == (premium ? 6 : 4) && m.FourColumnReferenceOrder)
-						&& laptop.VisibleTileOrder.SequenceEqual(ActionCenter.TileReferenceOrder.Where(id => id is not ("maps" or "connect"))) && desktop.VisibleTileOrder.SequenceEqual(desktopOrder)
+						&& laptop.VisibleTileOrder.SequenceEqual(ActionCenter.TileReferenceOrder.Where(id => id is not ("maps" or "connect") && id != (premium ? "brightness" : "focus"))) && desktop.VisibleTileOrder.SequenceEqual(desktopOrder)
 						&& Math.Abs(laptop.TileWidthDiu - (premium ? (376.0 - 2.0 - 2.0 * ActionCenter.SidePaddingDip - 2.0 * gap) / 3.0 : 85.0)) < (premium ? 1.6 : 0.5),
-					["exact-route-contracts"] = metrics.All(m => m.RouteContracts == 13 && m.FunctionalRoutes == 13 && m.ExactRouteContracts
+					["exact-route-contracts"] = metrics.All(m => m.RouteContracts == 14 && m.FunctionalRoutes == 14 && m.ExactRouteContracts
 						&& m.RouteContractMap.TryGetValue("notifications", out string n) && n == "shell:Win+N|fallback:ms-settings:notifications"
 						&& m.RouteContractMap.TryGetValue("settings", out string st) && st == "launcher:pc-settings|shift:ms-settings:"
 						&& m.RouteContractMap.TryGetValue("power", out string pw) && pw == "launcher:power-menu"
@@ -101,7 +101,7 @@ internal static class ActionCenterDiagnostics
 						&& m.ActiveChecksPresent && m.StatefulTiles >= 5) && laptop.ChecksShown >= 1,
 					["laptop-and-desktop-device-rules"] = metrics.All(m => m.LaptopRulesPassed && m.DesktopRulesPassed)
 						&& laptop.VisibleTiles == 9 && laptop.SliderRows == 2 && laptop.TileRows == 3
-						&& desktop.VisibleTiles == 4 && desktop.SliderRows == 1 && desktop.TileRows == desktopRows,
+						&& desktop.VisibleTiles == (premium ? 6 : 4) && desktop.SliderRows == 1 && desktop.TileRows == desktopRows,
 					["volume-and-brightness-are-live-controls"] = metrics.All(m => m.SlidersAreLiveControls),
 					["no-notification-surface"] = noSurfaceOk,
 					["flyout-palette-shared"] = paletteOk,

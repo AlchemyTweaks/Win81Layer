@@ -174,6 +174,29 @@ public static class MediaControls
 		});
 	}
 
+	// Everything that plays stops.
+	internal static void PauseAll()
+	{
+		Task.Run(async delegate
+		{
+			try
+			{
+				GlobalSystemMediaTransportControlsSessionManager m = _mgr ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+				foreach (GlobalSystemMediaTransportControlsSession s in m.GetSessions())
+				{
+					if (Playing(s))
+					{
+						await s.TryPauseAsync();
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Media: " + ex.Message);
+			}
+		});
+	}
+
 	public static void Next(GlobalSystemMediaTransportControlsSession s)
 	{
 		Task.Run(delegate

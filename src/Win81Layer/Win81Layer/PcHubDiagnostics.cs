@@ -1218,7 +1218,7 @@ internal static partial class PcHubDiagnostics
 		// sidebar on this PC: 22 entries (Recent changes and Touchpad hidden)
 		PcSettingsWindow sw = NewWindow();
 		List<string> entries = sw.VisibleEntries();
-		Check("sidebar-entries", entries.Count >= 21 && entries.Count <= 22 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
+		Check("sidebar-entries", entries.Count >= 22 && entries.Count <= 23 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
 		sw.Close();
 	}
 

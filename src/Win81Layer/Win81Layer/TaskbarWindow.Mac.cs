@@ -304,6 +304,7 @@ public partial class TaskbarWindow
 		m.Items.Add(TaskbarContextMenu.Leaf("System Settings\u2026", 0xE713, delegate { (Application.Current as App)?.OpenPcSettings("home"); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
 		m.Items.Add(TaskbarContextMenu.Leaf("Bar and dock settings\u2026", 0xE90F, delegate { TaskbarContextMenu.OpenTaskbarProperties?.Invoke(); }));
+		m.Items.Add(TaskbarContextMenu.Sub("Focus and modes", 0xE7B3, ModeMenu.Items().ToArray()));
 		m.Items.Add(TaskbarContextMenu.Sep());
 		m.Items.Add(TaskbarContextMenu.Leaf("Sleep", 0xE708, PowerActions.Sleep));
 		m.Items.Add(TaskbarContextMenu.Leaf("Restart", 0xE777, PowerActions.Restart));

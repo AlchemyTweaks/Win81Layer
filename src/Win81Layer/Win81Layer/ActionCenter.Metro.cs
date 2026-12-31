@@ -429,7 +429,7 @@ public sealed partial class ActionCenter
 	private const string GoogleMapsTarget = "https://www.google.com/maps";
 
 	// The reference order of the quick tiles (four columns, row by row); All settings and Power live in the footer.
-	internal static readonly string[] TileReferenceOrder = { "wifi", "bluetooth", "brightness", "airplane", "notifications", "theme", "maps", "project", "connect", "battery", "nightlight" };
+	internal static readonly string[] TileReferenceOrder = { "wifi", "bluetooth", "brightness", "airplane", "notifications", "theme", "maps", "project", "connect", "battery", "focus", "nightlight" };
 
 	internal static readonly IReadOnlyDictionary<string, string> MetroRouteContracts = new Dictionary<string, string>(StringComparer.Ordinal)
 	{
@@ -445,7 +445,8 @@ public sealed partial class ActionCenter
 		["battery"] = "settings:" + BatterySaverSettingsTarget,
 		["settings"] = "launcher:pc-settings|shift:" + SettingsHomeTarget,
 		["power"] = "launcher:power-menu",
-		["nightlight"] = "settings:" + NightLightSettingsTarget
+		["focus"] = "launcher:mode|menu:modes",
+		["nightlight"] = "launcher:evening-light|menu:modes"
 	};
 
 	// The footer's two actions (with the same route contracts they had as tiles).
@@ -873,7 +874,7 @@ public sealed partial class ActionCenter
 
 		AddMetroTile("wifi", "Wi-Fi", System.Windows.Media.Color.FromRgb(0, 160, 231), ToggleWifi, () => _wifiStatus, () => _wifiOn, () => _qaRadios ?? NetCaps.HasWifi);
 		AddMetroTile("bluetooth", "Bluetooth", System.Windows.Media.Color.FromRgb(116, 54, 214), ToggleBluetooth, () => _bluetoothStatus, () => _btOn);
-		AddMetroTile("brightness", "Brightness", System.Windows.Media.Color.FromRgb(0, 126, 229), CycleMetroBrightness, () => _brightnessAvailable ? $"{Math.Round(_brightness?.Value ?? 0.0)}%" : "Unavailable", null, () => _brightnessAvailable, laptopOnly: true);
+		AddMetroTile("brightness", "Brightness", System.Windows.Media.Color.FromRgb(0, 126, 229), CycleMetroBrightness, () => _brightnessAvailable ? $"{Math.Round(_brightness?.Value ?? 0.0)}%" : "Unavailable", null, () => _brightnessAvailable && !Look.Premium, laptopOnly: true);   // (the slider below does the same)
 		// "Airplane mode" does not fit the 73 DIP label width at 12 px SemiBold; the full name is the tooltip and automation name
 		AddMetroTile("airplane", "Airplane", System.Windows.Media.Color.FromRgb(207, 32, 86), ToggleAirplane, () => _airplaneStatus, () => _airplaneOn, () => _qaRadios ?? NetCaps.RadiosPresent, fullName: "Airplane mode");
 		// Windows' own notification center (Win+N); the launcher shows no notifications of its own
@@ -884,13 +885,35 @@ public sealed partial class ActionCenter
 		AddMetroTile("project", "Project", System.Windows.Media.Color.FromRgb(0, 126, 229), OpenProject, () => _projectConnected ? "Connected" : "Disconnected", () => _projectConnected);
 		AddMetroTile("connect", "Connect", System.Windows.Media.Color.FromRgb(100, 48, 210), OpenConnect, () => string.Empty, null, () => _extraTiles);
 		AddMetroTile("battery", "Battery saver", System.Windows.Media.Color.FromRgb(0, 155, 170), () => OpenExternal("Battery saver", BatterySaverSettingsTarget, PowerSleepSettingsTarget), () => _batteryStatus, () => _batterySaver, () => _isLaptop, laptopOnly: true);
-		AddMetroTile("nightlight", "Night light", System.Windows.Media.Color.FromRgb(58, 95, 196), () => OpenExternal("Night light", NightLightSettingsTarget, DisplaySettingsTarget), () => string.Empty, null, () => _isLaptop && IsNightLightSupported(), laptopOnly: true);
+		AddMetroTile("focus", "Focus", System.Windows.Media.Color.FromRgb(104, 82, 196), () => { WorkModes.Toggle(); return Task.CompletedTask; }, FocusStatus, () => WorkModes.Now != null, () => Look.Premium || _extraTiles);
+		AddMetroTile("nightlight", Look.Premium ? "Evening light" : "Evening", System.Windows.Media.Color.FromRgb(196, 110, 40), () => { EveningLight.Toggle(); return Task.CompletedTask; }, EveningLight.Status, () => EveningLight.Lit, () => Look.Premium || _isLaptop || _extraTiles, fullName: "Evening light");
 		ArrangeMetroTiles();
 		RefreshMetroTileStates(animate: false);
 	}
 
 	// Diagnostics: the Mac's round signs without its menu bar.
 	internal static bool? QaMac;
+
+	private static string FocusStatus()
+	{
+		if (WorkModes.Now is not WorkModes.Running r)
+		{
+			return "Off";
+		}
+		string left = WorkModes.Short();
+		return r.Mode.Id == "focus" ? left.Length > 0 ? left : "On" : r.Mode.Name + (left.Length > 0 && r.Mode.Name.Length < 8 ? ", " + left : "");
+	}
+
+	private static ActionCenter? _last;
+
+	// A mode or the evening light began or ended while the panel is open.
+	internal static void TilesChanged()
+	{
+		if (_last is { IsVisible: true } panel)
+		{
+			panel.RefreshMetroTileStates(animate: true);
+		}
+	}
 
 	private void AddMetroTile(
 		string id,
@@ -1019,6 +1042,14 @@ public sealed partial class ActionCenter
 			e.Handled = true;
 			await RunMetroTileAsync(tile);
 		};
+		if (id is "focus" or "nightlight")
+		{
+			root.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
+			{
+				e.Handled = true;
+				ShowModeMenu(root);
+			};
+		}
 		root.KeyDown += async delegate(object _, System.Windows.Input.KeyEventArgs e)
 		{
 			if ((e.Key == Key.Enter || e.Key == Key.Space) && !tile.Busy)
@@ -1405,6 +1436,7 @@ public sealed partial class ActionCenter
 		int generation = ++_animationGeneration;
 		// The visible tiles and sliders come from cached state (the battery read is cheap, the radios and the brightness
 		// availability are the last known), so the async snapshot rarely changes the height after the panel is up.
+		_last = this;
 		_isLaptop = SafeIsLaptop();
 		_projectConnected = System.Windows.Forms.Screen.AllScreens.Length > 1;
 		ApplyMetroTheme();
@@ -1972,9 +2004,16 @@ public sealed partial class ActionCenter
 			case "power":
 				stroke("M 12,1.5 L 12,11.5 M 6.3,5.3 C 2.4,8.5 2.5,14.8 6.4,18 C 10,21 15.5,20.4 18.5,16.8 C 21.5,13.1 20.6,8 17.7,5.3", 1.9);
 				break;
+			case "focus":
+				// a target: one thing in the middle
+				canvas.Children.Add(new Ellipse { Width = 17.6, Height = 17.6, Stroke = System.Windows.Media.Brushes.White, StrokeThickness = 1.6 });
+				Canvas.SetLeft(canvas.Children[^1], 3.2); Canvas.SetTop(canvas.Children[^1], 3.2);
+				canvas.Children.Add(new Ellipse { Width = 6.4, Height = 6.4, Fill = System.Windows.Media.Brushes.White });
+				Canvas.SetLeft(canvas.Children[^1], 8.8); Canvas.SetTop(canvas.Children[^1], 8.8);
+				break;
 			case "nightlight":
-				fill("M 16.5,17 C 11,18 7,14 8,8.5 C 4.5,10 3.5,14.5 5.8,18 C 8.5,22 14.5,22 18,18 Z");
-				stroke("M 18,2 L 18,5 M 14.7,3.3 L 16.3,4.9 M 21.3,3.3 L 19.7,4.9", 1.35);
+				// the sun going down
+				stroke("M 2.5,17 L 21.5,17 M 6.6,17 A 5.4,5.4 0 0 1 17.4,17 M 12,5 L 12,8 M 4.6,9.2 L 6.5,11 M 19.4,9.2 L 17.5,11 M 7,20.6 L 17,20.6", 1.6);
 				break;
 			case "volume":
 				return CreateVolumeGlyph(3, muted: false, size);

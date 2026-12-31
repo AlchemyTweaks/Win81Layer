@@ -16,7 +16,7 @@ internal static partial class PcHubDiagnostics
 	private static void StyleChecks()
 	{
 		StyleKind[] kinds = Look.Premium ? new[] { StyleKind.Mac, StyleKind.Windows11 } : new[] { StyleKind.Windows81, StyleKind.Windows7 };
-		string[] pages = { "home", "appearance", "taskbar", "start", "launcher" };
+		string[] pages = { "home", "appearance", "taskbar", "start", "launcher", "modes", "displays/evening" };
 		foreach (StyleKind kind in kinds)
 		{
 			foreach (bool dark in new[] { true, false })
@@ -38,10 +38,10 @@ internal static partial class PcHubDiagnostics
 					Show(w);
 					foreach (string page in dark ? pages : new[] { "appearance", "taskbar" })
 					{
-						w.QaRender(Path.Combine(_out, name + "-" + page + ".png"), page, 980.0, 760.0);
+						w.QaRender(Path.Combine(_out, name + "-" + page.Replace('/', '-') + ".png"), page, 980.0, 760.0);
 						if (dark)
 						{
-							w.QaRenderTall(Path.Combine(_out, name + "-" + page + "-tall.png"), page, 748.0);
+							w.QaRenderTall(Path.Combine(_out, name + "-" + page.Replace('/', '-') + "-tall.png"), page, 748.0);
 						}
 					}
 					if (dark)

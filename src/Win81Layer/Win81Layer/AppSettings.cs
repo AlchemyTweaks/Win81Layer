@@ -396,6 +396,30 @@ public sealed class AppSettings
 	// Closed programs come back when the game ends.
 	public bool SlipReopen { get; set; } = true;
 
+	// Focus, study, winding down and recording (WorkModes): what the user changed in them, one "name=value" per line.
+	public string ModesKept { get; set; } = "";
+
+	// The screens get warmer in the evening (EveningLight): "Sun", "Hours" or "Always", how warm (kelvin) and how much darker
+	// (percent), and the programs (full paths, "|" between them) that keep the true colours.
+	public bool EveningLight { get; set; }
+
+	public string EveningWhen { get; set; } = "Sun";
+
+	public string EveningFrom { get; set; } = "21:00";
+
+	public string EveningTo { get; set; } = "07:00";
+
+	public int EveningKelvin { get; set; } = 3400;
+
+	public int EveningDim { get; set; }
+
+	public bool EveningNotGames { get; set; } = true;
+
+	public string EveningNot { get; set; } = "";
+
+	// Screens that take no orders about their brightness and are darker by their picture: "screen=percent|screen=percent".
+	public string ScreenDims { get; set; } = "";
+
 	public bool ClockShowDate { get; set; } = true;
 
 	public bool TaskbarSameOnAllDisplays { get; set; } = true;

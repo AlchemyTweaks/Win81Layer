@@ -308,6 +308,10 @@ internal sealed class WidgetWindow : Window
 	{
 		Show();
 		Order();
+		if (Widgets.Back)
+		{
+			Visibility = Visibility.Hidden;
+		}
 		if (_glass == null && GlassBack.On && !fresh)
 		{
 			_waits = true;   // it comes with its glass, not before

@@ -773,6 +773,23 @@ public sealed partial class ActionCenter : Window
 		ctx.IsOpen = true;
 	}
 
+	// The modes, from a right click on their tile.
+	private void ShowModeMenu(FrameworkElement at)
+	{
+		System.Windows.Controls.ContextMenu ctx = ModeMenu.Whole();
+		ctx.PlacementTarget = at;
+		ctx.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+		ctx.Closed += delegate
+		{
+			_menuOpen = false;
+			base.Topmost = true;
+			Dismiss("mode-menu closed");
+		};
+		_menuOpen = true;
+		base.Topmost = false;
+		ctx.IsOpen = true;
+	}
+
 	// --uxpaneltest: the panel as the laptop sees it (every tile, both sliders); returns the number of defined tiles.
 	internal static int QaRenderPanel(string outPath)
 	{

@@ -223,6 +223,12 @@ internal sealed class ShellClock : IDisposable
 		}
 		UiStallWatch.Mark("shell clock: " + Slipstream.Name);
 		try { Slipstream.Look(); } catch (Exception ex) { LogFailure(Slipstream.Name, ex); }
+		try
+		{
+			EveningLight.Front();
+			Veil.Look();
+		}
+		catch (Exception ex) { LogFailure("light and veil", ex); }
 		UiStallWatch.Mark("shell clock: minimized programs");
 		try { MinimizedRest.Tick(now); } catch (Exception ex) { LogFailure("Minimized programs", ex); }
 		bool lite = Lite.On;

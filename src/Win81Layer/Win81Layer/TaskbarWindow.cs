@@ -809,6 +809,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskViewBtn.Visibility = ((!s.ShowTaskView) ? Visibility.Collapsed : Visibility.Visible);
 		ActionCenterBtn.Visibility = ((!s.ShowActionCenter) ? Visibility.Collapsed : Visibility.Visible);
 		ApplyRoleButtons();
+		ApplyMode();
 		ApplyActionCenterPosition(s.ActionCenterPosition);
 		// The 8.1 notification icon is gated by the "Win8.1 app icons" toggle (reverts to the native MDL2 glyph when off),
 		// so the whole custom-icon set toggles together.

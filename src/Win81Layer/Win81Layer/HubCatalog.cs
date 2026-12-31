@@ -219,6 +219,7 @@ internal static class HubCatalog
 			new HubPage("sound", "Sound", "Ήχος", 3, '', "#D24726", "audio volume speakers headphones microphone|ήχος ένταση ηχεία ακουστικά μικρόφωνο"),
 			new HubPage("sound/apps", "App volume", "Ένταση εφαρμογών", 0, '', "#D24726", "mixer per app volume|μίκτης ένταση εφαρμογής", "sound"),
 			new HubPage("displays", "Displays", "Οθόνες", 3, '', "#007EE5", "monitor screen brightness resolution|οθόνη φωτεινότητα ανάλυση"),
+			new HubPage("displays/evening", "Evening light", "Βραδινό φως", 0, '\uE706', "#007EE5", "warm screen blue light flux night colour temperature kelvin sunset|ζεστή οθόνη μπλε φως νύχτα ηλιοβασίλεμα", "displays"),
 			new HubPage("power", "Power & sleep", "Παροχή ενέργειας και αναστολή", 3, '', "#00A300", "battery energy timeout shutdown|μπαταρία ενέργεια τερματισμός αναστολή"),
 			new HubPage("power/plans", "Power plans", "Σχέδια παροχής ενέργειας", 0, '', "#00A300", "all plans schemes|όλα τα σχέδια", "power"),
 			new HubPage("mouse", "Mouse", "Ποντίκι", 3, '', "#3A5FC4", "pointer cursor click wheel scroll|δείκτης κέρσορας κλικ ροδέλα κύλιση"),
@@ -233,6 +234,7 @@ internal static class HubCatalog
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
 			new HubPage("files", "Files", "Αρχεία", 4, '\uE8B7', "#2F6FA8", "file explorer folders finder windows own native tabs explorer|αρχεία φάκελοι εξερεύνηση αρχείων παράθυρα καρτέλες"),
 			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
+			new HubPage("modes", "Focus and modes", "Συγκέντρωση και λειτουργίες", 4, '\uE7B3', "#6852C4", "focus study pomodoro sleep bedtime wind down recording do not disturb dim timer|συγκέντρωση μελέτη διάβασμα ύπνος εγγραφή μην ενοχλείτε χρονόμετρο"),
 			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
 			new HubPage("taskbar/icons", "App icons beside the clock", "Εικονίδια δίπλα στο ρολόι", 0, '\uE71D', "#008299", "tray notification area icons hidden arrow|εικονίδια ειδοποίηση περιοχή βέλος", "taskbar"),
 			new HubPage("notifications", "Notifications", "Ειδοποιήσεις", 5, '', "#CF2056", "notification toast banners alerts|ειδοποιήσεις μηνύματα"),
@@ -282,6 +284,8 @@ internal static class HubCatalog
 		bool power = caps == null || caps.PageAvailable("powersleep") || caps.CplAllowed("powercfg.cpl");
 		return r.Id switch
 		{
+			// on their page only at times: the search leads to the row they come under
+			"modes.today" or "modes.work" or "modes.rest" or "modes.rounds" or "modes.longrest" or "modes.sound" or "modes.all" or "modes.from" or "modes.until" or "evening.off" or "evening.from" or "evening.to" => false,
 			"home.wifi" or "network.wifitoggle" => caps?.HasWifi == true,
 			"network.wifi" => caps == null || caps.HasWifi,
 			"network.allwireless" => caps?.HasRadios == true,
@@ -356,6 +360,7 @@ internal static class HubCatalog
 			"colors" => "appearance/colors",
 			"experiments" => "launcher/experiments",
 			"diag" => "launcher/diagnostics",
+			"evening" => "displays/evening",
 			"access" => "accessibility",
 			_ => page
 		};
@@ -663,6 +668,46 @@ internal static class HubCatalog
 			R("habits.pins", "Learning", "Pins on the taskbar and in Start", "Καρφιτσωμένα στη γραμμή εργασιών και στην Έναρξη", "suggest automatic pins|προτάσεις αυτόματα καρφιτσώματα", Ch),
 			R("habits.arrange", "Arrange", "Arrange everything by use", "Τακτοποίηση όλων με βάση τη χρήση", "order pins most used|σειρά πιο συχνά", Bt),
 			R("habits.forget", "What it knows", "Forget what it learned", "Διαγραφή όσων έμαθε", "delete habits history clear|διαγραφή ιστορικό", Bt),
+
+			// ---- Focus and modes
+			R("modes.focus", "Modes", "Focus", "Συγκέντρωση", "concentrate one window dim|εστίαση ένα παράθυρο", Bt),
+			R("modes.study", "Modes", "Study", "Μελέτη", "pomodoro timer rounds 25 5|διάβασμα χρονόμετρο γύροι", Bt),
+			R("modes.winddown", "Modes", "Wind down", "Χαλάρωση πριν τον ύπνο", "bedtime sleep night relax|ύπνος βράδυ", Bt),
+			R("modes.recording", "Modes", "Recording", "Εγγραφή", "record video presentation screen share obs|παρουσίαση βίντεο", Bt),
+			R("modes.today", "Modes", "Work today", "Εργασία σήμερα", "minutes focus today|λεπτά σήμερα", In),
+			R("modes.which", "What it does", "Mode", "Λειτουργία", "change mode|αλλαγή λειτουργίας", Ch),
+			R("modes.work", "What it does", "A round of work", "Ένας γύρος εργασίας", "pomodoro length minutes|διάρκεια λεπτά", Ch),
+			R("modes.rest", "What it does", "The rest after it", "Το διάλειμμα μετά", "break pause minutes|παύση λεπτά", Ch),
+			R("modes.rounds", "What it does", "Rounds", "Γύροι", "how many rounds|πόσοι γύροι", Ch),
+			R("modes.longrest", "What it does", "The longer rest", "Το μεγάλο διάλειμμα", "long break|μεγάλη παύση", Ch),
+			R("modes.sound", "What it does", "A sound when a round is over", "Ήχος στο τέλος κάθε γύρου", "bell chime|κουδούνι", Tg),
+			R("modes.dim", "What it does", "Everything but the window in use gets darker", "Σκουραίνουν όλα εκτός από το παράθυρο που χρησιμοποιείται", "dim background spotlight|σκίαση φόντο", Sl),
+			R("modes.all", "What it does", "On the other screens too", "Και στις άλλες οθόνες", "second monitor dim|δεύτερη οθόνη", Tg),
+			R("modes.quiet", "What it does", "Do not disturb", "Μην ενοχλείτε", "notifications silent focus assist|ειδοποιήσεις σίγαση", Tg),
+			R("modes.nocards", "What it does", "Put the widgets away", "Απόκρυψη των widgets", "desktop cards clean|καθαρή επιφάνεια εργασίας", Tg),
+			R("modes.warm", "What it does", "Light of the screens", "Φως των οθονών", "warm blue light|ζεστό μπλε φως", Ch),
+			R("modes.pause", "What it does", "Pause what plays when it begins", "Παύση όσων παίζουν στην αρχή", "music video stop|μουσική βίντεο", Tg),
+			R("modes.awake", "What it does", "Keep the screens and the computer on", "Οθόνες και υπολογιστής μένουν αναμμένοι", "awake no sleep caffeine|χωρίς αναστολή", Tg),
+			R("modes.ends", "What it does", "It ends", "Τελειώνει", "duration length timer|διάρκεια", Ch),
+			R("modes.sleep", "What it does", "The computer", "Ο υπολογιστής", "sleep timer turn off after|χρονοδιακόπτης ύπνου", Ch),
+			R("modes.hours", "By itself", "Begin by itself", "Ξεκινά μόνη της", "schedule automatic every day|πρόγραμμα αυτόματα κάθε μέρα", Tg),
+			R("modes.from", "By itself", "From", "Από", "start time|ώρα έναρξης", Ch),
+			R("modes.until", "By itself", "Until", "Έως", "end time|ώρα λήξης", Ch),
+			R("modes.card", "More", "Say when it begins and ends", "Ενημέρωση στην αρχή και στο τέλος", "message card|μήνυμα", Tg),
+			R("modes.evening", "More", "Evening light", "Βραδινό φως", "warm screen|ζεστή οθόνη", Dr),
+			R("modes.reset", "More", "Put this mode back", "Επαναφορά αυτής της λειτουργίας", "reset default|προεπιλογή", Bt),
+
+			// ---- Evening light
+			R("displays.evening", "Arrangement", "Evening light", "Βραδινό φως", "warm blue light night flux|ζεστό μπλε φως νύχτα", Dr),
+			R("evening.on", "Evening light", "Warmer screens in the evening", "Πιο ζεστές οθόνες το βράδυ", "blue light flux night light|μπλε φως νυχτερινός φωτισμός", Tg),
+			R("evening.off", "Evening light", "For tonight", "Για απόψε", "pause turn off until morning|παύση ως το πρωί", Bt),
+			R("evening.when", "Evening light", "When", "Πότε", "sunset sunrise hours schedule|ηλιοβασίλεμα ώρες πρόγραμμα", Ch),
+			R("evening.from", "Evening light", "From", "Από", "start time|ώρα έναρξης", Ch),
+			R("evening.to", "Evening light", "Until", "Έως", "end time|ώρα λήξης", Ch),
+			R("evening.warmth", "Evening light", "How warm", "Πόσο ζεστό", "colour temperature kelvin|θερμοκρασία χρώματος", Sl),
+			R("evening.dim", "Evening light", "Darker as well", "Και πιο σκούρο", "brightness dim|φωτεινότητα", Sl),
+			R("evening.games", "Where the colours must be right", "Not while a game is in front", "Όχι όσο παίζει παιχνίδι", "games colours|παιχνίδια χρώματα", Tg),
+			R("evening.not", "Where the colours must be right", "Not with a program", "Όχι με ένα πρόγραμμα", "photoshop video design exclude|εξαίρεση προγράμματος", Bt),
 
 			// ---- Slipstream
 			R("slipstream.on", "While you play", "Get out of the way of games", "Παραμερισμός για τα παιχνίδια", "slipstream game mode gaming performance fps mouse|παιχνίδια απόδοση ποντίκι", Tg),
