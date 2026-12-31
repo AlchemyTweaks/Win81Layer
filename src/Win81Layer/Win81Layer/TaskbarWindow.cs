@@ -3656,7 +3656,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		_orientedVertical = vertical;
-		ShapeSearch(_role != BarRole.Menu && !vertical && SettingsStore.Load().SearchShape == "Field");
+		ShapeSigns(_role != BarRole.Menu && !vertical && SettingsStore.Load().SearchShape == "Field");
 		ApplyBarShape();
 		ApplyBarSurface();
 		GridLength Auto = GridLength.Auto;
@@ -4677,7 +4677,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			}
 			try
 			{
-				tw.Icon = PcSettingsWindow.BuildGearIcon();
+				tw.Icon = (AppIconOverrides.On ? AppIconOverrides.ResolveByAumid(SettingsAumid) : null) ?? AppIconOverrides.Own(PcSettingsWindow.BuildGearIcon());   // (in the shape of the others)
 				tw.SeasonalKey = null;
 				return;
 			}
@@ -12281,13 +12281,19 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private void OnSearchClick(object sender, RoutedEventArgs e)
 	{
-		PulsePress(sender as UIElement);
+		if (_signs == "plain")
+		{
+			PulsePress(sender as UIElement);
+		}
 		RaiseSearch();
 	}
 
 	private void OnTaskViewClick(object sender, RoutedEventArgs e)
 	{
-		PulsePress(sender as UIElement);
+		if (!IsDockSign(TaskViewBtn))
+		{
+			PulsePress(sender as UIElement);
+		}
 		RaiseTaskView();
 	}
 

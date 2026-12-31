@@ -647,8 +647,8 @@
       </Button>
       <!-- the menu bar only: the app in front (TaskbarWindow.Mac.cs) -->
       <Button Name="FrontApp" Style="{StaticResource TrayGlyph}" Visibility="Collapsed" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Padding="9,0" MaxWidth="360" Foreground="{DynamicResource TB.Ink}" PreviewMouseLeftButtonUp="OnFrontApp" MouseRightButtonUp="OnFrontApp" />
-      <Button Name="SearchBtn" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Search" Width="44" Click="OnSearchClick" />
-      <Button Name="TaskViewBtn" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Task view" Width="44" Click="OnTaskViewClick" />
+      <Button Name="SearchBtn" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Search" Width="44" Click="OnSearchClick" />
+      <Button Name="TaskViewBtn" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Task view" Width="44" Click="OnTaskViewClick" />
     </StackPanel>
     <ItemsControl Name="PinnedHost" Grid.Column="3" ClipToBounds="True" ItemTemplate="{StaticResource PinnedButtonTemplate}">
       <ItemsControl.ItemsPanel>

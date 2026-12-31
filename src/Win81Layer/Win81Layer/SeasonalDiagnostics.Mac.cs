@@ -238,7 +238,17 @@ internal static partial class SeasonalDiagnostics
 					(Rect around, _, _) = with.QaIslands();
 					Rect sign = with.QaSearch();
 					SavePng(Zoom(scene, found, new Int32Rect(560, 0, 800, found.PixelHeight), 1080 - found.PixelHeight), Path.Combine(outDir, "dock-search-" + shape.ToLowerInvariant() + ".png"));
-					Check("dock-search-" + shape.ToLowerInvariant(), sign.Width == (shape == "Field" ? 148.0 : 44.0) && sign.Left >= around.Left - 1.0 && sign.Right < around.Right && Math.Abs(around.Left + around.Right - 1920.0) < 3.0 && over.QaSearch().Width == 0.0, $"{sign.Left:0}..{sign.Right:0} in {around.Left:0}..{around.Right:0}");
+					Check("dock-search-" + shape.ToLowerInvariant(), sign.Width == (shape == "Field" ? 148.0 : 48.0) && Math.Abs(around.Left + around.Right - 1920.0) < 1.0 && over.QaSearch().Width == 0.0, $"{sign.Left:0}..{sign.Right:0} in {around.Left:0}..{around.Right:0}");
+					string even = with.QaEven(around);
+					Check("dock-even-" + shape.ToLowerInvariant(), even.Length == 0, even);
+					if (shape == "Sign")
+					{
+						BitmapSource[] states = with.QaSignStates(1920.0);
+						for (int k = 0; k < states.Length; k++)
+						{
+							SavePng(Zoom(scene, states[k], new Int32Rect(740, 0, 320, found.PixelHeight), 1080 - found.PixelHeight), Path.Combine(outDir, "dock-state-" + k + ".png"));
+						}
+					}
 					with.Close();
 					over.Close();
 				}
@@ -658,6 +668,61 @@ public partial class TaskbarWindow
 
 	// The name the menu bar shows, and how many apps this bar has.
 	internal (string Front, int Apps) QaLive() => (FrontApp.Content as string ?? "", _visiblePinItems.Count + _visibleTasks.Count);
+
+	// What is not even on the dock: the ends of the island, the width of the places, the line the icons stand on. Empty: nothing.
+	internal string QaEven(Rect island)
+	{
+		FrameworkElement root = (FrameworkElement)base.Content;
+		FrameworkElement sign = (FrameworkElement)SearchBtn.Content;
+		List<FrameworkElement> places = Enumerable.Range(0, PinnedHost.Items.Count).Select(i => PinnedHost.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement).Concat(Enumerable.Range(0, TaskHost.Items.Count).Select(i => TaskHost.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement)).Where(p => p != null && p.ActualWidth > 0.0).ToList()!;
+		Rect Of(FrameworkElement e) => e.TransformToAncestor(root).TransformBounds(new Rect(0.0, 0.0, e.ActualWidth, e.ActualHeight));
+		Rect first = Of(SearchBtn), box = Of(sign), last = Of(places[^1]);
+		List<string> wrong = new List<string>();
+		void Same(string what, double a, double b)
+		{
+			if (Math.Abs(a - b) > 0.51)
+			{
+				wrong.Add($"{what} {a:0.0}/{b:0.0}");
+			}
+		}
+		Same("ends", first.Left - island.Left, island.Right - last.Right);
+		Same("middle of its place", box.Left + box.Right, first.Left + first.Right);
+		foreach (FrameworkElement p in places)
+		{
+			if (FindIcon(p) is FrameworkElement icon)
+			{
+				Same("line", Of(icon).Top + Of(icon).Bottom, box.Top + box.Bottom);
+				Same("icon in its place", Of(icon).Left + Of(icon).Right, Of(p).Left + Of(p).Right);
+			}
+			Same("widths", p.ActualWidth, places[0].ActualWidth);
+		}
+		Same("next to it", first.Right, Of(places[0]).Left);
+		return string.Join(", ", wrong.Distinct());
+	}
+
+	// The dock at rest, with the mouse on the search sign, with that pressed, and the same two for the first app.
+	internal BitmapSource[] QaSignStates(double width)
+	{
+		FrameworkElement root = (FrameworkElement)base.Content;
+		BitmapSource Shot()
+		{
+			root.UpdateLayout();
+			RenderTargetBitmap rtb = new RenderTargetBitmap((int)width, (int)HeightPx, 96.0, 96.0, PixelFormats.Pbgra32);
+			rtb.Render(root);
+			return rtb;
+		}
+		List<BitmapSource> all = new List<BitmapSource> { Shot() };
+		foreach (FrameworkElement place in new[] { SearchBtn, (FrameworkElement)PinnedHost.ItemContainerGenerator.ContainerFromIndex(0) })
+		{
+			Swell(place, now: true);
+			all.Add(Shot());
+			_swollen.Icon!.Opacity = 0.55;
+			all.Add(Shot());
+			_swollen.Icon!.Opacity = 1.0;
+		}
+		Swell(null, now: true);
+		return all.ToArray();
+	}
 
 	// The dock with the mouse on one of its icons; how much that one and its neighbour grew, where a click would not go to the
 	// place it is made in, and what is wrong with where the app's name stands.

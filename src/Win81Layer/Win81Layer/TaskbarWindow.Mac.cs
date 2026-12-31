@@ -127,8 +127,7 @@ public partial class TaskbarWindow
 		{
 			SearchBtn.Visibility = Visibility.Collapsed;
 		}
-		ShapeSearch(_role != BarRole.Menu && s.SearchShape == "Field" && _orientedVertical != true);
-		SearchBtn.Margin = _role == BarRole.Dock && _orientedVertical != true ? new Thickness(0.0, 6.0, 0.0, 0.0) : default;   // (on the line of the icons: the dock's window has room above them)
+		ShapeSigns(_role != BarRole.Menu && s.SearchShape == "Field" && _orientedVertical != true);
 		if (_role == BarRole.Menu)
 		{
 			TaskViewBtn.Visibility = Visibility.Collapsed;
@@ -138,34 +137,74 @@ public partial class TaskbarWindow
 
 	internal Rect QaSearch() => SearchBtn.IsVisible ? SearchBtn.TransformToAncestor(this).TransformBounds(new Rect(0.0, 0.0, SearchBtn.ActualWidth, SearchBtn.ActualHeight)) : new Rect(0.0, 0.0, 0.0, 0.0);
 
-	private bool _searchField;
+	private string _signs = "";
 
-	// The search button as a sign like the others, or as a small field with the word in it.
-	private void ShapeSearch(bool field)
+	private static readonly FontFamily SignFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+	// The search and task view buttons. On the dock each of them is an icon like the others: a place of the same width, on the
+	// same line, growing from its foot under the mouse and going dark when pressed. The search can be a small field instead.
+	private void ShapeSigns(bool field)
 	{
-		if (_searchField == field)
+		string shape = field ? "field" : _role == BarRole.Dock && HasIslands ? "dock" : "plain";
+		if (_signs == shape)
 		{
 			return;
 		}
-		_searchField = field;
-		if (!field)
+		_signs = shape;
+		bool dock = _role == BarRole.Dock && HasIslands;
+		ShapeSign(TaskViewBtn, "\uE7C4", dock);
+		ShapeSign(SearchBtn, "\uE721", dock);
+		if (_role == BarRole.Menu)
 		{
-			SearchBtn.Content = "\uE721";
-			SearchBtn.Width = 44.0;
-			SearchBtn.ClearValue(PaddingProperty);
-			return;
+			SearchBtn.Width = 32.0;
 		}
-		TextBlock sign = new TextBlock { Text = "\uE721", FontSize = 13.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 1.0, 8.0, 0.0) };
-		TextBlock word = new TextBlock { Text = "Search", FontFamily = MenuFont, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-		StackPanel both = new StackPanel { Orientation = Orientation.Horizontal };
-		both.Children.Add(sign);
-		both.Children.Add(word);
-		Border box = new Border { Child = both, Width = 132.0, Height = 30.0, CornerRadius = new CornerRadius(Look.Premium ? 15.0 : 0.0), Padding = new Thickness(12.0, 0.0, 12.0, 1.0), VerticalAlignment = VerticalAlignment.Center };
-		box.SetResourceReference(Border.BackgroundProperty, "TB.GlyphHover");
-		SearchBtn.Content = box;
-		SearchBtn.Width = 148.0;
-		SearchBtn.Padding = default;
+		if (field)
+		{
+			TextBlock sign = new TextBlock { Text = "\uE721", FontSize = 13.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 9.0, 0.0) };
+			TextBlock word = new TextBlock { Text = "Search", FontFamily = MenuFont, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 1.0) };
+			StackPanel both = new StackPanel { Orientation = Orientation.Horizontal };
+			both.Children.Add(sign);
+			both.Children.Add(word);
+			Style lit = new Style(typeof(Border));
+			lit.Setters.Add(new Setter(Border.BackgroundProperty, Look.Lift1));
+			foreach ((DependencyProperty when, Brush how) in new[] { (IsMouseOverProperty, (Brush)Look.Lift2), (System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Look.Lift3) })
+			{
+				DataTrigger at = new DataTrigger { Binding = new System.Windows.Data.Binding(when.Name) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) }, Value = true };
+				at.Setters.Add(new Setter(Border.BackgroundProperty, how));
+				lit.Triggers.Add(at);
+			}
+			SearchBtn.Content = new Border { Child = both, Style = lit, Width = 132.0, Height = 32.0, CornerRadius = new CornerRadius(Look.Premium ? 16.0 : 0.0), Padding = new Thickness(12.0, 0.0, 12.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+			SearchBtn.Width = 148.0;
+			SearchBtn.SetResourceReference(PaddingProperty, "TB.TileLift");
+			SearchBtn.Resources["TB.GlyphHover"] = SearchBtn.Resources["TB.GlyphPressed"] = Brushes.Transparent;
+		}
 	}
+
+	private static void ShapeSign(Button b, string sign, bool dock)
+	{
+		b.Resources.Clear();
+		if (Look.Premium)
+		{
+			b.FontFamily = SignFont;   // (the same glass as in the search window, with its handle on the same side)
+		}
+		if (!dock)
+		{
+			b.Content = sign;
+			b.Width = 44.0;
+			b.ClearValue(PaddingProperty);
+			return;
+		}
+		Border box = new Border { Background = Brushes.Transparent, Child = new TextBlock { Text = sign, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+		box.SetResourceReference(WidthProperty, "TB.IconSize");
+		box.SetResourceReference(HeightProperty, "TB.IconSize");
+		box.RenderTransformOrigin = new Point(0.5, 0.78);   // (the foot of the sign itself, which is smaller than its place)
+		box.RenderTransform = new ScaleTransform(1.0, 1.0);
+		b.Content = box;
+		b.Width = 48.0;
+		b.SetResourceReference(PaddingProperty, "TB.TileLift");
+	}
+
+	private bool IsDockSign(DependencyObject? place) => _signs == "dock" && (ReferenceEquals(place, SearchBtn) || ReferenceEquals(place, TaskViewBtn));
 
 	// ----- the menu bar: the app in front
 
@@ -497,7 +536,30 @@ public partial class TaskbarWindow
 	private void SetUpMagnify()
 	{
 		RootLayout.MouseMove += (_, _) => Swell(PlaceUnderMouse());
-		RootLayout.MouseLeave += (_, _) => Swell(null);
+		RootLayout.MouseLeave += (_, _) =>
+		{
+			Swell(null);
+			Dim(null);
+		};
+		if (_role == BarRole.Dock)
+		{
+			RootLayout.PreviewMouseLeftButtonDown += (_, _) => Dim(_swollen.Icon);
+			RootLayout.PreviewMouseLeftButtonUp += (_, _) => Dim(null);
+		}
+	}
+
+	private FrameworkElement? _dimmed;
+
+	// The icon that is pressed goes dark until it is let go.
+	private void Dim(FrameworkElement? icon)
+	{
+		if (ReferenceEquals(icon, _dimmed))
+		{
+			return;
+		}
+		_dimmed?.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140.0)) { EasingFunction = Motion.Decelerate, FillBehavior = FillBehavior.Stop });
+		_dimmed = icon;
+		icon?.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, TimeSpan.FromMilliseconds(50.0)) { EasingFunction = Motion.Decelerate });
 	}
 
 	private FrameworkElement? PlaceUnderMouse()
@@ -516,7 +578,7 @@ public partial class TaskbarWindow
 				}
 			}
 		}
-		return null;
+		return IsDockSign(SearchBtn) && SearchBtn.IsMouseOver ? SearchBtn : IsDockSign(TaskViewBtn) && TaskViewBtn.IsMouseOver ? TaskViewBtn : null;
 	}
 
 	private void Swell(FrameworkElement? place, bool now = false)
@@ -529,7 +591,7 @@ public partial class TaskbarWindow
 		{
 			Grow(_swollen.Icon, 1.0, now);
 		}
-		_swollen = (place, place == null ? null : FindIcon(place));
+		_swollen = (place, place == null ? null : place is Button { Content: Border box } ? box : FindIcon(place));
 		if (_swollen.Icon != null)
 		{
 			Grow(_swollen.Icon, SwellFor(_swollen.Icon.ActualWidth, place!.ActualWidth, SwellMost), now);
@@ -578,9 +640,9 @@ public partial class TaskbarWindow
 	// the next icons. An open app shows the pictures of its windows there, with their names.
 	private void OnNameOpening(object sender, ToolTipEventArgs e)
 	{
-		if (sender is FrameworkElement { ToolTip: string { Length: > 0 } name } button && (PinnedHost.IsAncestorOf(button) || TaskHost.IsAncestorOf(button)))
+		if (sender is FrameworkElement { ToolTip: string { Length: > 0 } name } button && (PinnedHost.IsAncestorOf(button) || TaskHost.IsAncestorOf(button) || IsDockSign(button)))
 		{
-			if (HwndsFor(button.DataContext).Item1.Count > 0)
+			if (!IsDockSign(button) && HwndsFor(button.DataContext).Item1.Count > 0)
 			{
 				e.Handled = true;
 				return;

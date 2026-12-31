@@ -151,6 +151,7 @@ public partial class TaskbarWindow
 			{
 				base.Resources["TB.BtnActive"] = Brushes.Transparent;
 				base.Resources["TB.BtnPressed"] = Brushes.Transparent;
+				base.Resources["TB.GlyphHover"] = base.Resources["TB.GlyphPressed"] = Brushes.Transparent;
 			}
 		}
 	}
