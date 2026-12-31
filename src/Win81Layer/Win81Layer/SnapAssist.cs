@@ -344,7 +344,7 @@ public sealed class SnapAssist : Window
 					continue;
 				}
 				GetWindowThreadProcessId(h, out var hp);
-				if (hp == own)
+				if (hp == own && !OwnWindows.Has(h))
 				{
 					continue;
 				}

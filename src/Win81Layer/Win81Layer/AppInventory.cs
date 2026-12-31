@@ -147,6 +147,23 @@ public static class AppInventory
 	// it never crops the transparent padding → tiny glyphs. Read the DIB bits directly to keep alpha. The
 	// DIB is BOTTOM-UP, so flip the rows to top-down (otherwise the icons render upside-down). Falls back
 	// to the old path for any non-32bpp handle.
+	[StructLayout(LayoutKind.Sequential)]
+	private struct BITMAPINFOHEADER
+	{
+		public int biSize, biWidth, biHeight;
+		public short biPlanes, biBitCount;
+		public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant, first, second, third;   // (and room for a palette or masks)
+	}
+
+	[DllImport("gdi32.dll")]
+	private static extern int GetDIBits(nint dc, nint bitmap, uint first, uint count, [Out] byte[] bits, ref BITMAPINFOHEADER info, uint usage);
+
+	[DllImport("user32.dll")]
+	private static extern nint GetDC(nint window);
+
+	[DllImport("user32.dll")]
+	private static extern int ReleaseDC(nint window, nint dc);
+
 	private static BitmapSource FromHBitmap(nint hbm)
 	{
 		try
@@ -155,13 +172,17 @@ public static class AppInventory
 			if (GetObject(hbm, Marshal.SizeOf<BITMAP>(), ref bm) != 0 && bm.bmBitsPixel == 32 && bm.bmBits != IntPtr.Zero && bm.bmWidth > 0 && bm.bmHeight > 0)
 			{
 				int stride = bm.bmWidth * 4;
-				int size = stride * bm.bmHeight;
-				byte[] src = new byte[size];
-				Marshal.Copy(bm.bmBits, src, 0, size);
-				byte[] top = new byte[size];
-				for (int y = 0; y < bm.bmHeight; y++)
+				// (icons are stored from the bottom up, thumbnails either way, and the bitmap does not say which: GDI knows, and
+				// hands the rows over from the top)
+				byte[] top = new byte[stride * bm.bmHeight];
+				BITMAPINFOHEADER head = new BITMAPINFOHEADER { biSize = 40, biWidth = bm.bmWidth, biHeight = -bm.bmHeight, biPlanes = 1, biBitCount = 32 };
+				nint dc = GetDC(IntPtr.Zero);
+				int rows;
+				try { rows = GetDIBits(dc, hbm, 0u, (uint)bm.bmHeight, top, ref head, 0u); }
+				finally { ReleaseDC(IntPtr.Zero, dc); }
+				if (rows != bm.bmHeight)
 				{
-					Array.Copy(src, (bm.bmHeight - 1 - y) * stride, top, y * stride, stride);
+					throw new InvalidOperationException("GetDIBits");
 				}
 				// The documentation says premultiplied, but icons come back with straight alpha. Read as premultiplied, every
 				// soft edge pixel is brighter than its alpha allows, and the edge turns hard and gets coloured specks.
@@ -1102,14 +1123,15 @@ public static class AppInventory
 	}
 
 	// The small picture Windows has made of a file before, or null: none is made for this, so no other program's code runs here.
-	internal static ImageSource? KeptThumbnail(string path, int px)
+	// (make: one is made, as in a folder of Explorer; only for a window of files)
+	internal static ImageSource? KeptThumbnail(string path, int px, bool make = false)
 	{
 		nint bitmap = IntPtr.Zero;
 		try
 		{
 			Guid iid = typeof(IShellItemImageFactory).GUID;
 			SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out IShellItemImageFactory factory);
-			factory.GetImage(new SIZE { cx = px, cy = px }, 0x8 | 0x10, out bitmap);   // SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY
+			factory.GetImage(new SIZE { cx = px, cy = px }, make ? 0x8 : 0x8 | 0x10, out bitmap);   // SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY
 			return bitmap == IntPtr.Zero ? null : FromHBitmap(bitmap);
 		}
 		catch
@@ -1380,7 +1402,7 @@ public static class AppInventory
 	}
 
 	// The smallest frame at least px (or the largest one), untrimmed.
-	private static BitmapSource? ExactIconFile(string path, int px)
+	internal static BitmapSource? ExactIconFile(string path, int px)
 	{
 		try
 		{
@@ -1404,7 +1426,7 @@ public static class AppInventory
 	}
 
 	// An exact-size HICON straight from the resource.
-	private static BitmapSource? ExactExtractIcon(string path, int iconIndex, int px)
+	internal static BitmapSource? ExactExtractIcon(string path, int iconIndex, int px)
 	{
 		nint[] icons = new nint[1];
 		try

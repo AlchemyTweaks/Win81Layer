@@ -35,7 +35,7 @@ internal static class AfterWindow
 			_wait = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1.0) };
 			_wait.Tick += delegate
 			{
-				Next next = Decide(ActivityWindow.IsOpen || PcSettingsWindow.IsOpen, IdleMaintenance.Live?.Busy ?? false, ShellClock.InputIdleMs(), ++_tried);
+				Next next = Decide(ActivityWindow.IsOpen || PcSettingsWindow.IsOpen || FilesWindow.IsOpen, IdleMaintenance.Live?.Busy ?? false, ShellClock.InputIdleMs(), ++_tried);
 				if (next == Next.Wait)
 				{
 					return;

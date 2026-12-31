@@ -921,7 +921,7 @@ public sealed class AppSwitcher : Window
 		foreach (var (hwnd, title) in WindowList.Enumerate(_hwnd))
 		{
 			GetWindowThreadProcessId(hwnd, out var pid);
-			if (pid != ownPid)
+			if (pid != ownPid || OwnWindows.Has(hwnd))
 			{
 				wins.Add((hwnd, title, WindowList.GetExePath(hwnd)));
 			}

@@ -4349,7 +4349,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		List<LiveWin> result = new List<LiveWin>();
 		foreach (var (hwnd, title) in WindowList.Enumerate(ownHwnd, pcSettings))
 		{
-			if ((sameAll || OnThisScreen(hwnd, device)) && (TrayReader.ProcessIdOf(hwnd) != ownPid || hwnd == pcSettings))
+			if ((sameAll || OnThisScreen(hwnd, device)) && (TrayReader.ProcessIdOf(hwnd) != ownPid || hwnd == pcSettings || OwnWindows.Has(hwnd)))
 			{
 				string exe = ExeFor(hwnd);
 				string aumid = (needAumid ? AumidForWindow(hwnd) : null);
@@ -10441,7 +10441,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			pid = PidForWindow(core);
 			exe = WindowList.GetExePath(core) ?? exe;
 		}
-		TaskProcessKind kind = ClassifyTaskProcess(pid, (int)_ownPid, ShellPid(), exe);
+		TaskProcessKind kind = OwnWindows.Has(hwnd) ? TaskProcessKind.SharedHost : ClassifyTaskProcess(pid, (int)_ownPid, ShellPid(), exe);
 		System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
 		{
 			Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]

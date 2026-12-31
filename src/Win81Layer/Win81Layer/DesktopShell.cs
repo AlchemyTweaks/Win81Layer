@@ -173,7 +173,7 @@ internal static class DesktopShell
 		}
 	}
 
-	internal static void CreateFile(ShellNewItem item, string name)
+	internal static void CreateFile(ShellNewItem item, string name, string? dir = null, Action<string>? made = null)
 	{
 		ShellLaunch.Run(delegate
 		{
@@ -188,7 +188,7 @@ internal static class DesktopShell
 					ext = typed;
 					name = Path.GetFileNameWithoutExtension(name);
 				}
-				string path = FileShell.UniquePath(DesktopDir, name, ext);
+				string path = FileShell.UniquePath(dir ?? DesktopDir, name, ext);
 				switch (item.Kind)
 				{
 				case ShellNewKind.FileName:
@@ -209,6 +209,8 @@ internal static class DesktopShell
 				}
 				// Announce just the new item; a whole-desktop UPDATEDIR re-enumerates every icon and flickers.
 				NotifyFlushedAsync(SHCNE_CREATE, path);
+				FileUndo.Made(path, false);
+				made?.Invoke(path);
 			}
 			catch (Exception ex)
 			{

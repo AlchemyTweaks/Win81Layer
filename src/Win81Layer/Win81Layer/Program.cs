@@ -60,13 +60,13 @@ internal static class Program
 	// The offscreen tests: App.OnShellStartup starts each of them read-only.
 	private static readonly string[] ReadOnlyTests =
 	{
-		"--explorer81test", "--contextmenutest", "--starttransitiontest", "--taskbar-runtime-test", "--taskbar-lifecycle-test",
+		"--contextmenutest", "--starttransitiontest", "--taskbar-runtime-test", "--taskbar-lifecycle-test",
 		"--uxpaneltest", "--compositionqueuetest", "--launchperformancetest", "--switcher-edge-test", "--clock-calendar-test",
 		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
 		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest",
 		"--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
 		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest",
-		"--findtest"
+		"--findtest", "--filestest"
 	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.

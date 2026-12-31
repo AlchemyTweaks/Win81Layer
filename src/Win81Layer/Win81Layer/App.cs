@@ -683,6 +683,7 @@ public partial class App : System.Windows.Application
 				TaskbarWorkArea.SettleDesktop();
 			}
 			_taskbar?.SyncRoles();
+			FilesWindow.Follow();
 			StartLogo.Apply();
 			Widgets.Apply(settings.DesktopWidgets);
 			TileMetrics.Scale = settings.TileScale;
@@ -1614,7 +1615,7 @@ public partial class App : System.Windows.Application
 			probe.Activate();
 			return;
 		}
-		if (e.Args.Contains("--explorer81test") || e.Args.Contains("--contextmenutest") || e.Args.Contains("--starttransitiontest") || e.Args.Contains("--taskbar-runtime-test") || e.Args.Contains("--taskbar-lifecycle-test") || e.Args.Contains("--uxpaneltest") || e.Args.Contains("--compositionqueuetest") || e.Args.Contains("--launchperformancetest") || e.Args.Contains("--switcher-edge-test") || e.Args.Contains("--clock-calendar-test") || e.Args.Contains("--sound-flyout-test") || e.Args.Contains("--network-flyout-test") || e.Args.Contains("--action-center-test") || e.Args.Contains("--directional-arrow-test") || e.Args.Contains("--weathertiletest") || e.Args.Contains("--metrotiletest") || e.Args.Contains("--flagtest") || e.Args.Contains("--win7starttest"))
+		if (e.Args.Contains("--contextmenutest") || e.Args.Contains("--starttransitiontest") || e.Args.Contains("--taskbar-runtime-test") || e.Args.Contains("--taskbar-lifecycle-test") || e.Args.Contains("--uxpaneltest") || e.Args.Contains("--compositionqueuetest") || e.Args.Contains("--launchperformancetest") || e.Args.Contains("--switcher-edge-test") || e.Args.Contains("--clock-calendar-test") || e.Args.Contains("--sound-flyout-test") || e.Args.Contains("--network-flyout-test") || e.Args.Contains("--action-center-test") || e.Args.Contains("--directional-arrow-test") || e.Args.Contains("--weathertiletest") || e.Args.Contains("--metrotiletest") || e.Args.Contains("--flagtest") || e.Args.Contains("--win7starttest"))
 		{
 			SettingsStore.ReadOnlyDiagnostics = true;
 		}
@@ -1684,6 +1685,14 @@ public partial class App : System.Windows.Application
 			try { code = FindDiagnostics.Run(e.Args[at + 1], e.Args.Skip(at + 2).ToArray()); }
 			catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[at + 1], "error.txt"), "FAIL " + ex); }
 			Shutdown(code);
+			return;
+		}
+		if (e.Args.Contains("--filestest"))
+		{
+			// Checks and pictures of the launcher's own windows of files, on files made for it. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			FilesDiagnostics.Begin(this, e.Args);
 			return;
 		}
 		if (e.Args.Contains("--mactest"))
@@ -1829,7 +1838,6 @@ public partial class App : System.Windows.Application
 		bool compositionQueueTest = e.Args.Contains("--compositionqueuetest");
 		bool dwmBlurGlassPolicyTest = e.Args.Contains("--dwmblurglasstest");
 		bool dwmBlurGlassDetach = e.Args.Contains("--dwmblurglassdetach");
-		bool explorer81Test = e.Args.Contains("--explorer81test");
 		bool contextMenuTest = e.Args.Contains("--contextmenutest");
 		bool startTransitionTest = e.Args.Contains("--starttransitiontest");
 		bool taskbarLayoutSelfTest = e.Args.Contains("--taskbar-layout-selftest");
@@ -1851,7 +1859,7 @@ public partial class App : System.Windows.Application
 		// Safety net: unconditionally resume any native host a PRIOR unclean exit may have left suspended (no-op if none).
 		// Skip for mutex-free diagnostic CLIs: they must not resume hosts intentionally suspended by the live shell.
 		// The isolated taskbar runtime test replaces the live shell, so it must recover stale suspension first.
-		if (!e.Args.Contains("--dwmdiag") && !e.Args.Contains("--dwmperf") && !e.Args.Contains("--flagtest") && !e.Args.Contains("--win7starttest") && !experimentAudit && !persistenceCli && !pcSettingsTest && !iconTest && !trayDump && !uxPanelTest && !compositionQueueTest && !dwmBlurGlassPolicyTest && !dwmBlurGlassDetach && !explorer81Test && !contextMenuTest && !startTransitionTest && !launchPerformanceTest && !clockCalendarTest && !soundFlyoutTest && !networkFlyoutTest && !actionCenterTest && !directionalArrowTest && !trayIconTest && !weatherTileTest && !pinDropTest)
+		if (!e.Args.Contains("--dwmdiag") && !e.Args.Contains("--dwmperf") && !e.Args.Contains("--flagtest") && !e.Args.Contains("--win7starttest") && !experimentAudit && !persistenceCli && !pcSettingsTest && !iconTest && !trayDump && !uxPanelTest && !compositionQueueTest && !dwmBlurGlassPolicyTest && !dwmBlurGlassDetach && !contextMenuTest && !startTransitionTest && !launchPerformanceTest && !clockCalendarTest && !soundFlyoutTest && !networkFlyoutTest && !actionCenterTest && !directionalArrowTest && !trayIconTest && !weatherTileTest && !pinDropTest)
 		{
 			try { NativeShell.ResumeAll(); } catch { }
 			BootTimeline.Mark("ResumeAll");
@@ -1885,11 +1893,6 @@ public partial class App : System.Windows.Application
 			}
 			catch (Exception ex) { Logger.Log("[pindroptest] failed: " + ex); }
 			Shutdown();
-			return;
-		}
-		if (explorer81Test)
-		{
-			Explorer81Diagnostics.Begin(this);
 			return;
 		}
 		if (contextMenuTest)

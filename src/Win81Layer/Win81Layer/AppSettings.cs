@@ -51,15 +51,15 @@ public sealed class AppSettings
 
 	// The launcher-owned Windows 8.1 Explorer keeps its two user-facing layout choices durable without affecting
 	// the native Explorer profile. Details uses a recycling GridView; Icons uses a larger recycling list row.
-	public string Explorer81ViewMode { get; set; } = "Details";
-
-	public bool Explorer81NavigationPane { get; set; } = true;
-
 	// FALSE (default) = the 8.1 composition uses the REAL native File Explorer: full functionality (view modes,
 	// copy/paste, drag-drop, multi-select, the complete Windows context menus) reskinned only with the 8.1 system
 	// icons (+ border where the OS allows it). TRUE re-enables the launcher's own lightweight 8.1 browser window
 	// (fewer features). The user chose native Explorer over the limited custom browser.
-	public bool Win81CustomExplorer { get; set; } = false;
+	// The launcher's own window for files opens for the folders that are opened from the launcher; off: Windows' File Explorer.
+	public bool OwnFiles { get; set; } = false;
+
+	// "": as the shell looks; or mac, windows11, windows81, windows7.
+	public string FilesStyle { get; set; } = "";
 
 	public bool ReplaceDesktopMenu { get; set; } = true;
 

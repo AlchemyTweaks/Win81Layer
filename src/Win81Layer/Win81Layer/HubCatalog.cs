@@ -231,6 +231,7 @@ internal static class HubCatalog
 			new HubPage("appearance/rest", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", 0, '', "#C72382", "dark rest night calm dim wallpaper|σκοτεινή ξεκούραση νύχτα ήρεμο θαμπό ταπετσαρία", "appearance"),
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
+			new HubPage("files", "Files", "Αρχεία", 4, '\uE8B7', "#2F6FA8", "file explorer folders finder windows own native tabs explorer|αρχεία φάκελοι εξερεύνηση αρχείων παράθυρα καρτέλες"),
 			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
 			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
 			new HubPage("taskbar/icons", "App icons beside the clock", "Εικονίδια δίπλα στο ρολόι", 0, '\uE71D', "#008299", "tray notification area icons hidden arrow|εικονίδια ειδοποίηση περιοχή βέλος", "taskbar"),
@@ -643,6 +644,19 @@ internal static class HubCatalog
 			R("taskbar.widgets", "Widgets", "Show widgets on the desktop", "Widgets στην επιφάνεια εργασίας", "widgets desktop cards gadgets clock calendar weather music notes photo web search bar macos|γραφικά στοιχεία κάρτες ρολόι ημερολόγιο καιρός μουσική σημειώσεις φωτογραφία", Tg),
 			R("taskbar.widgetadd", "Widgets", "Add widgets", "Προσθήκη widgets", "widget gallery choose add size|επιλογή προσθήκη μέγεθος", Bt),
 			R("taskbar.snap", "Windows", "Help me arrange windows", "Βοήθεια στη στοίχιση παραθύρων", "snap layouts assist halves thirds quarters edges side by side win z|στοίχιση παράθυρα μισά τέταρτα άκρες δίπλα δίπλα", Tg),
+
+			// ---- Files
+			R("files.on", "Windows", "Open folders in the launcher's own windows", "Άνοιγμα φακέλων στα παράθυρα του launcher", "file explorer finder custom own native win+e|εξερεύνηση αρχείων φάκελοι δικά μας παράθυρα", Tg),
+			R("files.style", "Windows", "Style of file windows", "Στυλ των παραθύρων αρχείων", "mac finder windows 11 8.1 7 look preset|στυλ μορφή προφίλ", Ch),
+			R("files.begin", "Windows", "New windows begin with", "Τα νέα παράθυρα ξεκινούν από", "start folder this pc downloads|αρχικός φάκελος λήψεις", Ch),
+			R("files.open", "Windows", "File window", "Παράθυρο αρχείων", "open files folders|άνοιγμα αρχεία φάκελοι", Bt),
+			R("files.view", "Folders", "How folders show", "Πώς φαίνονται οι φάκελοι", "view list icons columns tiles details|προβολή λίστα εικονίδια στήλες πλακίδια", Ch),
+			R("files.first", "Folders", "Folders before files", "Οι φάκελοι πριν από τα αρχεία", "sort folders first mixed|ταξινόμηση πρώτα φάκελοι", Tg),
+			R("files.ends", "Folders", "Show the endings of names", "Εμφάνιση των επεκτάσεων", "file name extensions|επεκτάσεις ονομάτων αρχείων", Tg),
+			R("files.hidden", "Folders", "Show hidden files", "Εμφάνιση κρυφών αρχείων", "hidden files folders|κρυφά αρχεία φάκελοι", Tg),
+			R("files.forget", "Folders", "Views of single folders", "Προβολές μεμονωμένων φακέλων", "reset folder views|επαναφορά προβολών φακέλων", Bt),
+			R("files.native", "Windows' File Explorer", "File Explorer of Windows", "Εξερεύνηση αρχείων των Windows", "native explorer|εγγενής εξερεύνηση", Bt),
+			R("files.options", "Windows' File Explorer", "Folder Options of Windows", "Επιλογές φακέλων των Windows", "folder options|επιλογές φακέλων", Bt),
 
 			// ---- Adapts to you
 			R("habits.on", "Learning", "Adapt to how I use the PC", "Προσαρμογή στον τρόπο που χρησιμοποιώ τον υπολογιστή", "learn habits track usage privacy|μαθαίνει συνήθειες χρήση απόρρητο", Tg),

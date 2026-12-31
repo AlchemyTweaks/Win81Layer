@@ -129,7 +129,8 @@ internal sealed unsafe class FileNames : IDisposable
 	}
 
 	// folders: null for both, or only folders, or only files.
-	internal Found? Find(string text, bool? folders, int max, CancellationToken stop)
+	// under: only what lies in this folder of this drive, or below it.
+	internal Found? Find(string text, bool? folders, int max, CancellationToken stop, (char Letter, uint Folder)? under = null)
 	{
 		long began = System.Diagnostics.Stopwatch.GetTimestamp();
 		if (NameQuery.Of(text) is not NameQuery q)
@@ -148,8 +149,10 @@ internal sealed unsafe class FileNames : IDisposable
 				d.CatchUp();
 			}
 			List<(Drive Drive, int From, int To)> parts = new List<(Drive, int, int)>();
+			uint only = under is { Folder: not Volume.Root } u ? u.Folder : 0u;
+			List<Drive> drives = under == null ? _drives : _drives.Where(d => d.Letter == under.Value.Letter).ToList();
 			const int Part = 131072;
-			foreach (Drive d in _drives)
+			foreach (Drive d in drives)
 			{
 				for (int i = 0; i < d.File.Count; i += Part)
 				{
@@ -157,9 +160,9 @@ internal sealed unsafe class FileNames : IDisposable
 				}
 			}
 			long count = 0;
-			Best all = new Best();
+			Best all = new Best(only);
 			object gate = new object();
-			Parallel.For(0, parts.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 6) }, () => new Best(), (i, state, mine) =>
+			Parallel.For(0, parts.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 6) }, () => new Best(only), (i, state, mine) =>
 			{
 				if (stop.IsCancellationRequested)
 				{
@@ -176,9 +179,9 @@ internal sealed unsafe class FileNames : IDisposable
 					all.Take(mine);
 				}
 			});
-			foreach (Drive d in _drives)
+			foreach (Drive d in drives)
 			{
-				Best more = new Best();
+				Best more = new Best(only);
 				d.SearchRest(q, folders, more);
 				count += more.Count;
 				all.Take(more);
@@ -215,6 +218,42 @@ internal sealed unsafe class FileNames : IDisposable
 		private readonly PriorityQueue<(int Score, Drive Drive, uint At), int> _q = new PriorityQueue<(int, Drive, uint), int>(Keep + 1);
 
 		internal long Count;
+
+		private readonly uint _under;
+
+		private Dictionary<uint, bool>? _in;
+
+		internal Best(uint under) => _under = under;
+
+		// Whether what this folder holds lies below the one that is searched; asked once for each folder.
+		internal bool Takes(Drive d, uint folder)
+		{
+			if (_under == 0u)
+			{
+				return true;
+			}
+			_in ??= new Dictionary<uint, bool> { [_under] = true, [Volume.Root] = false };
+			if (_in.TryGetValue(folder, out bool known))
+			{
+				return known;
+			}
+			List<uint> way = new List<uint>();
+			bool yes = false;
+			for (uint? f = folder; f is uint at && way.Count < 200; f = d.Above(at))
+			{
+				if (_in.TryGetValue(at, out bool there))
+				{
+					yes = there;
+					break;
+				}
+				way.Add(at);
+			}
+			foreach (uint w in way)
+			{
+				_in[w] = yes;
+			}
+			return yes;
+		}
 
 		internal int Least => _q.Count < Keep ? int.MinValue : _q.Peek().Score;
 
@@ -350,7 +389,7 @@ internal sealed unsafe class FileNames : IDisposable
 				if ((t.Kind & NamesFile.Wide) == 0 && (folders == null || folders == ((t.Kind & NamesFile.Dir) != 0)))
 				{
 					int score = q.Score(new ReadOnlySpan<byte>(names + start, (int)(stop - start)), (int)(pos - start), t, Letter);
-					if (score > int.MinValue && (fresh.Count == 0 || !fresh.ContainsKey(File.Rec[i])))
+					if (score > int.MinValue && (fresh.Count == 0 || !fresh.ContainsKey(File.Rec[i])) && best.Takes(this, File.Parent[i]))
 					{
 						best.Add(score, this, (uint)i);
 					}
@@ -381,7 +420,7 @@ internal sealed unsafe class FileNames : IDisposable
 				if (folders == null || folders == ((t.Kind & NamesFile.Dir) != 0))
 				{
 					int score = q.Score(new ReadOnlySpan<byte>(File.WideNames + start, (int)(stop - start)), (int)(pos - start), t, Letter);
-					if (score > int.MinValue && !fresh.ContainsKey(File.Rec[index]))
+					if (score > int.MinValue && !fresh.ContainsKey(File.Rec[index]) && best.Takes(this, File.Parent[index]))
 					{
 						best.Add(score, this, index);
 					}
@@ -403,13 +442,24 @@ internal sealed unsafe class FileNames : IDisposable
 						NamesFile.Trait t = c.Is;
 						t.Place = PlaceOf(c.Parent, fresh);
 						int score = q.Score(name, (int)found, t, Letter);
-						if (score > int.MinValue)
+						if (score > int.MinValue && best.Takes(this, c.Parent))
 						{
 							best.Add(score, this, rec | FreshBit);
 						}
 					}
 				}
 			}
+		}
+
+		// The folder a folder is in; null: it is gone.
+		internal uint? Above(uint folder)
+		{
+			if (Fresh.TryGetValue(folder, out Change? c))
+			{
+				return c.Gone ? null : c.Parent;
+			}
+			int i = File.Find(folder);
+			return i < 0 ? null : File.Parent[i];
 		}
 
 		private byte PlaceOf(uint parent, Dictionary<uint, Change> fresh)

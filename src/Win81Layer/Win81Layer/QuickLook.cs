@@ -155,6 +155,16 @@ internal static class QuickLook
 		});
 	}
 
+	// From one of the launcher's own windows of files, which says itself what is chosen in it.
+	internal static void Look(IReadOnlyList<string> paths, nint window)
+	{
+		_asked++;
+		_from = window;
+		Show(paths, window);
+	}
+
+	internal static bool LooksAt(nint window) => _open && _from == window;
+
 	// What is chosen in that window, asked away from the UI thread; the last question wins.
 	private static void Ask(nint window, int waitMs)
 	{
@@ -214,7 +224,7 @@ internal static class QuickLook
 		if (!ReferenceEquals(click, _click))
 		{
 			_click = click;
-			if (_window is { IsMouseOver: false })
+			if (_window is { IsMouseOver: false } && FilesWindow.Of(_from) == null)
 			{
 				Ask(_from, 80);
 			}

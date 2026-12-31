@@ -116,29 +116,6 @@
           </Setter.Value>
         </Setter>
       </Style>
-      <Style x:Key="ExplorerQuickAccessButton" TargetType="{x:Type Button}">
-        <Setter Property="Width" Value="22" />
-        <Setter Property="Height" Value="23" />
-        <Setter Property="Padding" Value="2" />
-        <Setter Property="Background" Value="#00FFFFFF" />
-        <Setter Property="BorderBrush" Value="#00FFFFFF" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="FrameworkElement.FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
-        <Setter Property="Template">
-          <Setter.Value>
-            <ControlTemplate TargetType="{x:Type Button}">
-              <Border Name="Bd" Background="{TemplateBinding Control.Background}" BorderBrush="{TemplateBinding Control.BorderBrush}" BorderThickness="{TemplateBinding Control.BorderThickness}" CornerRadius="{x:Static look:Look.SmallRadius}">
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
-              <ControlTemplate.Triggers>
-                <Trigger Property="UIElement.IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Border.Background" Value="#35FFFFFF" /><Setter TargetName="Bd" Property="Border.BorderBrush" Value="#50FFFFFF" /></Trigger>
-                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Border.Background" Value="#55000000" /></Trigger>
-              </ControlTemplate.Triggers>
-            </ControlTemplate>
-          </Setter.Value>
-        </Setter>
-      </Style>
       <Style x:Key="AeroCaptionButton" TargetType="{x:Type Button}" BasedOn="{StaticResource CaptionButton}">
         <Setter Property="Width" Value="28" />
         <Setter Property="Height" Value="21" />
@@ -203,12 +180,6 @@
       <Border Name="TitleBar" Grid.Row="0" Background="{DynamicResource WindowAccent}">
         <Grid>
           <Border Name="AeroTopHighlight" Height="1" VerticalAlignment="Top" Margin="1,0" Background="#80FFFFFF" Visibility="Collapsed" IsHitTestVisible="False" />
-          <StackPanel Name="ExplorerQuickAccess" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-            <Image Source="pack://application:,,,/Assets/win81icons/thispc.ico" Width="16" Height="16" Margin="0,0,2,0" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" />
-            <Button Style="{StaticResource ExplorerQuickAccessButton}" ToolTip="Properties" Click="OnExplorerProperties"><Image Source="pack://application:,,,/Assets/win81icons/explorer81/properties-16.png" Width="16" Height="16" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Button>
-            <Button Style="{StaticResource ExplorerQuickAccessButton}" ToolTip="New folder" Click="OnExplorerNewFolder"><Image Source="pack://application:,,,/Assets/win81icons/explorer81/folder-16.png" Width="16" Height="16" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Button>
-            <Button Width="18" Style="{StaticResource ExplorerQuickAccessButton}" ToolTip="Customize Quick Access Toolbar" Click="OnExplorerQuickAccessMenu"><Path Data="M 3,5 L 7,9 L 11,5" Stroke="#FF333333" StrokeThickness="1" Stretch="None" /></Button>
-          </StackPanel>
           <Image Name="CaptionIcon" Source="pack://application:,,,/Assets/start81_16.png" Width="16" Height="16" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" PreviewMouseLeftButtonDown="OnCaptionIconMouseDown" />
           <TextBlock Name="TitleText" Foreground="#FFFFFFFF" FontFamily="Segoe UI" FontSize="12" FontWeight="Normal" HorizontalAlignment="Left" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="31,0,112,0" IsHitTestVisible="False" Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" />
           <StackPanel Name="CaptionHost" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">

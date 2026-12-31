@@ -13,6 +13,8 @@ internal static class FileShell
 
 	private const uint SHCNE_CREATE = 2u;
 
+	private const uint SHCNE_MKDIR = 8u;
+
 	private const uint SHCNE_RENAMEFOLDER = 0x20000u;
 
 	private const uint SHCNF_PATHW = 5u;
@@ -137,6 +139,10 @@ internal static class FileShell
 	{
 		ShellLaunch.Run(delegate
 		{
+			if (FileBrowser.TryOpenFolder(path))
+			{
+				return;
+			}
 			try
 			{
 				// As a double-click does: the program starts in its own folder, and when Windows cannot open the file it says why.
@@ -209,6 +215,14 @@ internal static class FileShell
 	// Run on a ShellLaunch (STA) worker. The running Explorer opens the parent folder and selects the item, so no
 	// explorer.exe process is created; "explorer.exe /select," stays as the fallback.
 	internal static void RevealInExplorer(string path)
+	{
+		if (!FileBrowser.TryShowLocation(path))
+		{
+			RevealInWindows(path);
+		}
+	}
+
+	internal static void RevealInWindows(string path)
 	{
 		if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
 		{
@@ -426,18 +440,138 @@ internal static class FileShell
 	// forever: past the Recycle Bin (Shift + Delete); Windows asks first.
 	internal static void Recycle(System.Collections.Generic.IReadOnlyList<string> paths, bool forever = false)
 	{
-		Work("recycle", delegate
+		if (!Stay(paths))
 		{
-			Stopwatch watch = Stopwatch.StartNew();
-			SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
+			Work("recycle", delegate { RecycleNow(paths, forever); });
+		}
+	}
+
+	// Tells the user about a folder that stays where it is; true: there is one, and nothing is done.
+	private static bool Stay(System.Collections.Generic.IReadOnlyList<string> paths)
+	{
+		if (FileKnown.Stays(paths) is not string which)
+		{
+			return false;
+		}
+		Tell("It stays where it is", which + " is a place Windows and other programs look for, so it is not deleted, moved or renamed from here.");
+		return true;
+	}
+
+	internal static void RecycleNow(System.Collections.Generic.IReadOnlyList<string> paths, bool forever)
+	{
+		if (paths.Count == 0)
+		{
+			return;
+		}
+		Stopwatch watch = Stopwatch.StartNew();
+		SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
+		{
+			wFunc = FO_DELETE,
+			pFrom = string.Join('\0', paths) + "\0\0",
+			fFlags = forever ? (ushort)0 : (ushort)(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | (QaQuiet ? FOF_QUIET : 0))
+		};
+		int rc = SHFileOperation(ref op);
+		Logger.Log($"recycle: {paths.Count} item(s) in {watch.ElapsedMilliseconds} ms, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
+		if (!forever)
+		{
+			FileUndo.Recycled(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(paths, p => !FileUndo.There(p))));
+		}
+	}
+
+	internal static bool QaQuiet;   // the tests show no window
+
+	private const int FOF_QUIET = 0x4 | 0x10 | 0x400;   // no progress, no questions, no errors
+
+	// Each to a place of its own, as it was before (the way back of a move).
+	internal static void MoveEach((string From, string To)[] each)
+	{
+		if (each.Length == 0)
+		{
+			return;
+		}
+		SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
+		{
+			wFunc = FO_MOVE,
+			pFrom = string.Join('\0', System.Linq.Enumerable.Select(each, e => e.From)) + "\0\0",
+			pTo = string.Join('\0', System.Linq.Enumerable.Select(each, e => e.To)) + "\0\0",
+			fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | 0x1 | (QaQuiet ? FOF_QUIET : 0))   // FOF_MULTIDESTFILES
+		};
+		int rc = SHFileOperation(ref op);
+		Logger.Log($"move back: {each.Length} item(s), rc={rc}");
+	}
+
+	// Files copied or moved into a folder: Windows does it and shows how far it is, asks when a name is taken, and so on.
+	internal static (int Rc, bool Stopped) Bring(string[] from, string destDir, bool move)
+	{
+		bool samePlace = Array.TrueForAll(from, f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), destDir.Length > 3 ? destDir.TrimEnd('\\') : destDir, StringComparison.OrdinalIgnoreCase));
+		if (move && (samePlace || Stay(from)))
+		{
+			return (0, false);
+		}
+		(string From, string To)[] plan = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(from, f => (f, Path.Combine(destDir, Path.GetFileName(f.TrimEnd('\\'))))));
+		bool[] free = Array.ConvertAll(plan, p => !FileUndo.There(p.To));
+		System.Collections.Generic.HashSet<string>? before = null;
+		if (samePlace)
+		{
+			try { before = new System.Collections.Generic.HashSet<string>(Directory.EnumerateFileSystemEntries(destDir), StringComparer.OrdinalIgnoreCase); }
+			catch { }
+		}
+		SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
+		{
+			wFunc = move ? FO_MOVE : FO_COPY,
+			pFrom = string.Join('\0', from) + "\0\0",
+			pTo = destDir + "\0\0",
+			// Pasting next to the original makes "name - Copy"; without this flag Windows refuses.
+			fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (samePlace ? FOF_RENAMEONCOLLISION : 0) | (QaQuiet ? FOF_QUIET : 0))
+		};
+		int rc = SHFileOperation(ref op);
+		// For Ctrl+Z: what came to a place that was free, and is there now
+		if (samePlace && before != null)
+		{
+			try
 			{
-				wFunc = FO_DELETE,
-				pFrom = string.Join('\0', paths) + "\0\0",
-				fFlags = forever ? (ushort)0 : (ushort)(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
-			};
-			int rc = SHFileOperation(ref op);
-			Logger.Log($"recycle: {paths.Count} item(s) in {watch.ElapsedMilliseconds} ms, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
-		});
+				// ("name - Copy.txt": nothing else that came in the meantime)
+				FileUndo.Copied(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Take(System.Linq.Enumerable.Where(Directory.EnumerateFileSystemEntries(destDir), p => !before.Contains(p) && Array.Exists(from, f => CopyOf(f, p))), from.Length)));
+			}
+			catch { }
+		}
+		else if (!samePlace)
+		{
+			System.Collections.Generic.List<(string, string)> did = new System.Collections.Generic.List<(string, string)>();
+			for (int i = 0; i < plan.Length; i++)
+			{
+				if (free[i] && FileUndo.There(plan[i].To) && (!move || !FileUndo.There(plan[i].From)))
+				{
+					did.Add(plan[i]);
+				}
+			}
+			if (move)
+			{
+				FileUndo.Moved(did);
+			}
+			else
+			{
+				FileUndo.Copied(did.ConvertAll(d => d.Item2));
+			}
+		}
+		return (rc, op.fAnyOperationsAborted);
+	}
+
+	private static bool CopyOf(string of, string made)
+	{
+		string name = Path.GetFileName(of.TrimEnd('\\')), other = Path.GetFileName(made);
+		return Directory.Exists(made) ? other.StartsWith(name + " - ", StringComparison.OrdinalIgnoreCase)
+			: other.StartsWith(Path.GetFileNameWithoutExtension(name) + " - ", StringComparison.OrdinalIgnoreCase) && Path.GetExtension(other).Equals(Path.GetExtension(name), StringComparison.OrdinalIgnoreCase);
+	}
+
+	internal static void Appeared(string path, bool folder) => Notify(folder ? SHCNE_MKDIR : SHCNE_CREATE, path);
+
+	internal static void LinksIn(string[] targets, string dir)
+	{
+		foreach (string t in targets)
+		{
+			WriteShortcut(dir, StemOf(t) + " - Shortcut", t);
+		}
 	}
 
 	// The ending Explorer does not show in the name (always for shortcuts; for the rest when "File name extensions" is off).
@@ -514,6 +648,10 @@ internal static class FileShell
 			{
 				return "This item is no longer there.";
 			}
+			if (folder && FileKnown.Stays(new[] { path }) != null)
+			{
+				return "Windows and other programs look for this folder by its name, so it keeps it.";
+			}
 			string dest = Path.Combine(dir, newName);
 			bool sameFile = string.Equals(dest, path, StringComparison.OrdinalIgnoreCase);   // only capitals change
 			if (!sameFile && (File.Exists(dest) || Directory.Exists(dest)))
@@ -529,6 +667,7 @@ internal static class FileShell
 				File.Move(path, dest);
 			}
 			Notify(folder ? SHCNE_RENAMEFOLDER : SHCNE_RENAMEITEM, path, dest);
+			FileUndo.Renamed(path, dest);
 			return null;
 		}
 		catch (Exception ex)
@@ -717,19 +856,11 @@ internal static class FileShell
 			{
 				return;
 			}
-			SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
-			{
-				wFunc = move ? FO_MOVE : FO_COPY,
-				pFrom = string.Join('\0', from) + "\0\0",
-				pTo = destDir + "\0\0",
-				// Pasting next to the original makes "name - Copy"; without this flag Windows refuses.
-				fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (samePlace ? FOF_RENAMEONCOLLISION : 0))
-			};
-			int rc = SHFileOperation(ref op);
-			LastPaste = $"{from.Length} item(s) {(move ? "moved" : "copied")}, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}";
+			(int rc, bool stopped) = Bring(from, destDir, move);
+			LastPaste = $"{from.Length} item(s) {(move ? "moved" : "copied")}, rc={rc}{(stopped ? ", cancelled" : "")}";
 			Logger.Log("paste: " + LastPaste);
 			// The cut files are gone from their old place. Something copied in the meantime is not ours to clear.
-			if (move && rc == 0 && !op.fAnyOperationsAborted)
+			if (move && rc == 0 && !stopped)
 			{
 				ClearClipboardIfStill(clipboard);
 			}

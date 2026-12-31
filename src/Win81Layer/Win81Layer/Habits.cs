@@ -460,7 +460,7 @@ internal static class Habits
 	private static string? KeyFor(nint hwnd)
 	{
 		uint pid = TrayReader.ProcessIdOf(hwnd);
-		if (pid == 0 || pid == (uint)Environment.ProcessId)
+		if (pid == 0 || (pid == (uint)Environment.ProcessId && !OwnWindows.Has(hwnd)))
 		{
 			return null;
 		}

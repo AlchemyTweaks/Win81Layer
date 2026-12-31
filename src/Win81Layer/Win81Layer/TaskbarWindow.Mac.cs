@@ -258,6 +258,10 @@ public partial class TaskbarWindow
 		{
 			return "File Explorer";
 		}
+		if (OwnWindows.Name(window) is string known)
+		{
+			return known;
+		}
 		string? exe = WindowList.GetExePath(window);
 		string file = string.IsNullOrEmpty(exe) ? "" : Path.GetFileNameWithoutExtension(exe);
 		bool ours = TrayReader.ProcessIdOf(window) == (uint)Environment.ProcessId;   // PC settings and the like

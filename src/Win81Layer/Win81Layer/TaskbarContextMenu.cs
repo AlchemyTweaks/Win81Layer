@@ -1221,13 +1221,15 @@ public static class TaskbarContextMenu
 		});
 	}
 
-	internal static void Launch(string exe)
+	internal static void Launch(string exe) => LaunchWith(exe, "");
+
+	internal static void LaunchWith(string exe, string arguments)
 	{
 		ShellLaunch.Run(delegate
 		{
 			try
 			{
-				Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true })?.Dispose();
+				Process.Start(new ProcessStartInfo(exe, arguments) { UseShellExecute = true })?.Dispose();
 			}
 			catch (Exception ex)
 			{

@@ -1035,7 +1035,7 @@ internal sealed class Sheet : Grid
 
 	private static ControlTemplate? _downTemplate, _sideTemplate;
 
-	private static ScrollBar Bar(bool down)
+	internal static ScrollBar Bar(bool down)
 	{
 		ControlTemplate t = down ? _downTemplate ??= BarTemplate(true) : _sideTemplate ??= BarTemplate(false);
 		ScrollBar b = new ScrollBar { Orientation = down ? Orientation.Vertical : Orientation.Horizontal, Template = t, Focusable = false, OverridesDefaultStyle = true, SmallChange = RowHeight, Visibility = Visibility.Collapsed };

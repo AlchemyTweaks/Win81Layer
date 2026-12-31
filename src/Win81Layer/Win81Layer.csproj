@@ -65,7 +65,6 @@
     <Page Include="CharmsBar.xaml" />
     <Page Include="CharmsClock.xaml" />
     <Page Include="ThumbnailPreview.xaml" />
-    <Page Include="FileBrowserBody.xaml" />
     <Page Include="Win81Window.xaml" />
     <Page Include="Win81Menu.xaml" />
     <Page Include="Themes/Metro81.Controls.xaml" />

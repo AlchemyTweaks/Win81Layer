@@ -404,7 +404,6 @@ public static class SettingsStore
 		settings.HotCornersEnabled = false;
 		settings.SwitcherEdgeReveal = false;
 		settings.EdgeCharms = false;
-		settings.Win81CustomExplorer = false;
 		settings.EnableExperimentalFeatures = false;
 		settings.ForceRebootOnShellFailure = false;
 		settings.ShowSearch = false;

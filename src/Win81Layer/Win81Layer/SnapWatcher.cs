@@ -87,7 +87,7 @@ public sealed class SnapWatcher : IDisposable
 				hwnd = GetForegroundWindow();
 			}
 			GetWindowThreadProcessId(hwnd, out var pid);
-			if (pid != _ownPid)
+			if (pid != _ownPid || OwnWindows.Has(hwnd))
 			{
 				if (!IsSnappedHalf(hwnd, out var emptyPx, out var occupiedPx))
 				{

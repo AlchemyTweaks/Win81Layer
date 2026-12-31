@@ -35,6 +35,34 @@ internal sealed class OneLine
 		}
 	}
 
+	private OneLine(TextLine line, bool cut) => (_line, Cut) = (line, cut);
+
+	// A text on as many lines as this at most; what does not fit in the last one ends in ….
+	internal static OneLine[] Wrap(string text, Typeface face, double size, Brush ink, double dpi, double room, int most)
+	{
+		OneLine whole = new OneLine(text, face, size, ink, dpi, room);
+		if (!whole.Cut || most < 2)
+		{
+			return new[] { whole };
+		}
+		_maker ??= TextFormatter.Create(TextFormattingMode.Display);
+		Run run = new Run(face, size, ink, dpi);
+		Paragraph wrapped = new Paragraph(run, TextWrapping.Wrap);
+		System.Collections.Generic.List<OneLine> lines = new System.Collections.Generic.List<OneLine>();
+		for (int at = 0; at < text.Length && lines.Count < most;)
+		{
+			if (lines.Count == most - 1)
+			{
+				lines.Add(new OneLine(text.Substring(at).TrimStart(), face, size, ink, dpi, room));
+				break;
+			}
+			TextLine line = _maker.FormatLine(new Source(text, run), at, Math.Max(8.0, room), wrapped, null);
+			lines.Add(new OneLine(line, false));
+			at += Math.Max(1, line.Length);
+		}
+		return lines.ToArray();
+	}
+
 	internal void Draw(DrawingContext dc, double x, double y) => _line.Draw(dc, new Point(x, y), InvertAxes.None);
 
 	private sealed class Source : TextSource
@@ -88,7 +116,9 @@ internal sealed class OneLine
 	{
 		private readonly Run _run;
 
-		internal Paragraph(Run run) => _run = run;
+		private readonly TextWrapping _wrap;
+
+		internal Paragraph(Run run, TextWrapping wrap = TextWrapping.NoWrap) => (_run, _wrap) = (run, wrap);
 
 		public override FlowDirection FlowDirection => FlowDirection.LeftToRight;
 
@@ -100,7 +130,7 @@ internal sealed class OneLine
 
 		public override TextRunProperties DefaultTextRunProperties => _run;
 
-		public override TextWrapping TextWrapping => TextWrapping.NoWrap;
+		public override TextWrapping TextWrapping => _wrap;
 
 		public override TextMarkerProperties? TextMarkerProperties => null;
 

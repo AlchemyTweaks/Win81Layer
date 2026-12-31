@@ -12,7 +12,10 @@ namespace Win81Layer;
 internal static class FileContextMenu
 {
 	// What the menu acts on. All holds every selected item (one, when nothing else is selected); Shift is read at the click.
-	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false);
+	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false, Here? Here = null);
+
+	// In one of the launcher's own windows of files: what the window does itself.
+	internal sealed record Here(Action Rename, Action? Beside, Action? Keep, Action InWindows, Action? ToFolder);
 
 	// A menu kept for its kind of item, with the rows that only some files of that kind show.
 	private sealed record CachedMenu(ContextMenu Menu, List<(MenuItem Row, Func<MenuTarget, bool> Fits)> Sometimes);
@@ -75,12 +78,12 @@ internal static class FileContextMenu
 	}
 
 	// For the desktop: one icon or all the selected ones. showNative opens Windows' own menu at the same place.
-	internal static ContextMenu Build(DesktopPick pick, Action showNative)
+	internal static ContextMenu Build(DesktopPick pick, Action? showNative)
 	{
 		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative)) : Build(pick.Path, pick.IsDir, null, showNative);
 	}
 
-	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null, Action? showNative = null)
+	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null, Action? showNative = null, Here? here = null)
 	{
 		if (DesktopShell.IsSystemItem(path))
 		{
@@ -108,7 +111,7 @@ internal static class FileContextMenu
 			cached = CreateMenu(isDir, isExe, isLnk, PinToStart != null, PinToTaskbar != null, isArchive);
 			CachedMenus[key] = cached;
 		}
-		MenuTarget target = new MenuTarget(path, new string[] { path }, openOverride, showNative);
+		MenuTarget target = new MenuTarget(path, new string[] { path }, openOverride, showNative, Here: here);
 		cached.Menu.Tag = target;
 		foreach ((MenuItem row, Func<MenuTarget, bool> fits) in cached.Sometimes)
 		{
@@ -178,6 +181,11 @@ internal static class FileContextMenu
 		});
 		open.FontWeight = FontWeights.SemiBold;   // what a double-click does
 		menu.Items.Add(open);
+		if (isDir)
+		{
+			menu.Items.Add(Only(t => t.Here?.Beside != null, Row("Open in a new tab", 0xE710, t => t.Here!.Beside!())));
+		}
+		menu.Items.Add(Only(t => t.Here?.ToFolder != null, Row("Show it in its folder", 0xE838, t => t.Here!.ToFolder!())));
 		if (isExe || isLnk)
 		{
 			menu.Items.Add(Row("Run as administrator", 0xEA18, t => FileShell.RunAsAdmin(t.Path)));
@@ -223,7 +231,17 @@ internal static class FileContextMenu
 				catch { pasteItem.IsEnabled = true; }
 			};
 		}
-		menu.Items.Add(Row("Rename", 0xE8AC, t => FileShell.AskRename(t.Path)));
+		menu.Items.Add(Row("Rename", 0xE8AC, t =>
+		{
+			if (t.Here != null)
+			{
+				t.Here.Rename();
+			}
+			else
+			{
+				FileShell.AskRename(t.Path);
+			}
+		}));
 		menu.Items.Add(Row("Delete", 0xE74D, t => FileShell.Recycle(t.All, forever: t.Shift)));
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		if ((isDir || isExe || isLnk) && hasPinToStart)
@@ -235,7 +253,9 @@ internal static class FileContextMenu
 			menu.Items.Add(Row("Pin to taskbar", 0xE840, t => PinToTaskbar?.Invoke(t.Path)));
 		}
 		MenuItem more = TaskbarContextMenu.Sub("More", 0xE712,
-			Row("Open file location", 0xE838, t => FileShell.OpenLocation(t.Path)),
+			Only(t => t.Here == null || isLnk, Row(isLnk ? "Show what it opens" : "Open file location", 0xE838, t => FileShell.OpenLocation(t.Path))),
+			Only(t => t.Here?.Keep != null, Row("Keep it at the side", 0xE718, t => t.Here!.Keep!())),
+			Only(t => t.Here != null, Row("Show in Windows' File Explorer", 0xEC50, t => t.Here!.InWindows())),
 			Row("Copy path", 0xE8C8, t => FileShell.CopyPath(t.Path, quoted: true)),
 			Row("Create shortcut", 0xE71B, t => FileShell.CreateShortcut(t.Path)));
 		if (!isDir)

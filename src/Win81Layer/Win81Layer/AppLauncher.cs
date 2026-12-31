@@ -226,9 +226,9 @@ public static class AppLauncher
 				WebOpen.Url(launchPath);
 				return true;
 			}
-			// In the Windows 8.1 profile, File Explorer pins use the launcher-owned Explorer surface. Unsupported shell
-			// arguments and every other profile fall through untouched to the native explorer.exe path below.
-			if (FileBrowser.TryHandleExplorerLaunch(launchPath, args, asAdmin))
+			// Folders and the File Explorer pin open in the launcher's own windows when those are on. What they cannot show
+			// (shell arguments of Windows) falls through untouched to the native explorer.exe path below.
+			if (FileBrowser.TryHandleExplorerLaunch(launchPath, args, asAdmin) || OwnWindows.TryTaskManager(launchPath, args, asAdmin))
 			{
 				return true;
 			}

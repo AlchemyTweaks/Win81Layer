@@ -258,6 +258,8 @@ internal sealed class ActivityWindow : Window
 
 	internal static Action<string>? QaMark;   // the stages of an opening, for the test that times them
 
+	private nint _window;
+
 	internal ActivityWindow(string? page = null)
 	{
 		_pal = HubPalette.Compute();
@@ -301,6 +303,7 @@ internal sealed class ActivityWindow : Window
 			{
 				WindowGlass.Put(h, _pal.Dark);
 			}
+			OwnWindows.Put(_window = h, OwnWindows.TaskManager, "Activity");
 			HwndSource.FromHwnd(h)?.AddHook(PcSettingsWindow.FillsTheRoom);
 			HwndSource.FromHwnd(h)?.AddHook(WindowEdges.Hook);
 		};
@@ -350,6 +353,7 @@ internal sealed class ActivityWindow : Window
 		{
 			ShellTheme.Changed -= Recolour;
 			Over = true;
+			OwnWindows.Gone(_window);
 			Awake(false);
 			_said?.Stop();   // (a timer that runs holds the window)
 			_asked?.Stop();

@@ -365,6 +365,10 @@ public static class WindowList
 
 	public static string? GetExePath(nint hwnd)
 	{
+		if (OwnWindows.Exe(hwnd) is string own)
+		{
+			return own;
+		}
 		try
 		{
 			GetWindowThreadProcessId(hwnd, out var pid);

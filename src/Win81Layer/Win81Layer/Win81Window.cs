@@ -60,18 +60,12 @@ public partial class Win81Window : Window, IComponentConnector
 
 	private int _compositionRefreshPending;
 
-	private bool _explorerChrome81;
-
 	// The rounded styles: the bar has the colour of the page under it and the style's own buttons.
 	private HubPalette? _pal;
 
 	private WindowButtons? _buttons;
 
-	private bool Plain => !_explorerChrome81 && !ShellSkin.OwnedAeroOn && ShellStyle.Now is (StyleKind.Mac or StyleKind.Windows11);
-
-	internal event Action? ExplorerPropertiesRequested;
-
-	internal event Action? ExplorerNewFolderRequested;
+	private bool Plain => !ShellSkin.OwnedAeroOn && ShellStyle.Now is (StyleKind.Mac or StyleKind.Windows11);
 
 	// Authentic Win7 Aero caption-text glow (documented — see docs/dwm/DWM_REFERENCE_VALUES.md §2): a soft white
 	// bloom that lifts the title off the glossy glass. Shared + frozen (one small title element → negligible cost).
@@ -120,6 +114,10 @@ public partial class Win81Window : Window, IComponentConnector
 
 	public static bool IsTaskable(nint hwnd)
 	{
+		if (OwnWindows.Has(hwnd))
+		{
+			return true;
+		}
 		lock (_taskable)
 		{
 			return _taskable.Contains(hwnd);
@@ -227,7 +225,7 @@ public partial class Win81Window : Window, IComponentConnector
 	{
 		try
 		{
-			bool aero = ShellSkin.OwnedAeroOn && !_explorerChrome81;
+			bool aero = ShellSkin.OwnedAeroOn;
 			_nativeAeroFrame = aero && ShellSkin.NativeOwnedAeroOn;
 			WindowChrome chrome = WindowChrome.GetWindowChrome(this);
 			if (chrome != null)
@@ -245,23 +243,11 @@ public partial class Win81Window : Window, IComponentConnector
 			CaptionHost.Margin = aero ? new Thickness(0.0, -1.0, 4.0, 0.0) : new Thickness(0.0);
 			DressPlain();
 			AeroTopHighlight.Visibility = aero ? Visibility.Visible : Visibility.Collapsed;
-			if (_explorerChrome81 && !aero)
-			{
-				ExplorerQuickAccess.Visibility = Visibility.Visible;
-				CaptionIcon.Visibility = Visibility.Collapsed;
-				TitleText.HorizontalAlignment = HorizontalAlignment.Stretch;
-				TitleText.TextAlignment = TextAlignment.Center;
-				TitleText.Margin = new Thickness(150.0, 0.0, 150.0, 0.0);
-			}
-			else
-			{
-				ExplorerQuickAccess.Visibility = Visibility.Collapsed;
-				CaptionIcon.Visibility = Visibility.Visible;
-				TitleText.HorizontalAlignment = HorizontalAlignment.Left;
-				TitleText.TextAlignment = TextAlignment.Left;
-				TitleText.Margin = new Thickness(31.0, 0.0, aero ? 112.0 : 144.0, 0.0);
-				CaptionIcon.Margin = new Thickness(aero ? 8.0 : 10.0, 0.0, 0.0, 0.0);
-			}
+			CaptionIcon.Visibility = Visibility.Visible;
+			TitleText.HorizontalAlignment = HorizontalAlignment.Left;
+			TitleText.TextAlignment = TextAlignment.Left;
+			TitleText.Margin = new Thickness(31.0, 0.0, aero ? 112.0 : 144.0, 0.0);
+			CaptionIcon.Margin = new Thickness(aero ? 8.0 : 10.0, 0.0, 0.0, 0.0);
 
 			Style captionStyle = (Style)base.Resources[aero ? "AeroCaptionButton" : "CaptionButton"];
 			Style closeStyle = (Style)base.Resources[aero ? "AeroCloseButton" : "CloseButton"];
@@ -331,7 +317,7 @@ public partial class Win81Window : Window, IComponentConnector
 
 	private void ApplyClientFrameMetrics()
 	{
-		bool aero = ShellSkin.OwnedAeroOn && !_explorerChrome81;
+		bool aero = ShellSkin.OwnedAeroOn;
 		if (base.WindowState == WindowState.Maximized)
 		{
 			ClientFrame.Margin = new Thickness(0.0);
@@ -390,7 +376,6 @@ public partial class Win81Window : Window, IComponentConnector
 			}
 			bool roundedFallback = CompositionCapabilities.IsWin10
 				&& ShellSkin.OwnedAeroOn
-				&& !_explorerChrome81
 				&& !_nativeAeroFrame
 				&& base.WindowState != WindowState.Maximized;
 			if (!roundedFallback)
@@ -452,10 +437,8 @@ public partial class Win81Window : Window, IComponentConnector
 			{
 				return;
 			}
-			string corners = _explorerChrome81
-				? "square"
-				: CompositionProfiles.Resolve(DesktopComposition.EffectiveMode).Corners;
-			if (Look.Premium && !_explorerChrome81 && !ShellSkin.OwnedAeroOn)
+			string corners = CompositionProfiles.Resolve(DesktopComposition.EffectiveMode).Corners;
+			if (Look.Premium && !ShellSkin.OwnedAeroOn)
 			{
 				corners = "round";
 			}
@@ -502,49 +485,6 @@ public partial class Win81Window : Window, IComponentConnector
 
 	// The colour under the content, to the edges of the window.
 	protected void Page(Brush b) => Background = ClientFrame.Background = b;
-
-	internal void ConfigureExplorer81()
-	{
-		_explorerChrome81 = true;
-		ClientFrame.Background = Brushes.White;
-		ApplyChromeMode();
-		ApplyAccent();
-	}
-
-	private void OnExplorerProperties(object sender, RoutedEventArgs e)
-	{
-		ExplorerPropertiesRequested?.Invoke();
-	}
-
-	private void OnExplorerNewFolder(object sender, RoutedEventArgs e)
-	{
-		ExplorerNewFolderRequested?.Invoke();
-	}
-
-	private void OnExplorerQuickAccessMenu(object sender, RoutedEventArgs e)
-	{
-		ContextMenu menu = new ContextMenu
-		{
-			Background = Brushes.White,
-			Foreground = Brushes.Black,
-			BorderBrush = ColorMath.Frozen(Color.FromRgb(155, 155, 155)),
-			BorderThickness = new Thickness(1),
-			PlacementTarget = sender as UIElement,
-			Placement = PlacementMode.Bottom
-		};
-		Style itemStyle = new Style(typeof(MenuItem));
-		itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.Black));
-		itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-		itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 4, 18, 4)));
-		menu.ItemContainerStyle = itemStyle;
-		MenuItem properties = new MenuItem { Header = "Properties" };
-		properties.Click += (_, _) => TaskbarContextMenu.QueueCommand(delegate { ExplorerPropertiesRequested?.Invoke(); });
-		MenuItem folder = new MenuItem { Header = "New folder" };
-		folder.Click += (_, _) => TaskbarContextMenu.QueueCommand(delegate { ExplorerNewFolderRequested?.Invoke(); });
-		menu.Items.Add(properties);
-		menu.Items.Add(folder);
-		menu.IsOpen = true;
-	}
 
 	public void RefreshAccent()
 	{
@@ -625,7 +565,7 @@ public partial class Win81Window : Window, IComponentConnector
 				DressPlain();
 			}
 			base.Resources["WindowAccent"] = _active;
-			bool glass = ShellSkin.OwnedAeroOn && !_explorerChrome81;
+			bool glass = ShellSkin.OwnedAeroOn;
 			// Dark rest: the accent caption with soft ink while active; a quiet near-black caption while inactive (the
 			// lightened accent would be a light bar on a black screen).
 			bool restCaption = !glass && DarkRest.Visuals;
@@ -637,7 +577,7 @@ public partial class Win81Window : Window, IComponentConnector
 			}
 			ApplyRestCloseButton(restCaption);
 			// Dark rest keeps the accent caption: the white 8.1 caption would glare.
-			bool light81 = !glass && SettingsStore.Current.Win81LightCaption && !_explorerChrome81 && !DarkRest.Visuals;
+			bool light81 = !glass && SettingsStore.Current.Win81LightCaption && !DarkRest.Visuals;
 			if (glass)
 			{
 				// Native Win7 captions use dark title/button ink over light colorized glass; Close remains white.
@@ -753,8 +693,8 @@ public partial class Win81Window : Window, IComponentConnector
 	{
 		try
 		{
-			bool glass = ShellSkin.OwnedAeroOn && !_explorerChrome81;
-			bool light81 = !glass && SettingsStore.Current.Win81LightCaption && !_explorerChrome81 && !DarkRest.Visuals;
+			bool glass = ShellSkin.OwnedAeroOn;
+			bool light81 = !glass && SettingsStore.Current.Win81LightCaption && !DarkRest.Visuals;
 			if (_pal != null)
 			{
 				ChromeRoot.Background = _transparent;
