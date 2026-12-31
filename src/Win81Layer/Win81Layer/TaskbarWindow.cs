@@ -646,8 +646,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		BootTimeline.Mark("bar after RebuildPins", (long)Stopwatch.GetElapsedTime(pinsStarted).TotalMilliseconds, _allTiles.Count);
 		PinsChanged += RebuildPins;
 		PinIconResolved += OnPinIconResolved;
-		SeasonalIconsChanged += OnSeasonalIconsChanged;
-		SeasonalTrayChanged += OnSeasonalTrayChanged;
 		PerfModeChanged += ApplyPerfMode;
 		AutoHideChanged += ApplyAutoHide;
 		FrontWatch.Changed += OnFrontChanged;
@@ -946,7 +944,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// A size change re-lays-out the tray; re-assert crisp rendering (pixel snap + HighQuality scaling) once the new
 		// containers exist so icons stay sharp at Small / Normal / Large.
 		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(PolishTrayIconRendering));
-		RefreshSeasonalIconSizes(_allTiles, _groups, _tasks);
 	}
 
 	// Physical tray frame (TaskbarMetrics.TrayIconPx) and app-icon box currently applied to this bar.
@@ -1641,10 +1638,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			foreach (PinnedApp p in _pins)
 			{
 				ImageSource icon = null;
-				string seasonalKey = null;
 				try
 				{
-					icon = CachedPinIcon(p, out seasonalKey);
+					icon = CachedPinIcon(p);
 				}
 				catch (Exception ex)
 				{
@@ -1659,8 +1655,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					IconPath = p.IconPath,
 					AumidExplicit = p.Aumid,
 					WorkingDir = p.WorkingDir,
-					Icon = icon,
-					SeasonalKey = seasonalKey
+					Icon = icon
 				};
 				_allTiles.Add(tile);
 				if (!string.IsNullOrEmpty(p.ExePath))
@@ -1889,7 +1884,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		foreach (PinnedTile tile in _allTiles)
 		{
-			if (tile.SeasonalKey == null && PinIconKey(tile.IconPath, tile.ExePath, tile.LaunchPath) == key)
+			if (PinIconKey(tile.IconPath, tile.ExePath, tile.LaunchPath) == key)
 			{
 				tile.Icon = icon;
 			}
@@ -1909,20 +1904,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
-	private static ImageSource CachedPinIcon(PinnedApp p, out string seasonalKey)
+	private static ImageSource CachedPinIcon(PinnedApp p)
 	{
-		// A seasonal icon comes first, at the exact taskbar icon size and as supplied (no recolouring or letter tile).
-		// It is not cached here: SeasonalAppIcons keeps its own frames, and Normal needs the real icon back at once.
-		seasonalKey = SeasonalAppIcons.KeyForPin(p);
-		if (seasonalKey != null)
-		{
-			ImageSource art = SeasonalAppIcons.Frame(seasonalKey, SeasonalAppIcons.Px(TaskbarMetrics.IconSize));
-			if (art != null)
-			{
-				return art;
-			}
-			seasonalKey = null;
-		}
 		string key = PinIconKey(p.IconPath, p.ExePath, p.LaunchPath);
 		if (_pinIconCache.TryGetValue(key, out ImageSource cached))
 		{
@@ -1957,150 +1940,22 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		PinsChanged?.Invoke();
 	}
 
-	// Rebuilds the pinned buttons for a seasonal change WITHOUT dropping the icon cache: seasonal frames never enter it
-	// (CachedPinIcon returns them first), so every other pin gets back exactly the icon object it showed before.
-	internal static void RebuildPinsForSeasonal()
-	{
-		PinsChanged?.Invoke();
-	}
-
 	// QA: whether a pin's native icon is cached (by the same key CachedPinIcon uses).
 	internal static ImageSource QaCachedPinIcon(PinnedApp p)
 	{
 		return _pinIconCache.TryGetValue(PinIconKey(p.IconPath, p.ExePath, p.LaunchPath), out ImageSource cached) ? cached : null;
 	}
 
-	// QA: the icon a pin gets, and its seasonal key.
-	internal static ImageSource QaPinIcon(PinnedApp p, out string seasonalKey)
+	// QA: the icon a pin gets.
+	internal static ImageSource QaPinIcon(PinnedApp p)
 	{
-		return CachedPinIcon(p, out seasonalKey);
+		return CachedPinIcon(p);
 	}
 
-	private static event Action SeasonalIconsChanged;
-
-	// The season or the seasonal icon set changed: running buttons and notification-area icons that show a seasonal
-	// picture, or get one now, pick their icons again. (Pins are rebuilt by RebuildPinsForSeasonal.)
-	public static void RaiseSeasonalIconsChanged()
-	{
-		SeasonalIconsChanged?.Invoke();
-	}
-
-	private void OnSeasonalIconsChanged()
-	{
-		if (!((DispatcherObject)this).Dispatcher.CheckAccess())
-		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Action)OnSeasonalIconsChanged);
-			return;
-		}
-		if (_stopped)
-		{
-			return;
-		}
-		foreach (TaskWindow tw in _tasks.ToList())
-		{
-			ResolveIconAsync(tw, tw.Hwnd, replace: true);
-		}
-		RefreshTrayImages();
-	}
-
-	// Seasonal icons are pre-sized, so a taskbar size change picks the frame for the new size (pins, groups that hold a
-	// seasonal pin, running buttons).
-	internal static void RefreshSeasonalIconSizes(IEnumerable<PinnedTile> tiles, IEnumerable<GroupTile> groups, IEnumerable<TaskWindow> tasks)
-	{
-		if (!SeasonalAppIcons.IsActive)
-		{
-			return;
-		}
-		int px = SeasonalAppIcons.Px(TaskbarMetrics.IconSize);
-		foreach (PinnedTile t in tiles)
-		{
-			if (t.SeasonalKey != null && SeasonalAppIcons.Frame(t.SeasonalKey, px) is ImageSource art)
-			{
-				t.Icon = art;
-			}
-		}
-		foreach (GroupTile g in groups)
-		{
-			if (g.Members.Any((PinnedTile m) => m.SeasonalKey != null))
-			{
-				g.Icon = GroupIcon(g);
-			}
-		}
-		foreach (TaskWindow tw in tasks)
-		{
-			if (tw.SeasonalKey != null && SeasonalAppIcons.Frame(tw.SeasonalKey, px) is ImageSource art)
-			{
-				tw.Icon = art;
-			}
-		}
-	}
-
-	// The icon a thumbnail preview shows: the seasonal frame at the preview's 16 DIP while the button shows one.
-	internal static ImageSource PreviewIcon(object dataContext, ImageSource icon)
-	{
-		string key = dataContext switch
-		{
-			TaskWindow tw => tw.SeasonalKey,
-			PinItem pi => pi.SeasonalKey,
-			_ => null
-		};
-		return (key != null ? SeasonalAppIcons.Frame(key, SeasonalAppIcons.Px(16.0)) : null) ?? icon;
-	}
-
-	// The image a notification-area icon shows at px: while a seasonal icon applies (the launcher's own icon, the audio
-	// switcher and the system buttons never take one), the picture, the picture with the app's badge, or the app's own
-	// icon while it shows another state (SeasonalTrayIcons); otherwise the app's own image fitted to the box.
+	// The image a notification-area icon shows at px: the app's own, fitted to the box.
 	internal static ImageSource TrayImageFor(TrayAppIcon vm, int px)
 	{
-		string key = (vm.IsOwn || vm.IsAudioSwitcher || vm.HasHost) ? null : SeasonalAppIcons.KeyForProcess(vm.StableKey, vm.ExecutablePath);
-		ImageSource art = key != null ? SeasonalAppIcons.Frame(key, px) : null;
-		if (art == null && vm.SeasonalTray != null)
-		{
-			// No picture any more (Normal, a season without one for this app): the state-aware logic lets go of the icon,
-			// so nothing is left to settle and the app's own image is shown exactly as before.
-			SeasonalTrayIcons.Drop(vm);
-		}
-		ImageSource shown = art != null ? SeasonalTrayIcons.Show(vm, key, art, px) : null;
-		vm.SeasonalKey = shown != null ? key : null;
-		return shown ?? (vm.RawImage != null ? TrayIconFit.Fit(vm.RawImage, px) : null);
-	}
-
-	private static event Action SeasonalTrayChanged;
-
-	// The "Tray icons" choice changed: notification-area icons with a seasonal picture are drawn again.
-	public static void RaiseSeasonalTrayChanged()
-	{
-		SeasonalTrayChanged?.Invoke();
-	}
-
-	private void OnSeasonalTrayChanged()
-	{
-		if (!((DispatcherObject)this).Dispatcher.CheckAccess())
-		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Action)OnSeasonalTrayChanged);
-			return;
-		}
-		if (!_stopped)
-		{
-			RefreshTrayImages();
-		}
-	}
-
-	// After a season change: only icons that showed a seasonal picture, or get one now, are fitted again.
-	private void RefreshTrayImages()
-	{
-		foreach (TrayAppIcon vm in _appIcons.Concat(_overflowIcons))
-		{
-			if (vm.RawImage == null || vm.HasHost)
-			{
-				continue;
-			}
-			if (vm.SeasonalKey == null && (vm.IsOwn || vm.IsAudioSwitcher || SeasonalAppIcons.KeyForProcess(vm.StableKey, vm.ExecutablePath) == null))
-			{
-				continue;
-			}
-			vm.Image = TrayImageFor(vm, _trayAppPx);
-		}
+		return vm.RawImage != null ? TrayIconFit.Fit(vm.RawImage, px) : null;
 	}
 
 	private static int _pinIconPixels;
@@ -2822,7 +2677,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			trayScanDebounce.Stop();
 		}
-		_traySettleTimer?.Stop();
 		DispatcherTimer? hoverShow = _hoverShow;
 		if (hoverShow != null)
 		{
@@ -2878,14 +2732,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_menuHost = null;
 		PinsChanged -= RebuildPins;
 		PinIconResolved -= OnPinIconResolved;
-		SeasonalIconsChanged -= OnSeasonalIconsChanged;
-		SeasonalTrayChanged -= OnSeasonalTrayChanged;
-		// The bar's tray icons go away with it: their seasonal display time is counted up to now (a rebuilt bar's new
-		// icons continue from here).
-		foreach (TrayAppIcon trayVm in _appIcons.Concat(_overflowIcons))
-		{
-			SeasonalTrayIcons.Drop(trayVm);
-		}
 		PerfModeChanged -= ApplyPerfMode;
 		AutoHideChanged -= ApplyAutoHide;
 		FrontWatch.Changed -= OnFrontChanged;
@@ -4663,24 +4509,18 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ReflowAppStrip();
 	}
 
-	// replace: pick the icon again even though the button has one (the season changed); never blocked by a resolve
-	// that is still running, and its result always wins over that one.
-	private void ResolveIconAsync(TaskWindow tw, nint hwnd, bool replace = false)
+	private void ResolveIconAsync(TaskWindow tw, nint hwnd)
 	{
-		if (hwnd == IntPtr.Zero || (!replace && !_iconResolving.Add(hwnd)))
+		if (hwnd == IntPtr.Zero || !_iconResolving.Add(hwnd))
 		{
 			return;
 		}
 		if (hwnd == PcSettingsWindow.LiveHwnd)
 		{
-			if (!replace)
-			{
-				_iconResolving.Remove(hwnd);
-			}
+			_iconResolving.Remove(hwnd);
 			try
 			{
 				tw.Icon = (AppIconOverrides.On ? AppIconOverrides.ResolveByAumid(SettingsAumid) : null) ?? AppIconOverrides.Own(PcSettingsWindow.BuildGearIcon());   // (in the shape of the others)
-				tw.SeasonalKey = null;
 				return;
 			}
 			catch
@@ -4688,16 +4528,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				return;
 			}
 		}
-		int seasonalVersion = SeasonalAppIcons.Version;
-		// A season change only needs to touch buttons that show a seasonal icon now or will show one. A first resolve
-		// still in flight may have been made for the previous state, so that window is always resolved again.
-		bool keepUnlessSeasonal = replace && tw.SeasonalKey == null && tw.Icon != null && !_iconResolving.Contains(hwnd);
 		Task.Run(delegate
 		{
 			ImageSource icon = null;
 			string exePath = null;
 			string windowAppId = null;
-			string seasonalKey = null;
 			try
 			{
 				exePath = WindowList.GetExePath(hwnd);
@@ -4706,104 +4541,69 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			catch
 			{
 			}
+			bool ready = false;   // a picture of a set of the user's own: shown as it is
 			try
 			{
-				// A seasonal icon comes first, at the exact taskbar icon size and as supplied.
-				seasonalKey = SeasonalAppIcons.KeyForWindow(hwnd, exePath ?? "", windowAppId ?? "");
-				if (seasonalKey != null)
+				// By app id, then by exe name: desktop apps (Firefox/devenv/Code) tag no window AUMID. Before the native
+				// LoadIcon fallback, or a running window would keep its native taskbar icon.
+				if (AppIconOverrides.On)
 				{
-					icon = SeasonalAppIcons.Frame(seasonalKey, SeasonalAppIcons.Px(TaskbarMetrics.IconSize));
-					if (icon == null)
-					{
-						seasonalKey = null;
-					}
+					icon = AppIconOverrides.ResolveWindow(windowAppId, exePath, out ready);
+				}
+				// A web app runs in the browser's exe, whose icon is the browser's: the window carries its own.
+				if (icon == null && windowAppId?.Contains("._crx_", StringComparison.OrdinalIgnoreCase) == true)
+				{
+					icon = WindowList.GetIcon(hwnd);
 				}
 			}
 			catch
 			{
-				seasonalKey = null;
 			}
-			if (keepUnlessSeasonal && icon == null)
+			try
 			{
-				return;   // its own icon before and after: nothing to do
+				// The Settings window runs in a host that has no icon of its own (nor, on newer builds, an app id): the app's.
+				if (icon == null && !string.IsNullOrEmpty(exePath))
+				{
+					string? packaged = System.IO.Path.GetFileName(exePath).Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) ? SettingsAumid
+						: IsSharedHostExe(exePath) && windowAppId?.Contains('!') == true ? windowAppId : null;
+					if (packaged != null)
+					{
+						icon = AppInventory.LoadIcon("shell:AppsFolder\\" + packaged);
+					}
+				}
+				if (icon == null && IsExplorerHost(exePath))
+				{
+					// explorer-hosted shell app (e.g. Control Panel): use the shell item's own icon by its AUMID.
+					if (!string.IsNullOrEmpty(windowAppId) && !windowAppId.Equals(ExplorerAumid, StringComparison.OrdinalIgnoreCase))
+					{
+						icon = AppInventory.LoadIcon("shell:AppsFolder\\" + windowAppId);
+					}
+					else if (AppIconOverrides.On)
+					{
+						// A genuine File Explorer window (Explorer AUMID, or none): apply the 8.1 File Explorer override
+						// so explorer.exe windows get the icon too (Win+E / folders opened outside the pin).
+						icon = AppIconOverrides.ResolveWindow(ExplorerAumid, null, out ready);
+					}
+				}
+				else if (icon == null && !string.IsNullOrEmpty(exePath) && !IsSharedHostExe(exePath))
+				{
+					icon = AppInventory.LoadIcon(exePath);
+				}
+			}
+			catch
+			{
 			}
 			if (icon == null)
 			{
-				bool ready = false;   // a picture of a set of the user's own: shown as it is
-				try
-				{
-					// By app id, then by exe name: desktop apps (Firefox/devenv/Code) tag no window AUMID. Before the native
-					// LoadIcon fallback, or a running window would keep its native taskbar icon.
-					if (AppIconOverrides.On)
-					{
-						icon = AppIconOverrides.ResolveWindow(windowAppId, exePath, out ready);
-					}
-					// A web app runs in the browser's exe, whose icon is the browser's: the window carries its own.
-					if (icon == null && windowAppId?.Contains("._crx_", StringComparison.OrdinalIgnoreCase) == true)
-					{
-						icon = WindowList.GetIcon(hwnd);
-					}
-				}
-				catch
-				{
-				}
-				try
-				{
-					// The Settings window runs in a host that has no icon of its own (nor, on newer builds, an app id): the app's.
-					if (icon == null && !string.IsNullOrEmpty(exePath))
-					{
-						string? packaged = System.IO.Path.GetFileName(exePath).Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) ? SettingsAumid
-							: IsSharedHostExe(exePath) && windowAppId?.Contains('!') == true ? windowAppId : null;
-						if (packaged != null)
-						{
-							icon = AppInventory.LoadIcon("shell:AppsFolder\\" + packaged);
-						}
-					}
-					if (icon == null && IsExplorerHost(exePath))
-					{
-						// explorer-hosted shell app (e.g. Control Panel): use the shell item's own icon by its AUMID.
-						if (!string.IsNullOrEmpty(windowAppId) && !windowAppId.Equals(ExplorerAumid, StringComparison.OrdinalIgnoreCase))
-						{
-							icon = AppInventory.LoadIcon("shell:AppsFolder\\" + windowAppId);
-						}
-						else if (AppIconOverrides.On)
-						{
-							// A genuine File Explorer window (Explorer AUMID, or none) — apply the 8.1 File Explorer override
-							// so explorer.exe windows get the icon too (Win+E / folders opened outside the pin).
-							icon = AppIconOverrides.ResolveWindow(ExplorerAumid, null, out ready);
-						}
-					}
-					else if (icon == null && !string.IsNullOrEmpty(exePath) && !IsSharedHostExe(exePath))
-					{
-						icon = AppInventory.LoadIcon(exePath);
-					}
-				}
-				catch
-				{
-				}
-				if (icon == null)
-				{
-					icon = WindowList.GetIcon(hwnd);
-				}
-				// Guarantee a real, non-blank icon so a running window whose icon resolves to a blank/white handle (common
-				// for Electron/Chromium apps like Gather) shows its title initial instead of a white circle.
-				icon = IconResolver.EnsureNonBlank(ready ? icon : AppIconOverrides.Own(icon), tw.Title);
+				icon = WindowList.GetIcon(hwnd);
 			}
+			// Guarantee a real, non-blank icon so a running window whose icon resolves to a blank/white handle (common
+			// for Electron/Chromium apps like Gather) shows its title initial instead of a white circle.
+			icon = IconResolver.EnsureNonBlank(ready ? icon : AppIconOverrides.Own(icon), tw.Title);
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				if (!replace)
-				{
-					_iconResolving.Remove(hwnd);
-				}
-				else if (seasonalVersion != SeasonalAppIcons.Version)
-				{
-					return;   // a newer season change asked again; its result wins
-				}
-				if (tw.Icon == null || replace)
-				{
-					tw.Icon = icon;
-					tw.SeasonalKey = seasonalKey;
-				}
+				_iconResolving.Remove(hwnd);
+				tw.Icon ??= icon;
 			}, Array.Empty<object>());
 		});
 	}
@@ -5654,7 +5454,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				otherColl.Remove(moved);
 				otherDict.Remove(key);
-				SeasonalTrayIcons.Drop(moved);
 			}
 			if (!dict.TryGetValue(key, out var vm))
 			{
@@ -5698,9 +5497,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				System.Windows.Media.ImageSource got = info.Image ?? IconToSource(info.HIcon, info.OwnerHwnd, out fromHIcon, askWindow: false);
 				bool askWindow = info.Image == null && !fromHIcon && info.OwnerHwnd != IntPtr.Zero && !audioSwitcher && ownerPid != _ownPid;
 				vm.RawImage = IconResolver.EnsureNonBlank(got, trayName);
-				// Only the app's own tray HICON shows its state; a registry snapshot, the window or program icon or a letter
-				// tile is a stand-in (the state-aware seasonal tray icons never learn from one).
-				vm.RawSubstitute = info.Image != null || !fromHIcon || !ReferenceEquals(vm.RawImage, got);
 				if (audioSwitcher) { System.Windows.Media.ImageSource sw = AudioSwitchImage(); if (sw != null) { vm.RawImage = sw; } }
 				if (ownerPid == _ownPid)
 				{
@@ -5717,17 +5513,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				}
 				// Resample ONCE to this bar's app-icon box (exact physical px, drawn 1:1) so app icons match the system tray
 				// icons' visible size at Small / Medium / Large; ApplyTrayIconMetrics re-fits from RawImage on a size change.
-				// While a seasonal icon applies, its frame for the box is shown instead (RawImage stays the app's own).
 				vm.Image = TrayImageFor(vm, _trayAppPx);
 				if (askWindow)
 				{
 					ResolveTrayWindowIconAsync(vm, info.OwnerHwnd, info.HIcon);
 				}
-			}
-			else if (vm.SeasonalTray != null && SeasonalTrayIcons.NeedsSettle(vm))
-			{
-				// A blinking state went quiet: draw the icon for the image it settled on.
-				vm.Image = TrayImageFor(vm, _trayAppPx);
 			}
 			if (!over)
 			{
@@ -5736,13 +5526,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		foreach (string key2 in _appByKey.Keys.Where((string k) => !seen.Contains(k)).ToList())
 		{
-			SeasonalTrayIcons.Drop(_appByKey[key2]);
 			_appIcons.Remove(_appByKey[key2]);
 			_appByKey.Remove(key2);
 		}
 		foreach (string key3 in _overflowByKey.Keys.Where((string k) => !seen.Contains(k)).ToList())
 		{
-			SeasonalTrayIcons.Drop(_overflowByKey[key3]);
 			_overflowIcons.Remove(_overflowByKey[key3]);
 			_overflowByKey.Remove(key3);
 		}
@@ -5761,58 +5549,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		ShowTrayArrow();
 		DeliverPendingTrayEvent();
-		ArmTraySettle();
-	}
-
-	// State-aware seasonal tray icons: a blinking state that went quiet, or a start-up vote or an idle change that came
-	// due, is drawn by the next tray scan (ApplyTrayInfos, NeedsSettle). With the tray host active the periodic scan is
-	// only a 30 s backstop and an app that stops blinking sends nothing more, so a one-shot scan is armed for the earliest
-	// of these (field reads only; nothing is armed while no icon has one pending).
-	private DispatcherTimer? _traySettleTimer;
-
-	private void ArmTraySettle()
-	{
-		long next = -1L;
-		foreach (TrayAppIcon vm in _appIcons)
-		{
-			long ms = SeasonalTrayIcons.SettleDueInMs(vm);
-			if (ms > 0 && (next < 0 || ms < next)) next = ms;
-		}
-		foreach (TrayAppIcon vm in _overflowIcons)
-		{
-			long ms = SeasonalTrayIcons.SettleDueInMs(vm);
-			if (ms > 0 && (next < 0 || ms < next)) next = ms;
-		}
-		if (next < 0)
-		{
-			_traySettleTimer?.Stop();   // nothing pending (one already due was drawn by this scan)
-			return;
-		}
-		DispatcherTimer? timer = _traySettleTimer;
-		if (timer == null)
-		{
-			DispatcherTimer t = new DispatcherTimer(DispatcherPriority.Background, ((DispatcherObject)this).Dispatcher);
-			t.Tick += delegate
-			{
-				t.Stop();
-				if (_stopped || !_isPrimary)
-				{
-					return;
-				}
-				if (TrayHostService.Active)
-				{
-					ScanTrayNow();
-				}
-				else
-				{
-					ScanTrayAsync();
-				}
-			};
-			_traySettleTimer = timer = t;
-		}
-		timer.Stop();
-		timer.Interval = TimeSpan.FromMilliseconds(Math.Min(next + 20L, 600000L));
-		timer.Start();
 	}
 
 	// Never trade a working callback for none on the same icon: a later snapshot of an orphaned re-registration (its
@@ -6244,7 +5980,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					return;
 				}
 				vm.RawImage = img;
-				vm.RawSubstitute = true;
 				vm.Image = TrayImageFor(vm, _trayAppPx);
 			}, Array.Empty<object>());
 		});
@@ -9886,8 +9621,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			bool frameStatic = VolumeFlyoutRoot.Opacity == 1.0 && (VolumeFlyoutRoot.RenderTransform == null || VolumeFlyoutRoot.RenderTransform.Value.IsIdentity)
 				&& ReferenceEquals(VolumeContent.RenderTransform, VolumeFlyoutSlide);
 			FlyoutPrepare(VolumeContent, VolumeFlyoutSlide);
-			bool prepareTouchesContentOnly = VolumeFlyoutRoot.Opacity == 1.0 && VolumeContent.Opacity == (Motion.Enabled ? 0.0 : 1.0);
+			bool prepareTouchesContentOnly = Bloom.On ? VolumeFlyoutRoot.Opacity == 0.0 && VolumeContent.Opacity == 1.0 : VolumeFlyoutRoot.Opacity == 1.0 && VolumeContent.Opacity == (Motion.Enabled ? 0.0 : 1.0);
 			ResetFlyoutContent(VolumeContent, VolumeFlyoutSlide);
+			if (Bloom.On)
+			{
+				// (here the whole frame opens, on a spring: what counts is that it comes to rest exactly where it belongs)
+				frameStatic = VolumeFlyoutRoot.Opacity == 1.0 && (VolumeFlyoutRoot.RenderTransform == null || VolumeFlyoutRoot.RenderTransform.Value.IsIdentity);
+			}
 
 			System.Windows.Controls.Button[] commandButtons = SoundCommandList.Children.OfType<System.Windows.Controls.Button>().ToArray();
 			return new SoundFlyoutQaMetrics
@@ -10070,10 +9810,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			HeroIconsVector = NetHeroImage.Source is DrawingImage
 				&& _networkHeroKind == state.Kind
 				&& _networkHeroState == state.EffectiveIconState,
-			TrayIconsVector = wifiTray is DrawingImage
+			TrayIconsVector = (wifiTray is DrawingImage
 				&& ethernetTray is DrawingImage
 				&& limitedTray is DrawingImage
-				&& offlineTray is DrawingImage,
+				&& offlineTray is DrawingImage) || (wifiTray != null && TraySymbols.Style(SettingsStore.Current.TraySymbols) == TraySymbols.LineId),
 			TrayStateIconsDistinct = !ReferenceEquals(wifiTray, ethernetTray)
 				&& !ReferenceEquals(wifiTray, limitedTray)
 				&& !ReferenceEquals(limitedTray, offlineTray),
@@ -10266,8 +10006,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		bool frameStatic = ClockFlyoutRoot.Opacity == 1.0 && (ClockFlyoutRoot.RenderTransform == null || ClockFlyoutRoot.RenderTransform.Value.IsIdentity)
 			&& ReferenceEquals(ClockContent.RenderTransform, ClockFlyoutSlide);
 		FlyoutPrepare(ClockContent, ClockFlyoutSlide);
-		bool prepareTouchesContentOnly = ClockFlyoutRoot.Opacity == 1.0 && ClockContent.Opacity == (Motion.Enabled ? 0.0 : 1.0);
+		bool prepareTouchesContentOnly = Bloom.On ? ClockFlyoutRoot.Opacity == 0.0 && ClockContent.Opacity == 1.0 : ClockFlyoutRoot.Opacity == 1.0 && ClockContent.Opacity == (Motion.Enabled ? 0.0 : 1.0);
 		ResetFlyoutContent(ClockContent, ClockFlyoutSlide);
+		if (Bloom.On)
+		{
+			// (here the whole frame opens, on a spring: what counts is that it comes to rest exactly where it belongs)
+			frameStatic = ClockFlyoutRoot.Opacity == 1.0 && (ClockFlyoutRoot.RenderTransform == null || ClockFlyoutRoot.RenderTransform.Value.IsIdentity);
+		}
 
 		return new ClockCalendarQaMetrics
 		{
@@ -10498,7 +10243,6 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return;
 		}
-		icon = PreviewIcon(_hoverTarget.DataContext, icon);
 		List<(nint, ImageSource, string)> items = (from h in hwnds
 			select (Hwnd: h, Icon: icon, Title: WindowList.GetTitle(h)) into x
 			where !string.IsNullOrWhiteSpace(x.Title)

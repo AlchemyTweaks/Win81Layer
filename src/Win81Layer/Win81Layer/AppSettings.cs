@@ -89,7 +89,7 @@ public sealed class AppSettings
 	// the place of UseWin81Cursors: one pointer scheme at a time.
 	public string AlchemyCursors { get; set; } = "";
 
-	// While Halloween or Christmas is on, the Alchemy pointers take the season's colours. Not profile-owned.
+	// While Dark rest is on, the Alchemy pointers take its colours. Not profile-owned.
 	public bool AlchemyCursorsSeasonal { get; set; } = true;
 
 	public bool AutoRecoverShell { get; set; } = true;
@@ -176,8 +176,8 @@ public sealed class AppSettings
 
 	public string StartPattern { get; set; } = "waves";
 
-	// Seasonal theme marker ("" = normal, "halloween", "christmas"). Written in the same save as the Start values it
-	// describes; the user's own values live in seasonal-state.json until Normal puts them back. Not profile-owned.
+	// The marker of a look that is on ("" = none, "rest" = Dark rest). Written in the same save as the Start values it
+	// describes; the user's own values live in seasonal-state.json until the look is left. Not profile-owned.
 	public string SeasonalActive { get; set; } = "";
 
 	// Seasonal preferences (kept across Normal): also set a matching desktop wallpaper, and show the Start effect. The
@@ -186,12 +186,6 @@ public sealed class AppSettings
 
 	// The two were turned off once for everybody (SettingsStore.MigrateWallpaperStays).
 	public bool WallpaperStaysV1 { get; set; }
-
-	public bool SeasonalAmbient { get; set; }
-
-	// While a season is on, apps with a picture in <launcher folder>\seasonal\<season>-icons show it on every launcher
-	// surface (SeasonalAppIcons). Not profile-owned.
-	public bool SeasonalAppIcons { get; set; }
 
 	// Dark rest options (SeasonalActive = "rest"): a calm drawn desktop wallpaper, calmer animations (Motion plays as
 	// Reduced, the Motion setting itself is not changed) and slightly dimmed Start tiles. Not profile-owned; kept
@@ -205,10 +199,6 @@ public sealed class AppSettings
 	// The Metro Tab browser extension's folder, where the launcher writes shell-look.json (ShellLookLink). Empty = find
 	// it next to the launcher (<parent of the launcher folder>\ChromeExtension). Not profile-owned.
 	public string ShellLookExtensionDir { get; set; } = "";
-
-	// Notification-area icons with a seasonal picture: "live" keeps the app's status visible (badges on the picture, the
-	// app's own icon during calls and other states, SeasonalTrayIcons); "original" always shows the app's own icon.
-	public string SeasonalTrayIcons { get; set; } = "original";
 
 	public bool StartGridFilledV1 { get; set; }
 

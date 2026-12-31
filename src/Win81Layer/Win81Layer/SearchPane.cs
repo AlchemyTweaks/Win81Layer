@@ -1783,20 +1783,18 @@ public sealed class SearchPane : Window
 		};
 	}
 
-	// The entry's icon, or its seasonal icon at the exact size while one applies.
-	internal static void BindAppIcon(System.Windows.Controls.Image img, AppEntry a, double dip)
+	internal static void BindAppIcon(System.Windows.Controls.Image img, AppEntry a)
 	{
 		MultiBinding icon = new MultiBinding
 		{
-			// Dark rest: the icon sits straight on the black pane, so a dark monochrome glyph is lifted (RestIconConverter).
-			Converter = DarkRest.Visuals ? RestIconConverter.Instance : SeasonalIconConverter.Instance,
-			ConverterParameter = dip,
+			// Dark rest: the icon sits straight on the black pane, so a dark monochrome glyph is lifted.
+			Converter = EntryIconConverter.Instance,
+			ConverterParameter = DarkRest.Visuals,
 			// Show the app's letter tile until (or unless) its real icon resolves, never an empty slot (in Dark rest on a
 			// toned-down plate, like the Start tiles).
 			TargetNullValue = IconResolver.LetterTile(a.Name, DarkRest.Visuals ? DarkRestPalette.MuteTile(IconResolver.AccentFor(a.Name)) : IconResolver.AccentFor(a.Name))
 		};
 		icon.Bindings.Add(new System.Windows.Data.Binding("Icon") { Source = a });
-		icon.Bindings.Add(new System.Windows.Data.Binding("SeasonalKey") { Source = a });
 		img.SetBinding(System.Windows.Controls.Image.SourceProperty, icon);
 		// Windows 7 Start mode loads a Start tile's icon only with Metro Start: one shown here loads now (it arrives through
 		// the binding).
@@ -1816,7 +1814,7 @@ public sealed class SearchPane : Window
 			VerticalAlignment = VerticalAlignment.Center
 		};
 		RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-		BindAppIcon(img, a, 24.0);
+		BindAppIcon(img, a);
 		sp.Children.Add(img);
 		sp.Children.Add(new TextBlock
 		{
@@ -2372,22 +2370,25 @@ public sealed class SearchPane : Window
 	}
 }
 
-// Dark rest: the entry's icon (or its seasonal icon) as SeasonalIconConverter gives it, with a dark monochrome glyph
-// lifted the way the taskbar lifts such icons and an opaque dark icon outlined (DarkRestIcons.Visible), so neither
-// vanishes on the black search pane. Each source image is handled once; colourful icons come back as they are.
-internal sealed class RestIconConverter : IMultiValueConverter
+// The picture an entry shows: values = [its icon, Dark rest (true), the brush of its override plate, plate dimmed (true)]; the
+// parameter true asks for Dark rest too. In Dark rest a dark monochrome glyph is lifted the way the taskbar lifts such icons and
+// an opaque dark icon outlined (DarkRestIcons.Visible), so neither vanishes on black; the art of an override is toned down with
+// its dimmed plate. Each source image is handled once; colourful icons come back as they are.
+public sealed class EntryIconConverter : IMultiValueConverter
 {
-	internal static readonly RestIconConverter Instance = new RestIconConverter();
+	internal static readonly EntryIconConverter Instance = new EntryIconConverter();
 
 	public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture)
 	{
-		object inner = SeasonalIconConverter.Instance.Convert(values, targetType, parameter, culture);
-		return inner is ImageSource img ? Lift(img) : inner;
-	}
-
-	internal static ImageSource Lift(ImageSource img)
-	{
-		return DarkRestIcons.Visible(img);
+		if (values.Length == 0 || values[0] is not ImageSource icon)
+		{
+			return null;
+		}
+		if (values.Length > 3 && values[3] is true && values[2] is SolidColorBrush brand)
+		{
+			return DarkRestIcons.MutedArt(icon, brand.Color);
+		}
+		return parameter is true || (values.Length > 1 && values[1] is true) ? DarkRestIcons.Visible(icon) : icon;
 	}
 
 	public object[] ConvertBack(object value, Type[] targetTypes, object parameter, System.Globalization.CultureInfo culture)

@@ -953,10 +953,7 @@ public sealed class AppSwitcher : Window
 			VerticalAlignment = VerticalAlignment.Center,
 			Margin = new Thickness(9.0, 0.0, 60.0, 0.0)
 		};
-		// A seasonal app icon first (exact 16 px frame), otherwise the window's own icon.
-		string seasonalKey = SeasonalAppIcons.KeyForWindow(hwnd, exe, null);
-		ImageSource icon = (seasonalKey != null ? SeasonalAppIcons.Frame(seasonalKey, SeasonalAppIcons.Px(16.0)) : null)
-			?? IconResolver.EnsureNonBlank(WindowList.GetIcon(hwnd, preferLarge: false), title);
+		ImageSource icon = IconResolver.EnsureNonBlank(WindowList.GetIcon(hwnd, preferLarge: false), title);
 		if (DarkRest.Visuals && icon != null)
 		{
 			// Dark rest: a dark window icon is lifted or outlined, as on the taskbar, so it does not vanish on the strip

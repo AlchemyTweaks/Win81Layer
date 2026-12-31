@@ -741,8 +741,6 @@ public partial class App : System.Windows.Application
 			{
 				pc.SyncRestSkin();
 			}
-			// Apps with a seasonal icon show it (or their own icon again with Normal or Dark rest).
-			SeasonalAppIcons.Reconcile("season");
 			// The Alchemy pointers take the season's colours, the Dark rest style, or go back to blue with Normal.
 			PointerScheme.ReconcileAsync("season");
 			// The Metro Tab browser extension follows the look (one small file in its folder, only when it changed).
@@ -1703,24 +1701,6 @@ public partial class App : System.Windows.Application
 			SettingsStore.ReadOnlyDiagnostics = true;
 			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
 			SeasonalDiagnostics.Begin(this, e.Args);
-			return;
-		}
-		if (e.Args.Contains("--seasonaliconstest"))
-		{
-			// Offscreen QA of the seasonal app icons. Read-only: settings writes throw, the icons come from a generated
-			// fixture folder, and results are written into the given folder only.
-			SettingsStore.ReadOnlyDiagnostics = true;
-			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
-			SeasonalAppIconsDiagnostics.Begin(this, e.Args);
-			return;
-		}
-		if (e.Args.Contains("--traystatetest"))
-		{
-			// Offscreen QA of the state-aware seasonal tray icons. Read-only: settings writes throw, the learned states
-			// are kept in the given folder, and results are written there only.
-			SettingsStore.ReadOnlyDiagnostics = true;
-			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
-			SeasonalTrayDiagnostics.Begin(this, e.Args);
 			return;
 		}
 		if (e.Args.Contains("--traytest"))
@@ -3300,8 +3280,6 @@ public partial class App : System.Windows.Application
 		// Fault isolation: a tray-takeover fault must not crash the whole shell; taskbar/Start keep working without it.
 		try
 		{
-			// What the state-aware seasonal tray icons learned is read off the UI thread before the first tray icon arrives.
-			if (SettingsStore.PeekSeasonalAppIcons().AppIcons && !SettingsStore.PeekSeasonalTrayOriginal()) { SeasonalTrayIcons.Preload(); }
 			if (!_safeMode && settings.TaskbarEnabled) { TrayHostService.Start(); }   // safe mode: leave the native tray host in place
 			BootTimeline.Mark("TrayHost.Start");
 		}
@@ -3533,7 +3511,14 @@ public partial class App : System.Windows.Application
 			BootTimeline.Mark("AppSwitcher ctor");
 			topLeft = delegate
 			{
-				_appSwitcher.ShowSwitcher();
+				if (ShellStyle.Edges)
+				{
+					_appSwitcher.ShowSwitcher();
+				}
+				else
+				{
+					WindowUtil.OpenTaskView();
+				}
 			};
 			_appSwitcher.PinToStartRequested = delegate(string? exe, string name, string? appId)
 			{
@@ -3869,7 +3854,15 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				_charmsBar?.ToggleCharms();
+				// the charms are Windows 8.1's; the other styles have the Action Center in their place
+				if (ShellStyle.Edges)
+				{
+					_charmsBar?.ToggleCharms();
+				}
+				else
+				{
+					ToggleActionCenterFromKeyboard();
+				}
 			}, Array.Empty<object>());
 		};
 		_winHook.WinITapped += delegate
@@ -4287,11 +4280,18 @@ public partial class App : System.Windows.Application
 		menu.Font = TrayMenuMetrics.CreateFont();
 		// Nine top-level rows. Every launcher setting that used to be listed here lives in PC settings > Launcher
 		// ("Launcher settings..."); the live tiles and the pin sync are under More.
-		ToolStripMenuItem cornersItem = null!;
+		ToolStripMenuItem cornersItem = null!, charmsItem = null!, liveTiles = null!;
 		bool syncingCorners = false;
 		menu.Opening += delegate
 		{
 			ForegroundContext.Capture();
+			// what only Windows 8.1 has is left out of the other styles
+			if (charmsItem != null && liveTiles != null && cornersItem != null)
+			{
+				charmsItem.Available = ShellStyle.Edges;
+				cornersItem.Available = ShellStyle.Edges || SettingsStore.FastSnapshot.HotCornersEnabled && SettingsStore.FastSnapshot.SwitcherEdgeReveal;
+				liveTiles.Available = !SettingsStore.FastSnapshot.Win7StartMenuEnabled;
+			}
 			// PC settings can change hot corners meanwhile: show the current value without writing it back
 			try
 			{
@@ -4323,7 +4323,7 @@ public partial class App : System.Windows.Application
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ToggleStart), Array.Empty<object>());
 		};
 		menu.Items.Add(openStartItem);
-		ToolStripMenuItem charmsItem = new ToolStripMenuItem("Charms")
+		charmsItem = new ToolStripMenuItem("Charms")
 		{
 			ShortcutKeyDisplayString = "Win+C"
 		};
@@ -4335,7 +4335,7 @@ public partial class App : System.Windows.Application
 			}, Array.Empty<object>());
 		};
 		moreMenu.DropDownItems.Add(charmsItem);
-		// No shortcut shown: this is the launcher's own 8.1 lock overlay, while Win+L is Windows' secure lock.
+		// No shortcut shown: this is the launcher's own lock overlay, while Win+L is Windows' secure lock.
 		ToolStripMenuItem lockItem = new ToolStripMenuItem("Lock screen");
 		lockItem.Click += delegate
 		{
@@ -4344,9 +4344,9 @@ public partial class App : System.Windows.Application
 		moreMenu.DropDownItems.Add(lockItem);
 		_idleAutoLock = new IdleAutoLock();
 		_idleAutoLock.SetMinutes(settings.AutoLockMinutes);
-		// Look: Normal, Halloween, Christmas and Dark rest, one hover away (radio items)
+		// Look: light, dark and Dark rest, one hover away (radio items)
 		ToolStripMenuItem seasonalMenu = new ToolStripMenuItem("Look");
-		foreach ((string seasonId, string seasonLabel) in SeasonalTheme.Choices)
+		foreach ((string seasonId, string seasonLabel, _) in Looks.Choices)
 		{
 			string sid = seasonId;
 			ToolStripMenuItem seasonItem = new ToolStripMenuItem(seasonLabel)
@@ -4359,7 +4359,7 @@ public partial class App : System.Windows.Application
 				seasonalMenu.Enabled = false;
 				try
 				{
-					SeasonalResult r = await SeasonalTheme.ApplyAsync(sid);
+					SeasonalResult r = await Looks.ApplyAsync(sid);
 					ApplySeasonalLive();
 					if (!r.Success)
 					{
@@ -4380,8 +4380,7 @@ public partial class App : System.Windows.Application
 		}
 		seasonalMenu.DropDownOpening += delegate
 		{
-			string active = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive);
-			string want = (active.Length == 0) ? SeasonalTheme.Normal : active;
+			string want = Looks.Now;
 			foreach (ToolStripItem item in seasonalMenu.DropDownItems)
 			{
 				if (item is ToolStripMenuItem mi)
@@ -4459,7 +4458,7 @@ public partial class App : System.Windows.Application
 				});
 			}
 		}
-		ToolStripMenuItem liveTiles = new ToolStripMenuItem("Add live tile");
+		liveTiles = new ToolStripMenuItem("Add live tile");
 		liveTiles.DropDownItems.Add("Clock", null, delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate

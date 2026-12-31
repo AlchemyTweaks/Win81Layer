@@ -34,7 +34,7 @@ internal static class StartLogo
 	// What there is to choose from: (what is saved, what is shown).
 	internal static (string Id, string Label)[] Choices()
 	{
-		List<(string, string)> list = new List<(string, string)> { (Own, "Windows 8.1"), (Squares, "Four squares"), (Dots, "App grid") };
+		List<(string, string)> list = new List<(string, string)> { (Own, "Windows"), (Squares, "Four squares"), (Dots, "App grid") };
 		try
 		{
 			if (Directory.Exists(FolderPath))

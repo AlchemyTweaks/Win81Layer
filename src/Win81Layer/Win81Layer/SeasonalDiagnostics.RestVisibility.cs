@@ -70,12 +70,12 @@ internal static partial class SeasonalDiagnostics
         bool colourKept = ReferenceEquals(DarkRestIcons.Visible(red), red);
         RestIconEdgeConverter edgeConverter = new RestIconEdgeConverter();
         object? barOff = edgeConverter.Convert(new object[2] { dark, false }, typeof(ImageSource), null, CultureInfo.InvariantCulture);
-        object? barOn = edgeConverter.Convert(new object[2] { dark, true }, typeof(ImageSource), null, CultureInfo.InvariantCulture);
-        object? tileOff = SeasonalIconConverter.Instance.Convert(new object[4] { dark, null!, 24.0, false }, typeof(ImageSource), null, CultureInfo.InvariantCulture);
-        object? tileOn = SeasonalIconConverter.Instance.Convert(new object[4] { dark, null!, 24.0, true }, typeof(ImageSource), null, CultureInfo.InvariantCulture);
-        object? tileThree = SeasonalIconConverter.Instance.Convert(new object[3] { dark, null!, 24.0 }, typeof(ImageSource), null, CultureInfo.InvariantCulture);
+        object? barOn = edgeConverter.Convert(new object[2] { dark, true }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        object? tileOff = EntryIconConverter.Instance.Convert(new object[2] { dark, false }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        object? tileOn = EntryIconConverter.Instance.Convert(new object[2] { dark, true }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        object? tileThree = EntryIconConverter.Instance.Convert(new object[1] { dark }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
         bool paths = ReferenceEquals(barOff, dark) && ReferenceEquals(barOn, visible) && ReferenceEquals(tileOff, dark) && ReferenceEquals(tileOn, visible) && ReferenceEquals(tileThree, dark)
-            && ReferenceEquals(RestIconConverter.Lift(dark), visible);
+            && ReferenceEquals(EntryIconConverter.Instance.Convert(new object[1] { dark }, typeof(ImageSource), true, CultureInfo.InvariantCulture), visible);
         Check("rest-icons-dark-fill", edged && cached && colourKept && paths, $"{detail} cached={cached} colourKept={colourKept} paths(taskbar off/on, tiles off/on/plain, search)={paths}");
     }
 
@@ -221,14 +221,13 @@ internal static partial class SeasonalDiagnostics
     }
 
     // The fitted copy of the Dark rest picture carries its pipeline version (a copy fitted the earlier way is fitted
-    // again); the seasons' names are unchanged.
+    // again).
     private static void PictureNameChecks()
     {
         string source = Path.Combine(_fixturePicture, "rest.png");
         string rest = SeasonalArt.CustomWallpaperFileName(SeasonalArt.RestArt, source, 1920, 1080);
-        string halloween = SeasonalArt.CustomWallpaperFileName("halloween", source, 1920, 1080);
-        bool ok = Regex.IsMatch(rest, "^rest-picture-v3-[0-9a-f]{8}-1920x1080\\.png$") && Regex.IsMatch(halloween, "^halloween-picture-[0-9a-f]{8}-1920x1080\\.png$");
-        Check("rest-picture-file-name", ok, $"{rest} {halloween}");
+        bool ok = Regex.IsMatch(rest, "^rest-picture-v3-[0-9a-f]{8}-1920x1080\\.png$");
+        Check("rest-picture-file-name", ok, rest);
     }
 
     private static void LinkRobustnessChecks(string outDir)

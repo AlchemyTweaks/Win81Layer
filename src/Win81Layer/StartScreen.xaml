@@ -2,7 +2,7 @@
 <Window x:Class="Win81Layer.StartScreen" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Win81Layer" Title="Start" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" AllowsTransparency="False" Background="#FF101010" Deactivated="OnDeactivated" PreviewKeyDown="OnPreviewKeyDown" PreviewTextInput="OnPreviewTextInput">
   <FrameworkElement.Resources>
     <ResourceDictionary>
-      <local:SeasonalIconConverter x:Key="SeasonalIconPick" />
+      <local:EntryIconConverter x:Key="EntryIcon" />
       <!-- Dark rest tones solid tile colours down (and keeps the dimming scrim for picture fills only); see DarkRestPalette.MuteTile. -->
       <local:RestTileFillConverter x:Key="RestTileFill" />
       <local:RestTilePlateScrimConverter x:Key="RestTilePlateScrim" />
@@ -179,10 +179,8 @@
                   </Border>
                   <Image Name="TileIcon" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" Width="{Binding IconSize}" Height="{Binding IconSize}" Opacity="{DynamicResource Metro81.GlyphOpacity}" local:RestFlag.On="{DynamicResource Start.RestIcons}">
                     <Image.Source>
-                      <MultiBinding Converter="{StaticResource SeasonalIconPick}">
+                      <MultiBinding Converter="{StaticResource EntryIcon}">
                         <Binding Path="Entry.Icon" />
-                        <Binding Path="Entry.SeasonalKey" />
-                        <Binding Path="IconSize" />
                         <Binding Path="(local:RestFlag.On)" RelativeSource="{RelativeSource Self}" />
                       </MultiBinding>
                     </Image.Source>
@@ -348,10 +346,8 @@
                       </Border>
                       <Image Name="ListIcon" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" Opacity="{DynamicResource Metro81.GlyphOpacity}" local:RestFlag.On="{DynamicResource Start.RestIcons}">
                         <Image.Source>
-                          <MultiBinding Converter="{StaticResource SeasonalIconPick}">
+                          <MultiBinding Converter="{StaticResource EntryIcon}">
                             <Binding Path="Icon" />
-                            <Binding Source="{x:Null}" />
-                            <Binding Source="{x:Null}" />
                             <Binding Path="(local:RestFlag.On)" RelativeSource="{RelativeSource Self}" />
                             <Binding Path="OverrideBrush" />
                             <Binding Path="(local:RestFlag.On)" ElementName="ListOverrideBg" />

@@ -306,8 +306,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 	private bool _personalizeBuilt;
 
 	// Seasonal effect behind the tiles (only attached while Start is visible) and the Personalize chip busy flag.
-	private SeasonalAmbientLayer? _ambient;
-
 	private bool _seasonBusy;
 
 	private string _personalizeWallpaperSignature = "";
@@ -463,11 +461,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		StartScroller.SizeChanged += delegate
 		{
 			UpdateBandCapacity();
-		};
-		// Every show and hide path (including press-and-hold peek and its cancel) starts or releases the seasonal effect.
-		base.IsVisibleChanged += delegate
-		{
-			SyncSeasonalAmbient();
 		};
 		base.Loaded += delegate
 		{
@@ -1099,7 +1092,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			if (RestBackgroundWanted(s))
 			{
 				ApplyRestBgAsync();
-				SyncSeasonalAmbient();
 				return;
 			}
 			string path = s.StartBgMode switch
@@ -1111,7 +1103,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			if (path != null)
 			{
 				ApplyImageBgAsync(path);
-				SyncSeasonalAmbient();
 				return;
 			}
 		}
@@ -1222,7 +1213,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			catch
 			{
 			}
-			SyncSeasonalAmbient();
 		}
 		catch (Exception ex)
 		{
@@ -1345,46 +1335,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	private static readonly SolidColorBrush RestLiveInkF2 = ColorMath.Frozen(System.Windows.Media.Color.FromArgb(0xF2, 0xDC, 0xDC, 0xDC));
 
-	// Attaches the seasonal effect only while it can be seen: a season with effects on, Start visible, the background
-	// layer shown and no semantic-zoom overlay covering it. Otherwise every animation and child is released. Dark rest
-	// has no effect.
-	internal void SyncSeasonalAmbient()
-	{
-		try
-		{
-			AppSettings s = SettingsStore.FastSnapshot;
-			SeasonPreset? preset = SeasonalTheme.Find(s.SeasonalActive);
-			bool want = preset != null
-				&& preset.Ambient.Length > 0
-				&& s.SeasonalAmbient
-				&& base.IsVisible
-				&& BgLayer.Visibility == Visibility.Visible
-				&& ZoomOverlay.Visibility != Visibility.Visible
-				&& AppsZoomOverlay.Visibility != Visibility.Visible;
-			if (want)
-			{
-				_ambient ??= new SeasonalAmbientLayer();
-				if (BgLayer.Child != _ambient)
-				{
-					BgLayer.Child = _ambient;
-				}
-				_ambient.Show(preset!.Ambient, StartAccent.FastColor(), Motion.Mode);
-			}
-			else
-			{
-				_ambient?.Hide();
-				if (BgLayer.Child != null)
-				{
-					BgLayer.Child = null;
-				}
-			}
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("Seasonal effect sync failed: " + ex.Message);
-		}
-	}
-
 	private void OnPersonalizeClick(object sender, RoutedEventArgs e)
 	{
 		OpenPersonalize();
@@ -1485,7 +1435,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	// QA: the Start screen with the current (diagnostics) look and its seasonal effect drawn static, offscreen and
 	// without activation. Only used with the synthetic diagnostics board.
-	internal void QaRenderSeason(string outPath, double width, double height, bool withAmbient, bool allApps = false)
+	internal void QaRenderSeason(string outPath, double width, double height, bool allApps = false)
 	{
 		QaResize(width, height);
 		Left = -6000.0;
@@ -1507,18 +1457,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			{
 			});
 			System.Threading.Thread.Sleep(10);
-		}
-		SeasonPreset? preset = SeasonalTheme.Find(SettingsStore.FastSnapshot.SeasonalActive);
-		if (withAmbient && preset != null && preset.Ambient.Length > 0)
-		{
-			_ambient ??= new SeasonalAmbientLayer();
-			BgLayer.Child = _ambient;
-			_ambient.Show(preset.Ambient, StartAccent.Color(), MotionMode.Off);
-		}
-		else
-		{
-			_ambient?.Hide();
-			BgLayer.Child = null;
 		}
 		if (allApps)
 		{
@@ -1596,8 +1534,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		_groups.Add(group);
 	}
 
-	internal SeasonalAmbientLayer? QaAmbient => _ambient;
-
 	// QA: the Personalize season chips (count, and the id of the selected one, "" when none is selected).
 	internal (int Count, string Selected) QaSeasonChips()
 	{
@@ -1613,7 +1549,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		return (SeasonGrid.Children.Count, selected);
 	}
 
-	internal bool QaBgLayerHasChild => BgLayer.Child != null;
 
 	// QA: where the all-apps search field was in the last all-apps render.
 	internal Rect QaLastSearchField { get; private set; }
@@ -1681,7 +1616,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		TileAppBarSlide.Y = 0.0;
 		try
 		{
-			QaRenderSeason(outPath, width, height, withAmbient: false);
+			QaRenderSeason(outPath, width, height);
 		}
 		finally
 		{
@@ -1722,7 +1657,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 	// Returns the overlay's top in the render (-1 when the overview could not be built).
 	internal double QaRenderZoom(string outPath, double width, double height)
 	{
-		QaRenderSeason(outPath, width, height, withAmbient: false);
+		QaRenderSeason(outPath, width, height);
 		double top = -1.0;
 		if (ZoomOverlay.Visibility != Visibility.Visible && BuildZoomOverview())
 		{
@@ -1747,15 +1682,8 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			ZoomHost.Children.Clear();
 			_semanticZoomed = false;
 			RefreshZoomButton();
-			SyncSeasonalAmbient();
 		}
 		return top;
-	}
-
-	internal void QaHideForAmbientCheck()
-	{
-		Hide();
-		SyncSeasonalAmbient();
 	}
 
 	private void SetStartChromeVisible(bool v)
@@ -1771,7 +1699,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			BottomScroll.Visibility = Visibility.Collapsed;
 			SelectionBar.Visibility = Visibility.Collapsed;
 		}
-		SyncSeasonalAmbient();
 	}
 
 	private void OpenPersonalize()
@@ -1841,7 +1768,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 					Width = 80.0,
 					Height = 50.0,
 					Margin = new Thickness(0.0, 0.0, 7.0, 7.0),
-					Background = StartBackgroundFactory.Build(pbase, pacc, preset.Pattern, SeasonalArt.IsSeasonalPattern(preset.Pattern) ? 0.4 : 1.0),
+					Background = StartBackgroundFactory.Build(pbase, pacc, preset.Pattern),
 					BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(68, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
 					BorderThickness = new Thickness(1.0),
 					Cursor = System.Windows.Input.Cursors.Hand,
@@ -1982,17 +1909,13 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	private void RefreshPersonalizeSelection(AppSettings s)
 	{
-		string season = SeasonalTheme.NormalizeId(s.SeasonalActive);
+		string season = SeasonalTheme.NormalizeId(s.SeasonalActive), look = Looks.Now;
 		foreach (UIElement element in SeasonGrid.Children)
 		{
 			if (element is Border chip && chip.Tag is PersonalizeChoice choice)
 			{
-				SetSeasonSelected(chip, choice.Value == SeasonalTheme.Normal ? season.Length == 0 : season == choice.Value);
-				RestQuietChoice(chip, choice.Value == SeasonalTheme.Normal ? season.Length == 0 : season == choice.Value);
-				if (choice.Value == SeasonalTheme.Normal)
-				{
-					chip.Background = SeasonalTheme.NormalPreviewBrush(0.4);
-				}
+				SetSeasonSelected(chip, choice.Value == look);
+				RestQuietChoice(chip, choice.Value == look);
 			}
 		}
 		if (!_seasonBusy)
@@ -2035,40 +1958,15 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 	private void BuildSeasonChips()
 	{
 		SeasonGrid.Children.Clear();
-		// Four chips (Normal, Halloween, Christmas, Dark rest) of 76 x 48 with a 6 DIU gap fill the 338 DIU column.
-		foreach ((string id, string label) in SeasonalTheme.Choices)
+		// Three chips (light, dark, Dark rest), each a small picture of what it does.
+		System.Windows.Media.Color accent = StartAccent.Color();
+		foreach ((string id, string label, string tip) in Looks.Choices)
 		{
-			SeasonPreset? preset = SeasonalTheme.Find(id);
 			Grid content = new Grid();
 			DropShadowEffect shadow = new DropShadowEffect { BlurRadius = 3.0, ShadowDepth = 0.0, Color = Colors.Black, Opacity = 0.9 };
 			shadow.Freeze();
-			System.Windows.Media.Brush background;
-			if (preset == null)
-			{
-				// Normal previews what it brings back (the restore point while a season is on), dimmed under the undo glyph.
-				background = SeasonalTheme.NormalPreviewBrush(0.4);
-				content.Children.Add(new Border
-				{
-					Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 0, 0, 0)),
-					IsHitTestVisible = false
-				});
-				content.Children.Add(new TextBlock
-				{
-					Text = "\uE7A7",
-					FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
-					FontSize = 16.0,
-					Foreground = System.Windows.Media.Brushes.White,
-					HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-					VerticalAlignment = VerticalAlignment.Center,
-					Margin = new Thickness(0.0, 0.0, 0.0, 10.0),
-					Effect = shadow
-				});
-			}
-			else
-			{
-				// The season's own desktop scene reads far better at this size than a crop of its Start pattern.
-				background = SeasonalArt.PreviewBrush(preset.Art);
-			}
+			System.Windows.Media.Brush background = System.Windows.Media.Brushes.Transparent;
+			content.Children.Add(new Viewbox { Stretch = Stretch.UniformToFill, Child = new LookPicture(id, accent), IsHitTestVisible = false });
 			content.Children.Add(new TextBlock
 			{
 				Text = label,
@@ -2104,21 +2002,20 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				Visibility = Visibility.Collapsed,
 				Tag = "sel"
 			});
-			bool rest = SeasonalTheme.IsRest(id);
 			Border chip = new Border
 			{
-				Width = 76.0,
+				Width = 104.0,
 				Height = 48.0,
 				Margin = new Thickness(0.0, 0.0, 6.0, 6.0),
 				Background = background,
 				BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(68, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
 				BorderThickness = new Thickness(1.0),
 				Cursor = System.Windows.Input.Cursors.Hand,
-				ToolTip = (preset == null) ? "Normal: your own look" : (rest ? SeasonalTheme.RestTooltip : label),
+				ToolTip = tip,
 				Child = content,
 				Tag = new PersonalizeChoice("season", id, "", Colors.White)
 			};
-			System.Windows.Automation.AutomationProperties.SetName(chip, rest ? SeasonalTheme.RestTooltip : "Seasonal theme: " + label);
+			System.Windows.Automation.AutomationProperties.SetName(chip, label);
 			string captured = id;
 			chip.MouseLeftButtonDown += delegate
 			{
@@ -2166,16 +2063,16 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		SeasonGrid.IsEnabled = false;
 		SeasonGrid.Opacity = 0.6;
 		SeasonPreset? preset = SeasonalTheme.Find(id);
-		SeasonNote.Text = preset == null ? "Restoring your normal look\u2026" : "Applying " + preset.Name + "\u2026";
+		SeasonNote.Text = "Applying " + Looks.Name(id) + "\u2026";
 		SeasonNote.Visibility = Visibility.Visible;
 		SeasonalResult result;
 		try
 		{
-			result = await SeasonalTheme.ApplyAsync(id);
+			result = await Looks.ApplyAsync(id);
 		}
 		catch (Exception ex)
 		{
-			result = new SeasonalResult { Success = false, Message = "Could not change the seasonal theme: " + ex.Message };
+			result = new SeasonalResult { Success = false, Message = "Could not change the look: " + ex.Message };
 		}
 		finally
 		{
@@ -2194,7 +2091,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		}
 		bool active = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive).Length > 0;
 		string name = preset?.Name ?? "";
-		bool plain = result.Message == name + " is on." || result.Message == name + " is already on." || result.Message == "Normal look restored.";
+		bool plain = result.Message == name + " is on." || result.Message == name + " is already on." || result.Message == "Normal look restored." || preset == null;
 		if (!result.Success || !plain)
 		{
 			SeasonNote.Text = (active && result.Success) ? result.Message + " " + SeasonalTheme.NormalRestoresHint() : result.Message;
@@ -2245,8 +2142,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		{
 		case "season":
 		{
-			string season = SeasonalTheme.NormalizeId(s.SeasonalActive);
-			return c.Value == SeasonalTheme.Normal ? season.Length == 0 : season == c.Value;
+			return c.Value == Looks.Now;
 		}
 		case "design":
 			return s.StartBgMode == "pattern" && s.StartPattern == c.Value && string.Equals(s.StartBgColor, c.Secondary, StringComparison.OrdinalIgnoreCase);
@@ -3196,20 +3092,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				foreach ((AppEntry Entry, ImageSource Icon, bool Over, System.Windows.Media.Color? Dominant) item in ready)
 				{
 					AppEntry entry = item.Entry;
-					// While a seasonal icon applies, the loaded icon goes underneath it (SeasonalUnder) so the entry never
-					// shows its own icon for a moment; Normal later puts exactly these values back.
-					string seasonalKey = SeasonalAppIcons.KeyForEntry(entry);
-					if (seasonalKey != null && entry.SeasonalUnder == null)
-					{
-						entry.SeasonalUnder = new SeasonalUnder
-						{
-							Icon = entry.Icon,
-							TileBrush = entry.TileBrush,
-							IsOverrideIcon = entry.IsOverrideIcon,
-							OverrideBrush = entry.OverrideBrush
-						};
-					}
-					SeasonalUnder under = entry.SeasonalUnder;
 					System.Windows.Media.Brush overrideBrush = item.Over ? AppIconOverrides.BrandBrush(entry) : null;
 					// Never store a blank/white icon on an AppEntry (feeds Start tiles, all-apps and search) — a
 					// decoded-but-blank shell icon becomes the app's letter tile instead.
@@ -3220,34 +3102,12 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 						dominantBrush = new SolidColorBrush(item.Dominant.Value);
 						dominantBrush.Freeze();
 					}
-					if (under != null)
+					entry.IsOverrideIcon = item.Over;
+					entry.OverrideBrush = overrideBrush;
+					entry.Icon = icon;
+					if (dominantBrush != null)
 					{
-						under.IsOverrideIcon = item.Over;
-						under.OverrideBrush = overrideBrush;
-						under.Icon = icon;
-						if (dominantBrush != null)
-						{
-							under.TileBrush = dominantBrush;
-						}
-					}
-					else
-					{
-						entry.IsOverrideIcon = item.Over;
-						entry.OverrideBrush = overrideBrush;
-						entry.Icon = icon;
-						if (dominantBrush != null)
-						{
-							entry.TileBrush = dominantBrush;
-						}
-					}
-					if (seasonalKey != null)
-					{
-						SeasonalAppIcons.ApplyTo(entry, seasonalKey);
-					}
-					// No seasonal icon after all (the season ended, or its picture could not be read): show the loaded icon.
-					if (entry.SeasonalKey == null && entry.SeasonalUnder != null)
-					{
-						SeasonalAppIcons.RevertFrom(entry);
+						entry.TileBrush = dominantBrush;
 					}
 				}
 			}, DispatcherPriority.Background, Array.Empty<object>());
@@ -3569,65 +3429,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		}
 	}
 
-	// Puts the seasonal app icons on (or takes them off) every loaded entry: the inventory, the tiles and the members of
-	// folder tiles. An entry whose icon is not loaded yet gets its seasonal icon from the loader (QueueIconBatch).
-	public static void RefreshSeasonalIcons()
-	{
-		StartScreen s = Current;
-		if (s != null)
-		{
-			((DispatcherObject)s).Dispatcher.BeginInvoke((Action)s.RefreshSeasonalIconsInstance);
-		}
-	}
-
-	private void RefreshSeasonalIconsInstance()
-	{
-		HashSet<AppEntry> seen = new HashSet<AppEntry>(ReferenceEqualityComparer.Instance);
-		foreach (AppEntry e in _apps)
-		{
-			Apply(e);
-		}
-		foreach (GroupVm g in _groups)
-		{
-			foreach (TileVm t in g.Tiles)
-			{
-				if (t.Live == LiveKind.None)
-				{
-					Apply(t.Entry);
-				}
-				foreach (AppEntry m in t.Members)
-				{
-					Apply(m);
-				}
-			}
-		}
-
-		void Apply(AppEntry e)
-		{
-			if (e == null || !seen.Add(e))
-			{
-				return;
-			}
-			string key = SeasonalAppIcons.KeyForEntry(e);
-			if (key == null)
-			{
-				if (e.SeasonalKey != null || e.SeasonalUnder != null)
-				{
-					SeasonalAppIcons.RevertFrom(e);
-				}
-				return;
-			}
-			if (e.SeasonalKey != null && e.SeasonalKey != key)
-			{
-				SeasonalAppIcons.RevertFrom(e);
-			}
-			if (e.Icon != null || e.SeasonalUnder != null)
-			{
-				SeasonalAppIcons.ApplyTo(e, key);
-			}
-		}
-	}
-
 	// Re-applies the live tiles' brand colour + custom icon when the "Win8.1 app icons" toggle flips, so the built-in
 	// live tiles (Weather/Agenda/Mail/Clock) revert together with the app-icon overrides.
 	public static void RefreshLiveTiles()
@@ -3650,10 +3451,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		bool useOverrides = AppIconOverrides.On;
 		foreach (AppEntry e in _apps)
 		{
-			// An entry showing a seasonal icon keeps it; the 8.1 choice is made on what it shows underneath, so Normal
-			// later brings back the icon that matches the setting.
-			SeasonalUnder under = e.SeasonalUnder;
-			bool isOver = under?.IsOverrideIcon ?? e.IsOverrideIcon;
+			bool isOver = e.IsOverrideIcon;
 			bool hasOver = AppIconOverrides.Has(e);
 			if (!hasOver && !isOver)
 			{
@@ -3664,40 +3462,19 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				ImageSource over = AppIconOverrides.TryGet(e);
 				if (over != null)
 				{
-					if (under != null)
-					{
-						under.IsOverrideIcon = true;
-						under.OverrideBrush = AppIconOverrides.BrandBrush(e);
-						under.Icon = over;
-					}
-					else
-					{
-						e.IsOverrideIcon = true;
-						e.OverrideBrush = AppIconOverrides.BrandBrush(e);
-						e.Icon = over;
-					}
+					e.IsOverrideIcon = true;
+					e.OverrideBrush = AppIconOverrides.BrandBrush(e);
+					e.Icon = over;
 				}
 			}
 			else if (isOver)
 			{
 				ImageSource native = AppInventory.LoadIcon(e.LaunchPath);
-				if (under != null)
+				e.IsOverrideIcon = false;
+				e.OverrideBrush = null;
+				if (native != null)
 				{
-					under.IsOverrideIcon = false;
-					under.OverrideBrush = null;
-					if (native != null)
-					{
-						under.Icon = native;
-					}
-				}
-				else
-				{
-					e.IsOverrideIcon = false;
-					e.OverrideBrush = null;
-					if (native != null)
-					{
-						e.Icon = native;
-					}
+					e.Icon = native;
 				}
 			}
 		}
@@ -3818,9 +3595,8 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 						continue;
 					}
 					deferred.Add(entry);
-					if (entry.Icon != null || entry.SeasonalUnder != null)
+					if (entry.Icon != null)
 					{
-						SeasonalAppIcons.RevertFrom(entry);
 						entry.Icon = null;
 						entry.IsOverrideIcon = false;
 						entry.OverrideBrush = null;
@@ -4045,7 +3821,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		{
 			_liveTiles?.Start();
 			StartLiveFlips();
-			SyncSeasonalAmbient();
 		}, (DispatcherPriority)4, Array.Empty<object>());
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(RefreshDesktopTile), (DispatcherPriority)4, Array.Empty<object>());
 		long tShow = sw.ElapsedMilliseconds;
@@ -4117,7 +3892,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			ZoomOverlay.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, Motion.Dur(Motion.Cat.Micro)));
 			_semanticZoomed = true;
 			RefreshZoomButton();
-			SyncSeasonalAmbient();
 		}
 	}
 
@@ -4254,7 +4028,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			{
 				ZoomOverlay.Visibility = Visibility.Collapsed;
 				ZoomHost.Children.Clear();
-				SyncSeasonalAmbient();
 			};
 			// Mirror the zoom-in's scale so the exit isn't a flat opacity-only fade (recede 1.0 -> 1.22 in step with the fade).
 			if (ZoomOverlay.RenderTransform is ScaleTransform zst)
@@ -4938,7 +4711,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				_liveTiles?.Stop();
 				StopLiveFlips();
 				Hide();
-				SyncSeasonalAmbient();
 				EndViewLowLatency();
 				RootGrid.BeginAnimation(UIElement.OpacityProperty, null);
 				RootGrid.Opacity = 1.0;
@@ -4956,7 +4728,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			_liveTiles?.Stop();
 			StopLiveFlips();
 			Hide();
-			SyncSeasonalAmbient();
 			EndViewLowLatency();
 			ScheduleIdleTrim();
 		}
@@ -7092,10 +6863,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		{
 			_priorityIconPaths.Add(entry.LaunchPath);
 		}
-		// While a seasonal icon is shown, judge the entry's own icon underneath it: that is what Normal brings back.
-		SeasonalUnder under = entry.SeasonalUnder;
-		ImageSource own = under != null ? under.Icon : entry.Icon;
-		if ((under?.IsOverrideIcon ?? entry.IsOverrideIcon) || own is BitmapSource bitmap && Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) >= 128)
+		if (entry.IsOverrideIcon || entry.Icon is BitmapSource bitmap && Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) >= 128)
 		{
 			return;
 		}
@@ -7144,10 +6912,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 					Icon = AppInventory.LoadIcon(exePath)
 				};
 				_apps.Add(entry);
-				if (entry.Icon != null && SeasonalAppIcons.KeyForEntry(entry) is string seasonalKey)
-				{
-					SeasonalAppIcons.ApplyTo(entry, seasonalKey);
-				}
 				RaiseAppsReloaded();
 			}
 			PinEntryToStart(entry);
@@ -10235,7 +9999,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		AppsZoomOverlay.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, Motion.Dur(Motion.Cat.Micro)));
 		_semanticZoomed = true;
 		RefreshZoomButton();
-		SyncSeasonalAmbient();
 	}
 
 	private void HideAppsZoom()
@@ -10254,7 +10017,6 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 				AppsZoomOverlay.Visibility = Visibility.Collapsed;
 				AppsZoomOverlay.BeginAnimation(UIElement.OpacityProperty, null);
 				AppsZoomOverlay.Opacity = 1.0;
-				SyncSeasonalAmbient();
 			}
 		};
 		// Mirror the zoom-in's scale so the exit isn't opacity-only (recede 1.0 -> 1.15 in step with the fade).

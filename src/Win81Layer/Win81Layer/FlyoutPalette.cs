@@ -86,7 +86,7 @@ internal static class FlyoutPalette
 			if (settings.StartBgMode == "pattern" && !string.IsNullOrWhiteSpace(settings.StartBgColor))
 			{
 				themeBase = StartBackgroundFactory.Parse(settings.StartBgColor, accent);
-				seasonal = !string.IsNullOrEmpty(settings.SeasonalActive) || SeasonalArt.IsSeasonalPattern(settings.StartPattern);
+				seasonal = !string.IsNullOrEmpty(settings.SeasonalActive);
 			}
 		}
 		catch

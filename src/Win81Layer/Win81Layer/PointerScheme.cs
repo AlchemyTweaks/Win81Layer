@@ -1277,7 +1277,7 @@ internal static class PointerScheme
 					+ (st.Mode == AlchemyPalettes.Auto ? "Afterwards they follow light/dark mode again." : "Normal brings back your light pointers.");
 				break;
 			}
-			string season = p == null || p.Season.Length == 0 ? "" : (restSet ? " in Dark rest colours" : " in " + char.ToUpperInvariant(p.Season[0]) + p.Season.Substring(1) + " colours");
+			string season = restSet ? " in Dark rest colours" : "";
 			text = st.Mode == AlchemyPalettes.Auto
 				? $"Alchemy auto is on: {tone} pointers{season} now, they follow light/dark mode."
 				: $"Alchemy {tone} pointers are on{(season.Length > 0 ? "," + season : "")}.";

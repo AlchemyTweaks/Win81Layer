@@ -13,12 +13,14 @@ namespace Win81Layer;
 // readers, that draws itself: two dozen of them made of elements were a fifth of the window's opening.
 internal sealed class SideItem : ListBoxItem
 {
-	private static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), Signs = new Typeface(PcSettingsWindow.Glyphs, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+	private static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), Strong = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), Signs = new Typeface(PcSettingsWindow.Glyphs, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
 	// how far the wash under the pointer has come in
 	private static readonly DependencyProperty GlowProperty = DependencyProperty.Register("Glow", typeof(double), typeof(SideItem), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
 	private readonly HubPalette _pal;
+
+	private readonly StyleKind _kind = ShellStyle.Now;
 
 	private readonly string _tile, _sign;
 
@@ -35,7 +37,7 @@ internal sealed class SideItem : ListBoxItem
 		(_pal, _tile, _sign, _word) = (pal, tile, sign.ToString(), word);
 		OverridesDefaultStyle = true;
 		Style = null;   // (the shell's own style for list items would put its rows over the drawing)
-		Height = Look.Premium ? 30.0 : 28.0;
+		Height = Look.Premium ? 30.0 : _kind == StyleKind.Windows81 ? 32.0 : 26.0;
 	}
 
 	internal string Word
@@ -114,7 +116,19 @@ internal sealed class SideItem : ListBoxItem
 			_drawnOn = on;
 			_signDrawn = _wordDrawn = null;
 		}
-		Brush ink = _pal.HighContrast && on ? SystemColors.HighlightTextBrush : _pal.RailInk;
+		Brush ink = _pal.HighContrast && on ? SystemColors.HighlightTextBrush : on ? _pal.SelectedInk ?? _pal.RailInk : _pal.RailInk;
+		if (!premium && !_pal.HighContrast)
+		{
+			// Windows 8.1 and Windows 7 list their pages by name alone
+			double at = _kind == StyleKind.Windows81 ? 20.0 : 16.0, most = Math.Max(8.0, w - at - 8.0);
+			if (_wordDrawn == null || _wordRoom != most)
+			{
+				_wordRoom = most;
+				_wordDrawn = new OneLine(_word, on && _kind == StyleKind.Windows7 ? Strong : Face, _kind == StyleKind.Windows81 ? 14.5 : 12.5, ink, dpi, most);
+			}
+			_wordDrawn.Draw(dc, at, Math.Round((h - _wordDrawn.Height) / 2.0));
+			return;
+		}
 		Rect tile = new Rect(8.0 + indent, Math.Round((h - 20.0) / 2.0), 20.0, 20.0);
 		if (!_pal.QuietRail)
 		{

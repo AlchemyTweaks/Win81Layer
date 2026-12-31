@@ -39,6 +39,8 @@
   <SolidColorBrush x:Key="Metro81.ControlFillBorder" Color="#808080" />
   <SolidColorBrush x:Key="Metro81.ToggleTrack" Color="#B0B0B0" />
   <SolidColorBrush x:Key="Metro81.ToggleThumb" Color="#000000" />
+  <SolidColorBrush x:Key="Metro81.SwitchOff" Color="#CFCFD4" />
+  <SolidColorBrush x:Key="Metro81.SwitchKnob" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Metro81.SliderThumbFill" Color="#000000" />
   <SolidColorBrush x:Key="Metro81.MenuSurface" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Metro81.MenuBorder" Color="#000000" />
@@ -248,6 +250,51 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <!-- The same switch in the Mac manner: a round track without an edge and a white knob. -->
+  <Style x:Key="Metro81.ToggleSwitch.Mac" TargetType="ToggleButton" BasedOn="{StaticResource Metro81.ToggleSwitch}">
+    <Setter Property="MinWidth" Value="36" /><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+            <Grid x:Name="Switch" Width="36" Height="20" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <Border x:Name="Track" CornerRadius="10" Background="{DynamicResource Metro81.SwitchOff}" />
+              <Border x:Name="Thumb" Width="16" Height="16" Margin="2" CornerRadius="8" Background="{DynamicResource Metro81.SwitchKnob}" HorizontalAlignment="Left" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Track" Property="Background" Value="{DynamicResource MenuAccent}" />
+              <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Thumb" Property="Opacity" Value="0.86" /></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Switch" Property="Opacity" Value="{DynamicResource Metro81.DisabledOpacity}" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <!-- And in the Windows 7 manner: a small box to tick. -->
+  <Style x:Key="Metro81.CheckBox.Aero" TargetType="ToggleButton" BasedOn="{StaticResource Metro81.ToggleSwitch}">
+    <Setter Property="MinWidth" Value="16" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="0" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Border Background="Transparent">
+            <Border x:Name="Box" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" SnapsToDevicePixels="True" BorderThickness="1" BorderBrush="{DynamicResource Metro81.FieldBorder}" Background="{DynamicResource Metro81.Surface}">
+              <Path x:Name="Tick" Visibility="Collapsed" Data="M 2,5.5 L 4.8,8.6 L 10,2" Stroke="{DynamicResource Metro81.Ink}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+            </Border>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Tick" Property="Visibility" Value="Visible" /></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource MenuAccent}" /></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Metro81.PressedSurface}" /></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="{DynamicResource Metro81.DisabledOpacity}" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <!-- PC Settings rows: a 40x20 square track (1 DIP outline) with a 10x20 thumb and no On/Off text; the state is the
        ToggleButton's own (UI Automation reads it). On fills the track with the accent, Off with the field colour. The thumb
        jumps to its end here; PcSettingsWindow slides it there (Motion Micro) when the user flips it. -->
@@ -383,6 +430,7 @@
                     <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent" UseLayoutRounding="True"><Path Data="{x:Static local:MenuGlyphs.ChevronDown}" Width="10" Height="6" Stretch="None" Stroke="{DynamicResource Metro81.Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" /></Border></ControlTemplate>
                   </ToggleButton.Template>
                 </ToggleButton>
+                <Path x:Name="MacSign" Grid.Column="1" Visibility="Collapsed" IsHitTestVisible="False" Data="M 0.5,4 L 4,0.5 L 7.5,4 M 0.5,8 L 4,11.5 L 7.5,8" Width="8" Height="12" Stretch="None" Stroke="{DynamicResource Metro81.Ink2}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" Margin="{TemplateBinding Padding}" Visibility="Hidden" Background="Transparent" Foreground="{TemplateBinding Foreground}" CaretBrush="{DynamicResource Metro81.Ink}" BorderThickness="0" VerticalContentAlignment="Center" IsReadOnly="{TemplateBinding IsReadOnly}">
                   <TextBox.Template><ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" /></ControlTemplate></TextBox.Template>
                 </TextBox>
@@ -397,6 +445,11 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsEditable" Value="True"><Setter TargetName="Selection" Property="Visibility" Value="Hidden" /><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible" /><Setter Property="IsTabStop" Value="False" /></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.Ink}" /></Trigger>
+            <Trigger Property="Tag" Value="mac">
+              <Setter TargetName="Chrome" Property="Background" Value="Transparent" /><Setter TargetName="Chrome" Property="BorderBrush" Value="Transparent" />
+              <Setter TargetName="DropDown" Property="Opacity" Value="0" /><Setter TargetName="MacSign" Property="Visibility" Value="Visible" /><Setter TargetName="Selection" Property="HorizontalAlignment" Value="Right" />
+            </Trigger>
+            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Tag" Value="mac" /><Condition Property="IsMouseOver" Value="True" /></MultiTrigger.Conditions><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.HoverSurface}" /></MultiTrigger>
             <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Metro81.FocusBorder}" /></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Metro81.DisabledSurface}" /><Setter Property="Foreground" Value="{DynamicResource Metro81.DisabledInk}" /><Setter TargetName="DropDown" Property="Opacity" Value="{DynamicResource Metro81.DisabledOpacity}" /></Trigger>
           </ControlTemplate.Triggers>

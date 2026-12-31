@@ -158,7 +158,7 @@ warning, error, notification, message, mail, permission, empty-bin, battery-low 
 other two.
 
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
-"desktop wallpaper" for the seasonal looks or for Dark rest.
+"desktop wallpaper" for Dark rest.
 
 "Style" changes all of this together, with one click: macOS, Windows 8.1, Windows 7 or Windows
 itself. It is in PC settings under "Launcher", on the shell's tray icon and in the desktop's

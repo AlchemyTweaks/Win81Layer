@@ -557,7 +557,7 @@ public sealed partial class PcSettingsWindow
 		{
 			page = PageTitle(p.Parent) + " › " + page;
 		}
-		return string.Equals(row.Card, PageTitle(row.Page), StringComparison.Ordinal) ? page : page + " › " + row.Card;
+		return string.Equals(row.Card, PageTitle(row.Page), StringComparison.Ordinal) ? page : page + " › " + ShellStyle.Words(row.Card);
 	}
 
 	internal void OpenResult(HubResult r)

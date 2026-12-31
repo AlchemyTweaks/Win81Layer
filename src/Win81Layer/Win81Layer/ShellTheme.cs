@@ -76,11 +76,18 @@ public static class ShellTheme
 	}
 
 	// The wired in-app flip. Belt-and-suspenders: repaint directly instead of trusting the WM_SETTINGCHANGE round-trip.
-	public static void Toggle()
+	public static void Toggle() => Set(!IsDark);
+
+	// Windows' own light or dark, for its programs and for the shell.
+	public static void Set(bool dark)
 	{
+		if (SettingsStore.ReadOnlyDiagnostics || dark == IsDark)
+		{
+			return;
+		}
 		try
 		{
-			int val = IsDark ? 1 : 0;   // currently dark -> go light (1); currently light -> go dark (0)
+			int val = dark ? 0 : 1;
 			using (RegistryKey k = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"))
 			{
 				k.SetValue("AppsUseLightTheme", val, RegistryValueKind.DWord);
@@ -90,7 +97,7 @@ public static class ShellTheme
 		}
 		catch (Exception ex)
 		{
-			Logger.Log("ShellTheme.Toggle failed: " + ex.Message);
+			Logger.Log("ShellTheme.Set failed: " + ex.Message);
 		}
 		Invalidate();
 		ApplyResourceTokens();
@@ -175,6 +182,9 @@ public static class ShellTheme
 		("Metro81.ControlFillBorder","#808080", "#6A6A6A"),
 		("Metro81.ToggleTrack",      "#B0B0B0", "#5A5A5A"),
 		("Metro81.ToggleThumb",      "#000000", "#F2F2F2"),
+		// the round switch of the Mac manner
+		("Metro81.SwitchOff",        "#CFCFD4", "#5A5A5E"),
+		("Metro81.SwitchKnob",       "#FFFFFF", "#FFFFFF"),
 		("Metro81.SliderThumbFill",  "#000000", "#F2F2F2"),
 		// the Metro slider's empty track (the same values as Metro81.Border, so nothing changes outside Dark rest)
 		("Metro81.SliderTrack",      "#A6A6A6", "#3F3F3F"),

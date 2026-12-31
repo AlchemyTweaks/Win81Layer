@@ -14,8 +14,8 @@ using System.Windows.Shapes;
 
 namespace Win81Layer;
 
-// Dark rest: the fourth choice of the seasonal picker (Normal / Halloween / Christmas / Dark rest). Windows itself is
-// switched to dark mode by the seasonal engine, so everything that already follows light/dark goes dark on its own.
+// Dark rest: the third look beside Light and Dark. Windows itself is
+// switched to dark mode by the engine that puts looks on and off, so everything that already follows light/dark goes dark on its own.
 // The surfaces that never followed light/dark (Metro Start, the taskbar and its flyouts, Action Center, the charms and
 // their panes, the OSD, PC Settings and the 8.1 captions) draw a dark variant only while the marker says
 // "rest"; with Normal, or under High Contrast, every one of those branches is skipped.
@@ -351,7 +351,7 @@ internal static class DarkRestPalette
 
 	// ----- the Metro controls: one table for the application scope (every window) and for the PC Settings window. The
 	// accent-role keys (focus border, links, slider fill, MenuAccent) carry the accent family instead of the Start accent.
-	private static readonly (string Key, string Hex)[] ControlTokens = new (string, string)[54]
+	private static readonly (string Key, string Hex)[] ControlTokens = new (string, string)[56]
 	{
 		("Metro81.Surface", "#FF141414"),
 		("Metro81.Ink", "#FFE3DCD3"),
@@ -370,6 +370,8 @@ internal static class DarkRestPalette
 		("Metro81.ControlFillBorder", "#FF6E6E6E"),
 		("Metro81.ToggleTrack", "#FF0A0A0A"),
 		("Metro81.ToggleThumb", "#FFE3DCD3"),
+		("Metro81.SwitchOff", "#FF4A4744"),
+		("Metro81.SwitchKnob", "#FFF1EAE1"),
 		("Metro81.SliderThumbFill", "#FFE3DCD3"),
 		("Metro81.MenuSurface", "#FF0F0F0F"),
 		("Metro81.MenuBorder", "#FF4D4D4D"),

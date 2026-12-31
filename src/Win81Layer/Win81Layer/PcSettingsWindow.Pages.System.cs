@@ -249,13 +249,10 @@ public sealed partial class PcSettingsWindow
 		BrightnessRows(brightness, "home.brightness", quick: true);
 		pg.Add(NSlider("home.speed", 1, 20, "Slow", "Fast", null, "Pointer speed", HubKnobs.Get("mouse.speed"), large: 5, page: "home"));
 		AppSettings s = SettingsStore.FastSnapshot;
-		string active = SeasonalTheme.NormalizeId(s.SeasonalActive);
-		List<(string Id, string Label)> looks = SeasonalTheme.Choices.ToList();
-		int lookIndex = Math.Max(0, looks.FindIndex(((string Id, string Label) c) => c.Id == SeasonalTheme.Normal ? active.Length == 0 : c.Id == active));
-		pg.Add(SegmentedRow("home.look", looks.Select(((string Id, string Label) c) => c.Label).ToArray(), lookIndex, delegate(int i)
+		pg.Add(SegmentedRow("home.look", Looks.Choices.Select(c => c.Label).ToArray(), Array.FindIndex(Looks.Choices, c => c.Id == Looks.Now), delegate(int i)
 		{
-			ApplySeason(looks[i].Id);
-		}, "Normal brings back exactly what you had before a season or Dark rest."));
+			ApplySeason(Looks.Choices[i].Id);
+		}, "Light and Dark are for the programs too. Dark rest is the launcher's own warm black; the other two bring back what you had before it."));
 		pg.Add(NChoice("home.screen", (string? v) => TimeoutChoices, "When plugged in, the screen turns off after this long without input.", title: "Turn off screen after", knob: HubKnobs.Get("power.screen"), page: "home"));
 		if (_caps != null && _caps.HasWifi)
 		{

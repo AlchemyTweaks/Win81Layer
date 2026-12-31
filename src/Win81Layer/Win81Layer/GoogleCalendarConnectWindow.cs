@@ -63,9 +63,10 @@ public sealed class GoogleCalendarConnectWindow : Win81Window
 		Height = Math.Min(680, SystemParameters.WorkArea.Height - 24);
 		MinWidth = 350; MinHeight = 360;
 		WindowStartupLocation = WindowStartupLocation.CenterScreen;
-		Background = Brushes.White; Foreground = new SolidColorBrush(Color.FromRgb(30, 30, 30));
+		HubPalette pal = HubPalette.Compute();
+		Page(pal.Page); Foreground = pal.Ink;
 		FontFamily = new FontFamily("Segoe UI");
-		Grid root = new() { Background = Brushes.White, Margin = new Thickness(24, 18, 24, 18) };
+		Grid root = new() { Margin = new Thickness(24, 18, 24, 18) };
 		MetroPatternTheme.Apply(root);
 		root.RowDefinitions.Add(new() { Height = GridLength.Auto });
 		root.RowDefinitions.Add(new());
@@ -103,7 +104,7 @@ public sealed class GoogleCalendarConnectWindow : Win81Window
 		enableMail.Click += (_, _) => OpenUrl(MailApiUrl);
 		mailActions.Children.Add(_connectMail); mailActions.Children.Add(enableMail);
 		mailBody.Children.Add(mailActions); mailOptions.Content = mailBody; body.Children.Add(mailOptions);
-		Border line = new() { Height = 1, Background = new SolidColorBrush(Color.FromRgb(218, 218, 218)), Margin = new Thickness(0, 18, 0, 14) };
+		Border line = new() { Height = 1, Background = pal.Separator, Margin = new Thickness(0, 18, 0, 14) };
 		body.Children.Add(line);
 		body.Children.Add(Copy("Upcoming 7 days", 18));
 		body.Children.Add(_events);

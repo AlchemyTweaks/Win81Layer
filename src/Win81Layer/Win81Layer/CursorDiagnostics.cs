@@ -103,7 +103,7 @@ internal static class CursorDiagnostics
 		Check("safety-pointer-folder-unchanged", before.Folder == after.Folder, before.Folder == after.Folder ? "" : $"before={before.Folder} after={after.Folder}");
 		Check("safety-state-files-unchanged", before.Hashes == after.Hashes, before.Hashes == after.Hashes ? before.Hashes : $"before={before.Hashes} after={after.Hashes}");
 		Check("safety-legacy-snapshot-unchanged", before.Legacy == after.Legacy, $"before={before.Legacy} after={after.Legacy}");
-		string[] expected = new string[4] { "pcsettings-pointers.png", "pcsettings-seasonal-pointers.png", "zoom-32.png", "zoom-48.png" }
+		string[] expected = new string[4] { "pcsettings-pointers.png", "pcsettings-rest-pointers.png", "zoom-32.png", "zoom-48.png" }
 			.Concat(AlchemyPalettes.All.SelectMany(p => new string[3] { $"sheet-{p.Id}.png", $"anim-{p.Id}-working.png", $"anim-{p.Id}-busy.png" }))
 			.ToArray();
 		List<string> missing = expected.Where(n => !File.Exists(Path.Combine(outDir, n)) || new FileInfo(Path.Combine(outDir, n)).Length <= 10240).ToList();
@@ -297,7 +297,7 @@ internal static class CursorDiagnostics
 				Directory.Delete(scratch, recursive: true);
 			}
 			Directory.CreateDirectory(Path.Combine(scratch, "v0", "dark"));
-			Directory.CreateDirectory(Path.Combine(AlchemyCursorSet.VersionFolder(scratch), "christmas-dark"));
+			Directory.CreateDirectory(Path.Combine(AlchemyCursorSet.VersionFolder(scratch), "rest-dark"));
 			Directory.CreateDirectory(Path.Combine(AlchemyCursorSet.VersionFolder(scratch), "dark.tmp-1-2"));
 			Directory.CreateDirectory(Path.Combine(AlchemyCursorSet.VersionFolder(scratch), "light.old-3"));
 			AlchemyCursorSet.Ensure("dark", scratch, null);
@@ -721,10 +721,6 @@ internal static class CursorDiagnostics
 	{
 		["dark"] = (0x2F9DFFu, 0xDEE6F2u),
 		["light"] = (0x0A6AC2u, 0x0F192Bu),
-		["halloween-dark"] = (0xFF8A2Au, 0xDEE6F2u),
-		["halloween-light"] = (0xAA4405u, 0x26160Cu),
-		["christmas-dark"] = (0xFF5C70u, 0xDEE6F2u),
-		["christmas-light"] = (0xC51332u, 0x2C1115u),
 		// not on the website: the palette's own colours
 		["rest-dark"] = (0x8FA3B8u, 0xE0E5EBu)
 	};
@@ -1524,7 +1520,7 @@ internal static class CursorDiagnostics
 			AppSettings season = real.Clone();
 			season.AlchemyCursors = "dark";
 			season.UseWin81Cursors = false;
-			season.SeasonalActive = SeasonalTheme.Halloween;
+			season.SeasonalActive = SeasonalTheme.Rest;
 			season.AlchemyCursorsSeasonal = true;
 			SettingsStore.DiagnosticsOverride = season;
 			PointerScheme.StatusOverrideForTest = new PointerStatus
@@ -1533,8 +1529,8 @@ internal static class CursorDiagnostics
 				AppliedPalette = AlchemyPalettes.Resolve(season.AlchemyCursors, ShellTheme.IsDark, season.SeasonalActive, season.AlchemyCursorsSeasonal),
 				Mode = AlchemyPalettes.Dark
 			};
-			pc.QaRenderSeasonalPointers(Path.Combine(outDir, "pcsettings-seasonal-pointers.png"));
-			Check("pcsettings-renders", true, "Appearance > Pointers (auto) and the seasonal section (Halloween)");
+			pc.QaRenderPointers(Path.Combine(outDir, "pcsettings-rest-pointers.png"));
+			Check("pcsettings-renders", true, "Appearance > Pointers: auto, and in Dark rest");
 		}
 		catch (Exception ex)
 		{
@@ -2120,7 +2116,7 @@ internal static class CursorDiagnostics
 			Check("engine-b-original-captured-once", once && exact, string.Join(" ", steps) + $" final-exact={exact}");
 		}
 
-		// c. Seasonal colours follow the season and the toggle; tone follows light/dark for auto.
+		// c. The Dark rest colours follow the look and their switch; tone follows light/dark for auto.
 		{
 			List<string> bad = new List<string>();
 			void Want(string label, PointerTarget t, string palette)
@@ -2130,19 +2126,13 @@ internal static class CursorDiagnostics
 					bad.Add($"{label}: {t.Kind}/{t.Palette} want {palette}");
 				}
 			}
-			Want("dark+halloween", T(Dark, true, "halloween"), "halloween-dark");
-			Want("dark+christmas", T(Dark, true, "christmas"), "christmas-dark");
 			Want("dark+normal", T(Dark, true, ""), "dark");
-			Want("dark+halloween+toggle-off", T(Dark, true, "halloween", seasonalOn: false), "dark");
-			Want("auto+light-mode+christmas", T(Auto, false, "christmas"), "christmas-light");
-			Want("light+christmas (dark mode)", T(Light, true, "christmas"), "christmas-light");
-			Want("auto+dark-mode+halloween", T(Auto, true, "HALLOWEEN"), "halloween-dark");
 			Want("rest+light", T(Light, true, "rest"), "rest-dark");
 			Want("rest+auto+light-mode", T(Auto, false, "rest"), "rest-dark");
 			Want("rest+toggle-off", T(Light, false, "rest", seasonalOn: false), "dark");
-			if (T(Win81, true, "halloween").Kind != PointerKind.Win81 || T(Off, true, "christmas").Kind != PointerKind.Windows)
+			if (T(Win81, true, "rest").Kind != PointerKind.Win81 || T(Off, true, "rest").Kind != PointerKind.Windows)
 			{
-				bad.Add("non-Alchemy choices ignore the season");
+				bad.Add("the other choices ignore Dark rest");
 			}
 			AppSettings both = new AppSettings { UseWin81Cursors = true, AlchemyCursors = "light" };
 			if (PointerScheme.Effective(both, true).Kind != PointerKind.Alchemy)
@@ -2151,16 +2141,16 @@ internal static class CursorDiagnostics
 			}
 			FakePointerWorld w = NewWorld();
 			PointerEngine e = new PointerEngine(w);
-			e.Apply(T(Dark, true, "halloween"));
+			e.Apply(T(Dark, true, "rest"));
 			string orig = OriginalSig(w.State.Original);
-			bool hall = w.Reg["Arrow"].Data == DarkPath("halloween-dark", "arrow.cur");
+			bool rest = w.Reg["Arrow"].Data == DarkPath("rest-dark", "arrow.cur");
 			e.Apply(T(Dark, true, ""));
 			bool back = w.Reg["Arrow"].Data == DarkPath("dark", "arrow.cur") && OriginalSig(w.State.Original) == orig && w.Cleanups.LastOrDefault() == "dark";
-			if (!hall || !back)
+			if (!rest || !back)
 			{
-				bad.Add($"engine season switch hall={hall} back={back}");
+				bad.Add($"engine look switch rest={rest} back={back}");
 			}
-			Check("engine-c-seasonal-palettes", bad.Count == 0, bad.Count == 0 ? "halloween-dark, christmas-dark, dark, dark (toggle off), christmas-light, rest-dark for light and auto, dark (rest, toggle off), normal brings blue back" : string.Join(" ; ", bad));
+			Check("engine-c-seasonal-palettes", bad.Count == 0, bad.Count == 0 ? "dark, rest-dark for light and auto, dark (rest, toggle off), leaving Dark rest brings blue back" : string.Join(" ; ", bad));
 		}
 
 		// d. Older build's snapshot with its Windows 8.1 pointers on.
@@ -2683,7 +2673,7 @@ internal static class CursorDiagnostics
 		Want(new PointerStatus { AppliedKind = PointerKind.Win81 }, "Windows 8.1 pointers are on. Windows default puts back the pointers you had before.");
 		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "dark", Mode = "dark" }, "Alchemy dark pointers are on.");
 		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "light", Mode = "auto" }, "Alchemy auto is on: light pointers now, they follow light/dark mode.");
-		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "halloween-dark", Mode = "dark" }, "Alchemy dark pointers are on, in Halloween colours.");
+		Want(new PointerStatus { AppliedKind = PointerKind.Alchemy, AppliedPalette = "rest-dark", Mode = "dark" }, "Alchemy dark pointers are on, in Dark rest colours.");
 		Want(new PointerStatus { Busy = true, BusyAlchemy = true }, "Preparing the pointers\u2026");
 		Want(new PointerStatus { Phase = PointerScheme.PhaseApplying }, "A pointer change was interrupted; it will be finished automatically.");
 		Want(new PointerStatus { Unreadable = true }, "The pointer restore point cannot be read right now, so pointer changes are paused.");

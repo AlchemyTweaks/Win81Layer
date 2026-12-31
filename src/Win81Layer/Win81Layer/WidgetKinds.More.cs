@@ -22,12 +22,13 @@ namespace Win81Layer;
 
 internal sealed class AskView : SearchView
 {
-	// Ask: the address the words are put after; "" when the service takes none, then they wait on the clipboard.
+	// Ask: the address the words are put after; "" when the service takes none (Gemini), or stops to warn about words that come
+	// with a link (Claude): then they wait on the clipboard, and stay out of the browser's history too.
 	internal sealed record Service(string Id, string Name, string Ask, string Home, (string Name, int Glyph, string Link)[] Places, string App = "");
 
 	internal static readonly Service[] Services =
 	{
-		new Service("claude", "Claude", "https://claude.ai/new?q=", "https://claude.ai/new", new[] { ("New chat", 0xE710, "https://claude.ai/new"), ("Chats", 0xE8BD, "https://claude.ai/recents"), ("Projects", 0xE8B7, "https://claude.ai/projects") }, "claude"),
+		new Service("claude", "Claude", "", "https://claude.ai/new", new[] { ("New chat", 0xE710, "https://claude.ai/new"), ("Chats", 0xE8BD, "https://claude.ai/recents"), ("Projects", 0xE8B7, "https://claude.ai/projects") }, "claude"),
 		new Service("chatgpt", "ChatGPT", "https://chatgpt.com/?q=", "https://chatgpt.com/", new[] { ("New chat", 0xE710, "https://chatgpt.com/"), ("Web", 0xE774, "https://chatgpt.com/?hints=search"), ("Library", 0xE8B9, "https://chatgpt.com/library") }),
 		new Service("perplexity", "Perplexity", "https://www.perplexity.ai/search?q=", "https://www.perplexity.ai/", new[] { ("New", 0xE710, "https://www.perplexity.ai/"), ("Library", 0xE8F1, "https://www.perplexity.ai/library"), ("Discover", 0xE774, "https://www.perplexity.ai/discover") }),
 		new Service("gemini", "Gemini", "", "https://gemini.google.com/app", new[] { ("New chat", 0xE710, "https://gemini.google.com/app"), ("Gems", 0xE734, "https://gemini.google.com/gems/view"), ("AI Studio", 0xE943, "https://aistudio.google.com/") })

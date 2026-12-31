@@ -62,6 +62,13 @@ public partial class Win81Window : Window, IComponentConnector
 
 	private bool _explorerChrome81;
 
+	// The rounded styles: the bar has the colour of the page under it and the style's own buttons.
+	private HubPalette? _pal;
+
+	private WindowButtons? _buttons;
+
+	private bool Plain => !_explorerChrome81 && !ShellSkin.OwnedAeroOn && ShellStyle.Now is (StyleKind.Mac or StyleKind.Windows11);
+
 	internal event Action? ExplorerPropertiesRequested;
 
 	internal event Action? ExplorerNewFolderRequested;
@@ -236,6 +243,7 @@ public partial class Win81Window : Window, IComponentConnector
 			CaptionRow.Height = new GridLength(_nativeAeroFrame ? 30.0 : 29.0);
 			CaptionHost.Visibility = Visibility.Visible;
 			CaptionHost.Margin = aero ? new Thickness(0.0, -1.0, 4.0, 0.0) : new Thickness(0.0);
+			DressPlain();
 			AeroTopHighlight.Visibility = aero ? Visibility.Visible : Visibility.Collapsed;
 			if (_explorerChrome81 && !aero)
 			{
@@ -261,7 +269,14 @@ public partial class Win81Window : Window, IComponentConnector
 			MaxBtn.Style = captionStyle;
 			CloseBtn.Style = closeStyle;
 
-			base.Background = _nativeAeroFrame ? _transparent : _ownedBodyBackground;
+			base.Background = _nativeAeroFrame ? _transparent : _pal != null ? _pal.Page : _ownedBodyBackground;
+			if (_pal != null)
+			{
+				bool mac = ShellStyle.Mac;
+				CaptionIcon.Visibility = mac ? Visibility.Collapsed : Visibility.Visible;
+				TitleText.HorizontalAlignment = mac ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+				TitleText.Margin = mac ? new Thickness(WindowButtons.MacRoom + 10.0, 0.0, WindowButtons.MacRoom + 10.0, 0.0) : new Thickness(34.0, 0.0, 150.0, 0.0);
+			}
 			WinBorder.BorderThickness = base.WindowState == WindowState.Maximized || _nativeAeroFrame
 				? new Thickness(0.0)
 				: new Thickness(1.0);
@@ -274,6 +289,44 @@ public partial class Win81Window : Window, IComponentConnector
 		{
 			Logger.Log("Owned chrome apply failed: " + ex.Message);
 		}
+	}
+
+	// The bar of a rounded style, or back to the frame drawn in the XAML.
+	private void DressPlain()
+	{
+		bool plain = Plain;
+		_pal = plain ? HubPalette.Compute() : null;
+		if (!plain)
+		{
+			if (_buttons != null)
+			{
+				_buttons.Visibility = Visibility.Collapsed;
+			}
+			return;
+		}
+		StyleKind kind = ShellStyle.Now;
+		if (_buttons == null)
+		{
+			_buttons = new WindowButtons(this, ResizeMode != ResizeMode.NoResize, ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip);
+			((Panel)CaptionHost.Parent).Children.Add(_buttons);
+		}
+		_buttons.Visibility = Visibility.Visible;
+		_buttons.Dress(kind, _pal!.Dark, _pal.Ink);
+		double high = kind == StyleKind.Mac ? 38.0 : 32.0;
+		if (kind == StyleKind.Mac)
+		{
+			_buttons.Margin = new Thickness(10.0, 9.0, 0.0, 0.0);
+		}
+		CaptionHost.Visibility = Visibility.Collapsed;
+		CaptionRow.Height = new GridLength(high);
+		if (WindowChrome.GetWindowChrome(this) is WindowChrome chrome)
+		{
+			chrome.CaptionHeight = high - 2.0;
+			chrome.ResizeBorderThickness = new Thickness(5.0);
+		}
+		TitleText.FontFamily = new FontFamily(kind == StyleKind.Mac ? "Segoe UI Semibold" : "Segoe UI");
+		TitleText.FontSize = kind == StyleKind.Mac ? 13.0 : 12.0;
+		ClientFrame.Background = _pal.Page;
 	}
 
 	private void ApplyClientFrameMetrics()
@@ -447,6 +500,9 @@ public partial class Win81Window : Window, IComponentConnector
 
 	internal object? BodyContent => Body.Content;
 
+	// The colour under the content, to the edges of the window.
+	protected void Page(Brush b) => Background = ClientFrame.Background = b;
+
 	internal void ConfigureExplorer81()
 	{
 		_explorerChrome81 = true;
@@ -564,6 +620,10 @@ public partial class Win81Window : Window, IComponentConnector
 			_activeText = ColorMath.Frozen(ColorMath.ReadableInk(_active.Color));
 			_inactiveText = ColorMath.Frozen(ColorMath.ReadableInk(_inactive.Color));
 			BuildAeroPalette(accent);
+			if (_pal != null)
+			{
+				DressPlain();
+			}
 			base.Resources["WindowAccent"] = _active;
 			bool glass = ShellSkin.OwnedAeroOn && !_explorerChrome81;
 			// Dark rest: the accent caption with soft ink while active; a quiet near-black caption while inactive (the
@@ -695,6 +755,15 @@ public partial class Win81Window : Window, IComponentConnector
 		{
 			bool glass = ShellSkin.OwnedAeroOn && !_explorerChrome81;
 			bool light81 = !glass && SettingsStore.Current.Win81LightCaption && !_explorerChrome81 && !DarkRest.Visuals;
+			if (_pal != null)
+			{
+				ChromeRoot.Background = _transparent;
+				TitleBar.Background = _pal.Page;
+				WinBorder.BorderBrush = _pal.CardBorder;
+				TitleText.Foreground = active ? _pal.Ink : _pal.Ink2;
+				TitleText.Effect = null;
+				return;
+			}
 			if (_nativeAeroFrame)
 			{
 				// Keep the real DWM blur and native caption buttons, then apply a frozen translucent Win7 Sky layer.
@@ -887,7 +956,7 @@ public partial class Win81Window : Window, IComponentConnector
 		}
 		Win81Window w = new Win81Window
 		{
-			Title = "Windows 8.1 Layer"
+			Title = "Alchemy Shell"
 		};
 		StackPanel panel = new StackPanel
 		{
@@ -895,14 +964,14 @@ public partial class Win81Window : Window, IComponentConnector
 		};
 		panel.Children.Add(new TextBlock
 		{
-			Text = "Windows 8.1 Layer",
+			Text = "Alchemy Shell",
 			FontFamily = new FontFamily("Segoe UI Light"),
 			FontSize = 34.0,
 			Foreground = Brushes.White
 		});
 		panel.Children.Add(new TextBlock
 		{
-			Text = "Authentic Windows 8.1 experience, rebuilt on Windows 10.",
+			Text = "This is how the launcher's own windows look.",
 			FontFamily = new FontFamily("Segoe UI"),
 			FontSize = 14.0,
 			Foreground = new SolidColorBrush(Color.FromArgb(204, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
@@ -910,7 +979,7 @@ public partial class Win81Window : Window, IComponentConnector
 		});
 		panel.Children.Add(new TextBlock
 		{
-			Text = "This window has a frame of the launcher's own, in the Windows 8.1 style: a flat title bar coloured from your Start background, with authentic minimize, maximize/restore and close buttons. They are fully functional and the close button hovers red, like Windows 10/11.",
+			Text = "The bar and its buttons follow the style you use: three lights on a Mac, the signs of Windows 11, the flat coloured bar of Windows 8.1 or the glass of Windows 7.",
 			TextWrapping = TextWrapping.Wrap,
 			FontFamily = new FontFamily("Segoe UI"),
 			FontSize = 13.0,

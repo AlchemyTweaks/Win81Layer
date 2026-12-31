@@ -66,6 +66,9 @@ public sealed partial class PcSettingsWindow : Window
 
 	private const double CaptionH = 32.0;
 
+	// The bar at the top: on a Mac tall enough for the lights at the left to stand in its middle.
+	private static double BarH => ShellStyle.Mac ? 44.0 : CaptionH;
+
 	private readonly StartScreen? _start;
 
 	private HubPalette _pal;
@@ -96,7 +99,7 @@ public sealed partial class PcSettingsWindow : Window
 
 	private TextBlock _pageTitle = null!;
 
-	private Button _maxBtn = null!;
+	private readonly WindowButtons _buttons;
 
 	private readonly Grid _contentHost;
 
@@ -183,6 +186,7 @@ public sealed partial class PcSettingsWindow : Window
 		Grid.SetRowSpan(_rail, 2);
 		_root.Children.Add(_rail);
 		BuildSidebar();
+		_buttons = new WindowButtons(this);
 		_toolbar = BuildToolbar();
 		Grid.SetColumn(_toolbar, 1);
 		_root.Children.Add(_toolbar);
@@ -209,7 +213,6 @@ public sealed partial class PcSettingsWindow : Window
 		base.PreviewKeyDown += OnPreviewKey;
 		base.PreviewTextInput += OnPreviewText;
 		AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyBubble), handledEventsToo: false);
-		base.StateChanged += delegate { UpdateMaxGlyph(); };
 		base.SourceInitialized += delegate
 		{
 			nint h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
@@ -244,7 +247,7 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			accent = Colors.Transparent;
 		}
-		return string.Join("|", DarkRest.Visuals, ShellTheme.IsDark, ShellSkin.GlassOn, SystemParameters.HighContrast, s.SeasonalActive ?? "", s.StartBgMode ?? "", s.StartBgColor ?? "", accent.ToString(CultureInfo.InvariantCulture), WindowGlass.On, GlassBack.Kind);
+		return string.Join("|", ShellStyle.Now, DarkRest.Visuals, ShellTheme.IsDark, ShellSkin.GlassOn, SystemParameters.HighContrast, s.SeasonalActive ?? "", s.StartBgMode ?? "", s.StartBgColor ?? "", accent.ToString(CultureInfo.InvariantCulture), WindowGlass.On, GlassBack.Kind);
 	}
 
 	// The palette, the Dark rest control family (or the normal one again) and the accent of the toggles, written into
@@ -279,6 +282,7 @@ public sealed partial class PcSettingsWindow : Window
 		_glassSide = WindowGlass.On && !_pal.HighContrast;
 		if (WindowChrome.GetWindowChrome(this) is { IsFrozen: false } chrome)
 		{
+			chrome.CaptionHeight = BarH;
 			chrome.GlassFrameThickness = WindowGlass.Frame(_glassSide);
 		}
 		if (_glassSide || _hadGlass)
@@ -375,17 +379,10 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			Orientation = Orientation.Horizontal,
 			HorizontalAlignment = HorizontalAlignment.Right,
-			VerticalAlignment = VerticalAlignment.Top
+			VerticalAlignment = VerticalAlignment.Center
 		};
 		_changedToggle = ChangedOnlyToggle();
 		caption.Children.Add(_changedToggle);
-		caption.Children.Add(CaptionButton("\uE921", "Minimize", false, delegate { base.WindowState = WindowState.Minimized; }));
-		_maxBtn = CaptionButton("\uE922", "Maximize", false, delegate
-		{
-			base.WindowState = base.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-		});
-		caption.Children.Add(_maxBtn);
-		caption.Children.Add(CaptionButton("\uE8BB", "Close", true, base.Close));
 		bar.Children.Add(caption);
 		KeyboardNavigation.SetTabNavigation(bar, KeyboardNavigationMode.Local);
 		return bar;
@@ -403,8 +400,8 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			Style = BareButton,
 			Height = 24.0,
-			Margin = new Thickness(0.0, 4.0, 10.0, 0.0),
-			VerticalAlignment = VerticalAlignment.Top,
+			Margin = new Thickness(0.0, 0.0, 10.0, 0.0),
+			VerticalAlignment = VerticalAlignment.Center,
 			Cursor = Cursors.Hand,
 			Visibility = Visibility.Collapsed,
 			ToolTip = "Show only the settings that differ from the Windows defaults"
@@ -485,7 +482,8 @@ public sealed partial class PcSettingsWindow : Window
 		}
 		bool show = ChangedFilterPages.Contains(_current) && !_searchActive;
 		_changedToggle.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-		_pageTitle.Margin = new Thickness(72.0, 0.0, show ? 300.0 : 160.0, 0.0);
+		double right = _buttons.AtLeft ? 16.0 : 160.0;
+		_pageTitle.Margin = new Thickness(72.0, 0.0, show ? right + 140.0 : right, 0.0);
 	}
 
 	private Button ArrowButton(MetroArrowDirection81 dir, string name, Action click)
@@ -506,21 +504,33 @@ public sealed partial class PcSettingsWindow : Window
 		return b;
 	}
 
-	private Button CaptionButton(string glyph, string name, bool close, Action click)
+	// The window's buttons, the height of the bar and the face of its title follow the style.
+	private void DressBar()
 	{
-		Button b = new Button
+		StyleKind kind = ShellStyle.Now;
+		bool mac = kind == StyleKind.Mac;
+		_buttons.Dress(kind, _pal.Dark, mac ? _pal.RailInk : _pal.Ink);
+		Panel host = mac ? _railGrid : _toolbar;
+		if (_buttons.Parent != host)
 		{
-			Style = BareButton,
-			Width = 46.0,
-			Height = CaptionH,
-			Focusable = false,
-			Content = new TextBlock { Text = glyph, FontFamily = Glyphs, FontSize = 10.0 }
-		};
-		WindowChrome.SetIsHitTestVisibleInChrome(b, true);
-		AutomationProperties.SetName(b, name);
-		b.Tag = close ? "close" : "caption";
-		b.Click += delegate { click(); };
-		return b;
+			(_buttons.Parent as Panel)?.Children.Remove(_buttons);
+			host.Children.Add(_buttons);
+		}
+		if (mac)
+		{
+			_buttons.Margin = new Thickness(12.0, 12.0, 0.0, 0.0);
+		}
+		_toolbar.Height = BarH;
+		_root.RowDefinitions[0].Height = new GridLength(BarH);
+		_railGrid.RowDefinitions[0].Height = new GridLength(mac ? BarH : CaptionH + 8.0);
+		if (_changedToggle?.Parent is StackPanel at)
+		{
+			at.Margin = new Thickness(0.0, 0.0, mac ? 6.0 : 146.0, 0.0);
+		}
+		bool light = kind == StyleKind.Windows81;
+		_pageTitle.FontFamily = light ? SegoeUiLight : SegoeUiSemibold;
+		_pageTitle.FontSize = light ? 21.0 : 15.0;
+		UpdateChangedToggle();
 	}
 
 	private void RestyleToolbar()
@@ -538,33 +548,9 @@ public sealed partial class PcSettingsWindow : Window
 			b.Template = _pal.CaptionTemplate(close: false);
 			b.Content = glyph;
 		}
-		if (_toolbar.Children.Count > 2 && _toolbar.Children[2] is StackPanel caption)
-		{
-			foreach (Button b in caption.Children.OfType<Button>())
-			{
-				bool close = Equals(b.Tag, "close");
-				b.Template = _pal.CaptionTemplate(close);
-				b.Foreground = _pal.Ink;
-				if (b.Content is TextBlock t)
-				{
-					t.Foreground = null;
-					t.ClearValue(TextBlock.ForegroundProperty);
-				}
-			}
-		}
 		StyleChangedToggle();
-		UpdateMaxGlyph();
+		DressBar();
 		UpdateHistoryButtons();
-	}
-
-	private void UpdateMaxGlyph()
-	{
-		if (_maxBtn?.Content is TextBlock t)
-		{
-			bool max = base.WindowState == WindowState.Maximized;
-			t.Text = max ? "\uE923" : "\uE922";
-			AutomationProperties.SetName(_maxBtn, max ? "Restore" : "Maximize");
-		}
 	}
 
 	private void UpdateHistoryButtons()
@@ -1028,7 +1014,7 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			return "Power";
 		}
-		return p.Title;
+		return ShellStyle.Words(p.Title);
 	}
 
 	internal string PageTitle(string id)
@@ -1173,7 +1159,7 @@ public sealed partial class PcSettingsWindow : Window
 		}
 	}
 
-	private void Navigate(string id, string? row, bool push, int direction = 1)
+	internal void Navigate(string id, string? row, bool push, int direction = 1)
 	{
 		if (HubCatalog.Page(id) == null)
 		{
@@ -1196,6 +1182,10 @@ public sealed partial class PcSettingsWindow : Window
 		_content.Direction = back ? -1 : 1;
 		_content.Distance = drill || (back && HubCatalog.Page(_back.Count > 0 ? _back[^1].Page : "")?.Parent != null) ? 16.0 : 8.0;
 		string pageId = id;
+		if (row != null && !ShellStyle.Fits(row, SettingsStore.FastSnapshot))
+		{
+			_allRows.Add(id);   // (asked for by name: its page shows every row)
+		}
 		ShowPage(() => BuildPageCore(pageId));
 		_pageTitle.Text = PageTitle(id);
 		SelectNav(TopLevel(id));
@@ -1334,7 +1324,6 @@ public sealed partial class PcSettingsWindow : Window
 			"appearance/pointers" => PointersPage(),
 			"appearance/frames" => FramesPage(),
 			"appearance/colors" => ColorsPage(),
-			"appearance/seasonal" => SeasonalOptionsPage(),
 			"appearance/rest" => RestOptionsPage(),
 			"taskbar" => TaskbarPage(),
 			"start" => StartPage(),
@@ -2187,7 +2176,8 @@ public sealed partial class PcSettingsWindow : Window
 
 	private static string _gearAccent = "";
 
-	// The 64 px accent tile with the white cog (window and taskbar icon), rendered once per accent colour.
+	// The 64 px tile with the white cog (window and taskbar icon), rendered once per colour: the accent's, flat, in Windows 8.1
+	// and 7; grey as on a Mac; the accent's with round corners in Windows 11.
 	internal static ImageSource BuildGearIcon()
 	{
 		Color accent;
@@ -2199,7 +2189,8 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			accent = Color.FromRgb(81, 43, 212);
 		}
-		string key = accent.ToString(CultureInfo.InvariantCulture);
+		StyleKind kind = ShellStyle.Now;
+		string key = accent.ToString(CultureInfo.InvariantCulture) + kind;
 		if (_gearIcon != null && _gearAccent == key)
 		{
 			return _gearIcon;
@@ -2218,7 +2209,8 @@ public sealed partial class PcSettingsWindow : Window
 		{
 			Width = 64.0,
 			Height = 64.0,
-			Background = new SolidColorBrush(accent),
+			Background = kind == StyleKind.Mac ? new LinearGradientBrush(Color.FromRgb(0x9A, 0x9A, 0xA0), Color.FromRgb(0x5E, 0x5E, 0x63), 90.0) : new SolidColorBrush(accent),
+			CornerRadius = new CornerRadius(kind == StyleKind.Mac ? 14.0 : kind == StyleKind.Windows11 ? 10.0 : 0.0),
 			Child = img
 		};
 		host.Measure(new Size(64.0, 64.0));

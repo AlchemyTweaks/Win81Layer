@@ -108,7 +108,7 @@ public sealed partial class PcSettingsWindow
 			AppSettings s = SettingsStore.FastSnapshot;
 			MotionMode userMotion = Motion.Parse(s.MotionMode);
 			bool calm = DarkRest.IsOn && DarkRest.CalmMotion(s) && (userMotion == MotionMode.Authentic || userMotion == MotionMode.Fast);
-			return NChoice(id, (string? v) => MotionOptions.Select((string o) => (o, o)).ToArray(), "How the launcher animates: Authentic (Windows 8.1 timing), Fast, Reduced (half the travel) or Off.", secondary: calm ? "Dark rest plays it as Reduced for now" : null, page: page);
+			return NChoice(id, (string? v) => MotionOptions.Select((string o) => (o, o == "Authentic" ? "Normal" : o)).ToArray(), "How the launcher moves: Normal, Fast, Reduced (half the way) or Off.", secondary: calm ? "Dark rest plays it as Reduced for now" : null, page: page);
 		}
 		case "power.screen":
 			return PowerChoice(id, _caps != null && _caps.HasBattery ? "Plugged in, turn off screen after" : "Turn off screen after", TimeoutChoices, "When plugged in, the screen turns off after this long without input.");
@@ -1054,7 +1054,7 @@ public sealed partial class PcSettingsWindow
 			{
 				ApplySeason(SeasonalTheme.Rest);
 			}
-		}, rest ? "Dark rest is on" : "True black for the whole shell", rest ? null : "A true-black look for the whole shell; Normal (under Appearance) brings back what you have now.", title: "Dark rest");
+		}, rest ? "Dark rest is on" : "True black for the whole shell", rest ? null : "A true-black look for the whole shell; Light or Dark (under Appearance) bring back what you have now.", title: "Dark rest");
 		foreach (Button b in Descendants<Button>(restRow))
 		{
 			b.IsEnabled = !rest;

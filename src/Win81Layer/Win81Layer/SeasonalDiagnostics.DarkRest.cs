@@ -346,15 +346,14 @@ internal static partial class SeasonalDiagnostics
 		SeasonPreset? found = SeasonalTheme.Find(" REST ");
 		SeasonPreset rest = found ?? SeasonalTheme.Presets[SeasonalTheme.Presets.Length - 1];
 		{
-			bool ok = found != null && SeasonalTheme.NormalizeId(" REST ") == SeasonalTheme.Rest && found.Name == "Dark rest" && SeasonalTheme.Presets.Length == 3
-				&& string.Join(",", SeasonalTheme.Seasons.Select(p => p.Id)) == "halloween,christmas"
-				&& string.Join(",", SeasonalTheme.Choices.Select(c => c.Id + ":" + c.Label)) == "normal:Normal,halloween:Halloween,christmas:Christmas,rest:Dark rest"
+			bool ok = found != null && SeasonalTheme.NormalizeId(" REST ") == SeasonalTheme.Rest && found.Name == "Dark rest"
+				&& string.Join(",", Looks.Choices.Select(c => c.Id + ":" + c.Label)) == "light:Light,dark:Dark,rest:Dark rest"
 				&& !SeasonalTheme.IsSeason(SeasonalTheme.Rest) && SeasonalTheme.IsSeason(SeasonalTheme.Halloween) && SeasonalTheme.IsRest(SeasonalTheme.Rest)
 				&& !SeasonalTheme.WantsWallpaper(new AppSettings { RestWallpaper = false, SeasonalWallpaper = true }, rest)
 				&& SeasonalTheme.WantsWallpaper(new AppSettings { RestWallpaper = true, SeasonalWallpaper = false }, rest)
-				&& rest.Ambient.Length == 0 && SeasonalArt.IsPresetPattern(rest.Pattern) && !SeasonalArt.IsSeasonalPattern(rest.Pattern)
+				&& SeasonalArt.IsPresetPattern(rest.Pattern) && !SeasonalArt.IsRetiredPattern(rest.Pattern)
 				&& !StartBackgroundFactory.Patterns.Contains(rest.Pattern) && StartBackgroundFactory.Presets.All(p => p.Pattern != rest.Pattern);
-			Check("rest-preset-wiring", ok, $"choices={string.Join(",", SeasonalTheme.Choices.Select(c => c.Label))} seasons={SeasonalTheme.Seasons.Length}");
+			Check("rest-preset-wiring", ok, $"choices={string.Join(",", Looks.Choices.Select(c => c.Label))}");
 		}
 		AppSettings? saved = SettingsStore.DiagnosticsOverride;
 		try
@@ -500,8 +499,8 @@ internal static partial class SeasonalDiagnostics
 		// the drawn desktop scene: deterministic, true black for the most part, a faint grid every 10 px and a soft glow at
 		// the top centre, no bright or saturated element, and a dark strip under the taskbar
 		{
-			BitmapSource a = SeasonalArt.RenderWallpaper(SeasonalArt.RestArt, 1920, 1080);
-			BitmapSource b = SeasonalArt.RenderWallpaper(SeasonalArt.RestArt, 1920, 1080);
+			BitmapSource a = SeasonalArt.RenderWallpaper(1920, 1080);
+			BitmapSource b = SeasonalArt.RenderWallpaper(1920, 1080);
 			byte[] pa = Pixels(a);
 			byte[] pb = Pixels(b);
 			bool same = SHA256.HashData(pa).AsSpan().SequenceEqual(SHA256.HashData(pb));
@@ -565,7 +564,7 @@ internal static partial class SeasonalDiagnostics
 			}
 			double blackShare = black / (double)n;
 			SavePng(a, Path.Combine(outDir, "wallpaper-rest.png"));
-			BitmapSource small = SeasonalArt.RenderWallpaper(SeasonalArt.RestArt, 1280, 1024);
+			BitmapSource small = SeasonalArt.RenderWallpaper(1280, 1024);
 			SavePng(small, Path.Combine(outDir, "wallpaper-rest-1280x1024.png"));
 			bool ok = same && max <= 32 && mean >= 1.5 && mean <= 6 && chroma <= 8 && blackShare >= 0.45 && bottom <= 10 && topMean >= lowMean + 1.0
 				&& lineColumns >= 150 && regular >= lineColumns - 2 && small.PixelWidth == 1280 && small.PixelHeight == 1024;
@@ -580,8 +579,7 @@ internal static partial class SeasonalDiagnostics
 			Color bc = SeasonalArt.Hex(rest.Base);
 			Color ac = SeasonalArt.Hex(rest.Accent);
 			Brush brush = StartBackgroundFactory.Build(bc, ac, rest.Pattern);
-			double offset = SeasonalArt.TileOffsetY(rest.Pattern);
-			bool frozen = brush is DrawingBrush db && db.IsFrozen && db.Viewbox.Width == 40.0 && db.Viewport.Width == 40.0 && db.Viewport.Y == offset && offset == 0.0 && db.TileMode == TileMode.Tile
+			bool frozen = brush is DrawingBrush db && db.IsFrozen && db.Viewbox.Width == 40.0 && db.Viewport.Width == 40.0 && db.Viewport.Y == 0.0 && db.TileMode == TileMode.Tile
 				&& StartBackgroundFactory.Build(bc, ac, SeasonalArt.LegacyRestPattern) is DrawingBrush legacy && legacy.Viewbox.Width == 40.0;
 			DrawingVisual dv = new DrawingVisual();
 			using (DrawingContext dc = dv.RenderOpen())
@@ -619,7 +617,7 @@ internal static partial class SeasonalDiagnostics
 			}
 			SavePng(render, Path.Combine(outDir, "pattern-nightgrid.png"));
 			bool ok = frozen && edgeOff <= 2 && seam <= 2 && dev <= 24 && dev >= 3;
-			string detail = $"frozen={frozen} offsetY={offset} edgeRowsOffLines={edgeOff} seam={seam} maxDeviation={dev}";
+			string detail = $"frozen={frozen} edgeRowsOffLines={edgeOff} seam={seam} maxDeviation={dev}";
 			Metrics["NightGridPattern"] = detail;
 			Check("rest-pattern-nightgrid", ok, detail);
 		}
@@ -699,7 +697,7 @@ internal static partial class SeasonalDiagnostics
 		f.Taskbar.QaRenderClockCalendar(P("flyout-clock"), FlyoutSample);
 		f.Taskbar.QaRenderSoundFlyout(P("flyout-volume"), probes: false);
 		f.Taskbar.QaRenderNetworkFlyout(P("flyout-network"), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
-		start.QaRenderSeason(P("start-apps"), 1920.0, 1080.0, withAmbient: true, allApps: true);
+		start.QaRenderSeason(P("start-apps"), 1920.0, 1080.0, allApps: true);
 		start.QaRenderPersonalize(P("personalize"));
 		f.Win7.QaRenderPreset(P("win7start"), TaskbarTheme.SourceAccent());
 		RenderContextMenu(P("contextmenu"));
@@ -864,14 +862,13 @@ internal static partial class SeasonalDiagnostics
 	private static void RestStartRenders(string outDir, StartScreen start, AppSettings real)
 	{
 		string startPath = Path.Combine(outDir, "start-rest.png");
-		start.QaRenderSeason(startPath, 1920.0, 1080.0, withAmbient: true);
-		bool noAmbient = !start.QaBgLayerHasChild;
+		start.QaRenderSeason(startPath, 1920.0, 1080.0);
 		RegionStats header = Region(startPath, 0, 0, 1920, 36);
 		RegionStats board = Region(startPath, 0, 520, 1920, 560);
-		Check("rest-start-dark", noAmbient && header.L <= 0.04 && header.Chroma <= 8 && board.L <= 0.04 && board.Chroma <= 8,
-			$"ambient={!noAmbient} header={header} board={board}");
+		Check("rest-start-dark", header.L <= 0.04 && header.Chroma <= 8 && board.L <= 0.04 && board.Chroma <= 8,
+			$"header={header} board={board}");
 		string appsPath = Path.Combine(outDir, "start-rest-apps.png");
-		start.QaRenderSeason(appsPath, 1920.0, 1080.0, withAmbient: true, allApps: true);
+		start.QaRenderSeason(appsPath, 1920.0, 1080.0, allApps: true);
 		Rect field = start.QaLastSearchField;
 		// the field itself (inside its 2 px border), its border and the background left of it
 		(double fr, double fg, double fb) = field.Width > 8 ? RegionAverage(appsPath, (int)(field.X + field.Width) - 70, (int)field.Y + 6, 40, (int)field.Height - 12) : (255, 255, 255);
@@ -886,11 +883,11 @@ internal static partial class SeasonalDiagnostics
 			$"field={field} fill={Hex(fillC)} border={Hex(borderC)} {Contrast(borderC, fillC):F2}:1 vs fill, {Contrast(borderC, outsideC):F2}:1 vs {Hex(outsideC)}");
 		start.QaRenderPersonalize(Path.Combine(outDir, "personalize-rest.png"));
 		(int count, string selected) = start.QaSeasonChips();
-		Check("rest-personalize-chips", count == 4 && selected == SeasonalTheme.Rest, $"chips={count} selected={selected}");
+		Check("rest-personalize-chips", count == 3 && selected == SeasonalTheme.Rest, $"chips={count} selected={selected}");
 		// the tile dimming: the same tile with and without it
 		SettingsStore.DiagnosticsOverride = RestSettings(real, dimTiles: false);
 		string noDim = Path.Combine(outDir, "start-rest-nodim.png");
-		start.QaRenderSeason(noDim, 1920.0, 1080.0, withAmbient: true);
+		start.QaRenderSeason(noDim, 1920.0, 1080.0);
 		SettingsStore.DiagnosticsOverride = RestSettings(real);
 		// Dimmed tiles: a solid tile colour is toned down (DarkRestPalette.MuteTile: the hue kept, saturation x0.55,
 		// lightness 0.27 at most), so the tile wall has no vivid block on black; every solid tile plate stays at or below
@@ -1181,7 +1178,7 @@ internal static partial class SeasonalDiagnostics
 		BitmapSource bmp = LoadPng(launcher);
 		// the page right of the content column, full height
 		RegionStats page = Region(launcher, 820, 0, 80, bmp.PixelHeight);
-		Check("rest-pcsettings-launcher", tiles == 4 && selected == SeasonalTheme.RestTooltip && page.L <= RestL(0.04),
+		Check("rest-pcsettings-launcher", tiles == 3 && selected.StartsWith("Dark rest", StringComparison.Ordinal) && page.L <= RestL(0.04),
 			$"tiles={tiles} selected={selected} page={page}");
 		string devices = Path.Combine(outDir, "pcsettings-rest-devices.png");
 		pc.QaRender(devices, "PC & devices", 1366.0, 768.0);

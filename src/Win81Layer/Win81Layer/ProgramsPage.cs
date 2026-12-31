@@ -645,7 +645,7 @@ internal sealed class SignInPage : ActivityPage
 			Grid.SetColumn(text, 1);
 			row.Children.Add(text);
 			ToggleButton t = new ToggleButton { IsChecked = it.Enabled, Width = 40.0, Height = 28.0, VerticalAlignment = VerticalAlignment.Center };
-			t.SetResourceReference(StyleProperty, "Metro81.ToggleSwitch.Compact");
+			t.SetResourceReference(StyleProperty, ShellStyle.SwitchStyle);
 			AutomationProperties.SetName(t, it.Name);
 			t.Click += delegate
 			{

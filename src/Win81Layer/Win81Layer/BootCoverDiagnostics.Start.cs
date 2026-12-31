@@ -423,7 +423,7 @@ internal static partial class BootCoverDiagnostics
 					b.DrawRectangle(Brushes.Black, null, new Rect(0, 0, w, cell));
 					for (int i = 0; i < n; i++)
 					{
-						ImageSource real = TaskbarWindow.QaPinIcon(pins[i], out _);
+						ImageSource real = TaskbarWindow.QaPinIcon(pins[i]);
 						if (real is not BitmapSource src)
 						{
 							continue;

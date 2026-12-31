@@ -63,8 +63,8 @@ internal static class Program
 		"--explorer81test", "--contextmenutest", "--starttransitiontest", "--taskbar-runtime-test", "--taskbar-lifecycle-test",
 		"--uxpaneltest", "--compositionqueuetest", "--launchperformancetest", "--switcher-edge-test", "--clock-calendar-test",
 		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
-		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest", "--seasonaliconstest",
-		"--traystatetest", "--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
+		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest",
+		"--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
 		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest",
 		"--findtest"
 	};

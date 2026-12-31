@@ -38,7 +38,7 @@ public sealed partial class PcSettingsWindow
 		"#F17E75", "#EA55A0", "#45C06A", "#C39BE8", "#5DB0EF", "#9296EC", "#BBAE9E", "#F5F5F5"
 	};
 
-	// Look first (the four tiles, their status, and the seasonal and Dark rest options one level down), then Colour,
+	// Look first (the three looks, their status, and the Dark rest options one level down), then Colour,
 	// Pictures, Pointers, Icons & sounds, Motion and More: the first screen shows what people change most.
 	private ScrollViewer AppearancePage()
 	{
@@ -133,13 +133,11 @@ public sealed partial class PcSettingsWindow
 		}
 	}
 
-	// ===== Look: Normal / Halloween / Christmas / Dark rest =====
+	// ===== Look: light / dark / Dark rest =====
 
 	private WrapPanel? _seasonTiles;
 
 	private TextBlock? _seasonStatus;
-
-	private FrameworkElement? _seasonWallpaperRow;
 
 	private FrameworkElement? _restWallpaperRow;
 
@@ -147,8 +145,7 @@ public sealed partial class PcSettingsWindow
 
 	private int _seasonTilesGen = -1;
 
-	// The four tiles (applied at once), a status line that always says what Normal restores, and the way to the seasonal
-	// and the Dark rest options.
+	// The three looks (applied at once), a line that says what comes back after Dark rest, and the way to its options.
 	private void BuildLookSection(Pg pg, AppSettings s)
 	{
 		pg.Header("Look");
@@ -168,11 +165,11 @@ public sealed partial class PcSettingsWindow
 			FontSize = 12.0,
 			TextWrapping = TextWrapping.Wrap,
 			Margin = new Thickness(0.0, 8.0, 0.0, 0.0),
-			Text = SeasonalTheme.StatusText(SeasonalTheme.Describe())
+			Text = LookStatus()
 		};
+		FollowStatus();
 		look.Children.Add(_seasonStatus);
 		pg.Add(CustomRow("appearance.look", look));
-		_seasonWallpaperRow = null;
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
 		pg.Add(ShellLookRow(s));
@@ -188,8 +185,7 @@ public sealed partial class PcSettingsWindow
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);   // (this window's own side)
 			}, "Glass is made once from what is behind a panel when it opens, so it costs nothing while the panel is up. Its light is held back so text stays readable over any window. The taskbar has its own choice under Desktop & taskbar.", width: 200.0));
 		}
-		pg.Add(DrillRow("appearance.seasonal", null, delegate { Navigate("appearance/seasonal", null, push: true); }, "Wallpaper, pictures, effects, pointers and icons"));
-		pg.Add(DrillRow("appearance.rest", null, delegate { Navigate("appearance/rest", null, push: true); }, "Wallpaper, picture, calmer motion and dimmer tiles of Dark rest"));
+		pg.Add(DrillRow("appearance.rest", null, delegate { Navigate("appearance/rest", null, push: true); }, "Wallpaper, pointers and calmer motion of Dark rest"));
 	}
 
 	// The launcher's style: read once at start, so another choice shows "Restart now" until the running launcher matches.
@@ -199,11 +195,11 @@ public sealed partial class PcSettingsWindow
 		StackPanel ask = new StackPanel();
 		void Follow(bool classic) => ask.Visibility = classic == Look.Premium ? Visibility.Visible : Visibility.Collapsed;
 		bool isClassic = string.Equals(s.ShellLook, Look.ClassicId, StringComparison.OrdinalIgnoreCase);
-		host.Children.Add(SegmentedRow("appearance.shelllook", new string[2] { "Premium", "Windows 8.1" }, isClassic ? 1 : 0, delegate(int i)
+		host.Children.Add(SegmentedRow("appearance.shelllook", new string[2] { "Rounded", "Square" }, isClassic ? 1 : 0, delegate(int i)
 		{
 			HubSettings.Update(delegate(AppSettings x) { x.ShellLook = i == 1 ? Look.ClassicId : Look.PremiumId; });
 			Follow(i == 1);
-		}, "Premium: rounded, floating and warm. Windows 8.1: the flat square look the launcher started with."));
+		}, "Rounded: floating panels with soft corners, as on a Mac and in Windows 11. Square: flat with sharp corners, as in Windows 8.1 and 7. A style sets it by itself."));
 		Button now = HubButton("Restart now", delegate { HostApp?.RestartShell("asked in PC settings"); });
 		AutomationProperties.SetName(now, "Restart the launcher now");
 		ask.Children.Add(Separator());
@@ -211,16 +207,6 @@ public sealed partial class PcSettingsWindow
 		host.Children.Add(ask);
 		Follow(isClassic);
 		return host;
-	}
-
-	// Appearance › Seasonal options.
-	private ScrollViewer SeasonalOptionsPage()
-	{
-		AppSettings s = SettingsStore.Load();
-		Pg pg = new Pg(this, "appearance/seasonal");
-		BuildSeasonalOptions(pg, s);
-		LookStatusLine(pg);
-		return pg.Done();
 	}
 
 	// Appearance › Dark rest options.
@@ -233,7 +219,22 @@ public sealed partial class PcSettingsWindow
 		return pg.Done();
 	}
 
-	// The look's status under the options of a drill-in (what Normal restores; a picture that could not be used).
+	// "" while the look is plain light or dark: there is nothing to say then.
+	private static string LookStatus()
+	{
+		SeasonalStatus s = SeasonalTheme.Describe();
+		return s.ActiveId.Length == 0 && !s.Busy && !s.Unreadable && s.Phase == SeasonalTheme.PhaseIdle ? "" : SeasonalTheme.StatusText(s);
+	}
+
+	private void FollowStatus()
+	{
+		if (_seasonStatus != null)
+		{
+			_seasonStatus.Visibility = _seasonStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+		}
+	}
+
+	// The look's status under the options of a drill-in (what comes back after it; a picture that could not be used).
 	private void LookStatusLine(Pg pg)
 	{
 		_seasonStatus = new TextBlock
@@ -243,61 +244,10 @@ public sealed partial class PcSettingsWindow
 			FontSize = 12.0,
 			TextWrapping = TextWrapping.Wrap,
 			Margin = new Thickness(12.0, 8.0, 12.0, 0.0),
-			Text = SeasonalTheme.StatusText(SeasonalTheme.Describe())
+			Text = LookStatus()
 		};
+		FollowStatus();
 		pg.Block(_seasonStatus);
-	}
-
-	// The options of the seasonal looks (Halloween and Christmas). None of them is part of the restore point.
-	private void BuildSeasonalOptions(Pg pg, AppSettings s)
-	{
-		pg.Header("Seasonal");
-		_seasonWallpaperRow = ToggleRow("appearance.seasonalwallpaper", s.SeasonalWallpaper, delegate(bool on)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.SeasonalWallpaper = on; });
-			string active = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive);
-			if (SeasonalTheme.IsSeason(active))
-			{
-				// ON captures and sets the wallpaper; OFF restores the user's own and drops it from the restore point.
-				ApplySeason(active, optionRefresh: true);
-			}
-		}, "Also set a matching desktop wallpaper while a seasonal theme is on. Your own wallpaper comes back with Normal.");
-		_seasonWallpaperRow.IsEnabled = !_seasonBusyUi;
-		pg.Add(_seasonWallpaperRow);
-		bool first = true;
-		foreach (SeasonPreset preset in SeasonalTheme.Seasons)
-		{
-			SeasonPreset p = preset;
-			pg.Add(ActionRow(first ? "appearance.seasonalpictures" : "appearance.seasonalpictures." + p.Id, delegate { ChooseSeasonPicture(p); }, "Your own picture instead of the drawn scene", p.Name + " desktop picture", ""));
-			first = false;
-		}
-		pg.Add(ActionRow("appearance.drawnscenes", delegate
-		{
-			foreach (SeasonPreset p in SeasonalTheme.Presets)
-			{
-				try
-				{
-					SeasonalArt.ClearCustomPicture(p.Art);
-				}
-				catch (Exception ex)
-				{
-					Logger.Log("Seasonal: could not remove the " + p.Art + " picture: " + ex.Message);
-				}
-			}
-			RefreshSeasonPicture();
-		}, "Forget the chosen pictures", glyph: ""));
-		pg.Add(ToggleRow("appearance.seasonaleffects", s.SeasonalAmbient, delegate(bool on)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.SeasonalAmbient = on; });
-			HostApp?.ApplySeasonalLive();
-		}, "Falling snow or drifting bats behind the Start tiles while Halloween or Christmas is on. Runs only while Start is open and follows the Motion setting."));
-		pg.Add(ToggleRow("appearance.seasonalpointers", s.AlchemyCursorsSeasonal, delegate(bool on)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.AlchemyCursorsSeasonal = on; });
-			RefreshPointerPreview();
-			FollowPointerChange(PointerScheme.ReconcileAsync("seasonal-toggle"));
-		}, "While Halloween or Christmas is on, the Alchemy pointers take the season's colours; while Dark rest is on they use the dark style in a muted blue-grey. They go back with Normal. Choose an Alchemy pointer style under Pointers."));
-		BuildSeasonalIconsRows(pg, s);
 	}
 
 	// The Dark rest options. None of them is part of the restore point; they are kept across Normal.
@@ -311,7 +261,7 @@ public sealed partial class PcSettingsWindow
 			{
 				ApplySeason(SeasonalTheme.Rest, optionRefresh: true);
 			}
-		}, "Also set a calm, dark desktop wallpaper while Dark rest is on. Your own wallpaper comes back with Normal.");
+		}, "Also set a calm, dark desktop wallpaper while Dark rest is on. Your own comes back with Light or Dark.");
 		_restWallpaperRow.IsEnabled = !_seasonBusyUi;
 		pg.Add(_restWallpaperRow);
 		SeasonPreset? rest = SeasonalTheme.Find(SeasonalTheme.Rest);
@@ -324,6 +274,12 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.RestCalmMotion = on; });
 			DarkRest.Sync();
 		}, "While Dark rest is on, animations are shorter and move less, like Motion: Reduced. Your Motion setting itself is not changed."));
+		pg.Add(ToggleRow("appearance.restpointers", s.AlchemyCursorsSeasonal, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.AlchemyCursorsSeasonal = on; });
+			RefreshPointerPreview();
+			FollowPointerChange(PointerScheme.ReconcileAsync("rest-toggle"));
+		}, "While Dark rest is on, the Alchemy pointers use their dark style. Pointers of another set stay as they are."));
 		pg.Add(ToggleRow("appearance.restdim", s.RestDimTiles, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.RestDimTiles = on; });
@@ -335,124 +291,6 @@ public sealed partial class PcSettingsWindow
 		{
 			pg.Footnote("The Metro Tab browser extension follows Dark rest.");
 		}
-	}
-
-	private TextBlock? _seasonIconsStatus;
-
-	private FrameworkElement? _seasonTrayRow;
-
-	// Seasonal app icons: the toggle, which apps have icons for each season, the tray choice and where to put more.
-	private void BuildSeasonalIconsRows(Pg pg, AppSettings s)
-	{
-		pg.Add(ToggleRow("appearance.seasonalicons", s.SeasonalAppIcons, delegate(bool on)
-		{
-			SettingsStore.Update(delegate(AppSettings x) { x.SeasonalAppIcons = on; });
-			SeasonalAppIcons.Reconcile("toggle");
-			SetSeasonalTrayEnabled(on);
-		}, "While Halloween or Christmas is on, apps that have a seasonal icon show it everywhere in the shell: Start, all apps, search, the taskbar and its previews, the notification area, the Windows 7 Start menu and the switcher. Normal brings their usual icons back at once."));
-		_seasonIconsStatus = new TextBlock
-		{
-			Foreground = _pal.Ink2,
-			FontFamily = SegoeUi,
-			FontSize = 12.0,
-			TextWrapping = TextWrapping.Wrap,
-			Text = SeasonalIconsStatusText()
-		};
-		pg.Add(CustomRow(null, _seasonIconsStatus, new Thickness(12.0, 8.0, 12.0, 8.0)));
-		// Icons added to the folder since the last look are picked up right after the page is built (Reconcile runs on
-		// the UI thread; it reads the folder listing only unless something changed).
-		if (SettingsWorld.IsReal)
-		{
-			TextBlock status = _seasonIconsStatus;
-			_pending++;
-			base.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)delegate
-			{
-				_pending = Math.Max(0, _pending - 1);
-				try
-				{
-					SeasonalAppIcons.Reconcile("settings");
-					status.Text = SeasonalIconsStatusText();
-				}
-				catch (Exception ex)
-				{
-					Logger.Log("Seasonal icons: " + ex.Message);
-				}
-			});
-		}
-		string[] trayOpts = new string[2] { "Seasonal, with live status", "Always the app's own icon" };
-		bool trayOriginal = string.Equals(s.SeasonalTrayIcons, "original", StringComparison.OrdinalIgnoreCase);
-		_seasonTrayRow = ChoiceRow("appearance.trayicons", trayOpts, trayOriginal ? 1 : 0, delegate(int i)
-		{
-			string v = i == 1 ? "original" : "live";
-			SettingsStore.Update(delegate(AppSettings x) { x.SeasonalTrayIcons = v; });
-			TaskbarWindow.RaiseSeasonalTrayChanged();
-		}, SeasonalTrayHelpText, width: 220.0);
-		pg.Add(_seasonTrayRow);
-		SetSeasonalTrayEnabled(s.SeasonalAppIcons);
-		pg.Add(ActionRow("appearance.addicons", OpenSeasonalIconsFolder, null, glyph: ""));
-	}
-
-	private void SetSeasonalTrayEnabled(bool on)
-	{
-		if (_seasonTrayRow != null)
-		{
-			_seasonTrayRow.IsEnabled = on;
-			_seasonTrayRow.Opacity = on ? 1.0 : 0.45;
-		}
-	}
-
-	internal const string SeasonalTrayHelpText = "With live status, a seasonal icon in the notification area still shows the app's status: an unread dot or count is drawn on the seasonal picture, and while the app shows something else, such as a call, a muted microphone or an error, its own icon comes back until it is idle again.";
-
-	internal const string SeasonalIconsHelpText = "Put a PNG named after the app's program file in the seasonal\\halloween-icons or seasonal\\christmas-icons folder next to the launcher, for example discord.png for Discord.exe. For pixel-exact small icons, add copies with the size in the name, such as discord-16.png. At 100% scaling the shell draws 16, 18, 22, 24, 27, 32, 34 and 36 px; tiles are scaled from a picture of 256 px or more. New icons show the next time you open this page or change the season.";
-
-	// "Halloween icons: Chrome, Discord. Christmas icons: none yet."
-	internal static string SeasonalIconsStatusText()
-	{
-		StringBuilder sb = new StringBuilder();
-		foreach (SeasonPreset p in SeasonalTheme.Seasons)
-		{
-			IReadOnlyList<string> keys = SeasonalAppIcons.KeysFor(p.Id);
-			if (sb.Length > 0)
-			{
-				sb.Append(' ');
-			}
-			sb.Append(p.Name).Append(" icons: ");
-			if (keys.Count == 0)
-			{
-				sb.Append("none yet.");
-				continue;
-			}
-			sb.Append(string.Join(", ", keys.Take(8).Select((string k) => k.Length > 0 ? char.ToUpperInvariant(k[0]) + k.Substring(1) : k)));
-			if (keys.Count > 8)
-			{
-				sb.Append(" and ").Append(keys.Count - 8).Append(" more");
-			}
-			sb.Append('.');
-		}
-		return sb.ToString();
-	}
-
-	// Creates the seasonal icon folders when they are missing (folders only) and opens them in File Explorer.
-	private static void OpenSeasonalIconsFolder()
-	{
-		if (SettingsStore.ReadOnlyDiagnostics)
-		{
-			return;
-		}
-		string root = SeasonalAppIcons.RootDir;
-		try
-		{
-			foreach (SeasonPreset p in SeasonalTheme.Seasons)
-			{
-				Directory.CreateDirectory(SeasonalAppIcons.FolderFor(p.Id));
-			}
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("Seasonal icons: could not create the folders: " + ex.Message);
-			return;
-		}
-		SettingsLink.Shell(root);
 	}
 
 	private void ChooseSeasonPicture(SeasonPreset p)
@@ -475,13 +313,14 @@ public sealed partial class PcSettingsWindow
 			if (_seasonStatus != null)
 			{
 				_seasonStatus.Text = "That picture could not be used: " + ex.Message;
+				FollowStatus();
 			}
 			return;
 		}
 		RefreshSeasonPicture();
 	}
 
-	// After a picture change: refresh the previews, and when that season is on, put the new picture on the desktop.
+	// After a picture change: when Dark rest is on with its wallpaper, put the new picture on the desktop.
 	private void RefreshSeasonPicture()
 	{
 		RebuildSeasonTiles();
@@ -494,127 +333,60 @@ public sealed partial class PcSettingsWindow
 
 	private void RebuildSeasonTiles()
 	{
-		if (_seasonTiles == null)
+		if (_seasonTiles != null)
 		{
-			return;
+			_seasonTiles.Children.Clear();
+			string now = Looks.Now;
+			foreach ((string id, string label, string tip) in Looks.Choices)
+			{
+				_seasonTiles.Children.Add(LookTile(id, label, tip, id == now));
+			}
+			_seasonTiles.IsHitTestVisible = !_seasonBusyUi;
+			_seasonTiles.Opacity = _seasonBusyUi ? 0.6 : 1.0;
 		}
-		_seasonTiles.Children.Clear();
-		string active = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive);
-		foreach ((string id, string label) in SeasonalTheme.Choices)
-		{
-			bool selected = (id == SeasonalTheme.Normal) ? active.Length == 0 : active == id;
-			_seasonTiles.Children.Add(SeasonTile(id, label, selected));
-		}
-		_seasonTiles.IsHitTestVisible = !_seasonBusyUi;
-		_seasonTiles.Opacity = _seasonBusyUi ? 0.6 : 1.0;
-		// The running change has already read these preferences; they can be changed again once it finishes.
-		if (_seasonWallpaperRow != null)
-		{
-			_seasonWallpaperRow.IsEnabled = !_seasonBusyUi;
-		}
+		// The running change has already read this preference; it can be changed again once it finishes.
 		if (_restWallpaperRow != null)
 		{
 			_restWallpaperRow.IsEnabled = !_seasonBusyUi;
 		}
 	}
 
-	// A look tile: a 112x64 button with the season's scene (Normal previews what it brings back, under the undo glyph),
-	// its name on a caption strip and a frame when it is the look that is on.
-	private Button SeasonTile(string id, string label, bool selected)
+	// A look as a small picture of it, its name underneath and a frame around the one that is on.
+	private Button LookTile(string id, string label, string tip, bool selected)
 	{
-		SeasonPreset? preset = SeasonalTheme.Find(id);
-		Grid g = new Grid
-		{
-			Width = 108.0,
-			Height = 60.0,
-			ClipToBounds = true
-		};
-		if (preset == null)
-		{
-			g.Background = SeasonalTheme.NormalPreviewBrush(0.5);
-			g.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(90, 0, 0, 0)) });
-			g.Children.Add(new TextBlock
-			{
-				Text = "",
-				FontFamily = Glyphs,
-				FontSize = 20.0,
-				Foreground = Brushes.White,
-				HorizontalAlignment = HorizontalAlignment.Center,
-				VerticalAlignment = VerticalAlignment.Center,
-				Margin = new Thickness(0.0, 0.0, 0.0, 16.0),
-				Effect = new DropShadowEffect { BlurRadius = 4.0, ShadowDepth = 0.0, Opacity = 0.8 }
-			});
-		}
-		else
-		{
-			g.Background = SeasonalArt.PreviewBrush(preset.Art);
-		}
-		if (selected)
-		{
-			g.Children.Add(new TextBlock
-			{
-				Text = "",
-				FontFamily = Glyphs,
-				FontSize = 12.0,
-				Foreground = Brushes.White,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				VerticalAlignment = VerticalAlignment.Top,
-				Margin = new Thickness(0.0, 4.0, 5.0, 0.0),
-				Effect = new DropShadowEffect { BlurRadius = 3.0, ShadowDepth = 0.0, Opacity = 0.9 }
-			});
-		}
-		Border cap = new Border
-		{
-			Height = 20.0,
-			VerticalAlignment = VerticalAlignment.Bottom,
-			Background = selected ? new SolidColorBrush(TileStripColor()) : new SolidColorBrush(Color.FromArgb(204, 0, 0, 0)),
-			Child = new TextBlock
-			{
-				Text = label,
-				Foreground = Brushes.White,
-				FontFamily = SegoeUi,
-				FontSize = 11.0,
-				TextTrimming = TextTrimming.CharacterEllipsis,
-				VerticalAlignment = VerticalAlignment.Center,
-				HorizontalAlignment = HorizontalAlignment.Center
-			}
-		};
-		g.Children.Add(cap);
-		if (Look.Premium)
-		{
-			Look.SetClipRadius(g, 7.0);
-		}
 		Border frame = new Border
 		{
-			Child = g,
-			CornerRadius = Look.Premium ? new CornerRadius(9.0) : default,
-			// constant thickness, so selecting a tile never shifts its content
+			Child = new LookPicture(id, _pal.AccentColor),
+			CornerRadius = Look.Premium ? new CornerRadius(10.0) : default,
+			// constant thickness, so choosing one never moves its picture
 			BorderThickness = new Thickness(2.0),
-			// on the Dark rest page the accent tone would be too dark to see: the selected tile gets the page ink
-			BorderBrush = !selected ? Brushes.Transparent : (DarkRest.Visuals ? DarkRestPalette.PcText : new SolidColorBrush(HubPalette.UntilContrast(SettingsPane.AccentToneColor(0.5), _pal.CardColor, 3.0, darker: !_pal.Dark)))
+			Padding = new Thickness(1.0),
+			BorderBrush = !selected ? Brushes.Transparent : DarkRest.Visuals ? DarkRestPalette.PcText : new SolidColorBrush(HubPalette.UntilContrast(_pal.AccentColor, _pal.CardColor, 3.0, darker: !_pal.Dark))
 		};
-		string name = SeasonalTheme.IsRest(id) ? SeasonalTheme.RestTooltip : "Seasonal theme: " + label;
+		StackPanel all = new StackPanel();
+		all.Children.Add(frame);
+		all.Children.Add(new TextBlock
+		{
+			Text = label,
+			FontFamily = selected ? SegoeUiSemibold : SegoeUi,
+			FontSize = 12.0,
+			Foreground = selected ? _pal.Ink : _pal.Ink2,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			Margin = new Thickness(0.0, 5.0, 0.0, 0.0)
+		});
 		Button tile = new Button
 		{
 			Template = _pal.PlainTemplate,
 			Style = BareButton,
-			Content = frame,
-			Width = 112.0,
-			Height = 64.0,
-			Margin = new Thickness(0.0, 0.0, 8.0, 0.0),
+			Content = all,
+			Margin = new Thickness(0.0, 0.0, 12.0, 0.0),
 			Cursor = Cursors.Hand,
-			ToolTip = (preset == null) ? "Back to your own look" : (SeasonalTheme.IsRest(id) ? SeasonalTheme.RestTooltip : label)
+			ToolTip = tip
 		};
 		tile.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
-		AutomationProperties.SetName(tile, name);
+		AutomationProperties.SetName(tile, label);
+		AutomationProperties.SetItemStatus(tile, selected ? "on" : "");
 		tile.Click += delegate { ApplySeason(id); };
-		if (DarkRest.Visuals && !selected)
-		{
-			// Dark rest: the previews of the other looks at 0.6 opacity (full under the mouse), so they do not glare
-			tile.Opacity = 0.6;
-			tile.MouseEnter += delegate { tile.Opacity = 1.0; };
-			tile.MouseLeave += delegate { tile.Opacity = 0.6; };
-		}
 		return tile;
 	}
 
@@ -644,7 +416,7 @@ public sealed partial class PcSettingsWindow
 		Color frame = Colors.Transparent;
 		foreach (UIElement child in _seasonTiles.Children)
 		{
-			if (child is Button { Content: Border tile } b && tile.BorderBrush is SolidColorBrush sb && sb.Color.A > 0)
+			if (child is Button { Content: StackPanel { Children: [Border tile, ..] } } b && tile.BorderBrush is SolidColorBrush sb && sb.Color.A > 0)
 			{
 				selected = AutomationProperties.GetName(b);
 				frame = sb.Color;
@@ -662,24 +434,25 @@ public sealed partial class PcSettingsWindow
 			return;
 		}
 		_seasonBusyUi = true;
-		// the journal keeps "Normal → Dark rest"; an undo (which runs this same path) adds no entry of its own
-		string lookBefore = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive);
+		// the journal keeps "Dark → Dark rest"; an undo (which runs this same path) adds no entry of its own
+		string lookBefore = Looks.Now;
 		bool journalThis = _journalSuppress == 0 && !optionRefresh;
 		RebuildSeasonTiles();
 		SeasonPreset? preset = SeasonalTheme.Find(id);
 		if (_seasonStatus != null)
 		{
-			_seasonStatus.Text = preset == null ? "Restoring your normal look…" : "Applying " + preset.Name + "…";
+			_seasonStatus.Text = preset != null ? "Applying " + preset.Name + "…" : "";
+			FollowStatus();
 		}
 		bool wallpaperPrefBefore = SeasonalTheme.WantsWallpaper(SettingsStore.FastSnapshot, id);
 		SeasonalResult result;
 		try
 		{
-			result = await SeasonalTheme.ApplyAsync(id, keepTheme: optionRefresh);
+			result = await Looks.ApplyAsync(id, keepTheme: optionRefresh);
 		}
 		catch (Exception ex)
 		{
-			result = new SeasonalResult { Success = false, Message = "Could not change the seasonal theme: " + ex.Message };
+			result = new SeasonalResult { Success = false, Message = "Could not change the look: " + ex.Message };
 		}
 		finally
 		{
@@ -695,7 +468,7 @@ public sealed partial class PcSettingsWindow
 		string activeAfter = SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive);
 		if (result.Success && journalThis && !_closed)
 		{
-			JournalLook(lookBefore, activeAfter);
+			JournalLook(lookBefore, Looks.Now);
 		}
 		if (result.Success && activeAfter.Length > 0 && SeasonalTheme.WantsWallpaper(SettingsStore.FastSnapshot, activeAfter) != wallpaperPrefBefore)
 		{
@@ -705,11 +478,11 @@ public sealed partial class PcSettingsWindow
 		}
 		SeasonalStatus status = SeasonalTheme.Describe();
 		string name = preset?.Name ?? "";
-		bool plain = result.Message == name + " is on." || result.Message == name + " is already on." || result.Message == "Normal look restored.";
+		bool plain = result.Message == name + " is on." || result.Message == name + " is already on." || result.Message == "Normal look restored." || preset == null;
 		string message;
 		if (result.Success && plain)
 		{
-			message = SeasonalTheme.StatusText(status);
+			message = LookStatus();
 		}
 		else if (result.Success && status.ActiveId.Length > 0)
 		{
@@ -722,6 +495,7 @@ public sealed partial class PcSettingsWindow
 		if (_seasonStatus != null)
 		{
 			_seasonStatus.Text = message;
+			FollowStatus();
 		}
 	}
 
@@ -890,7 +664,7 @@ public sealed partial class PcSettingsWindow
 		}
 		// While the seasonal wallpaper is on, the Win8.1 wallpaper snapshot would capture the seasonal picture.
 		bool seasonalOwnsWallpaper = SeasonalTheme.OwnsDesktopWallpaper;
-		string help = seasonalOwnsWallpaper ? "Unavailable while a seasonal or Dark rest wallpaper is on: choose Normal under Look first." : "Sets the desktop picture of Windows 8.1. It can be put back.";
+		string help = seasonalOwnsWallpaper ? "Unavailable while the picture of Dark rest is on: choose Light or Dark under Look first." : "Sets the desktop picture of Windows 8.1. It can be put back.";
 		FrameworkElement row = ToggleRow("appearance.wallpaper81", s.Win81Wallpaper, delegate(bool on)
 		{
 			if (SeasonalTheme.OwnsDesktopWallpaper)
@@ -902,7 +676,7 @@ public sealed partial class PcSettingsWindow
 			{
 				SettingsStore.Update(delegate(AppSettings x) { x.Win81Wallpaper = on; });
 			}
-		}, secondary: seasonalOwnsWallpaper ? "Unavailable while a seasonal look is on" : null, help: help);
+		}, secondary: seasonalOwnsWallpaper ? "Unavailable while Dark rest is on" : null, help: help);
 		if (seasonalOwnsWallpaper)
 		{
 			row.IsEnabled = false;
@@ -1150,7 +924,7 @@ public sealed partial class PcSettingsWindow
 					combo.IsEnabled = true;
 				}
 			}
-		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Halloween or Christmas is on they can take the season's colours, and while Dark rest is on they use the dark style. The macOS style set is black with a white edge, in every mode. A set of your own is offered here too: put its folder, with the .cur and .ani files, into the pointers folder. Windows default puts back exactly the pointers you had before.", width: 240.0);
+		}, "Alchemy pointers replace every Windows pointer, including animated busy and working pointers. While Dark rest is on they use the dark style. The macOS style set is black with a white edge, in every mode. A set of your own is offered here too: put its folder, with the .cur and .ani files, into the pointers folder. Windows default puts back exactly the pointers you had before.", width: 240.0);
 		combo = Descendants<ComboBox>(row).FirstOrDefault();
 		pg.Add(row);
 		string[] sizeLabels = { "Automatic, by the screen", "Small", "Medium", "Large", "Extra large" };
@@ -1410,17 +1184,6 @@ public sealed partial class PcSettingsWindow
 		QaRenderDetached(AppearancePage(), outPath, w);
 	}
 
-	internal void QaRenderSeasonalPointers(string outPath, double w = 900.0)
-	{
-		SyncRestSkin();
-		Pg pg = new Pg(this, "appearance");
-		AppSettings s = SettingsStore.FastSnapshot;
-		BuildLookSection(pg, s);
-		BuildSeasonalOptions(pg, s);
-		BuildPointerSection(pg, s);
-		QaRenderDetached(pg.Done(), outPath, w);
-	}
-
 	private void QaRenderDetached(ScrollViewer page, string outPath, double w)
 	{
 		QaPrepareDetached(page);
@@ -1523,7 +1286,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.Win81LightCaption = v; });
 			Win81Window.RefreshAllAccents();
-		}, "Owned 8.1 windows use the authentic white caption (dark glyphs, red-at-rest close), the out-of-box 8.1 default. Off: an accent-coloured caption. Only for the flat 8.1 frame style."));
+		}, "The launcher's own windows get a white title bar with dark signs, as Windows 8.1 came. Off: the bar has the accent colour."));
 		pg.Header("More");
 		pg.Add(DrillRow("launcher.diagnostics", null, delegate { Navigate("launcher/diagnostics", null, push: true); }, "Composition status and frame timing"));
 		return pg.Done();

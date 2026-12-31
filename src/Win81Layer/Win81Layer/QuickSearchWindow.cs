@@ -1042,7 +1042,7 @@ internal sealed class QuickSearchWindow : Window
 			AutomationProperties.SetName(this, i.Title + ", " + i.Detail);
 			if (i.App != null)
 			{
-				SearchPane.BindAppIcon(_icon, i.App, 28.0);
+				SearchPane.BindAppIcon(_icon, i.App);
 			}
 			else if (i.Path != null)
 			{

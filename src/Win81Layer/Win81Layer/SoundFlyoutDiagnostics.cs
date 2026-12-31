@@ -433,15 +433,15 @@ internal static class SoundFlyoutDiagnostics
 }
 
 // The themes the clock and volume QA render besides the live one: the Action Center QA's fixed blue (blue base, cyan
-// accent), a red one, and the two seasons (their base hue and accent, as the seasonal presets set them).
+// accent), a red one, and two with their own base hue and accent.
 internal static class FlyoutLooks
 {
 	internal static readonly (string Name, Color ThemeBase, Color Accent, bool Seasonal)[] All =
 	{
 		("blue", Color.FromRgb(0, 112, 192), Color.FromRgb(0, 174, 239), false),
 		("red", Color.FromRgb(170, 24, 36), Color.FromRgb(235, 50, 60), false),
-		("halloween", Color.FromRgb(0x22, 0x10, 0x3A), Color.FromRgb(0xE0, 0x62, 0x0B), true),
-		("christmas", Color.FromRgb(0x0B, 0x3D, 0x2C), Color.FromRgb(0xC8, 0x10, 0x2E), true)
+		("orange", Color.FromRgb(0x22, 0x10, 0x3A), Color.FromRgb(0xE0, 0x62, 0x0B), true),
+		("green", Color.FromRgb(0x0B, 0x3D, 0x2C), Color.FromRgb(0xC8, 0x10, 0x2E), true)
 	};
 }
 

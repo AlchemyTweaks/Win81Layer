@@ -160,7 +160,7 @@ internal sealed class ActivityWindow : Window
 
 	private TextBox _search = null!;
 
-	private TextBlock _cue = null!, _foot = null!, _big = null!;
+	private TextBlock _cue = null!, _foot = null!;
 
 	private Grid _host = null!;
 
@@ -330,7 +330,6 @@ internal sealed class ActivityWindow : Window
 		StateChanged += delegate
 		{
 			Awake(WindowState != WindowState.Minimized);
-			_big.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
 		};
 		ShellTheme.Changed += Recolour;
 		Closed += delegate
@@ -682,18 +681,15 @@ internal sealed class ActivityWindow : Window
 		field.Children.Add(lens);
 		field.Children.Add(_cue);
 		top.Children.Add(field);
-		StackPanel caption = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-		foreach ((string glyph, string name, Action act) in new (string, string, Action)[] { ("\uE921", "Minimize", () => WindowState = WindowState.Minimized), ("\uE922", "Maximize", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized), ("\uE8BB", "Close", Close) })
+		StyleKind kind = ShellStyle.Now;
+		WindowButtons keys = new WindowButtons(this);
+		keys.Dress(kind, _pal.Dark, _pal.Ink);
+		if (keys.AtLeft)
 		{
-			TextBlock g = Text(glyph, 10.0, _pal.Ink, Glyphs);
-			g.HorizontalAlignment = HorizontalAlignment.Center;
-			if (name == "Maximize")
-			{
-				_big = g;
-			}
-			caption.Children.Add(Bare(g, name, act, _pal.CaptionTemplate(name == "Close"), 46.0, 32.0));
+			keys.Margin = new Thickness(14.0, 14.0, 0.0, 0.0);
+			title.Margin = new Thickness(WindowButtons.MacRoom + 18.0, 0.0, 0.0, 0.0);
 		}
-		top.Children.Add(caption);
+		top.Children.Add(keys);
 		all.Children.Add(top);
 
 		DockPanel rail = new DockPanel { LastChildFill = false, Margin = new Thickness(10.0, 4.0, 10.0, 8.0) };

@@ -99,8 +99,32 @@ internal sealed class LockWindow : Window
 				VerticalAlignment = VerticalAlignment.Bottom,
 				Margin = new Thickness(48.0, 0.0, 0.0, 54.0)
 			};
+			// where each style writes the time: large at the bottom left (Windows 8.1 and 7), or high in the middle
+			StyleKind kind = ShellStyle.Now;
+			if (kind is StyleKind.Mac or StyleKind.Windows11)
+			{
+				bool mac = kind == StyleKind.Mac;
+				stack.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+				stack.VerticalAlignment = VerticalAlignment.Top;
+				stack.Margin = new Thickness(0.0, mac ? 74.0 : 96.0, 0.0, 0.0);
+				_time.HorizontalAlignment = _date.HorizontalAlignment = _status.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+				_time.FontFamily = new System.Windows.Media.FontFamily(mac ? "Segoe UI Variable Display Semibold, Segoe UI Semibold" : "Segoe UI Variable Display Semibold, Segoe UI");
+				_time.FontSize = mac ? 112.0 : 96.0;
+				_time.LineHeight = _time.FontSize * 1.05;
+				_time.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+				_date.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Display Semibold, Segoe UI Semibold");
+				_date.FontSize = mac ? 24.0 : 20.0;
+				_date.Margin = default;
+				if (mac)
+				{
+					stack.Children.Add(_date);   // (the day over the time)
+				}
+			}
 			stack.Children.Add(_time);
-			stack.Children.Add(_date);
+			if (_date.Parent == null)
+			{
+				stack.Children.Add(_date);
+			}
 			stack.Children.Add(_status);
 			root.Children.Add(stack);
 			root.Children.Add(new TextBlock

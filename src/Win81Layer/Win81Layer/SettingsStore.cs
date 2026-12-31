@@ -63,16 +63,9 @@ public static class SettingsStore
 		}
 	}
 
-	// The two values seasonal app icons need on every lookup, without cloning the whole settings object and without the
-	// lock (a render path must not wait behind a settings read on another thread). The cache is replaced, never changed
-	// in place, so reading the reference is safe; only the very first read loads under the lock.
-	internal static (string Season, bool AppIcons) PeekSeasonalAppIcons()
-	{
-		AppSettings s = Peek();
-		return (s.SeasonalActive ?? "", s.SeasonalAppIcons);
-	}
-
-	// The seasonal marker the same way (Dark rest asks for it on paint paths).
+	// The marker of the look, without cloning the whole settings object and without the lock (Dark rest asks for it on paint
+	// paths, which must not wait behind a settings read on another thread). The cache is replaced, never changed in place, so
+	// reading the reference is safe; only the very first read loads under the lock.
 	internal static string PeekSeasonalActive()
 	{
 		return Peek().SeasonalActive ?? "";
@@ -90,22 +83,6 @@ public static class SettingsStore
 			}
 		}
 		return s;
-	}
-
-	// True when notification-area icons always show the app's own icon (SeasonalTrayIcons = "original"). Lock-free like
-	// PeekSeasonalAppIcons.
-	internal static bool PeekSeasonalTrayOriginal()
-	{
-		AppSettings? s = ReadOnlyDiagnostics ? DiagnosticsOverride : null;
-		s ??= System.Threading.Volatile.Read(ref _cache);
-		if (s == null)
-		{
-			lock (Gate)
-			{
-				s = _cache ?? LoadCore(force: false, 8, out _);
-			}
-		}
-		return string.Equals(s.SeasonalTrayIcons, "original", StringComparison.OrdinalIgnoreCase);
 	}
 
 	public static void PrimeCacheOffThread(int maxAttempts = 120)
@@ -430,9 +407,6 @@ public static class SettingsStore
 		settings.Win81CustomExplorer = false;
 		settings.EnableExperimentalFeatures = false;
 		settings.ForceRebootOnShellFailure = false;
-		settings.SeasonalAmbient = false;
-		settings.SeasonalAppIcons = false;
-		settings.SeasonalTrayIcons = "original";
 		settings.ShowSearch = false;
 		settings.ShowTaskView = false;
 		settings.TaskbarAddressBar = false;

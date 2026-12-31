@@ -14,7 +14,7 @@ using System.Windows.Threading;
 
 namespace Win81Layer;
 
-internal sealed record SeasonPreset(string Id, string Name, string Pattern, string Base, string Accent, string Ambient, string Art);
+internal sealed record SeasonPreset(string Id, string Name, string Pattern, string Base, string Accent, string Art);
 
 // The user's own look before the first seasonal change. Normal writes exactly these values back.
 internal sealed class SeasonalOriginal
@@ -211,7 +211,7 @@ internal sealed class SeasonalEngine
 			st = _w.LoadState();
 			if (!recovered.Success || st.Phase != SeasonalTheme.PhaseIdle)
 			{
-				return Result(false, target, "An interrupted seasonal change could not be finished yet.");
+				return Result(false, target, "An interrupted change of look could not be finished yet.");
 			}
 		}
 		AppSettings s = _w.LoadSettings();
@@ -518,7 +518,7 @@ internal sealed class SeasonalEngine
 			SeasonPreset? p = SeasonalTheme.Find(active);
 			if (p != null && EnsureWallpaperFile(st, p))
 			{
-				return Result(true, active, "Seasonal wallpaper redrawn.");
+				return Result(true, active, "The picture of the look was drawn again.");
 			}
 		}
 		return Result(true, active, "Nothing to recover.");
@@ -956,9 +956,9 @@ internal sealed class SeasonalEngine
 	}
 }
 
-// Seasonal presets: Halloween and Christmas restyle the Start background, the accent everything else follows, and
-// (optionally) the desktop wallpaper. Dark rest, the fourth choice, does the same with a calm dark look and also
-// switches Windows to dark mode. Normal restores exactly what the user had before the first change.
+// Dark rest restyles the Start background, the accent everything else follows and (optionally) the desktop wallpaper, and
+// switches Windows to dark mode. Normal restores exactly what the user had before the first change. Halloween and Christmas are
+// the looks of earlier versions: nothing offers or draws them any more, a stored one is recognised and left at the next start.
 internal static class SeasonalTheme
 {
 	public const string Normal = "normal";
@@ -977,10 +977,10 @@ internal static class SeasonalTheme
 
 	public static readonly SeasonPreset[] Presets = new SeasonPreset[3]
 	{
-		new SeasonPreset(Halloween, "Halloween", "pumpkins", "#FF22103A", "#FFE0620B", "bats", "halloween"),
-		new SeasonPreset(Christmas, "Christmas", "ornaments", "#FF0B3D2C", "#FFC8102E", "snow", "christmas"),
-		// True black. No ambient effect and no seasonal icons; the accent is a dark, warm brown (HSL 26, 0.22, 0.36).
-		new SeasonPreset(Rest, "Dark rest", SeasonalArt.RestPattern, "#FF000000", "#FF705948", "", SeasonalArt.RestArt)
+		new SeasonPreset(Halloween, "Halloween", "pumpkins", "#FF22103A", "#FFE0620B", "halloween"),
+		new SeasonPreset(Christmas, "Christmas", "ornaments", "#FF0B3D2C", "#FFC8102E", "christmas"),
+		// True black; the accent is a dark, warm brown (HSL 26, 0.22, 0.36).
+		new SeasonPreset(Rest, "Dark rest", SeasonalArt.RestPattern, "#FF000000", "#FF705948", SeasonalArt.RestArt)
 	};
 
 	// The teal accent Dark rest wrote until December 2026; a stored one is moved to the present accent once.
@@ -1007,18 +1007,6 @@ internal static class SeasonalTheme
 	{
 		return IsRest(NormalizeId(s.SeasonalActive)) && LegacyRestStartMatches(s);
 	}
-
-	// The two real seasons (the presets with seasonal art, effects and icons).
-	public static readonly SeasonPreset[] Seasons = Presets.Where(p => !IsRest(p.Id)).ToArray();
-
-	// The picker, in order.
-	public static readonly (string Id, string Label)[] Choices = new (string, string)[4]
-	{
-		(Normal, "Normal"),
-		(Halloween, "Halloween"),
-		(Christmas, "Christmas"),
-		(Rest, "Dark rest")
-	};
 
 	public const string RestTooltip = "Dark rest: a calm, fully dark shell";
 
@@ -1153,91 +1141,6 @@ internal static class SeasonalTheme
 	// QA hook, honoured only in read-only diagnostics: the restore point the previews show.
 	internal static SeasonalOriginal? DiagnosticsOriginal { get; set; }
 
-	private static readonly Dictionary<string, ImageSource> PreviewThumbs = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
-
-	// What Normal brings back, for the Normal tile and chip: the restore point while a season is on, otherwise the
-	// current look. UI thread.
-	public static Brush NormalPreviewBrush(double scale)
-	{
-		AppSettings s = SettingsStore.FastSnapshot;
-		SeasonalOriginal? o = NormalizeId(s.SeasonalActive).Length > 0 ? CachedOriginal : null;
-		string mode = o != null ? o.StartBgMode : s.StartBgMode;
-		string color = o != null ? o.StartBgColor : s.StartBgColor;
-		string pattern = o != null ? o.StartPattern : s.StartPattern;
-		string accent = o != null ? o.StartAccentColor : s.StartAccentColor;
-		string custom = o != null ? o.StartBgCustomPath : s.StartBgCustomPath;
-		try
-		{
-			switch (mode)
-			{
-			case "pattern":
-			{
-				Color bc = StartBackgroundFactory.Parse(color, Color.FromRgb(60, 30, 112));
-				Color ac = string.IsNullOrWhiteSpace(accent) ? StartAccent.AutoFromBase(bc) : StartBackgroundFactory.Parse(accent, bc);
-				return StartBackgroundFactory.Build(bc, ac, pattern, scale);
-			}
-			case "custom":
-				if (PreviewThumb(custom) is ImageSource pic)
-				{
-					return FrozenImageBrush(pic);
-				}
-				break;
-			case "desktop":
-			{
-				string? wp = o?.Wallpaper?.Monitors.Select(m => m.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
-				if (wp == null)
-				{
-					string? now = TaskbarTheme.WallpaperPath();
-					wp = SeasonalArt.IsSeasonalFile(now) ? null : now;
-				}
-				if (wp != null && PreviewThumb(wp) is ImageSource desk)
-				{
-					return FrozenImageBrush(desk);
-				}
-				break;
-			}
-			}
-		}
-		catch (Exception ex)
-		{
-			Logger.Log("Seasonal: Normal preview fell back to the default background: " + ex.Message);
-		}
-		return System.Windows.Application.Current?.TryFindResource("StartBackground") as Brush ?? new SolidColorBrush(Color.FromRgb(60, 30, 112));
-	}
-
-	private static ImageSource? PreviewThumb(string? path)
-	{
-		if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-		{
-			return null;
-		}
-		string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
-		if (PreviewThumbs.TryGetValue(key, out ImageSource? hit))
-		{
-			return hit;
-		}
-		BitmapImage bmp = new BitmapImage();
-		bmp.BeginInit();
-		bmp.UriSource = new Uri(path);
-		bmp.DecodePixelWidth = 240;
-		bmp.CacheOption = BitmapCacheOption.OnLoad;
-		bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-		bmp.EndInit();
-		bmp.Freeze();
-		if (PreviewThumbs.Count >= 4)
-		{
-			PreviewThumbs.Clear();
-		}
-		PreviewThumbs[key] = bmp;
-		return bmp;
-	}
-
-	private static Brush FrozenImageBrush(ImageSource image)
-	{
-		ImageBrush b = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
-		b.Freeze();
-		return b;
-	}
 
 	public static bool IsBusy => _busy;
 
@@ -1253,7 +1156,7 @@ internal static class SeasonalTheme
 			}
 			catch (Exception ex)
 			{
-				tcs.TrySetResult(new SeasonalResult { Success = false, Season = NormalizeId(id), Message = "Could not change the seasonal theme: " + ex.Message });
+				tcs.TrySetResult(new SeasonalResult { Success = false, Season = NormalizeId(id), Message = "Could not change the look: " + ex.Message });
 			}
 			finally
 			{
@@ -1280,7 +1183,7 @@ internal static class SeasonalTheme
 		}
 		if (!Monitor.TryEnter(Gate))
 		{
-			return new SeasonalResult { Success = false, Season = target, Message = "Another seasonal change is still running." };
+			return new SeasonalResult { Success = false, Season = target, Message = "Another change of look is still running." };
 		}
 		try
 		{
@@ -1314,7 +1217,7 @@ internal static class SeasonalTheme
 			}
 			if (!owned)
 			{
-				return new SeasonalResult { Success = false, Season = target, Message = "Another seasonal change is still running." };
+				return new SeasonalResult { Success = false, Season = target, Message = "Another change of look is still running." };
 			}
 			SeasonalResult r = work(new SeasonalEngine(new RealSeasonalWorld()));
 			RefreshCache();
@@ -1324,7 +1227,7 @@ internal static class SeasonalTheme
 		{
 			Logger.Log("Seasonal: change failed: " + ex);
 			RefreshCache();
-			return new SeasonalResult { Success = false, Season = target, Message = "Could not change the seasonal theme: " + ex.Message };
+			return new SeasonalResult { Success = false, Season = target, Message = "Could not change the look: " + ex.Message };
 		}
 		finally
 		{
@@ -1391,7 +1294,8 @@ internal static class SeasonalTheme
 		AppSettings s = SettingsStore.Load();
 		bool marker = NormalizeId(s.SeasonalActive).Length > 0;
 		bool needs = NeedsStartupWork(s, st, unreadable, SettingsStore.LoadWasDegraded, File.Exists, PictureChanged);
-		if (!needs)
+		bool retired = IsSeason(NormalizeId(s.SeasonalActive));   // (Halloween and Christmas are gone: the look before them comes back)
+		if (!needs && !retired)
 		{
 			return;
 		}
@@ -1407,7 +1311,14 @@ internal static class SeasonalTheme
 					try
 					{
 						_busy = true;
-						RunLocked(engine => engine.RecoverAndMigrate(), "");
+						if (needs)
+						{
+							RunLocked(engine => engine.RecoverAndMigrate(), "");
+						}
+						if (retired)
+						{
+							RunLocked(engine => engine.Restore(), "");
+						}
 						ran = true;
 					}
 					finally
@@ -1482,15 +1393,15 @@ internal static class SeasonalTheme
 	{
 		if (status.Busy)
 		{
-			return status.BusyTarget.Length == 0 ? "Restoring your normal look…" : "Applying " + (Find(status.BusyTarget)?.Name ?? "the seasonal theme") + "…";
+			return status.BusyTarget.Length == 0 ? "Restoring your normal look…" : "Applying " + (Find(status.BusyTarget)?.Name ?? "the look") + "…";
 		}
 		if (status.Unreadable)
 		{
-			return "The seasonal restore point cannot be read right now, so seasonal changes are paused. Try again in a moment.";
+			return "What there was before the look cannot be read right now, so the look stays as it is. Try again in a moment.";
 		}
 		if (status.Phase != PhaseIdle)
 		{
-			return "A seasonal change was interrupted; it will be finished automatically.";
+			return "A change of look was interrupted; it will be finished by itself.";
 		}
 		if (status.ActiveId.Length == 0)
 		{
@@ -1513,15 +1424,7 @@ internal static class SeasonalTheme
 		{
 			parts.Add("Windows light/dark mode");
 		}
-		bool icons = false;
-		try
-		{
-			icons = SeasonalAppIcons.IsActive;
-		}
-		catch
-		{
-		}
-		return "Normal restores your previous " + JoinAnd(parts) + (icons ? ", and your apps' usual icons." : ".");
+		return "Normal restores your previous " + JoinAnd(parts) + ".";
 	}
 
 	// The short form under the Personalize chips: "Normal puts back your own background, accent colour, desktop
@@ -1760,7 +1663,7 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 						path = Path.Combine(SeasonalArt.SeasonalDir, SeasonalArt.WallpaperFileName(art, w, h));
 						if (!File.Exists(path) || new FileInfo(path).Length < 1024)
 						{
-							SeasonalArt.RenderWallpaperPng(art, w, h, path);
+							SeasonalArt.RenderWallpaperPng(w, h, path);
 						}
 					}
 				}
@@ -1771,7 +1674,7 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 				}
 				else
 				{
-					SeasonalArt.RenderWallpaperPng(art, w, h, path);
+					SeasonalArt.RenderWallpaperPng(w, h, path);
 					Logger.Log($"Seasonal: drew the {art} wallpaper at {w}x{h} in {sw.ElapsedMilliseconds} ms");
 				}
 			}

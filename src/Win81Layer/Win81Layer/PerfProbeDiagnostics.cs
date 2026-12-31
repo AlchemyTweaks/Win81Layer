@@ -890,7 +890,7 @@ internal static partial class PerfProbeDiagnostics
 		uint f1 = Memory().PageFaults;
 		await Delay(2500);
 		string png = Path.Combine(_outDir, $"metrofirst-{(PerfProbe.LegacyPolicy ? "legacy" : "new")}-{Environment.ProcessId}.png");
-		start.QaRenderSeason(png, 1366.0, 768.0, withAmbient: false);
+		start.QaRenderSeason(png, 1366.0, 768.0);
 		Brush settled = start.QaBgLayerBrush;
 		start.Hide();
 		static object Describe(Brush b)

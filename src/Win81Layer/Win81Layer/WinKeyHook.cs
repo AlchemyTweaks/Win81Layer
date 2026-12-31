@@ -754,7 +754,7 @@ public sealed class WinKeyHook : IDisposable
 							_swallowEUp = true;
 							return 1;
 						}
-						if (info.vkCode == 9)
+						if (info.vkCode == 9 && ShellStyle.Edges)   // (in the other styles it is Windows' own view of all windows)
 						{
 							_swallowTabUp = true;
 							_comboConsumed = true;

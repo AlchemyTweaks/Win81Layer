@@ -186,68 +186,6 @@ internal static partial class SeasonalDiagnostics
             }
             Check("rest-tiles-muted-family", bad.Count == 0, bad.Count == 0 ? string.Join(" ", got) : string.Join(" ; ", bad));
         }
-        // The picker preview of Dark rest: averaged over a 40 pixel window, so the fine grid leaves no plaid (neighbouring
-        // preview pixels differ by at most one level away from the marker), for the drawn scene and for the picture.
-        {
-            List<string> got = new List<string>();
-            bool smooth = true;
-            foreach ((string name, string? picture) in new (string, string?)[2] { ("drawn", null), ("picture", FixturePicture()) })
-            {
-                if (name == "picture" && picture == null)
-                {
-                    continue;
-                }
-                BitmapSource prev = SeasonalArt.RestPreview(picture);
-                BitmapSource blocks = SeasonalArt.BoxDownscale(picture != null ? SeasonalArt.LoadPictureFilled(picture, 1920, 1080) : SeasonalArt.RenderRestScene(1920, 1080, 960.0), 8);
-                int Step(BitmapSource b)
-                {
-                    byte[] p = Pixels(b);
-                    int w = b.PixelWidth;
-                    int worst = 0;
-                    for (int y = 4; y < 80; y++)
-                    {
-                        for (int x = 4; x < 180; x++)
-                        {
-                            int i = (y * w + x) * 4;
-                            for (int c = 0; c < 3; c++)
-                            {
-                                worst = Math.Max(worst, Math.Abs(p[i + c] - p[i + 4 + c]));
-                                worst = Math.Max(worst, Math.Abs(p[i + c] - p[i + w * 4 + c]));
-                            }
-                        }
-                    }
-                    return worst;
-                }
-                int now = Step(prev);
-                int before = Step(blocks);
-                got.Add($"{name}: largest step {now} (8 x 8 blocks alone {before}), {prev.PixelWidth}x{prev.PixelHeight}");
-                smooth &= now <= 1 && prev.PixelWidth == 240 && prev.PixelHeight == 135;
-            }
-            Check("rest-preview-smooth", smooth && got.Count >= 1, string.Join(" ; ", got));
-        }
-        // A picture that cannot be decoded: the preview shows the drawn scene (the desktop and Start fall back to it too),
-        // not a black placeholder.
-        {
-            string broken = Path.Combine(outDir, "fixture-broken");
-            Directory.CreateDirectory(broken);
-            string file = Path.Combine(broken, "rest.jpg");
-            File.WriteAllText(file, "not a picture");
-            string detail;
-            bool ok;
-            try
-            {
-                BitmapSource prev = SeasonalArt.RestPreview(file);
-                BitmapSource drawn = SeasonalArt.RestPreview(null);
-                ok = prev.PixelWidth == drawn.PixelWidth && prev.PixelHeight == drawn.PixelHeight && Pixels(prev).SequenceEqual(Pixels(drawn));
-                detail = $"{prev.PixelWidth}x{prev.PixelHeight} same as the drawn scene={ok}";
-            }
-            catch (Exception ex)
-            {
-                ok = false;
-                detail = "threw " + ex.GetType().Name + ": " + ex.Message;
-            }
-            Check("rest-preview-undecodable", ok, detail);
-        }
         // The 8.1 and Office 2013 tile art on the dimmed tiles: drawn at the glyph opacity over its toned-down plate, the
         // art is no vivid square (chroma 55 at most, like the toned-down tiles), its glyph keeps 4.5:1 or more on the
         // plate, nothing in it is brighter than the soft ink, and with the flag off the art is passed through unchanged.
@@ -630,7 +568,6 @@ internal static partial class SeasonalDiagnostics
             bool ok = g != null && g.Background == null && g.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue;
             Check("rest-menu-icons-follow-the-ink", ok, g == null ? "not a line icon" : g.FontFamily.Source);
         }
-        RestPreviewAsyncCheck();
         RestStartPictureStateChecks(outDir, start, real);
         RestSearchScrollBarCheck(outDir, start, real);
     }
@@ -682,44 +619,6 @@ internal static partial class SeasonalDiagnostics
             }
         }
         return (-1, -1);
-    }
-
-    // The Dark rest preview is built on a worker: the page gets a black placeholder at once, and the same pixels as the
-    // direct build land on it.
-    private static void RestPreviewAsyncCheck()
-    {
-        bool placeholder = false;
-        bool landed = false;
-        bool same = false;
-        string detail = "";
-        try
-        {
-            SeasonalArt.QaClearPreviews();
-            SeasonalArt.QaAsyncPreviews = true;
-            Brush b = SeasonalArt.PreviewBrush(SeasonalArt.RestArt);
-            ImageBrush? ib = b as ImageBrush;
-            placeholder = ib != null && !ib.IsFrozen && ib.ImageSource is BitmapSource s0 && s0.PixelWidth == 1;
-            SeasonalArt.QaLastPreviewTask?.Wait(15000);
-            Application.Current.Dispatcher.Invoke(DispatcherPriority.Background, (Action)delegate { });
-            if (ib?.ImageSource is BitmapSource s1 && s1.PixelWidth == 240)
-            {
-                landed = true;
-                byte[] a = Pixels(s1);
-                byte[] direct = Pixels(SeasonalArt.RestPreview(SeasonalArt.CustomPictureFor(SeasonalArt.RestArt)));
-                same = a.SequenceEqual(direct);
-            }
-            detail = $"placeholder at once={placeholder} landed={landed} same as the direct build={same}";
-        }
-        catch (Exception ex)
-        {
-            detail = ex.Message;
-        }
-        finally
-        {
-            SeasonalArt.QaAsyncPreviews = false;
-            SeasonalArt.QaClearPreviews();
-        }
-        Check("rest-preview-off-ui-thread", placeholder && landed && same, detail);
     }
 
     // The Start picture: a picture that is only locked is tried again (not remembered as broken), a decode that

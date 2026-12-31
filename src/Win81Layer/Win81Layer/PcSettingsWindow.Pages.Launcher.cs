@@ -147,7 +147,7 @@ public sealed partial class PcSettingsWindow
 		pg.Add(ToggleRow("launcher.fullscreen", s.PcSettingsFullScreen, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.PcSettingsFullScreen = on; });
-		}, "Off: a compact window you can place next to the app you are tuning (it remembers where you left it on each monitor). On: the immersive Windows 8.1 full-screen page.", secondary: "Takes effect the next time PC settings opens"));
+		}, "Off: a compact window you can place next to the app you are tuning (it remembers where you left it on each monitor). On: it fills the screen, as in Windows 8.1.", secondary: "Takes effect the next time PC settings opens"));
 		pg.Add(ToggleRow("launcher.allsettingshub", s.AllSettingsOpensHub, delegate(bool on)
 		{
 			HubSettings.Update(delegate(AppSettings x) { x.AllSettingsOpensHub = on; });
@@ -198,7 +198,7 @@ public sealed partial class PcSettingsWindow
 		{
 			HubSettings.Update(delegate(AppSettings x) { x.ProcessSoftwareRender = on; });
 			Follow(on);
-		}, "The launcher is drawn without the graphics card, except Metro Start while it shows: about 60-90 MB less memory, plus the graphics memory the launcher holds. Recommended with the Windows 7 Start menu. Animations take about twice the processor time and can draw fewer frames, so check that they still look smooth to you.", secondary: "Uses less memory, needs a restart");
+		}, "The launcher is drawn without the graphics card, except the Start screen of tiles while it shows: about 60-90 MB less memory, plus the graphics memory the launcher holds. Recommended with the Start menu. Animations take about twice the processor time and can draw fewer frames, so check that they still look smooth to you.", secondary: "Uses less memory, needs a restart");
 		line = toggle is Grid g ? FindSecondary(g) : null;
 		host.Children.Add(toggle);
 		Button now = HubButton("Restart now", delegate { HostApp?.RestartShell("asked in PC settings"); });
@@ -513,7 +513,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.StartLogo = logos[i].Id; });
 			StartLogo.Apply();
-		}, "The sign on the Start button, the charms, the app switcher and the launcher's icon beside the clock. For one of your own, put a one-colour svg or png into the logos folder.", width: 200.0));
+		}, "The sign on the Start button and the launcher's icon beside the clock. For one of your own, put a one-colour svg or png into the logos folder.", width: 200.0));
 		pg.Add(ButtonRow("taskbar.logofolder", "Open folder", StartLogo.OpenFolder, "Put an svg or png here to use it as the Start logo"));
 		string[] alignOpts = new string[2] { "Left", "Center" };
 		pg.Add(ChoiceRow("taskbar.alignment", alignOpts, s.TaskbarAlignment == "Center" ? 1 : 0, delegate(int i)
@@ -530,7 +530,7 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.TaskbarCombine = v; });
 			TaskbarWindow.RaiseTaskbarLayoutChanged();
 		}));
-		string[] colorOpts = new string[3] { "From desktop wallpaper", "Match Start screen", "Transparent" };
+		string[] colorOpts = new string[3] { "From desktop wallpaper", "The Start colour", "Transparent" };
 		string[] colorVals = new string[3] { "Wallpaper", "Start", "Transparent" };
 		pg.Add(ChoiceRow("taskbar.color", colorOpts, Math.Max(0, Array.IndexOf(colorVals, s.TaskbarColorMode)), delegate(int i)
 		{
@@ -650,7 +650,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SwitcherEdgeReveal = on; });
 			HostApp?.ApplySwitcherEdge(on);
-		}, "Open the app switcher on the left with the mouse. Win+Tab and the Task View button open it either way. The \"...\" button on the switcher changes this too."));
+		}, "Open the app switcher on the left with the mouse. In the Windows 8.1 style Win+Tab and the Task View button open it too. The \"...\" button on the switcher changes this too."));
 		string[] revealOpts = new string[2] { "Top-left corner, then down", "Anywhere on the left edge" };
 		pg.Add(ChoiceRow("taskbar.switchermode", revealOpts, AppSettings.SwitcherRevealIsEdge(s.SwitcherRevealMode) ? 1 : 0, delegate(int i)
 		{
@@ -722,13 +722,13 @@ public sealed partial class PcSettingsWindow
 		AppSettings s = SettingsStore.Load();
 		Pg pg = new Pg(this, "start");
 		pg.Header("Start");
-		string[] styles = new string[2] { "Windows 7 menu", "8.1 Start screen" };
+		string[] styles = new string[2] { "Start menu", "Start screen" };
 		pg.Add(ChoiceRow("start.style", styles, s.Win7StartMenuEnabled ? 0 : 1, delegate(int i)
 		{
 			bool on = i == 0;
 			SettingsStore.Update(delegate(AppSettings x) { x.Win7StartMenuEnabled = on; });
 			HostApp?.ApplyWin7StartMenu(on);
-		}, "The classic Windows 7 orb menu or the full-screen 8.1 Start screen."));
+		}, "A menu beside the bar, or a full screen of tiles as in Windows 8.1."));
 		pg.Add(ToggleRow("start.boot", s.BootToStart, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.BootToStart = on; });
@@ -754,7 +754,7 @@ public sealed partial class PcSettingsWindow
 			StartScreen start = _start;
 			pg.Add(ActionRow("start.matchtheme", delegate { start.SyncStartAccentToTheme(); }, "The accent follows the Start background again", "Match the Start screen theme", ""));
 		}
-		pg.Header("Live tiles");
+		pg.Header("Weather & news");
 		TextBox city = FieldBox(180.0);
 		city.Text = s.WeatherCity ?? "";
 		city.LostKeyboardFocus += delegate

@@ -224,7 +224,7 @@ public sealed partial class PcSettingsWindow
 		UIElement? pendingHeader = null;
 		foreach (UIElement child in column.Children.Cast<UIElement>().ToList())
 		{
-			if (child is TextBlock tb && tb.FontFamily == SegoeUiSemibold)
+			if (IsHead(child))
 			{
 				if (pendingHeader != null)
 				{
@@ -233,12 +233,12 @@ public sealed partial class PcSettingsWindow
 				pendingHeader = child;
 				continue;
 			}
-			if (child is Border { Child: StackPanel card } border && border.BorderThickness.Left > 0.0)
+			if (child is Border { Child: StackPanel card, Tag: CardMark } border)
 			{
 				bool any = false;
 				foreach (UIElement row in card.Children.Cast<UIElement>().ToList())
 				{
-					bool separator = row is Border { Height: 1.0, Child: null };
+					bool separator = row is Border { Tag: LineMark };
 					if (separator)
 					{
 						continue;
@@ -256,7 +256,7 @@ public sealed partial class PcSettingsWindow
 				bool seen = false;
 				foreach (UIElement row in card.Children.Cast<UIElement>().ToList())
 				{
-					if (row is Border { Height: 1.0, Child: null } sep)
+					if (row is Border { Tag: LineMark } sep)
 					{
 						int at = card.Children.IndexOf(sep);
 						UIElement? next = at + 1 < card.Children.Count ? card.Children[at + 1] : null;
@@ -847,7 +847,7 @@ public sealed partial class PcSettingsWindow
 
 	private static readonly HashSet<string> UiJournalPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
-		"appearance", "appearance/pointers", "appearance/frames", "appearance/colors", "appearance/seasonal", "appearance/rest", "taskbar", "start", "launcher", "launcher/experiments", "launcher/diagnostics"
+		"appearance", "appearance/pointers", "appearance/frames", "appearance/colors", "appearance/rest", "taskbar", "start", "launcher", "launcher/experiments", "launcher/diagnostics"
 	};
 
 	// A launcher row (toggle, choice, segments) records its change with the labels it shows; Undo sets the control back
@@ -885,22 +885,21 @@ public sealed partial class PcSettingsWindow
 		}
 	}
 
-	// A look preset changed (Normal, a season, Dark rest): undone through the preset's own apply path.
+	// The look changed (light, dark, Dark rest): undone through its own apply path.
 	private void JournalLook(string before, string after)
 	{
 		if (_journalSuppress > 0 || before == after)
 		{
 			return;
 		}
-		string Name(string id) => id.Length == 0 ? "Normal" : SeasonalTheme.Find(id)?.Name ?? id;
 		JournalEntry? e = SettingsJournal.Add(new JournalEntry
 		{
 			Id = "appearance.look",
 			Title = "Look",
 			Before = before,
 			After = after,
-			BeforeText = Name(before),
-			AfterText = Name(after),
+			BeforeText = Looks.Name(before),
+			AfterText = Looks.Name(after),
 			Kind = "look"
 		}, SettingsWorld.Current.UtcNow);
 		if (e != null)

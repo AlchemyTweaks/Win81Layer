@@ -54,21 +54,13 @@ internal static class AlchemyPalettes
 	// ring in brightness, and the set has no strong hue to make the moving arc stand out.
 	public const string RestSeason = "rest";
 
-	// Dark tone = white ring (for dark backgrounds and dark mode), light tone = dark ring. The seasonal sets keep the
-	// structure and swap the accent (and the light ring) for the season's colours. The dots and rings are exactly the
-	// website's seasonal cursors, so the pointer matches the site; that is why Christmas on the dark tone is the site's
-	// coral red and Halloween on the light tone its deep rust. The spinner is not on the website: Christmas spins in
-	// holly green so the set reads as Christmas, the other sets spin in their accent.
+	// Dark tone = white ring (for dark backgrounds and dark mode), light tone = dark ring.
 	// Halo strength: black at 0.62 gives about 6:1 on white and 3.3:1 on mid grey and stays invisible on dark
 	// backgrounds; white at 0.85 does the same for the light tone on black and mid grey.
-	public static readonly AlchemyPalette[] All = new AlchemyPalette[7]
+	public static readonly AlchemyPalette[] All = new AlchemyPalette[3]
 	{
 		new AlchemyPalette("dark", Dark, "", 0x2F9DFFu, 0xDEE6F2u, 225, 46, 0x000000u, 0.62, 0x0A0F18u, 0x2F9DFFu),
 		new AlchemyPalette("light", Light, "", 0x0A6AC2u, 0x0F192Bu, 209, 40, 0xFFFFFFu, 0.85, 0xFFFFFFu, 0x0A6AC2u),
-		new AlchemyPalette("halloween-dark", Dark, "halloween", 0xFF8A2Au, 0xDEE6F2u, 225, 46, 0x000000u, 0.62, 0x0A0F18u, 0xFF8A2Au),
-		new AlchemyPalette("halloween-light", Light, "halloween", 0xAA4405u, 0x26160Cu, 209, 40, 0xFFFFFFu, 0.85, 0xFFFFFFu, 0xAA4405u),
-		new AlchemyPalette("christmas-dark", Dark, "christmas", 0xFF5C70u, 0xDEE6F2u, 225, 46, 0x000000u, 0.62, 0x0A0F18u, 0x34B36Fu),
-		new AlchemyPalette("christmas-light", Light, "christmas", 0xC51332u, 0x2C1115u, 209, 40, 0xFFFFFFu, 0.85, 0xFFFFFFu, 0x17693Fu),
 		new AlchemyPalette("rest-dark", Dark, RestSeason, 0x8FA3B8u, 0xE0E5EBu, 225, 40, 0x000000u, 0.62, 0x0A0F18u, 0xC9D1DBu)
 	};
 
@@ -112,7 +104,7 @@ internal static class AlchemyPalettes
 		return (t == Dark || t == Light || t == Auto || t == Mac) ? t : "";
 	}
 
-	// "", "halloween", "christmas" or "rest".
+	// "" or "rest".
 	public static string NormalizeSeason(string? season)
 	{
 		if (string.IsNullOrWhiteSpace(season))
@@ -120,11 +112,11 @@ internal static class AlchemyPalettes
 			return "";
 		}
 		string t = season.Trim().ToLowerInvariant();
-		return (t == "halloween" || t == "christmas" || t == RestSeason) ? t : "";
+		return t == RestSeason ? t : "";
 	}
 
-	// The palette a pointer setting shows right now: the tone follows light/dark mode for "auto", and the season's
-	// colours replace the blue while a season is on and seasonal pointer colours are allowed. "" when mode is off.
+	// The palette a pointer setting shows right now: the tone follows light/dark mode for "auto"; in Dark rest the dark one, in
+	// its muted colours while those are allowed (seasonalOn). "" when mode is off.
 	public static string Resolve(string? mode, bool isDark, string? season, bool seasonalOn)
 	{
 		string m = NormalizeMode(mode);
@@ -132,14 +124,12 @@ internal static class AlchemyPalettes
 		{
 			return m;
 		}
-		string s = NormalizeSeason(season);
-		if (s == RestSeason)
+		if (NormalizeSeason(season) == RestSeason)
 		{
 			// Dark rest: dark pointers for every mode, in the muted set while seasonal pointer colours are allowed.
 			return seasonalOn ? "rest-dark" : Dark;
 		}
-		string tone = m == Auto ? (isDark ? Dark : Light) : m;
-		return (seasonalOn && s.Length > 0) ? s + "-" + tone : tone;
+		return m == Auto ? (isDark ? Dark : Light) : m;
 	}
 
 	// The same set in the other tone (used to keep both tones ready while "auto" is on).
@@ -151,8 +141,7 @@ internal static class AlchemyPalettes
 			// The Dark rest set has only the dark tone, the macOS one and the user's own only theirs.
 			return "";
 		}
-		string other = p.Tone == Dark ? Light : Dark;
-		return p.Season.Length > 0 ? p.Season + "-" + other : other;
+		return p.Tone == Dark ? Light : Dark;
 	}
 }
 

@@ -103,12 +103,10 @@ internal sealed class NewsWindow : Win81Window
 	}
 	private void ApplyTheme()
 	{
-		Color color;
-		try { color = (Color)ColorConverter.ConvertFromString(SettingsStore.FastSnapshot.StartBgColor); }
-		catch { color = Color.FromRgb(60, 30, 112); }
-		Background = new SolidColorBrush(color);
-		_root.Background = new SolidColorBrush(color);
-		Foreground = color.R * .2126 + color.G * .7152 + color.B * .0722 > 170 ? Brushes.Black : Brushes.White;
+		HubPalette pal = HubPalette.Compute();
+		Page(pal.Page);
+		_root.Background = null;
+		Foreground = pal.Ink;
 	}
 	internal async Task RefreshAsync(bool force = false)
 	{

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
@@ -21,7 +22,6 @@ internal sealed class HubPalette
 {
 	internal bool Dark;
 	internal bool Rest;
-	internal bool Seasonal;
 	internal bool Glass;
 	internal bool HighContrast;
 
@@ -31,6 +31,13 @@ internal sealed class HubPalette
 	internal Brush RailInk2 = Brushes.White;
 	internal Brush Selected = Brushes.Transparent;
 	internal Brush? SelectedBar;
+	// The word of the page shown, where the fill under it is strong (Mac); null: as the others.
+	internal Brush? SelectedInk;
+	// The headers of the groups, and the chosen part of a strip of choices.
+	internal Brush? HeadInk;
+	internal Brush? SegmentOn;
+	internal Brush? SegmentInk;
+	internal StyleKind Kind = ShellStyle.Now;
 	// Dark rest in the Premium look: plain symbols in the sidebar and a soft wash on the page shown.
 	internal bool QuietRail;
 	internal Brush Hover = Brushes.Transparent;
@@ -83,7 +90,13 @@ internal sealed class HubPalette
 			return b;
 		}
 		Color c;
-		if (Rest)
+		if (Rest && Kind == StyleKind.Mac && tile != HubCatalog.LauncherTile)
+		{
+			// a Mac tells its pages apart by colour; here the colours are quiet, for the dark
+			(double _, double much, double hue) = ColorThemes.ToLch(ParseHex(tile, Colors.SteelBlue));
+			c = UntilContrast(ColorThemes.FromLch(0.53, Math.Min(much * 0.6, 0.085), hue), MiniGlyphColor, 3.0, darker: true);
+		}
+		else if (Rest)
 		{
 			c = DarkRestPalette.AccentFillColor;
 		}
@@ -117,7 +130,7 @@ internal sealed class HubPalette
 	{
 		ControlTemplate t = new ControlTemplate(typeof(Button));
 		FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border), "Bd");
-		bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+		bd.SetBinding(Border.BackgroundProperty, new Binding { RelativeSource = RelativeSource.TemplatedParent, Path = new PropertyPath(Control.BackgroundProperty) });
 		bd.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
 		FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
 		cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
@@ -203,20 +216,15 @@ internal sealed class HubPalette
 		p.Rest = DarkRest.Visuals;
 		p.Glass = ShellSkin.GlassOn;
 		bool windowsDark = ShellTheme.IsDark;
-		Color themeBase;
 		Color accent;
-		bool seasonal;
 		try
 		{
-			FlyoutPalette.ReadTheme(out themeBase, out accent, out seasonal);
+			FlyoutPalette.ReadTheme(out _, out accent, out _);
 		}
 		catch
 		{
 			accent = Color.FromRgb(0x2D, 0x7D, 0x9A);
-			themeBase = accent;
-			seasonal = false;
 		}
-		p.Seasonal = seasonal && !p.Rest && SeasonalTheme.IsSeason(SeasonalTheme.NormalizeId(SettingsStore.FastSnapshot.SeasonalActive));
 		p.Dark = p.Rest || windowsDark;
 		p.AccentColor = accent;
 		if (p.HighContrast)
@@ -227,6 +235,7 @@ internal sealed class HubPalette
 		if (p.Rest)
 		{
 			p.FillRest();
+			p.Dress();
 			return p;
 		}
 		// The page family follows Windows light or dark in Normal, a season and Win7 glass.
@@ -265,13 +274,9 @@ internal sealed class HubPalette
 		p.Ink2 = Frozen(p.Ink2Color);
 		p.FieldColor = TokenColor("Metro81.Surface", p.Dark ? Hex("#1F1F1F") : Colors.White);
 		p.Field = Frozen(p.FieldColor);
-		// The rail: the accent tone (or the season's base), with white ink at 4.5:1 or more.
+		// The rail: the accent tone with white ink at 4.5:1 or more.
 		Color rail;
-		if (p.Seasonal)
-		{
-			rail = FlyoutPalette.Tone(themeBase, 0.0, 0.0, 0.26);
-		}
-		else if (p.Dark)
+		if (p.Dark)
 		{
 			rail = FlyoutPalette.Tone(accent, 0.0, 0.0, 0.26);
 		}
@@ -302,10 +307,8 @@ internal sealed class HubPalette
 		p.SearchFill = Frozen(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
 		p.SearchCue = Frozen(Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
 		p.MiniGlyph = Brushes.White;
-		// Links: a deep (light page) or lifted (dark page) tone of the accent, 4.5:1 on the card; a season keeps its own
-		// accent hue.
-		Color linkSeed = p.Seasonal ? accent : accent;
-		Color link = p.Dark ? FlyoutPalette.Tone(linkSeed, 0.0, 0.5, 0.72) : FlyoutPalette.Tone(linkSeed, 0.0, 0.5, 0.38);
+		// Links: a deep (light page) or lifted (dark page) tone of the accent, 4.5:1 on the card.
+		Color link = p.Dark ? FlyoutPalette.Tone(accent, 0.0, 0.5, 0.72) : FlyoutPalette.Tone(accent, 0.0, 0.5, 0.38);
 		link = UntilContrast(link, p.CardColor, 4.5, darker: !p.Dark);
 		p.LinkColor = link;
 		p.Link = Frozen(link);
@@ -321,8 +324,102 @@ internal sealed class HubPalette
 		p.ScrollThumbHover = Frozen(Color.FromArgb(0xB3, p.Ink2Color.R, p.Ink2Color.G, p.Ink2Color.B));
 		p.RailScrollThumb = Frozen(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
 		p.RailScrollThumbHover = Frozen(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF));
+		p.Dress();
 		return p;
 	}
+
+	// What each manner changes in the colours above. In Dark rest the surfaces stay its own black ones.
+	private void Dress()
+	{
+		Color ink = InkColor;
+		Brush Wash(byte a) => Frozen(Color.FromArgb(a, ink.R, ink.G, ink.B));
+		switch (Kind)
+		{
+		case StyleKind.Mac:
+			if (!Rest)
+			{
+				Side(Dark ? Hex("#262626") : Hex("#EAEAEC"), Dark ? Hex("#333333") : Hex("#D9D9DC"));
+				Selected = Frozen(UntilContrast(AccentColor, White, 4.5, darker: true));
+			}
+			else
+			{
+				Selected = ToggleOn;
+			}
+			QuietRail = false;
+			SelectedBar = null;
+			SelectedInk = Rest ? DarkRestPalette.InkOnAccent : Brushes.White;
+			HeadInk = Ink;
+			SegmentOn = Dark ? Wash(0x38) : Brushes.White;
+			SegmentInk = Ink;
+			break;
+		case StyleKind.Windows11:
+			if (!Rest)
+			{
+				Side(PageColor, null);
+				Selected = Wash(Dark ? (byte)0x14 : (byte)0x0E);
+				SelectedBar = Link;
+			}
+			QuietRail = true;
+			HeadInk = Ink;
+			break;
+		case StyleKind.Windows81:
+			if (!Rest && !Dark)
+			{
+				PageColor = CardColor = Colors.White;
+				Page = Brushes.White;
+			}
+			else
+			{
+				CardColor = PageColor;
+			}
+			HeadInk = Ink;
+			break;
+		default:
+			if (!Rest)
+			{
+				Side(Dark ? Hex("#232830") : Hex("#E6EEF9"), Dark ? Hex("#343C48") : Hex("#C6D6EA"));
+				LinearGradientBrush pane = new LinearGradientBrush(Dark ? Hex("#262C35") : Hex("#F3F7FD"), Dark ? Hex("#1F242B") : Hex("#DDE8F6"), 90.0);
+				pane.Freeze();
+				Rail = pane;
+				RailInkColor = Dark ? Hex("#C6DAF2") : Hex("#1E3E78");
+				RailInk = Frozen(RailInkColor);
+				Selected = Frozen(Dark ? Hex("#33445C") : Hex("#CADFF6"));
+				Hover = Frozen(Dark ? Hex("#2B3542") : Hex("#DCEAFA"));
+				if (!Dark)
+				{
+					PageColor = Colors.White;
+					Page = Brushes.White;
+				}
+				HeadInk = Frozen(Dark ? Hex("#9CC0F0") : Hex("#003399"));
+			}
+			else
+			{
+				HeadInk = Link;
+			}
+			CardColor = PageColor;
+			break;
+		}
+
+		void Side(Color c, Color? edge)
+		{
+			RailColor = c;
+			Rail = Frozen(c);
+			RailEdge = edge is Color e ? Frozen(e) : null;
+			RailInkColor = InkColor;
+			RailInk = Ink;
+			RailInk2 = Ink2;
+			Hover = Wash(0x10);
+			SearchFill = Wash(0x12);
+			SearchCue = Ink2;
+			RailScrollThumb = ScrollThumb;
+			RailScrollThumbHover = ScrollThumbHover;
+		}
+	}
+
+	// Groups in boxes (Mac), every row in its own (Windows 11), or straight on the page (Windows 8.1 and 7).
+	internal bool Boxed => HighContrast || Kind is StyleKind.Mac;
+
+	internal bool RowBoxes => !HighContrast && Kind == StyleKind.Windows11;
 
 	private void FillRest()
 	{
@@ -520,11 +617,19 @@ public sealed partial class PcSettingsWindow
 		}
 	}
 
-	internal const double RowH = 40.0;
+	internal static double RowH => ShellStyle.Now switch { StyleKind.Windows11 => 46.0, StyleKind.Windows81 => 44.0, StyleKind.Windows7 => 32.0, _ => 40.0 };
 
-	internal const double RowH2 = 52.0;
+	internal static double RowH2 => ShellStyle.Now switch { StyleKind.Windows11 => 56.0, StyleKind.Windows7 => 46.0, _ => 52.0 };
 
-	internal const double ColumnMax = 640.0;
+	internal static double ColumnMax => ShellStyle.Now switch { StyleKind.Windows81 => 580.0, StyleKind.Windows7 => 620.0, _ => 640.0 };
+
+	// The parts of a page, by name: a group's header, its card, the line between two rows.
+	private const string HeadMark = "hub.head", CardMark = "hub.card", LineMark = "hub.line";
+
+	private static bool IsHead(UIElement? e) => e is FrameworkElement { Tag: HeadMark };
+
+	// Pages that show every row, those of the other styles too (asked for at the page's foot, or by a search).
+	private readonly HashSet<string> _allRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 	// ---- The page builder -------------------------------------------------------------------------------------------
 
@@ -542,6 +647,8 @@ public sealed partial class PcSettingsWindow
 
 		private bool _headerPending;
 
+		private int _others;   // rows of this page that belong to other styles
+
 		internal Pg(PcSettingsWindow w, string id)
 		{
 			_w = w;
@@ -558,15 +665,38 @@ public sealed partial class PcSettingsWindow
 		internal void Header(string text)
 		{
 			_card = null;
-			Column.Children.Add(new TextBlock
+			text = ShellStyle.Words(text);
+			bool first = Column.Children.Count == 0;
+			StyleKind kind = P.Kind;
+			TextBlock word = new TextBlock
 			{
 				Text = text,
-				FontFamily = SegoeUiSemibold,
-				FontSize = 12.0,
-				Foreground = P.Ink2,
-				Margin = new Thickness(12.0, Column.Children.Count == 0 ? 4.0 : 20.0, 0.0, 6.0),
+				FontFamily = kind == StyleKind.Windows81 ? SegoeUiLight : kind == StyleKind.Windows7 ? SegoeUi : SegoeUiSemibold,
+				FontSize = kind switch { StyleKind.Windows81 => 19.0, StyleKind.Windows7 => 14.0, StyleKind.Windows11 => 13.5, _ => 13.0 },
+				Foreground = P.HeadInk ?? P.Ink2,
+				Margin = kind switch
+				{
+					StyleKind.Windows81 => new Thickness(12.0, first ? 2.0 : 26.0, 0.0, 4.0),
+					StyleKind.Windows7 => new Thickness(0.0, 0.0, 10.0, 0.0),
+					StyleKind.Windows11 => new Thickness(2.0, first ? 2.0 : 22.0, 0.0, 7.0),
+					_ => new Thickness(12.0, first ? 4.0 : 22.0, 0.0, 7.0)
+				},
 				TextTrimming = TextTrimming.CharacterEllipsis
-			});
+			};
+			if (kind == StyleKind.Windows7)
+			{
+				// a group's name with a line after it, as in the old Control Panel
+				DockPanel line = new DockPanel { Tag = HeadMark, Margin = new Thickness(12.0, first ? 2.0 : 18.0, 12.0, 3.0) };
+				DockPanel.SetDock(word, Dock.Left);
+				line.Children.Add(word);
+				line.Children.Add(new Border { Height = 1.0, Background = P.RailEdge ?? P.Separator, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 2.0, 0.0, 0.0), SnapsToDevicePixels = true });
+				Column.Children.Add(line);
+			}
+			else
+			{
+				word.Tag = HeadMark;
+				Column.Children.Add(word);
+			}
 			_headerPending = true;
 		}
 
@@ -581,13 +711,18 @@ public sealed partial class PcSettingsWindow
 			if (_card == null)
 			{
 				_card = new StackPanel();
-				Look.SetClipRadius(_card, 9.0);
+				bool box = P.Boxed;
+				if (box)
+				{
+					Look.SetClipRadius(_card, 9.0);
+				}
 				Border b = new Border
 				{
-					Background = P.Card,
-					BorderBrush = P.CardBorder,
-					BorderThickness = new Thickness(1.0),
-					CornerRadius = Look.CardRadius,
+					Tag = CardMark,
+					Background = box ? P.Card : null,
+					BorderBrush = box ? P.CardBorder : null,
+					BorderThickness = new Thickness(box ? 1.0 : 0.0),
+					CornerRadius = box ? Look.CardRadius : default,
 					SnapsToDevicePixels = true,
 					Child = _card,
 					Margin = new Thickness(0.0, _headerPending || Column.Children.Count == 0 ? 0.0 : 12.0, 0.0, 0.0)
@@ -605,17 +740,36 @@ public sealed partial class PcSettingsWindow
 			{
 				return null;
 			}
+			string id = AutomationProperties.GetAutomationId(row);
+			if (id.Length > 0 && !_w._allRows.Contains(Id) && !ShellStyle.Fits(id, SettingsStore.FastSnapshot))
+			{
+				_others++;
+				_w._rowElements.Remove(id);
+				_w._uiSetters.Remove(id);
+				return null;
+			}
 			StackPanel card = CurrentCard();
 			if (card.Children.Count > 0)
 			{
 				card.Children.Add(new Border
 				{
-					Height = 1.0,
-					Background = P.Separator,
-					Margin = new Thickness(12.0, 0.0, 0.0, 0.0),
+					Tag = LineMark,
+					Height = P.Boxed ? 1.0 : P.RowBoxes ? 3.0 : 0.0,
+					Background = P.Boxed ? P.Separator : null,
+					Margin = new Thickness(12.0, 0.0, P.Kind == StyleKind.Mac ? 12.0 : 0.0, 0.0),
 					SnapsToDevicePixels = true,
 					IsHitTestVisible = false
 				});
+			}
+			if (P.RowBoxes)
+			{
+				switch (row)
+				{
+				case Panel panel: panel.Background = P.Card; break;
+				case Border border: border.Background = P.Card; break;
+				case Control control: control.Background = P.Card; break;
+				}
+				Look.SetClipRadius(row, 5.0);
 			}
 			card.Children.Add(row);
 			return row;
@@ -651,10 +805,31 @@ public sealed partial class PcSettingsWindow
 			// a header with no row after it (every row of its card hidden on this PC) is dropped
 			for (int i = Column.Children.Count - 1; i >= 0; i--)
 			{
-				if (Column.Children[i] is TextBlock tb && tb.FontFamily == SegoeUiSemibold && (i == Column.Children.Count - 1 || Column.Children[i + 1] is TextBlock { FontFamily: var f } && f == SegoeUiSemibold))
+				if (IsHead(Column.Children[i]) && (i == Column.Children.Count - 1 || IsHead(Column.Children[i + 1])))
 				{
 					Column.Children.RemoveAt(i);
 				}
+			}
+			if (_others > 0)
+			{
+				Button more = new Button
+				{
+					Template = P.PlainTemplate,
+					Style = BareButton,
+					Cursor = Cursors.Hand,
+					HorizontalAlignment = HorizontalAlignment.Left,
+					Margin = new Thickness(12.0, 16.0, 12.0, 0.0),
+					Content = new TextBlock { Text = _others == 1 ? "1 more setting belongs to another style" : _others + " more settings belong to other styles", FontFamily = SegoeUi, FontSize = 12.0, Foreground = P.Ink2 },
+					ToolTip = "Show them here too"
+				};
+				more.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
+				AutomationProperties.SetName(more, "Show the settings of the other styles");
+				more.Click += delegate
+				{
+					_w._allRows.Add(Id);
+					_w.RebuildCurrentPage();
+				};
+				Column.Children.Add(more);
 			}
 			Border pad = new Border
 			{
@@ -875,6 +1050,9 @@ public sealed partial class PcSettingsWindow
 	// most 240 DIP. 40 DIP high, 52 with a second line.
 	private Grid RowShell(string title, string? secondary, string? help, FrameworkElement? control, out TextBlock label)
 	{
+		title = ShellStyle.Words(title);
+		secondary = secondary == null ? null : ShellStyle.Words(secondary);
+		help = help == null ? null : ShellStyle.Words(help);
 		if (secondary != null && secondary.Length > SecondaryMax && help == null)
 		{
 			help = secondary;
@@ -956,6 +1134,16 @@ public sealed partial class PcSettingsWindow
 			_uiSetters[id] = delegate(string label) { t.IsChecked = label == "On"; };
 		}
 		Grid row = RowShell(t0, secondary, help, t, out _);
+		if (_pal.Kind == StyleKind.Windows7 && row.Children[0] is StackPanel words)
+		{
+			// a box to tick before the words; the words tick it too
+			t.Width = 16.0;
+			t.HorizontalAlignment = HorizontalAlignment.Left;
+			t.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
+			Grid.SetColumn(t, 0);
+			words.Margin = new Thickness(36.0, 0.0, 12.0, 0.0);
+			row.MouseLeftButtonUp += delegate { if (t.IsEnabled) { t.IsChecked = t.IsChecked != true; } };
+		}
 		Register(id, row);
 		return row;
 	}
@@ -968,7 +1156,7 @@ public sealed partial class PcSettingsWindow
 			Width = 40.0,
 			Height = 28.0
 		};
-		t.SetResourceReference(FrameworkElement.StyleProperty, "Metro81.ToggleSwitch.Compact");
+		t.SetResourceReference(FrameworkElement.StyleProperty, ShellStyle.SwitchStyle);
 		bool quiet = false;
 		void Changed(bool value)
 		{
@@ -1019,7 +1207,7 @@ public sealed partial class PcSettingsWindow
 		}
 		TranslateTransform tr = thumb.RenderTransform as TranslateTransform ?? new TranslateTransform();
 		thumb.RenderTransform = tr;
-		double from = on ? -Look.SmallKnobTravel : Look.SmallKnobTravel;
+		double from = on ? -ShellStyle.SwitchTravel : ShellStyle.SwitchTravel;
 		tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(from, 0.0, Motion.Dur(Motion.Cat.Micro))
 		{
 			EasingFunction = Motion.Ease(Motion.Cat.Micro)
@@ -1077,6 +1265,11 @@ public sealed partial class PcSettingsWindow
 		c.FontSize = 13.5;
 		c.Padding = new Thickness(8.0, 0.0, 8.0, 0.0);
 		c.MaxDropDownHeight = 340.0;
+		if (_pal.Kind == StyleKind.Mac)
+		{
+			c.Tag = "mac";   // (the words at the right, two small arrows, no box)
+			c.Padding = new Thickness(8.0, 0.0, 2.0, 0.0);
+		}
 		return c;
 	}
 
@@ -1268,9 +1461,9 @@ public sealed partial class PcSettingsWindow
 		hover.Setters.Add(new Setter(Border.BackgroundProperty, _pal.RowHover, "Bd"));
 		t.Triggers.Add(hover);
 		Trigger on = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-		on.Setters.Add(new Setter(Border.BackgroundProperty, _pal.ToggleOn, "Bd"));
-		on.Setters.Add(new Setter(Border.BorderBrushProperty, _pal.ToggleOn, "Bd"));
-		on.Setters.Add(new Setter(System.Windows.Documents.TextElement.ForegroundProperty, _pal.Rest ? DarkRestPalette.InkOnAccent : Brushes.White, "Cp"));
+		on.Setters.Add(new Setter(Border.BackgroundProperty, _pal.SegmentOn ?? _pal.ToggleOn, "Bd"));
+		on.Setters.Add(new Setter(Border.BorderBrushProperty, _pal.SegmentOn ?? _pal.ToggleOn, "Bd"));
+		on.Setters.Add(new Setter(System.Windows.Documents.TextElement.ForegroundProperty, _pal.SegmentInk ?? (_pal.Rest ? DarkRestPalette.InkOnAccent : Brushes.White), "Cp"));
 		t.Triggers.Add(on);
 		t.Seal();
 		_segmentTemplate = t;
@@ -1297,7 +1490,8 @@ public sealed partial class PcSettingsWindow
 			HorizontalContentAlignment = HorizontalAlignment.Stretch,
 			VerticalContentAlignment = VerticalAlignment.Stretch,
 			Cursor = Cursors.Hand,
-			Foreground = _pal.Ink
+			Foreground = _pal.Ink,
+			Background = Brushes.Transparent
 		};
 		b.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
 		AutomationProperties.SetName(b, title);

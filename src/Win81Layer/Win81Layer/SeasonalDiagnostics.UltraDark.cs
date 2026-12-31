@@ -69,9 +69,7 @@ internal static partial class SeasonalDiagnostics
 	{
 		{
 			string rest = SeasonalArt.WallpaperFileName(SeasonalArt.RestArt, 1920, 1080);
-			string h = SeasonalArt.WallpaperFileName("halloween", 1920, 1080);
-			string c = SeasonalArt.WallpaperFileName("christmas", 1920, 1080);
-			Check("rest-wallpaper-name", rest == "rest-v3-1920x1080.png" && h == "halloween-v1-1920x1080.png" && c == "christmas-v1-1920x1080.png", $"{rest} {h} {c}");
+			Check("rest-wallpaper-name", rest == "rest-v3-1920x1080.png", rest);
 		}
 		UpgradeChecks();
 		StartupPredicateChecks();
@@ -451,11 +449,11 @@ internal static partial class SeasonalDiagnostics
 			return min;
 		}
 		int lifted = MinChannel(AppInventory.EnsureVisibleOnDark(black));
-		object[] values = new object[2] { black, null! };
-		object? restPath = RestIconConverter.Instance.Convert(values, typeof(ImageSource), 24.0, CultureInfo.InvariantCulture);
-		object? normalPath = SeasonalIconConverter.Instance.Convert(values, typeof(ImageSource), 24.0, CultureInfo.InvariantCulture);
+		object[] values = new object[1] { black };
+		object? restPath = EntryIconConverter.Instance.Convert(values, typeof(ImageSource), true, CultureInfo.InvariantCulture);
+		object? normalPath = EntryIconConverter.Instance.Convert(values, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
 		int restMin = MinChannel(restPath as ImageSource);
-		bool cached = ReferenceEquals(RestIconConverter.Instance.Convert(values, typeof(ImageSource), 24.0, CultureInfo.InvariantCulture), restPath);
+		bool cached = ReferenceEquals(EntryIconConverter.Instance.Convert(values, typeof(ImageSource), true, CultureInfo.InvariantCulture), restPath);
 		Check("rest-icons-visible", lifted >= 160 && restMin >= 160 && cached && ReferenceEquals(normalPath, black),
 			$"lifted min channel={lifted} restSearchPath={restMin} cached={cached} normalPathSameInstance={ReferenceEquals(normalPath, black)}");
 	}
@@ -789,7 +787,7 @@ internal static partial class SeasonalDiagnostics
 		// the drawn scene: Start shows the very pixels of the desktop file
 		{
 			string startPath = Path.Combine(outDir, "start-rest.png");
-			BitmapSource wp = SeasonalArt.RenderWallpaper(SeasonalArt.RestArt, 1920, 1080);
+			BitmapSource wp = SeasonalArt.RenderWallpaper(1920, 1080);
 			byte[] a = Pixels(new CroppedBitmap(LoadPng(startPath), new Int32Rect(1500, 650, 400, 350)));
 			byte[] b = Pixels(new CroppedBitmap(wp, new Int32Rect(1500, 650, 400, 350)));
 			int worst = 0;
@@ -807,7 +805,7 @@ internal static partial class SeasonalDiagnostics
 		try
 		{
 			string pic = Path.Combine(outDir, "start-rest-picture.png");
-			start.QaRenderSeason(pic, 1920.0, 1080.0, withAmbient: true);
+			start.QaRenderSeason(pic, 1920.0, 1080.0);
 			bool settled = start.QaBackgroundSettled;
 			ImageBrush? ib = start.QaBgLayerBrush as ImageBrush;
 			bool brushOk = ib != null && ib.ViewportUnits == BrushMappingMode.Absolute && Math.Abs(ib.Viewport.Width - 1920.0) < 0.01 && Math.Abs(ib.Viewport.Height - 1080.0) < 0.01
@@ -827,23 +825,6 @@ internal static partial class SeasonalDiagnostics
 			double user = ContrastIn(pic, new Int32Rect(1612, 58, 80, 24), new Int32Rect(1380, 30, 180, 60));
 			Metrics["RestPictureHeaderContrast"] = $"{header:F2} {user:F2}";
 			_pictureHeaderContrast = (header, user);
-			// the Dark rest preview of the picker shows the picture
-			Brush preview = SeasonalArt.PreviewBrush(SeasonalArt.RestArt);
-			bool previewOk = false;
-			string previewDetail = "not an image";
-			if (preview is ImageBrush pb && pb.ImageSource is BitmapSource src)
-			{
-				double sx = src.PixelWidth / 2000.0;
-				int mx = (int)Math.Round(1771 * sx);
-				int my = (int)Math.Round(833 * sx);
-				// the marker's centre (the preview averages over 40 screen pixels, so its rim blends into the black)
-				byte[] mp = Pixels(new CroppedBitmap(src, new Int32Rect(Math.Clamp(mx, 0, src.PixelWidth - 1), Math.Clamp(my, 0, src.PixelHeight - 1), 1, 1)));
-				(double pr, double pg, double pbv) = Average(mp);
-				// the preview is the screen-sized picture averaged down to 240 x 135 (no plaid from the fine grid)
-				previewOk = src.PixelWidth == 240 && src.PixelHeight == 135 && (!_syntheticPicture || (Math.Abs(pr - 0x40) <= 8 && Math.Abs(pg - 0x40) <= 8 && Math.Abs(pbv - 0x40) <= 8));
-				previewDetail = $"{src.PixelWidth}x{src.PixelHeight} marker=rgb({pr:F0},{pg:F0},{pbv:F0})";
-			}
-			Check("rest-preview-picture", previewOk, previewDetail);
 		}
 		finally
 		{
@@ -853,7 +834,7 @@ internal static partial class SeasonalDiagnostics
 		{
 			SettingsStore.DiagnosticsOverride = NormalSettings(real);
 			ShellTheme.SyncRest();
-			start.QaRenderSeason(Path.Combine(outDir, "start-noflash-normal.png"), 1920.0, 1080.0, withAmbient: false);
+			start.QaRenderSeason(Path.Combine(outDir, "start-noflash-normal.png"), 1920.0, 1080.0);
 			Brush normalBrush = start.QaBgLayerBrush;
 			SettingsStore.DiagnosticsOverride = RestSettings(real);
 			ShellTheme.SyncRest();

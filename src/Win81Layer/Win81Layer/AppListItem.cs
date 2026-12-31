@@ -121,16 +121,13 @@ public sealed class AppListItem : Button, IDisposable
 		{
 			drawingContext.DrawRectangle(mute && _entry.OverrideBrush is SolidColorBrush over ? DarkRestPalette.MuteTileBrush(over.Color) : _entry.OverrideBrush, null, iconTile);
 		}
-		// A seasonal icon is drawn from its frame for this row's exact pixel size, so it stays sharp.
-		ImageSource icon = _entry.SeasonalKey is string seasonalKey
-			? SeasonalAppIcons.Frame(seasonalKey, (int)Math.Round(24.0 * VisualTreeHelper.GetDpi(this).PixelsPerDip)) ?? _entry.Icon
-			: _entry.Icon;
+		ImageSource icon = _entry.Icon;
 		if (icon != null)
 		{
 			if (restIcons)
 			{
 				// an override's art is toned down with its dimmed plate, so it does not stand out as a vivid square
-				ImageSource shown = mute && _entry.IsOverrideIcon && _entry.OverrideBrush is SolidColorBrush brand && _entry.SeasonalKey == null
+				ImageSource shown = mute && _entry.IsOverrideIcon && _entry.OverrideBrush is SolidColorBrush brand
 					? DarkRestIcons.MutedArt(icon, brand.Color)
 					: DarkRestIcons.Visible(icon);
 				drawingContext.PushOpacity(DarkRestPalette.GlyphOpacity);

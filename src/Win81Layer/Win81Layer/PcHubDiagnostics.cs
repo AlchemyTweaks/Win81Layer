@@ -424,7 +424,7 @@ internal sealed partial class FakeSettingsWorld : ISettingsWorld
 	}
 }
 
-// --pchubtest <outDir> [light|dark|rest|halloween|christmas|glass] [stage1|stage2|stage3|all|perf]
+// --pchubtest <outDir> [light|dark|rest|glass|styles] [stage1|stage2|stage3|all|perf]
 // perf: only the times (timings.csv has the steps of each opening), in a few seconds.
 // Offscreen QA of the PC Settings hub against the fake settings world. Read-only: SettingsStore.ReadOnlyDiagnostics is
 // set before anything else (App.cs), settings come from a clone of the real ones (DiagnosticsOverride), the theme is
@@ -456,7 +456,9 @@ internal static partial class PcHubDiagnostics
 
 	private static bool _perfOnly;
 
-	private static readonly string[] AllLooks = new string[6] { "light", "dark", "rest", "halloween", "christmas", "glass" };
+	private static bool _stylesOnly;
+
+	private static readonly string[] AllLooks = new string[4] { "light", "dark", "rest", "glass" };
 
 	public static void Begin(App app, string[] args)
 	{
@@ -468,7 +470,7 @@ internal static partial class PcHubDiagnostics
 		{
 			idx = Array.IndexOf(args, "--pcsettingstest");
 		}
-		string[] keywords = AllLooks.Concat(new[] { "stage1", "stage2", "stage3", "all", "perf" }).ToArray();
+		string[] keywords = AllLooks.Concat(new[] { "stage1", "stage2", "stage3", "all", "perf", "styles" }).ToArray();
 		string? outDir = idx >= 0 && idx + 1 < args.Length && !args[idx + 1].StartsWith("--", StringComparison.Ordinal) && !keywords.Contains(args[idx + 1]) ? args[idx + 1] : null;
 		string state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer");
 		if (!ro || outDir == null || Inside(outDir, state))
@@ -488,6 +490,7 @@ internal static partial class PcHubDiagnostics
 		}
 		_looks = AllLooks.Where(args.Contains).ToArray();
 		_perfOnly = args.Contains("perf");
+		_stylesOnly = args.Contains("styles");
 		bool anyStage = args.Any((string a) => a == "stage1" || a == "stage2" || a == "stage3" || a == "all");
 		_stage2 = !anyStage || args.Contains("stage2") || args.Contains("stage3") || args.Contains("all");
 		_stage3 = !anyStage || args.Contains("stage3") || args.Contains("all");
@@ -606,6 +609,12 @@ internal static partial class PcHubDiagnostics
 		DarkRest.Sync();
 		ShellTheme.SyncRest(force: true);
 		LoadIndexFixture();
+		if (_stylesOnly)
+		{
+			StyleChecks();
+			return Results.All((string r) => !r.StartsWith("FAIL", StringComparison.Ordinal));
+		}
+		ShellStyle.Everything = true;   // (these look at every row there is; "styles" at what each style leaves out)
 		if (_perfOnly)
 		{
 			EscChain();   // (its open list lets the listeners in, as in daily use)
@@ -689,10 +698,8 @@ internal static partial class PcHubDiagnostics
 		switch (look)
 		{
 		case "rest":
-		case "halloween":
-		case "christmas":
 		{
-			SeasonPreset? p = SeasonalTheme.Find(look == "rest" ? SeasonalTheme.Rest : look);
+			SeasonPreset? p = SeasonalTheme.Find(SeasonalTheme.Rest);
 			if (p != null)
 			{
 				s.StartBgMode = "pattern";
@@ -850,10 +857,9 @@ internal static partial class PcHubDiagnostics
 			w.QaRender(Path.Combine(dir, "render.png"), "PC & devices", 980.0, 760.0);
 			w.QaRenderTall(Path.Combine(dir, "tall.png"), "Launcher");
 			w.QaRenderPointers(Path.Combine(dir, "pointers.png"));
-			w.QaRenderSeasonalPointers(Path.Combine(dir, "seasonal-pointers.png"));
 			(int tiles, string sel) = w.QaSeasonTiles();
-			bool blank = new[] { "render.png", "tall.png", "pointers.png", "seasonal-pointers.png" }.Any((string f) => !NonBlank(Path.Combine(dir, f)));
-			Check("qa-api", !blank && tiles == 4, $"pngs nonblank={!blank} look tiles={tiles} selected='{sel}'");
+			bool blank = new[] { "render.png", "tall.png", "pointers.png" }.Any((string f) => !NonBlank(Path.Combine(dir, f)));
+			Check("qa-api", !blank && tiles == 3, $"pngs nonblank={!blank} look tiles={tiles} selected='{sel}'");
 		}
 		catch (Exception ex)
 		{
@@ -1058,7 +1064,7 @@ internal static partial class PcHubDiagnostics
 		SideItem[] side = w.QaNav.Items.OfType<SideItem>().Where(i => i.IsVisible || i.Visibility == Visibility.Visible).ToArray();
 		string[] covered = side.Where(i => VisualTreeHelper.GetChildrenCount(i) > 0 || i.Word.Length == 0).Select(i => i.Word + "").ToArray();
 		Check("side-draws-itself", side.Length > 8 && covered.Length == 0 && side.Count(i => i.IsSelected) <= 1, $"{side.Length} entries, covered by a template: {(covered.Length == 0 ? "none" : string.Join(", ", covered))}");
-		Check("layout", noHorizontal && sidebarFits && column <= 640.5 && column > 300 && Math.Abs(h1 - 52) < 0.5 && Math.Abs(h2 - 52) < 0.5 && RowHeightsOk(w),
+		Check("layout", noHorizontal && sidebarFits && column <= 640.5 && column > 300 && Math.Abs(h1 - PcSettingsWindow.RowH2) < 0.5 && Math.Abs(h2 - PcSettingsWindow.RowH2) < 0.5 && RowHeightsOk(w),
 			$"no horizontal at 780x520={noHorizontal} sidebar fits={sidebarFits} (scrollable {navScroll?.ScrollableHeight:0.#}) column={column:0.#} two-line rows {h1:0.#}/{h2:0.#} one-line={_oneLine}");
 	}
 
@@ -1070,7 +1076,7 @@ internal static partial class PcHubDiagnostics
 		FrameworkElement? row = w.QaRowElement("taskbar.autohide");
 		double h = row?.ActualHeight ?? -1;
 		_oneLine = h.ToString("0.#", CultureInfo.InvariantCulture);
-		return Math.Abs(h - 40) < 0.5;
+		return Math.Abs(h - PcSettingsWindow.RowH) < 0.5;
 	}
 
 	private static IEnumerable<string> Pages()

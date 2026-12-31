@@ -80,7 +80,7 @@ internal static class HubCatalog
 	}
 
 	// The row's title (the id itself when it is not catalogued, which QA reports).
-	internal static string Title(string rowId) => Row(rowId)?.Title ?? rowId;
+	internal static string Title(string rowId) => ShellStyle.Words(Row(rowId)?.Title ?? rowId);
 
 	private static readonly object Gate = new object();
 
@@ -228,7 +228,6 @@ internal static class HubCatalog
 			new HubPage("appearance/pointers", "Pointers", "Δείκτες", 0, '', "#C72382", "cursor pointer scheme alchemy|δείκτης κέρσορας", "appearance"),
 			new HubPage("appearance/frames", "Window frames", "Πλαίσια παραθύρων", 0, '', "#C72382", "composition aero glass transparency shadows|σύνθεση διαφάνεια σκιές", "appearance"),
 			new HubPage("appearance/colors", "Colours and ready looks", "Χρώματα και έτοιμα στυλ", 0, '\uE790', "#C72382", "colour color theme preset palette graphite midnight alchemy forest burgundy plum steel minimal|χρώματα θέμα παλέτα έτοιμα στυλ", "appearance"),
-			new HubPage("appearance/seasonal", "Seasonal options", "Επιλογές εποχών", 0, '', "#C72382", "halloween christmas season seasonal wallpaper pictures effects icons|εποχή εποχικά αποκριές χριστούγεννα ταπετσαρία εικόνες εφέ εικονίδια", "appearance"),
 			new HubPage("appearance/rest", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", 0, '', "#C72382", "dark rest night calm dim wallpaper|σκοτεινή ξεκούραση νύχτα ήρεμο θαμπό ταπετσαρία", "appearance"),
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
@@ -366,20 +365,13 @@ internal static class HubCatalog
 		return new HubRow(id, page, card, title, titleEl, keywords, kind, link);
 	}
 
-	// Rows of Appearance that live on its drill-ins (the seasonal and the Dark rest options).
+	// Rows of Appearance that live on its drill-ins (the Dark rest options).
 	private static readonly Dictionary<string, string> SubPageRows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 	{
 		["taskbar.trayicons"] = "taskbar/icons",
-		["appearance.seasonalwallpaper"] = "appearance/seasonal",
-		["appearance.seasonalpictures"] = "appearance/seasonal",
-		["appearance.drawnscenes"] = "appearance/seasonal",
-		["appearance.seasonaleffects"] = "appearance/seasonal",
-		["appearance.seasonalpointers"] = "appearance/seasonal",
-		["appearance.seasonalicons"] = "appearance/seasonal",
-		["appearance.trayicons"] = "appearance/seasonal",
-		["appearance.addicons"] = "appearance/seasonal",
 		["appearance.restwallpaper"] = "appearance/rest",
 		["appearance.restpicture"] = "appearance/rest",
+		["appearance.restpointers"] = "appearance/rest",
 		["appearance.restcalm"] = "appearance/rest",
 		["appearance.restdim"] = "appearance/rest",
 		["appearance.nightlight"] = "appearance/rest"
@@ -427,7 +419,7 @@ internal static class HubCatalog
 		{
 			// ---- Home
 			R("home.brightness", "Quick", "Brightness", "Φωτεινότητα", "screen display dim bright|οθόνη σκοτεινό φωτεινό", Sl),
-			R("home.look", "Quick", "Look", "Όψη", "theme season halloween christmas dark rest normal|θέμα εποχή χριστούγεννα σκοτεινή ξεκούραση", Sg),
+			R("home.look", "Quick", "Look", "Όψη", "theme light dark mode rest night|θέμα φωτεινό σκούρο σκοτεινή ξεκούραση", Sg),
 			R("home.screen", "Quick", "Turn off screen after", "Απενεργοποίηση οθόνης μετά από", "display timeout monitor sleep|οθόνη χρόνος λήξης", Ch),
 			R("home.wifi", "Quick", "Wi-Fi", "Wi-Fi", "wireless network|ασύρματο δίκτυο", Tg, P("ms-settings:network-wifi")),
 			R("home.favorites", "Favourites", "Favourites", "Αγαπημένα", "star starred pinned favourite favorite ctrl+d|αστέρι καρφιτσωμένα αγαπημένο", HubRowKind.Custom),
@@ -573,21 +565,13 @@ internal static class HubCatalog
 			R("colors.tint", "Colours", "How much of it", "Πόσο έντονος", "saturation strength|κορεσμός ένταση", Sl),
 			R("colors.accenthue", "Colours", "Accent", "Χρώμα έμφασης", "accent hue highlight|έμφαση απόχρωση", Sl),
 			R("colors.accent", "Colours", "How strong the accent is", "Πόσο έντονη η έμφαση", "accent strength|ένταση έμφασης", Sl),
-			R("appearance.look", "Look", "Look", "Όψη", "season halloween christmas dark rest normal theme|εποχή χριστούγεννα σκοτεινή ξεκούραση θέμα", Cu),
-			R("appearance.shelllook", "Look", "Shapes and corners", "Σχήματα και γωνίες", "premium rounded modern classic windows 8.1 square flat style design restart|στρογγυλεμένο μοντέρνο κλασικό επίπεδο σχεδίαση επανεκκίνηση", Sg),
-			R("appearance.seasonal", "Look", "Seasonal options", "Επιλογές εποχών", "halloween christmas wallpaper pictures effects icons|αποκριές χριστούγεννα ταπετσαρία εικόνες εφέ εικονίδια", Dr),
+			R("appearance.look", "Look", "Look", "Όψη", "light dark mode rest night theme|φωτεινό σκούρο σκοτεινή ξεκούραση θέμα", Cu),
+			R("appearance.shelllook", "Look", "Corners", "Γωνίες", "premium rounded modern classic windows 8.1 square flat style design restart|στρογγυλεμένο μοντέρνο κλασικό επίπεδο σχεδίαση επανεκκίνηση", Sg),
 			R("appearance.rest", "Look", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", "dark rest wallpaper calm dim night light|σκοτεινή ξεκούραση ταπετσαρία ήρεμο θαμπό", Dr),
-			R("appearance.seasonalwallpaper", "Seasonal", "Seasonal desktop wallpaper", "Εποχική ταπετσαρία", "season wallpaper|εποχή ταπετσαρία", Tg),
-			R("appearance.seasonalpictures", "Seasonal", "Seasonal desktop pictures", "Εποχικές εικόνες επιφάνειας εργασίας", "custom picture season|εικόνα εποχή", Ln),
-			R("appearance.drawnscenes", "Seasonal", "Use the drawn scenes", "Χρήση των σχεδιασμένων σκηνών", "reset pictures|επαναφορά εικόνων", Bt),
-			R("appearance.seasonaleffects", "Seasonal", "Seasonal effects on Start", "Εποχικά εφέ στην Έναρξη", "snow bats ambient|χιόνι νυχτερίδες", Tg),
-			R("appearance.seasonalpointers", "Seasonal", "Seasonal pointer colours", "Εποχικά χρώματα δείκτη", "cursor colours season|χρώματα κέρσορα εποχή", Tg),
-			R("appearance.seasonalicons", "Seasonal", "Seasonal app icons", "Εποχικά εικονίδια εφαρμογών", "icons season|εικονίδια εποχή", Tg),
-			R("appearance.trayicons", "Seasonal", "Seasonal tray icons", "Εποχικά εικονίδια περιοχής ειδοποιήσεων", "tray notification area icons|περιοχή ειδοποιήσεων", Ch),
-			R("appearance.addicons", "Seasonal", "Add your own seasonal icons", "Προσθήκη δικών σας εποχικών εικονιδίων", "custom icons folder|φάκελος εικονιδίων", Ln),
 			R("appearance.restwallpaper", "Dark rest", "Dark rest desktop wallpaper", "Ταπετσαρία σκοτεινής ξεκούρασης", "dark wallpaper|σκοτεινή ταπετσαρία", Tg),
 			R("appearance.restpicture", "Dark rest", "Dark rest desktop picture", "Εικόνα σκοτεινής ξεκούρασης", "custom picture|εικόνα", Ln),
 			R("appearance.restcalm", "Dark rest", "Calmer animations", "Πιο ήρεμες κινήσεις", "reduced motion calm|μειωμένη κίνηση", Tg),
+			R("appearance.restpointers", "Dark rest", "Pointers in its colours", "Δείκτες στα χρώματά της", "cursor dark style|κέρσορας σκούρο στυλ", Tg),
 			R("appearance.restdim", "Dark rest", "Dim Start tiles", "Θαμπά πλακίδια Έναρξης", "dim tiles glare|θάμπωμα πλακιδίων", Tg),
 			R("appearance.nightlight", "Dark rest", "Night light", "Νυχτερινός φωτισμός", "blue light warm|μπλε φως", Ln, P("ms-settings:nightlight", parent: "ms-settings:display")),
 			R("appearance.accent", "Colour", "Accent colour", "Χρώμα έμφασης", "accent colour color tile|χρώμα έμφασης πλακίδια", Cu),
@@ -619,7 +603,7 @@ internal static class HubCatalog
 			R("frames.shadows", "Options", "Window shadows", "Σκιές παραθύρων", "drop shadow|σκιά", Tg),
 			R("frames.optimize", "Options", "Optimize for performance", "Βελτιστοποίηση για απόδοση", "reduce effects|λιγότερα εφέ", Tg),
 			R("frames.blur", "Options", "Shell tint opacity", "Αδιαφάνεια απόχρωσης", "blur intensity tint|θόλωμα", Sl),
-			R("frames.caption", "Options", "8.1 window caption: authentic light", "Λευκή γραμμή τίτλου 8.1", "title bar white caption|γραμμή τίτλου", Tg),
+			R("frames.caption", "Options", "White title bars", "Λευκές γραμμές τίτλου", "title bar white caption windows 8.1 light|γραμμή τίτλου", Tg),
 
 			// ---- Desktop & taskbar
 			R("taskbar.position", "Taskbar", "Taskbar position", "Θέση γραμμής εργασιών", "bottom top left right|κάτω πάνω αριστερά δεξιά", Ch),
@@ -685,12 +669,12 @@ internal static class HubCatalog
 			R("start.packed", "Start", "Packed grid", "Πυκνό πλέγμα", "auto arrange tiles gaps|αυτόματη τακτοποίηση", Tg),
 			R("start.background", "Background", "Start background", "Φόντο Έναρξης", "start wallpaper picture pattern|φόντο εικόνα μοτίβο", Cu),
 			R("start.bgcolor", "Background", "Background colour", "Χρώμα φόντου", "start colour|χρώμα έναρξης", Cu),
-			R("start.weathercity", "Live tiles", "Weather tile city", "Πόλη πλακιδίου καιρού", "weather location city|καιρός πόλη τοποθεσία", Cu),
-			R("start.weatherunits", "Live tiles", "Weather temperature unit", "Μονάδα θερμοκρασίας", "celsius fahrenheit|κελσίου φαρενάιτ", Ch),
-			R("start.news", "Live tiles", "News source", "Πηγή ειδήσεων", "rss atom feed news|ειδήσεις", Ch),
-			R("start.newsfeed", "Live tiles", "Feed address", "Διεύθυνση ροής", "rss atom feed url address news|διεύθυνση ροής ειδήσεις", Cu),
-			R("start.newsapp", "Live tiles", "News app", "Εφαρμογή ειδήσεων", "open news pin tile|άνοιγμα ειδήσεων καρφίτσωμα", Bt),
-			R("start.google", "Live tiles", "Google (Mail & Agenda)", "Google (Αλληλογραφία και Ημερολόγιο)", "gmail calendar sign in|ημερολόγιο σύνδεση", Bt),
+			R("start.weathercity", "Weather & news", "Weather city", "Πόλη για τον καιρό", "live tiles weather tile location city|καιρός πόλη τοποθεσία", Cu),
+			R("start.weatherunits", "Weather & news", "Temperature unit", "Μονάδα θερμοκρασίας", "celsius fahrenheit|κελσίου φαρενάιτ", Ch),
+			R("start.news", "Weather & news", "News source", "Πηγή ειδήσεων", "rss atom feed news|ειδήσεις", Ch),
+			R("start.newsfeed", "Weather & news", "Feed address", "Διεύθυνση ροής", "rss atom feed url address news|διεύθυνση ροής ειδήσεις", Cu),
+			R("start.newsapp", "Weather & news", "News app", "Εφαρμογή ειδήσεων", "open news pin tile|άνοιγμα ειδήσεων καρφίτσωμα", Bt),
+			R("start.google", "Weather & news", "Google (Mail & Agenda)", "Google (Αλληλογραφία και Ημερολόγιο)", "gmail calendar sign in|ημερολόγιο σύνδεση", Bt),
 			R("start.searchstyle", "Search", "What Search opens", "Τι ανοίγει η αναζήτηση", "quick search window pane spotlight everything win+s|παράθυρο αναζήτησης", Ch),
 			R("start.searchfiles", "Search", "Find files by name", "Εύρεση αρχείων με το όνομα", "everything instant file search index names|άμεση αναζήτηση αρχείων ευρετήριο", Tg),
 			R("start.searchengine", "Search", "Web search engine", "Μηχανή αναζήτησης", "bing google|αναζήτηση", Ch),

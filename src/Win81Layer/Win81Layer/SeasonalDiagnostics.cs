@@ -73,7 +73,6 @@ internal static partial class SeasonalDiagnostics
 			RestEngineChecks();
 			UltraDarkPureChecks(outDir);
 			RestPureChecks(real);
-			ArtChecks(outDir);
 			SeasonalArt.DiagnosticsPictureDir = _fixtureEmpty;
 			RestArtChecks(outDir);
 			SeasonalArt.DiagnosticsPictureDir = null;
@@ -105,12 +104,9 @@ internal static partial class SeasonalDiagnostics
 		Check("no-theme-change", before.Theme == after.Theme && before.Theme.Length > 0, $"before={before.Theme} after={after.Theme}");
 		Check("no-extension-link-write", before.ExtensionLink == after.ExtensionLink, $"before={before.ExtensionLink} after={after.ExtensionLink}");
 		string[] pngs = Directory.GetFiles(outDir, "*.png");
-		string[] expected = new string[68]
+		string[] expected =
 		{
-			"wallpaper-halloween.png", "wallpaper-christmas.png", "wallpaper-christmas-1280x1024.png", "wallpaper-halloween-1280x1024.png", "patterns.png", "designs-thumbs.png",
-			"start-halloween.png", "start-christmas.png", "personalize-halloween.png", "ambient-bats.png", "ambient-snow.png", "actioncenter-halloween.png", "actioncenter-christmas.png",
-			"taskbar-halloween.png", "taskbar-christmas.png", "win7glass-halloween.png", "win7glass-christmas.png", "pcsettings-seasonal-halloween.png", "personalize-christmas.png",
-			"pcsettings-startscreen-christmas.png", "start-normal.png", "wallpaper-halloween-2560x1080.png", "start-before.png", "actioncenter-normal.png", "taskbar-normal.png",
+			"start-normal.png", "start-before.png", "actioncenter-normal.png", "taskbar-normal.png",
 			"wallpaper-rest.png", "wallpaper-rest-1280x1024.png", "pattern-nightgrid.png", "start-rest.png", "start-rest-apps.png", "personalize-rest.png", "taskbar-rest.png",
 			"flyout-clock-rest.png", "flyout-volume-rest.png", "flyout-network-rest.png", "actioncenter-rest.png", "searchpane-rest.png", "settingspane-rest.png", "charms-rest.png",
 			"osd-rest.png", "switcher-rest.png", "win7start-rest.png", "pcsettings-rest-launcher.png", "pcsettings-rest-devices.png",
@@ -624,7 +620,7 @@ internal static partial class SeasonalDiagnostics
 			SeasonalResult xmas = e.Apply(SeasonalTheme.Christmas);
 			string origAfterChristmas = w.OriginalJson(blankApplied: true);
 			SeasonalOriginal o = w.LoadState().Original!;
-			bool clean = !SeasonalArt.IsSeasonalPattern(o.StartPattern)
+			bool clean = !SeasonalArt.IsRetiredPattern(o.StartPattern)
 				&& SeasonalTheme.Presets.All(p => !string.Equals(p.Base, o.StartBgColor, StringComparison.OrdinalIgnoreCase) && !string.Equals(p.Accent, o.StartAccentColor, StringComparison.OrdinalIgnoreCase))
 				&& o.Wallpaper != null && o.Wallpaper.Monitors.All(m => !w.IsSeasonalFile(m.Path));
 			bool christmasOn = xmas.Success && w.LoadSettings().SeasonalActive == SeasonalTheme.Christmas && w.Monitors.All(m => m.Path.Contains("christmas"));
@@ -941,250 +937,13 @@ internal static partial class SeasonalDiagnostics
 		Metrics["CrashPoints-" + name] = total;
 	}
 
-	// ===================================================================== art
-
-	private static void ArtChecks(string outDir)
-	{
-		List<string> frozenFail = new List<string>();
-		List<string> edgeFail = new List<string>();
-		List<string> scaleFail = new List<string>();
-		List<string> headerFail = new List<string>();
-		Dictionary<string, double> stdevs = new Dictionary<string, double>();
-		foreach (string id in SeasonalArt.PatternIds)
-		{
-			StartBackgroundFactory.Preset p = Array.Find(StartBackgroundFactory.Presets, x => x.Pattern == id)!;
-			Color bc = StartBackgroundFactory.Parse(p.Base, Colors.Gray);
-			Color ac = StartBackgroundFactory.Parse(p.Accent, Colors.Gray);
-			Brush b = StartBackgroundFactory.Build(bc, ac, id);
-			double s = SeasonalArt.TileSize(id);
-			if (!(b is DrawingBrush db && db.IsFrozen && db.Viewbox.Width == s && db.Viewport.Width == s && db.TileMode == TileMode.Tile))
-			{
-				frozenFail.Add(id);
-			}
-			Brush thumb = StartBackgroundFactory.Build(bc, ac, id, 0.4);
-			if (!(thumb is DrawingBrush tb && Math.Abs(tb.Viewport.Width - s * 0.4) < 1e-9))
-			{
-				scaleFail.Add(id);
-			}
-			int n = (int)s;
-			// One whole tile: the header offset of the signature patterns is taken out again for the edge check.
-			Brush tileOnly = b;
-			if (b is DrawingBrush offsetBrush && offsetBrush.Viewport.Y != 0.0)
-			{
-				DrawingBrush aligned = offsetBrush.Clone();
-				aligned.Viewport = new Rect(0.0, 0.0, s, s);
-				aligned.Freeze();
-				tileOnly = aligned;
-			}
-			if (Math.Abs(((DrawingBrush)b).Viewport.Y - SeasonalArt.TileOffsetY(id)) > 1e-9)
-			{
-				frozenFail.Add(id + ":offset");
-			}
-			DrawingVisual dv = new DrawingVisual();
-			using (DrawingContext dc = dv.RenderOpen())
-			{
-				dc.DrawRectangle(tileOnly, null, new Rect(0, 0, n, n));
-			}
-			byte[] px = Pixels(dv, n, n);
-			double stdev = LuminanceStdev(px);
-			stdevs[id] = Math.Round(stdev, 2);
-			if (stdev <= 4.0)
-			{
-				frozenFail.Add(id + ":flat");
-			}
-			int worst = 0;
-			for (int y = 0; y < n; y++)
-			{
-				for (int x = 0; x < n; x++)
-				{
-					if (x != 0 && y != 0 && x != n - 1 && y != n - 1)
-					{
-						continue;
-					}
-					int i = (y * n + x) * 4;
-					worst = Math.Max(worst, Math.Max(Math.Abs(px[i] - bc.B), Math.Max(Math.Abs(px[i + 1] - bc.G), Math.Abs(px[i + 2] - bc.R))));
-				}
-			}
-			if (worst > 2)
-			{
-				edgeFail.Add($"{id}:{worst}");
-			}
-			if (SeasonalArt.TileOffsetY(id) > 0.0)
-			{
-				// the band that lines up with the Start header must hold nothing but the base colour
-				int band = 0;
-				for (int y = 0; y < n; y++)
-				{
-					if (y >= 44 && y < 408)
-					{
-						continue;
-					}
-					for (int x = 0; x < n; x++)
-					{
-						int i = (y * n + x) * 4;
-						band = Math.Max(band, Math.Max(Math.Abs(px[i] - bc.B), Math.Max(Math.Abs(px[i + 1] - bc.G), Math.Abs(px[i + 2] - bc.R))));
-					}
-				}
-				if (band > 2)
-				{
-					headerFail.Add($"{id}:{band}");
-				}
-			}
-		}
-		Check("pattern-header-band-clear", headerFail.Count == 0, string.Join(",", headerFail));
-		Metrics["PatternLuminanceStdev"] = stdevs;
-		Check("patterns-build-frozen", frozenFail.Count == 0, string.Join(",", frozenFail));
-		Check("pattern-edges-clean", edgeFail.Count == 0, string.Join(",", edgeFail));
-		Check("pattern-thumbnail-scale", scaleFail.Count == 0, string.Join(",", scaleFail));
-
-		// wallpapers: deterministic, on-palette, safe-area variants
-		bool deterministic = true;
-		Dictionary<string, string> avg = new Dictionary<string, string>();
-		Dictionary<string, string> taskbarZone = new Dictionary<string, string>();
-		bool taskbarZoneOk = true;
-		(double H, double S, double L) halloween = default;
-		(double H, double S, double L) christmas = default;
-		foreach (string art in new string[2] { "halloween", "christmas" })
-		{
-			BitmapSource a = SeasonalArt.RenderWallpaper(art, 1920, 1080);
-			BitmapSource b = SeasonalArt.RenderWallpaper(art, 1920, 1080);
-			byte[] pa = Pixels(a);
-			byte[] pb = Pixels(b);
-			if (!SHA256.HashData(pa).AsSpan().SequenceEqual(SHA256.HashData(pb)))
-			{
-				deterministic = false;
-			}
-			SavePng(a, Path.Combine(outDir, $"wallpaper-{art}.png"));
-			SavePng(SeasonalArt.RenderWallpaper(art, 1280, 1024), Path.Combine(outDir, $"wallpaper-{art}-1280x1024.png"));
-			if (art == "halloween")
-			{
-				SavePng(SeasonalArt.RenderWallpaper(art, 2560, 1080), Path.Combine(outDir, $"wallpaper-{art}-2560x1080.png"));
-			}
-			(double r, double g, double bl) = Average(pa);
-			(double h, double sat, double l) = Hsl(r, g, bl);
-			avg[art] = $"rgb({r:F0},{g:F0},{bl:F0}) hue={h:F0} sat={sat:F2} light={l:F2}";
-			// the strip under the taskbar (bottom 40 px) must be dark, so the translucent taskbar keeps its colour
-			byte[] strip = pa.AsSpan(1040 * 1920 * 4).ToArray();
-			(double sr, double sg, double sb) = Average(strip);
-			double stripLight = Hsl(sr, sg, sb).L;
-			taskbarZone[art] = $"rgb({sr:F0},{sg:F0},{sb:F0}) light={stripLight:F2}";
-			if (stripLight > 0.22)
-			{
-				taskbarZoneOk = false;
-			}
-			if (art == "halloween")
-			{
-				halloween = (h, sat, l);
-			}
-			else
-			{
-				christmas = (h, sat, l);
-			}
-		}
-		Metrics["WallpaperAverage"] = avg;
-		Metrics["WallpaperTaskbarZone"] = taskbarZone;
-		Check("wallpaper-taskbar-zone-dark", taskbarZoneOk, string.Join(" ; ", taskbarZone.Select(kv => kv.Key + "=" + kv.Value)));
-		Check("wallpaper-deterministic", deterministic);
-		Check("wallpaper-hue", halloween.H >= 255 && halloween.H <= 300 && halloween.L < 0.25 && christmas.H >= 130 && christmas.H <= 170, string.Join(" ; ", avg.Values));
-		List<string> contrast = new List<string>();
-		bool contrastOk = true;
-		foreach (SeasonPreset p in SeasonalTheme.Presets)
-		{
-			double ratio = 1.05 / (ColorMath.RelLuminance(SeasonalArt.Hex(p.Accent)) + 0.05);
-			contrast.Add($"{p.Id}={ratio:F2}");
-			contrastOk &= ratio >= 3.0;
-		}
-		Check("accent-contrast", contrastOk, string.Join(",", contrast));
-
-		RenderPatterns(Path.Combine(outDir, "patterns.png"));
-		RenderThumbs(Path.Combine(outDir, "designs-thumbs.png"));
-	}
-
-	private static void RenderPatterns(string path)
-	{
-		const int cellW = 480;
-		const int cellH = 270;
-		string[] ids = SeasonalArt.PatternIds;
-		DrawingVisual dv = new DrawingVisual();
-		using (DrawingContext dc = dv.RenderOpen())
-		{
-			for (int i = 0; i < ids.Length; i++)
-			{
-				StartBackgroundFactory.Preset p = Array.Find(StartBackgroundFactory.Presets, x => x.Pattern == ids[i])!;
-				Brush b = StartBackgroundFactory.Build(StartBackgroundFactory.Parse(p.Base, Colors.Gray), StartBackgroundFactory.Parse(p.Accent, Colors.Gray), p.Pattern);
-				Rect r = new Rect((i % 3) * cellW, (i / 3) * cellH, cellW, cellH);
-				dc.PushTransform(new TranslateTransform(r.X, r.Y));
-				dc.DrawRectangle(b, null, new Rect(0, 0, cellW, cellH));
-				dc.Pop();
-				Label(dc, p.Pattern, r.X + 8, r.Y + 6, 14);
-			}
-		}
-		SavePng(Render(dv, cellW * 3, cellH * 2), path);
-	}
-
-	// The Personalize thumbnails (80x50 at scale 0.4) and the seasonal chips, drawn at 2x for inspection.
-	private static void RenderThumbs(string path)
-	{
-		DrawingVisual dv = new DrawingVisual();
-		using (DrawingContext dc = dv.RenderOpen())
-		{
-			dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(26, 26, 26)), null, new Rect(0, 0, 360, 150));
-			int i = 0;
-			foreach (string id in SeasonalArt.PatternIds)
-			{
-				StartBackgroundFactory.Preset p = Array.Find(StartBackgroundFactory.Presets, x => x.Pattern == id)!;
-				Brush b = StartBackgroundFactory.Build(StartBackgroundFactory.Parse(p.Base, Colors.Gray), StartBackgroundFactory.Parse(p.Accent, Colors.Gray), id, 0.4);
-				double x = 12 + (i % 4) * 87;
-				double y = 12 + (i / 4) * 57;
-				dc.PushTransform(new TranslateTransform(x, y));
-				dc.DrawRectangle(b, new Pen(new SolidColorBrush(Color.FromArgb(68, 255, 255, 255)), 1), new Rect(0, 0, 80, 50));
-				dc.Pop();
-				i++;
-			}
-		}
-		SavePng(Render(dv, 360, 150, 2.0), path);
-	}
-
 	// ===================================================================== live wiring (overrides) and renders
-
-	private static AppSettings SeasonSettings(AppSettings real, SeasonPreset? p, string colorMode)
-	{
-		AppSettings s = real.Clone();
-		if (p != null)
-		{
-			s.StartBgMode = "pattern";
-			s.StartPattern = p.Pattern;
-			s.StartBgColor = p.Base;
-			s.StartAccentColor = p.Accent;
-			s.SeasonalActive = p.Id;
-		}
-		else
-		{
-			s.SeasonalActive = "";
-		}
-		s.SeasonalAmbient = true;
-		s.TaskbarColorMode = colorMode;
-		s.TaskbarTransparent = false;
-		return s;
-	}
 
 	// The user's own settings with no season.
 	private static AppSettings NormalSettings(AppSettings real)
 	{
 		AppSettings s = real.Clone();
 		s.SeasonalActive = "";
-		return s;
-	}
-
-	// The user's own settings (taskbar included) with a preset's Start look on.
-	private static AppSettings UserSeasonSettings(AppSettings real, SeasonPreset p)
-	{
-		AppSettings s = real.Clone();
-		s.StartBgMode = "pattern";
-		s.StartPattern = p.Pattern;
-		s.StartBgColor = p.Base;
-		s.StartAccentColor = p.Accent;
-		s.SeasonalActive = p.Id;
 		return s;
 	}
 
@@ -1258,11 +1017,6 @@ internal static partial class SeasonalDiagnostics
 			Topmost = false
 		};
 		start.QaVaryTileColors();
-		List<string> accentFail = new List<string>();
-		List<string> overlayFail = new List<string>();
-		Dictionary<string, object> palettes = new Dictionary<string, object>();
-		Dictionary<string, string> acSeason = new Dictionary<string, string>();
-		bool acSeasonOk = true;
 		// The previews of what Normal brings back show the user's own Start look and desktop picture (read only).
 		TaskbarTheme.DiagnosticsWallpaperPath = null;
 		string? ownWallpaper = TaskbarTheme.WallpaperPath();
@@ -1285,99 +1039,9 @@ internal static partial class SeasonalDiagnostics
 			SeasonalTheme.DiagnosticsOwnsWallpaper = false;
 			TaskbarTheme.DiagnosticsWallpaperPath = null;
 			TaskbarTheme.Invalidate();
-			start.QaRenderSeason(Path.Combine(outDir, "start-before.png"), 1920.0, 1080.0, withAmbient: true);
+			start.QaRenderSeason(Path.Combine(outDir, "start-before.png"), 1920.0, 1080.0);
 			bool beforeSettled = start.QaBackgroundSettled;
 
-			foreach (SeasonPreset p in SeasonalTheme.Seasons)
-			{
-				Color accent = SeasonalArt.Hex(p.Accent);
-				string wallpaper = Path.Combine(outDir, $"wallpaper-{p.Art}.png");
-				TaskbarTheme.DiagnosticsWallpaperPath = wallpaper;
-				SeasonalTheme.DiagnosticsOwnsWallpaper = true;
-				TaskbarTheme.Invalidate();
-
-				// accent flows
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, p, "Start");
-				Color startAccent = StartAccent.Color();
-				Color source = TaskbarTheme.SourceAccent();
-				Color startChrome = TaskbarTheme.ChromeColor();
-				Color tone = SettingsPane.AccentToneColor(0.34);
-				double hueDiff = HueDistance(Hsl(accent.R, accent.G, accent.B).H, Hsl(tone.R, tone.G, tone.B).H);
-				if (startAccent != accent || source != accent || hueDiff > 3.0)
-				{
-					accentFail.Add($"{p.Id}: start={startAccent} source={source} toneHueDiff={hueDiff:F1}");
-				}
-
-				// taskbar overlay
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, p, "Wallpaper");
-				SeasonalTheme.DiagnosticsOwnsWallpaper = false;
-				Color overlay = TaskbarTheme.ChromeColor();
-				Color overlaySource = TaskbarTheme.SourceAccent();
-				SeasonalTheme.DiagnosticsOwnsWallpaper = true;
-				Color owned = TaskbarTheme.ChromeColor();
-				Color ownedSource = TaskbarTheme.SourceAccent();
-				Color fromWallpaper = TaskbarTheme.FromWallpaper();
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, null, "Wallpaper");
-				SeasonalTheme.DiagnosticsOwnsWallpaper = false;
-				Color normal = TaskbarTheme.ChromeColor();
-				if (overlay != startChrome || owned != fromWallpaper || normal != fromWallpaper || overlaySource != accent)
-				{
-					overlayFail.Add($"{p.Id}: overlay={overlay} want={startChrome} owned={owned} wallpaper={fromWallpaper} normal={normal}");
-				}
-
-				// renders with the season fully on (wallpaper owned, Wallpaper colour mode)
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, p, "Wallpaper");
-				SeasonalTheme.DiagnosticsOwnsWallpaper = true;
-				TaskbarTheme.Invalidate();
-				start.QaRenderSeason(Path.Combine(outDir, $"start-{p.Id}.png"), 1920.0, 1080.0, withAmbient: true);
-				start.QaRenderPersonalize(Path.Combine(outDir, $"personalize-{p.Id}.png"));
-				ActionCenterQaMetrics acSeasonMetrics = ActionCenter.QaRenderMetro(Path.Combine(outDir, $"actioncenter-{p.Id}.png"), ActionCenterQaDevice.Laptop, currentTheme: true);
-				{
-					// an empty part of the panel (the body band between the tiles and the sliders) keeps the season's base hue
-					// and some colour (no grey mix of opposite hues)
-					Rect band = acSeasonMetrics.BackgroundProbe;
-					(double ar, double ag, double ab) = RegionAverage(Path.Combine(outDir, $"actioncenter-{p.Id}.png"), (int)Math.Round(band.X), (int)Math.Round(band.Y), (int)Math.Round(band.Width), (int)Math.Round(band.Height));
-					(double ah, double asat, double al) = Hsl(ar, ag, ab);
-					Color bcol = SeasonalArt.Hex(p.Base);
-					double bh = Hsl(bcol.R, bcol.G, bcol.B).H;
-					bool keeps = HueDistance(ah, bh) <= 20.0 && asat >= 0.30;
-					acSeason[p.Id] = $"rgb({ar:F0},{ag:F0},{ab:F0}) hue={ah:F0} (base {bh:F0}) sat={asat:F2}";
-					acSeasonOk &= keeps;
-				}
-				RenderTaskbar(Path.Combine(outDir, $"taskbar-{p.Id}.png"), real, p, wallpaper);
-				RenderGlass(Path.Combine(outDir, $"win7glass-{p.Id}.png"), real, p);
-				(double r, double g, double b) = Average(Pixels(LoadPng(wallpaper)));
-				palettes[p.Id] = new
-				{
-					StartAccent = Hex(StartAccent.Color()),
-					Tint06 = Hex(StartAccent.Tint(0.6)),
-					AccentTone034 = Hex(SettingsPane.AccentToneColor(0.34)),
-					ChromeWallpaperMode = Hex(owned),
-					ChromeStartModeOrOverlay = Hex(startChrome),
-					SourceAccentWallpaperMode = Hex(ownedSource),
-					SourceAccentStartMode = Hex(source),
-					WallpaperAverage = $"#{(byte)r:X2}{(byte)g:X2}{(byte)b:X2}"
-				};
-				File.WriteAllText(Path.Combine(outDir, $"palette-{p.Id}.txt"), JsonSerializer.Serialize(palettes[p.Id], new JsonSerializerOptions { WriteIndented = true }));
-				// PC Settings shows the user's own taskbar settings, with the season on.
-				SettingsStore.DiagnosticsOverride = UserSeasonSettings(real, p);
-				SeasonalTheme.DiagnosticsOwnsWallpaper = true;
-				TaskbarTheme.Invalidate();
-				PcSettingsWindow pc = new PcSettingsWindow(start)
-				{
-					Left = -6000.0,
-					Top = -6000.0
-				};
-				if (p.Id == SeasonalTheme.Halloween)
-				{
-					pc.QaRenderTall(Path.Combine(outDir, $"pcsettings-seasonal-{p.Id}.png"), "Appearance");
-				}
-				else
-				{
-					pc.QaRenderTall(Path.Combine(outDir, $"pcsettings-startscreen-{p.Id}.png"), "Start screen");
-				}
-				pc.Close();
-			}
 			// Dark rest: every surface in its dark variant, and Normal before and after it pixel-identical.
 			RestChecks(outDir, start, real);
 			// Normal again: the user's own look must come back exactly as it was rendered before any season.
@@ -1385,15 +1049,13 @@ internal static partial class SeasonalDiagnostics
 			SeasonalTheme.DiagnosticsOwnsWallpaper = false;
 			TaskbarTheme.DiagnosticsWallpaperPath = null;
 			TaskbarTheme.Invalidate();
-			start.QaRenderSeason(Path.Combine(outDir, "start-normal.png"), 1920.0, 1080.0, withAmbient: true);
+			start.QaRenderSeason(Path.Combine(outDir, "start-normal.png"), 1920.0, 1080.0);
 			bool normalSettled = start.QaBackgroundSettled;
 			(int diff, int total) = PixelDiff(Path.Combine(outDir, "start-before.png"), Path.Combine(outDir, "start-normal.png"));
 			Check("normal-look-matches-before", beforeSettled && normalSettled && diff == 0, $"differing pixels={diff}/{total} settled={beforeSettled}/{normalSettled} mode={real.StartBgMode} restored={start.QaRestored}");
 			Metrics["NormalVsBeforeDiffPixels"] = diff;
 			ActionCenter.QaRenderMetro(Path.Combine(outDir, "actioncenter-normal.png"), ActionCenterQaDevice.Laptop, currentTheme: true);
 			RenderTaskbarNormal(Path.Combine(outDir, "taskbar-normal.png"), real);
-
-			AmbientChecks(outDir, start, real);
 		}
 		finally
 		{
@@ -1405,134 +1067,6 @@ internal static partial class SeasonalDiagnostics
 			{
 			}
 		}
-		Metrics["Palettes"] = palettes;
-		Metrics["ActionCenterSeason"] = acSeason;
-		Check("actioncenter-keeps-season", acSeasonOk && acSeason.Count == SeasonalTheme.Seasons.Length, string.Join(" ; ", acSeason.Select(kv => kv.Key + "=" + kv.Value)));
-		Check("accent-flows", accentFail.Count == 0, string.Join(" ; ", accentFail));
-		Check("taskbar-overlay", overlayFail.Count == 0, string.Join(" ; ", overlayFail));
-	}
-
-	private static void AmbientChecks(string outDir, StartScreen start, AppSettings real)
-	{
-		foreach (SeasonPreset p in SeasonalTheme.Seasons)
-		{
-			Color accent = SeasonalArt.Hex(p.Accent);
-			Border host = new Border
-			{
-				Width = 800.0,
-				Height = 450.0,
-				Background = StartBackgroundFactory.Build(SeasonalArt.Hex(p.Base), accent, p.Pattern)
-			};
-			SeasonalAmbientLayer layer = new SeasonalAmbientLayer();
-			host.Child = layer;
-			host.Measure(new Size(800, 450));
-			host.Arrange(new Rect(0, 0, 800, 450));
-			host.UpdateLayout();
-			layer.Show(p.Ambient, accent, MotionMode.Off);
-			host.UpdateLayout();
-			var off = layer.QaState();
-			RenderTargetBitmap rtb = new RenderTargetBitmap(800, 450, 96, 96, PixelFormats.Pbgra32);
-			rtb.Render(host);
-			SavePng(rtb, Path.Combine(outDir, $"ambient-{p.Ambient}.png"));
-			layer.Show(p.Ambient, accent, MotionMode.Authentic);
-			var authentic = layer.QaState();
-			layer.Show(p.Ambient, accent, MotionMode.Reduced);
-			var reduced = layer.QaState();
-			int reducedSway = layer.QaSwayClocks();
-			layer.Hide();
-			var hidden = layer.QaState();
-			bool retired = layer.QaRetiredStillAnimated();
-			Check("ambient-off-static-" + p.Ambient, off.Clocks == 0 && off.NearVisible, $"clocks={off.Clocks}");
-			Check("ambient-authentic-30fps-" + p.Ambient, authentic.Clocks > 0 && authentic.DesiredFps.All(f => f == 30) && authentic.NearVisible, $"clocks={authentic.Clocks} fps={string.Join(",", authentic.DesiredFps)} near={authentic.NearVisible}");
-			Check("ambient-reduced-far-only-" + p.Ambient, reduced.Clocks > 0 && !reduced.NearVisible && reduced.DesiredFps.All(f => f == 20) && reducedSway == 0, $"clocks={reduced.Clocks} fps={string.Join(",", reduced.DesiredFps)} near={reduced.NearVisible} sway={reducedSway}");
-			Check("ambient-stop-releases-" + p.Ambient, hidden.Clocks == 0 && !retired && layer.Children.Count == 0, $"clocks={hidden.Clocks} retired={retired}");
-		}
-		// The Start screen releases its layer when it hides.
-		SettingsStore.DiagnosticsOverride = SeasonSettings(real, SeasonalTheme.Seasons[1], "Wallpaper");
-		start.QaRenderSeason(Path.Combine(outDir, "start-ambient-probe.png"), 1366.0, 768.0, withAmbient: true);
-		bool attached = start.QaBgLayerHasChild && start.QaAmbient?.IsShown == true;
-		start.QaHideForAmbientCheck();
-		bool released = !start.QaBgLayerHasChild && start.QaAmbient?.IsShown != true;
-		Check("ambient-stop-releases-start", attached && released, $"attached={attached} released={released}");
-		try
-		{
-			File.Delete(Path.Combine(outDir, "start-ambient-probe.png"));
-		}
-		catch
-		{
-		}
-	}
-
-	// Bottom strips: the season's wallpaper behind the taskbar colour in Wallpaper mode (wallpaper owned), the runtime
-	// overlay (season on, wallpaper not owned) and Start mode.
-	private static void RenderTaskbar(string path, AppSettings real, SeasonPreset p, string wallpaper)
-	{
-		BitmapSource wp = LoadPng(wallpaper);
-		const int w = 1366;
-		const int h = 40;
-		DrawingVisual dv = new DrawingVisual();
-		using (DrawingContext dc = dv.RenderOpen())
-		{
-			(string label, string mode, bool owns)[] rows = new (string, string, bool)[3] { ("Wallpaper mode", "Wallpaper", true), ("Overlay (no seasonal wallpaper)", "Wallpaper", false), ("Start mode", "Start", true) };
-			for (int i = 0; i < rows.Length; i++)
-			{
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, p, rows[i].mode);
-				SeasonalTheme.DiagnosticsOwnsWallpaper = rows[i].owns;
-				TaskbarTheme.Invalidate();
-				double y = i * (h + 30);
-				dc.DrawRectangle(Brushes.Black, null, new Rect(0, y, w, h + 30));
-				Label(dc, rows[i].label, 8, y + 6, 13);
-				dc.PushClip(new RectangleGeometry(new Rect(0, y + 30, w, h)));
-				dc.DrawImage(wp, new Rect(0, y + 30 - (wp.PixelHeight - h), wp.PixelWidth, wp.PixelHeight));
-				dc.Pop();
-				dc.DrawRectangle(TaskbarTheme.CurrentBackground(), null, new Rect(0, y + 30, w, h));
-				Label(dc, "\u2756  Taskbar  9:41 PM", 12, y + 40, 13);
-			}
-		}
-		SeasonalTheme.DiagnosticsOwnsWallpaper = true;
-		SavePng(Render(dv, w, 3 * (h + 30)), path);
-	}
-
-	private static void RenderGlass(string path, AppSettings real, SeasonPreset p)
-	{
-		DrawingVisual dv = new DrawingVisual();
-		using (DrawingContext dc = dv.RenderOpen())
-		{
-			dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(40, 40, 40)), null, new Rect(0, 0, 840, 300));
-			int row = 0;
-			foreach ((string mode, bool owns) in new (string, bool)[2] { ("Wallpaper", true), ("Start", true) })
-			{
-				SettingsStore.DiagnosticsOverride = SeasonSettings(real, p, mode);
-				SeasonalTheme.DiagnosticsOwnsWallpaper = owns;
-				TaskbarTheme.Invalidate();
-				Color source = TaskbarTheme.SourceAccent();
-				int col = 0;
-				foreach (bool dark in new bool[2] { false, true })
-				{
-					Color[] stops = Win7Palette.GlassStopColors(source, dark, transparency: true, out _, out _);
-					LinearGradientBrush lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-					for (int i = 0; i < stops.Length; i++)
-					{
-						lg.GradientStops.Add(new GradientStop(stops[i], stops.Length == 1 ? 0 : (double)i / (stops.Length - 1)));
-					}
-					double x = 20 + col * 410;
-					double y = 30 + row * 140;
-					Label(dc, $"{mode} source {Hex(source)} {(dark ? "dark" : "light")}", x, y - 22, 12);
-					dc.DrawRectangle(lg, null, new Rect(x, y, 390, 100));
-					// the glossy diagonal streak of the Aero glass, and a mock list pane
-					LinearGradientBrush streak = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-					streak.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.30));
-					streak.GradientStops.Add(new GradientStop(Color.FromArgb(dark ? (byte)13 : (byte)26, 255, 255, 255), 0.42));
-					streak.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.55));
-					dc.DrawRectangle(streak, null, new Rect(x, y, 390, 100));
-					dc.DrawRectangle(new SolidColorBrush(dark ? Win7Palette.PaneDark : Win7Palette.PaneLight), null, new Rect(x + 8, y + 8, 200, 84));
-					Label(dc, "Seasonal", x + 216, y + 12, 13);
-					col++;
-				}
-				row++;
-			}
-		}
-		SavePng(Render(dv, 840, 300, 2.0), path);
 	}
 
 	// ===================================================================== helpers
@@ -1656,21 +1190,6 @@ internal static partial class SeasonalDiagnostics
 			r += px[i + 2];
 		}
 		return (r / n, g / n, b / n);
-	}
-
-	private static double LuminanceStdev(byte[] px)
-	{
-		int n = px.Length / 4;
-		double sum = 0;
-		double sq = 0;
-		for (int i = 0; i < px.Length; i += 4)
-		{
-			double l = 0.0722 * px[i] + 0.7152 * px[i + 1] + 0.2126 * px[i + 2];
-			sum += l;
-			sq += l * l;
-		}
-		double mean = sum / n;
-		return Math.Sqrt(Math.Max(0, sq / n - mean * mean));
 	}
 
 	private static (double H, double S, double L) Hsl(double r, double g, double b)
