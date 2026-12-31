@@ -122,15 +122,49 @@ public partial class TaskbarWindow
 	// The buttons that belong to another bar of the same screen.
 	private void ApplyRoleButtons()
 	{
-		if (_role == BarRole.Dock)
+		AppSettings s = SettingsStore.Load();
+		if (_role != BarRole.Whole && s.SearchPlace == "Dock" != (_role == BarRole.Dock))
 		{
 			SearchBtn.Visibility = Visibility.Collapsed;
 		}
-		else if (_role == BarRole.Menu)
+		ShapeSearch(_role != BarRole.Menu && s.SearchShape == "Field" && _orientedVertical != true);
+		SearchBtn.Margin = _role == BarRole.Dock && _orientedVertical != true ? new Thickness(0.0, 6.0, 0.0, 0.0) : default;   // (on the line of the icons: the dock's window has room above them)
+		if (_role == BarRole.Menu)
 		{
 			TaskViewBtn.Visibility = Visibility.Collapsed;
 			AddressBox.Visibility = Visibility.Collapsed;
 		}
+	}
+
+	internal Rect QaSearch() => SearchBtn.IsVisible ? SearchBtn.TransformToAncestor(this).TransformBounds(new Rect(0.0, 0.0, SearchBtn.ActualWidth, SearchBtn.ActualHeight)) : new Rect(0.0, 0.0, 0.0, 0.0);
+
+	private bool _searchField;
+
+	// The search button as a sign like the others, or as a small field with the word in it.
+	private void ShapeSearch(bool field)
+	{
+		if (_searchField == field)
+		{
+			return;
+		}
+		_searchField = field;
+		if (!field)
+		{
+			SearchBtn.Content = "\uE721";
+			SearchBtn.Width = 44.0;
+			SearchBtn.ClearValue(PaddingProperty);
+			return;
+		}
+		TextBlock sign = new TextBlock { Text = "\uE721", FontSize = 13.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 1.0, 8.0, 0.0) };
+		TextBlock word = new TextBlock { Text = "Search", FontFamily = MenuFont, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+		StackPanel both = new StackPanel { Orientation = Orientation.Horizontal };
+		both.Children.Add(sign);
+		both.Children.Add(word);
+		Border box = new Border { Child = both, Width = 132.0, Height = 30.0, CornerRadius = new CornerRadius(Look.Premium ? 15.0 : 0.0), Padding = new Thickness(12.0, 0.0, 12.0, 1.0), VerticalAlignment = VerticalAlignment.Center };
+		box.SetResourceReference(Border.BackgroundProperty, "TB.GlyphHover");
+		SearchBtn.Content = box;
+		SearchBtn.Width = 148.0;
+		SearchBtn.Padding = default;
 	}
 
 	// ----- the menu bar: the app in front

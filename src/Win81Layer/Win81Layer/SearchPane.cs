@@ -1293,7 +1293,7 @@ public sealed class SearchPane : Window
 		RefreshNav();
 	}
 
-	private List<AppEntry> MatchApps(string q, int max)
+	internal List<AppEntry> MatchApps(string q, int max)
 	{
 		string ql = q.ToLowerInvariant();
 		try

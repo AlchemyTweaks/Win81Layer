@@ -224,6 +224,26 @@ internal static partial class SeasonalDiagnostics
 			dock.Close();
 			if (look == "rest")
 			{
+				// the search button on the dock, as a sign and as a field, and then not on the menu bar
+				foreach (string shape in new[] { "Sign", "Field" })
+				{
+					(s.ShowSearch, s.SearchPlace, s.SearchShape) = (true, "Dock", shape);
+					SettingsStore.DiagnosticsOverride = s;
+					TaskbarWindow with = new TaskbarWindow(BarRole.Dock) { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = 70.0 }, over = new TaskbarWindow(BarRole.Menu) { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = 28.0 };
+					with.Show();
+					over.Show();
+					with.QaLookStrip(1920.0, exes, out _, out _);
+					over.QaLookStrip(1920.0, exes, out _, out _);
+					BitmapSource found = with.QaRedraw(1920.0, out _);
+					(Rect around, _, _) = with.QaIslands();
+					Rect sign = with.QaSearch();
+					SavePng(Zoom(scene, found, new Int32Rect(560, 0, 800, found.PixelHeight), 1080 - found.PixelHeight), Path.Combine(outDir, "dock-search-" + shape.ToLowerInvariant() + ".png"));
+					Check("dock-search-" + shape.ToLowerInvariant(), sign.Width == (shape == "Field" ? 148.0 : 44.0) && sign.Left >= around.Left - 1.0 && sign.Right < around.Right && Math.Abs(around.Left + around.Right - 1920.0) < 3.0 && over.QaSearch().Width == 0.0, $"{sign.Left:0}..{sign.Right:0} in {around.Left:0}..{around.Right:0}");
+					with.Close();
+					over.Close();
+				}
+				(s.ShowSearch, s.SearchPlace, s.SearchShape) = (false, "Menu", "Sign");
+				SettingsStore.DiagnosticsOverride = s;
 				// the usual single bar with growing icons: they must stay inside its window
 				s.MenuBar = false;
 				TaskbarWindow whole = new TaskbarWindow { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = TaskbarMetrics.BarHeight };

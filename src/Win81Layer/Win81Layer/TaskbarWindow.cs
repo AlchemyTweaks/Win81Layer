@@ -3656,6 +3656,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		_orientedVertical = vertical;
+		ShapeSearch(_role != BarRole.Menu && !vertical && SettingsStore.Load().SearchShape == "Field");
 		ApplyBarShape();
 		ApplyBarSurface();
 		GridLength Auto = GridLength.Auto;

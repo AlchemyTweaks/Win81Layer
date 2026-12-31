@@ -1665,6 +1665,18 @@ public partial class App : System.Windows.Application
 			SeasonalDiagnostics.BeginSpeakers(this, e.Args);
 			return;
 		}
+		if (e.Args.Contains("--findtest"))
+		{
+			// Checks of the search in file names, and pictures of Quick Search. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			int at = Array.IndexOf(e.Args, "--findtest");
+			int code = 1;
+			try { code = FindDiagnostics.Run(e.Args[at + 1], e.Args.Skip(at + 2).ToArray()); }
+			catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[at + 1], "error.txt"), "FAIL " + ex); }
+			Shutdown(code);
+			return;
+		}
 		if (e.Args.Contains("--mactest"))
 		{
 			// Offscreen pictures of the menu bar and the dock, and the macOS style profile. Read-only, like --looktest.
@@ -3403,6 +3415,8 @@ public partial class App : System.Windows.Application
 			_startScreen.LaunchWorkspaceByName(name);
 		});
 		BootTimeline.Mark("SearchPane ctor");
+		QuickSearch.Apps = _searchPane.MatchApps;
+		QuickSearch.Launch = a => _startScreen.LaunchApp(a);
 		_startScreen.SearchRequested += delegate
 		{
 			_searchPane.ShowPane();
@@ -3415,7 +3429,7 @@ public partial class App : System.Windows.Application
 		};
 		ActionRouter.ShowSearch = delegate(string q)
 		{
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate { _searchPane.ShowQuery(q); }, Array.Empty<object>());
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate { if (QuickSearch.Wanted(SettingsStore.FastSnapshot)) { QuickSearch.Open(q); } else { _searchPane.ShowQuery(q); } }, Array.Empty<object>());
 		};
 		_startScreen.PcSettingsRequested += OpenPcSettings;
 		// UNIFIED DEVICE CENTER (directive §14-20): the four Win+P projection modes, cast/print, a Bluetooth toggle (only when
@@ -3605,7 +3619,11 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				if (_searchPane.IsVisible)
+				if (QuickSearch.Wanted(SettingsStore.FastSnapshot))
+				{
+					QuickSearch.Toggle();
+				}
+				else if (_searchPane.IsVisible)
 				{
 					_searchPane.HidePane();
 				}
@@ -3891,7 +3909,14 @@ public partial class App : System.Windows.Application
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
-				_searchPane.ShowPane();
+				if (QuickSearch.Wanted(SettingsStore.FastSnapshot))
+				{
+					QuickSearch.Toggle();
+				}
+				else
+				{
+					_searchPane.ShowPane();
+				}
 			}, Array.Empty<object>());
 		};
 		_winHook.WinATapped += delegate
@@ -4887,6 +4912,7 @@ public partial class App : System.Windows.Application
 			ShellClock.LogFailure("search index release", ex);
 		}
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
+		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
 		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }
@@ -4975,7 +5001,7 @@ public partial class App : System.Windows.Application
 	{
 		foreach (Window w in System.Windows.Application.Current.Windows)
 		{
-			if (w.IsVisible && (w is StartScreen || w is Win7StartMenu || w is ActionCenter || w is AppSwitcher || w is CharmListPane || w is CharmsBar || w is CharmsClock || w is SearchPane || w is SettingsPane || w is SnapAssist || w is SnapSurface || w is ThumbnailPreview || w is OsdWindow))
+			if (w.IsVisible && (w is StartScreen || w is Win7StartMenu || w is ActionCenter || w is AppSwitcher || w is CharmListPane || w is CharmsBar || w is CharmsClock || w is SearchPane || w is QuickSearchWindow || w is SettingsPane || w is SnapAssist || w is SnapSurface || w is ThumbnailPreview || w is OsdWindow))
 			{
 				return true;
 			}

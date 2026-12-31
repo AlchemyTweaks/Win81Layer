@@ -15,6 +15,11 @@ internal static class Program
 			Environment.ExitCode = Inspector.Run(args);   // the helper of the Activity window: it looks, answers and ends (first: what it looks for can be any word)
 			return;
 		}
+		if (args.Length > 0 && args[0] == FileNamesHelper.Switch)
+		{
+			Environment.ExitCode = FileNamesHelper.Run(args);   // writes the lists of file names for Quick Search and ends
+			return;
+		}
 		if (Array.IndexOf(args, WarmStart.Switch) >= 0)
 		{
 			Environment.ExitCode = WarmStart.Run(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"));
@@ -60,7 +65,8 @@ internal static class Program
 		"--sound-flyout-test", "--network-flyout-test", "--action-center-test", "--directional-arrow-test", "--weathertiletest",
 		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest", "--seasonaliconstest",
 		"--traystatetest", "--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
-		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest"
+		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest",
+		"--findtest"
 	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.

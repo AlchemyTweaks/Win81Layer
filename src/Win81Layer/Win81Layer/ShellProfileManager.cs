@@ -68,6 +68,8 @@ internal sealed class ShellProfileOwnedSettings
 	public string TaskbarColorMode { get; set; } = "Wallpaper";
 	public bool TaskbarTransparent { get; set; }
 	public bool ShowSearch { get; set; }
+	public string SearchPlace { get; set; } = "Menu";
+	public string SearchShape { get; set; } = "Sign";
 	public bool ShowTaskView { get; set; }
 	public bool ShowActionCenter { get; set; }
 	public bool TaskbarSameOnAllDisplays { get; set; }
@@ -116,6 +118,8 @@ internal sealed class ShellProfileOwnedSettings
 			TaskbarColorMode = source.TaskbarColorMode ?? "Wallpaper",
 			TaskbarTransparent = source.TaskbarTransparent,
 			ShowSearch = source.ShowSearch,
+			SearchPlace = source.SearchPlace ?? "Menu",
+			SearchShape = source.SearchShape ?? "Sign",
 			ShowTaskView = source.ShowTaskView,
 			ShowActionCenter = source.ShowActionCenter,
 			TaskbarSameOnAllDisplays = source.TaskbarSameOnAllDisplays,
@@ -167,6 +171,8 @@ internal sealed class ShellProfileOwnedSettings
 		target.TaskbarColorMode = TaskbarColorMode;
 		target.TaskbarTransparent = TaskbarTransparent;
 		target.ShowSearch = ShowSearch;
+		target.SearchPlace = SearchPlace;
+		target.SearchShape = SearchShape;
 		target.ShowTaskView = ShowTaskView;
 		target.ShowActionCenter = ShowActionCenter;
 		target.TaskbarSameOnAllDisplays = TaskbarSameOnAllDisplays;
@@ -941,6 +947,8 @@ internal static class ShellProfileManager
 				value.TaskbarAlignment = "Center";
 				value.TaskbarCombine = "Always";
 				value.ShowSearch = true;
+				value.SearchPlace = "Dock";
+				value.SearchShape = "Sign";
 				value.ShowTaskView = false;
 				value.ShowActionCenter = true;
 				value.TaskbarSameOnAllDisplays = true;

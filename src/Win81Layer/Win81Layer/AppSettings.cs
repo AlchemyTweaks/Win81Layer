@@ -269,6 +269,18 @@ public sealed class AppSettings
 
 	public bool ShowSearch { get; set; }
 
+	// Where the search button stands when it is shown and there are two bars: "Menu" (the bar at the top) or "Dock"; and
+	// whether it is a small field there with the word in it ("Field") or only a sign. Profile-owned.
+	public string SearchPlace { get; set; } = "Menu";
+
+	public string SearchShape { get; set; } = "Sign";
+
+	// What it opens: "" goes with the look (Quick Search in the Premium look, the pane at the side in Classic), "Window", "Pane".
+	public string SearchStyle { get; set; } = "";
+
+	// Quick Search finds files too: a list of their names is kept on the disk (FileNames).
+	public bool SearchFileNames { get; set; } = true;
+
 	public bool ShowTaskView { get; set; }
 
 	public bool ShowActionCenter { get; set; } = true;

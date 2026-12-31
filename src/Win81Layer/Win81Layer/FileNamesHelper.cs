@@ -1,0 +1,172 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+
+namespace Win81Layer;
+
+// The helper that writes the lists of names (FileNames): this program with --file-names <folder> <letters>, no window. A
+// drive that has a list gets only what changed since; one without a list, or whose journal does not reach back, is read whole.
+internal static class FileNamesHelper
+{
+	internal const string Switch = "--file-names";
+
+	internal static int Run(string[] args)
+	{
+		int at = Array.IndexOf(args, Switch);
+		if (args.Length < at + 3)
+		{
+			return 2;
+		}
+		string folder = args[at + 1];
+		using Mutex one = new Mutex(false, "Win81Layer.FileNames");
+		try
+		{
+			if (!one.WaitOne(0))
+			{
+				return 3;   // another one is at it
+			}
+		}
+		catch (AbandonedMutexException) { }
+		try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+		Stream answer = Console.OpenStandardOutput();
+		foreach (char letter in args[at + 2])
+		{
+			Stopwatch t = Stopwatch.StartNew();
+			string said;
+			try { said = Make(folder, char.ToUpperInvariant(letter)); }
+			catch (Exception ex) { said = "error\t" + ex.GetType().Name + ": " + ex.Message; }
+			byte[] line = Encoding.UTF8.GetBytes($"{letter}\t{said}\t{t.ElapsedMilliseconds}\n");
+			try { answer.Write(line); answer.Flush(); } catch (IOException) { }
+			GC.Collect();
+		}
+		one.ReleaseMutex();
+		return 0;
+	}
+
+	private static string Make(string folder, char letter)
+	{
+		using SafeFileHandle volume = Volume.Open(letter);
+		if (volume.IsInvalid)
+		{
+			return "error\tno access";
+		}
+		if (!Volume.Journal(volume, out Volume.JournalFacts j))
+		{
+			return "error\tno journal";
+		}
+		NamesFile.Maker made = new NamesFile.Maker();
+		string how = "read";
+		if (NamesFile.Latest(folder, letter) is string last && NamesFile.Open(last) is NamesFile old)
+		{
+			using (old)
+			{
+				Dictionary<uint, FileNames.Change> changes = new Dictionary<uint, FileNames.Change>();
+				if (old.Head.Journal == j.Id && old.Head.Next >= j.First && Volume.Changes(volume, j.Id, old.Head.Next, changes) is long next and >= 0)
+				{
+					Merge(old, changes, made);
+					j.Next = next;
+					how = "changed";
+				}
+			}
+		}
+		if (how == "read" && !Volume.ReadAll(volume, j.Next, made))
+		{
+			return "error\tnot readable";
+		}
+		if (made.Count == 0)
+		{
+			return "error\tempty";
+		}
+		made.Place();
+		made.Write(folder, letter, j.Id, j.Next, 0);
+		return how + "\t" + made.Count;
+	}
+
+	private static unsafe void Merge(NamesFile old, Dictionary<uint, FileNames.Change> changes, NamesFile.Maker into)
+	{
+		uint[] numbers = changes.Keys.Order().ToArray();
+		int c = 0;
+		void Fresh(uint rec)
+		{
+			if (changes[rec] is { Gone: false } x)
+			{
+				into.Add(rec, x.Parent, x.Name.AsSpan(), x.Is);
+			}
+		}
+		for (int i = 0; i < old.Count; i++)
+		{
+			uint rec = old.Rec[i];
+			while (c < numbers.Length && numbers[c] < rec)
+			{
+				Fresh(numbers[c++]);
+			}
+			if (c < numbers.Length && numbers[c] == rec)
+			{
+				Fresh(numbers[c++]);
+				continue;
+			}
+			NamesFile.Trait t = old.Traits[i];
+			t.Late -= (ushort)(t.Late / 24);   // (what was new is a little less so each time)
+			into.Add(rec, old.Parent[i], new ReadOnlySpan<byte>(old.Names + old.At[i], (int)(old.At[i + 1] - old.At[i]) - 1), t);
+		}
+		while (c < numbers.Length)
+		{
+			Fresh(numbers[c++]);
+		}
+	}
+
+	// ----- from the launcher
+
+	private static int _busy;
+
+	internal static bool Busy => Volatile.Read(ref _busy) != 0;
+
+	// Lets the helper write the lists of these drives. each: a drive is done (its letter, how many names; below 0: it could
+	// not be read), on a thread of the pool.
+	internal static async Task Ask(string folder, char[] letters, Action<char, long> each)
+	{
+		string? exe = Environment.ProcessPath;
+		if (letters.Length == 0 || exe == null || !Path.GetFileName(exe).Equals("Win81Layer.exe", StringComparison.OrdinalIgnoreCase) || Interlocked.Exchange(ref _busy, 1) != 0)
+		{
+			return;
+		}
+		try
+		{
+			ProcessStartInfo info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8, WorkingDirectory = AppContext.BaseDirectory };
+			info.ArgumentList.Add(Switch);
+			info.ArgumentList.Add(folder);
+			info.ArgumentList.Add(new string(letters));
+			using Process p = Process.Start(info)!;
+			using CancellationTokenSource late = new CancellationTokenSource(TimeSpan.FromMinutes(10.0));
+			try
+			{
+				while (await p.StandardOutput.ReadLineAsync(late.Token).ConfigureAwait(false) is string line)
+				{
+					string[] said = line.Split('\t');
+					Logger.Log("[names] " + line.Replace('\t', ' ') + " ms");
+					each(said[0][0], said.Length > 2 && said[1] != "error" && long.TryParse(said[2], out long n) ? n : -1);
+				}
+			}
+			catch (OperationCanceledException)
+			{
+				p.Kill();   // (this one process, by its handle)
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[names] " + ex.Message);
+		}
+		finally
+		{
+			Volatile.Write(ref _busy, 0);
+		}
+	}
+}

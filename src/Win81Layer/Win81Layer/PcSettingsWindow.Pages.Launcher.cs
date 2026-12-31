@@ -570,11 +570,25 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarLayoutChanged();
 		}, "Show the same taskbar buttons on every monitor (off: each monitor shows its own)."));
 		pg.Header("Buttons");
-		pg.Add(ToggleRow("taskbar.searchbtn", s.ShowSearch, delegate(bool on)
+		bool twoBars = TaskbarWindow.WantsMenuBar(s);
+		string[] searchOpts = twoBars ? new[] { "Hidden", "On the menu bar", "On the dock", "On the dock, as a field" } : new[] { "Hidden", "A sign", "A field" };
+		int searchAt = !s.ShowSearch ? 0 : !twoBars ? (s.SearchShape == "Field" ? 2 : 1) : s.SearchPlace != "Dock" ? 1 : s.SearchShape == "Field" ? 3 : 2;
+		pg.Add(ChoiceRow("taskbar.searchbtn", searchOpts, searchAt, delegate(int i)
 		{
-			SettingsStore.Update(delegate(AppSettings x) { x.ShowSearch = on; });
+			SettingsStore.Update(delegate(AppSettings x)
+			{
+				x.ShowSearch = i > 0;
+				if (i > 0)
+				{
+					x.SearchShape = i == searchOpts.Length - 1 ? "Field" : "Sign";
+					if (twoBars)
+					{
+						x.SearchPlace = i == 1 ? "Menu" : "Dock";
+					}
+				}
+			});
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
-		}));
+		}, width: 200.0));
 		pg.Add(ToggleRow("taskbar.taskviewbtn", s.ShowTaskView, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.ShowTaskView = on; });
@@ -765,6 +779,18 @@ public sealed partial class PcSettingsWindow
 		NewsRows(pg, s);
 		pg.Add(GoogleRow());
 		pg.Header("Search");
+		pg.Add(ChoiceRow("start.searchstyle", new[] { "Quick Search", "The pane at the side" }, QuickSearch.Wanted(s) ? 0 : 1, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.SearchStyle = i == 0 ? QuickSearch.InWindow : QuickSearch.InPane; });
+		}, "What the search button and Win+S open.", width: 200.0));
+		pg.Add(ToggleRow("start.searchfiles", s.SearchFileNames, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.SearchFileNames = on; });
+			if (!on)
+			{
+				QuickSearch.Forget();
+			}
+		}, "Quick Search finds every file by its name. The list of names stays on this PC" + (QuickSearch.OnDisk() is long size ? $" and takes {size >> 20} MB of the disk" : "") + "; turning this off deletes it."));
 		pg.Add(ChoiceRow("start.searchengine", new[] { "Bing", "Google" }, s.PlaceSearchEngine == "Google" ? 1 : 0, delegate(int i)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.PlaceSearchEngine = i == 1 ? "Google" : "Bing"; });
