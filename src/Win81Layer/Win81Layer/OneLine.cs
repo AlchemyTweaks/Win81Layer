@@ -40,10 +40,9 @@ internal sealed class OneLine
 	// A text on as many lines as this at most; what does not fit in the last one ends in ….
 	internal static OneLine[] Wrap(string text, Typeface face, double size, Brush ink, double dpi, double room, int most)
 	{
-		OneLine whole = new OneLine(text, face, size, ink, dpi, room);
-		if (!whole.Cut || most < 2)
+		if (most < 2)
 		{
-			return new[] { whole };
+			return new[] { new OneLine(text, face, size, ink, dpi, room) };
 		}
 		_maker ??= TextFormatter.Create(TextFormattingMode.Display);
 		Run run = new Run(face, size, ink, dpi);

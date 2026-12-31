@@ -79,6 +79,10 @@ internal static class FilesDiagnostics
 				case "swift":
 					Swift(args[at + 3], args.Contains("again"));
 					break;
+				case "stuck":
+					Frames.LeaveOthers = args.Contains("old");
+					Stuck(args[at + 3], args.Contains("one"));
+					break;
 				case "speed":
 					Speed(at + 3 < args.Length ? args[at + 3] : null);
 					break;
@@ -433,7 +437,7 @@ internal static class FilesDiagnostics
 		Check("search-kind", Hits("kind:pictures") == "Forest.png|One.png|Sunset.png" && Hits("kind:pic sun") == "Sunset.png", Hits("kind:pictures"));
 		Check("search-kind-folders", Hits("kind:folders").Split('|').Length == 5, Hits("kind:folders"));
 		Check("search-size", Hits("size:>1mb") == "Backup.zip|Song.mp3" && Hits("size:>1mb kind:music") == "Song.mp3" && Hits("report size:<1kb") == "report draft.txt|report oldest.txt", Hits("size:>1mb") + "; " + Hits("report size:<1kb"));
-		Check("search-date", !Hits("date:week kind:documents").Contains("Contract") && Hits("date:month kind:documents").Contains("Contract") && Hits("date:today").Contains("notes.txt"), Hits("date:week kind:documents"));
+		Check("search-date", !Hits("date:week kind:documents").Contains("Contract") && Hits("date:month kind:documents").Contains("Contract") && Hits("date:today").Contains("notes.txt") == (File.GetLastWriteTime(Path.Combine(root, "notes.txt")).Date == DateTime.Today), Hits("date:week kind:documents"));
 		Check("search-star", Hits("*.txt").Split('|').All(x => x.EndsWith(".txt")) && Hits("*.txt").Contains("notes.txt"), Hits("*.txt"));
 		Check("search-words-empty", FileWish.Of("  ").Nothing && FileWish.Of("kind:").Nothing && !FileWish.Of("size:0").Nothing);
 
@@ -1142,6 +1146,225 @@ internal static class FilesDiagnostics
 				Painted(w);
 			}
 			Say($"    drawn in {made / 40.0:0.00} ms, given on in {laid / 40.0:0.00} ms, of {Ms() / 40.0:0.0} ms");
+			w.Close();
+			Rest(300);
+		}
+	}
+
+	// ----- whether the window answers while large pictures from a slow disk are on their way
+
+	// Asks the window's thread for a moment again and again, as a mouse does, and notes how long each answer took.
+	private sealed class Meter : IDisposable
+	{
+		private readonly List<double> _waits = new List<double>();
+
+		private readonly TimeSpan _paused = GC.GetTotalPauseDuration();
+
+		private readonly long _from = Stopwatch.GetTimestamp();
+
+		private volatile bool _end;
+
+		private readonly Thread _asks;
+
+		// the longest pieces of work of the window's thread, by name
+		private readonly List<(double Ms, double At, string Name)> _work = new List<(double, double, string)>();
+
+		private readonly Stack<long> _began = new Stack<long>();
+
+		private const int _deep = 0;
+
+		private TimeSpan _cpu;
+
+		private long _held, _most;
+
+		private Timer? _watch;
+
+		private readonly List<(double From, double Ms)> _long = new List<(double, double)>();
+
+		private static readonly System.Reflection.FieldInfo? Method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+		private void Began(object _, DispatcherHookEventArgs e)
+		{
+			_began.Push(Stopwatch.GetTimestamp());
+			Note();
+		}
+
+		private void Ended(object _, DispatcherHookEventArgs e)
+		{
+			if (_began.TryPop(out long t) && _began.Count == _deep && Method?.GetValue(e.Operation) is Delegate d)
+			{
+				if (d.Method.Name.EndsWith("RenderMessageHandler", StringComparison.Ordinal))
+				{
+					if (_drawn != 0L) { _gaps.Add(Stopwatch.GetElapsedTime(_drawn).TotalMilliseconds); }
+					_drawn = Frames.Moves ? Stopwatch.GetTimestamp() : 0L;
+				}
+				_work.Add((Stopwatch.GetElapsedTime(t).TotalMilliseconds, Stopwatch.GetElapsedTime(_from, t).TotalMilliseconds, d.Method.DeclaringType?.Name + "." + d.Method.Name));
+			}
+		}
+
+		internal Meter()
+		{
+			Dispatcher ui = Dispatcher.CurrentDispatcher;
+			ui.Hooks.OperationStarted += Began;
+			ui.Hooks.OperationCompleted += Ended;
+			_asks = new Thread(delegate()
+			{
+				using ManualResetEventSlim back = new ManualResetEventSlim();
+				while (!_end)
+				{
+					long t = Stopwatch.GetTimestamp();
+					back.Reset();
+					ui.BeginInvoke(DispatcherPriority.Input, (Action)back.Set);
+					while (!_end && !back.Wait(30))
+					{
+						_waiting = true;
+					}
+					_waiting = false;
+					_waits.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+					if (_waits[^1] > 30.0)
+					{
+						_long.Add((Stopwatch.GetElapsedTime(_from, t).TotalMilliseconds, _waits[^1]));
+					}
+					Thread.Sleep(3);
+				}
+			}) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+			_asks.Start();
+			_cpu = Environment.CpuUsage.TotalTime;
+			_held = AfterWindow.Private();
+			_watch = new Timer(delegate
+			{
+				long now = AfterWindow.Private();
+				_most = Math.Max(_most, now);
+			}, null, 0, 60);
+		}
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern uint MsgWaitForMultipleObjectsEx(uint count, nint none, uint ms, uint wake, uint how);
+
+		private static readonly System.Reflection.FieldInfo? Posted = typeof(Dispatcher).GetField("_postedProcessingType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+		private static uint Pending()
+		{
+			uint all = 0u;
+			foreach (uint bit in new[] { 1u, 2u, 4u, 8u, 0x10u, 0x2000u, 0x400u, 0x800u, 0x1000u })
+			{
+				if (MsgWaitForMultipleObjectsEx(0u, 0, 0u, bit, 4u) == 0u) { all |= bit; }
+			}
+			return all | (uint)(int)(Posted?.GetValue(Dispatcher.CurrentDispatcher) ?? 9) << 16;
+		}
+
+		private void Note()
+		{
+			if (_waiting)
+			{
+				uint q = Pending();
+				_queue[q] = _queue.GetValueOrDefault(q) + 1;
+			}
+		}
+
+		private long _drawn;
+
+		private readonly Dictionary<uint, int> _queue = new Dictionary<uint, int>();
+
+		private volatile bool _waiting;
+
+		private readonly List<double> _gaps = new List<double>();
+
+		public void Dispose()
+		{
+			_end = true;
+			_asks.Join(1000);
+			_watch?.Dispose();
+			Dispatcher.CurrentDispatcher.Hooks.OperationStarted -= Began;
+			Dispatcher.CurrentDispatcher.Hooks.OperationCompleted -= Ended;
+		}
+
+		internal string Told()
+		{
+			Dispose();
+			double[] w = _waits.OrderBy(x => x).ToArray(), f = _gaps.OrderBy(x => x).ToArray();
+			return $"{Stopwatch.GetElapsedTime(_from).TotalMilliseconds:0} ms; the window answered after {w[w.Length / 2]:0.0} ms, 95% {w[w.Length * 95 / 100]:0.0}, at most {w[^1]:0.0}, over 30 ms {w.Count(x => x > 30.0)} times; in movement {f.Length} pictures, 95% {(f.Length > 0 ? f[f.Length * 95 / 100] : 0.0):0.0} ms apart, at most {(f.Length > 0 ? f[^1] : 0.0):0}; processor {(Environment.CpuUsage.TotalTime - _cpu).TotalMilliseconds:0} ms, memory {_held >> 20} MB, at most {_most >> 20}; waiting for {string.Join(" ", _queue.OrderByDescending(x => x.Value).Take(6).Select(x => $"{x.Key:X}:{x.Value}"))}; collections stopped it for {(GC.GetTotalPauseDuration() - _paused).TotalMilliseconds:0} ms"
+				+ string.Concat(_long.OrderByDescending(x => x.Ms).Take(3).Select(l =>
+				{
+					var inside = _work.Where(x => x.At + x.Ms > l.From && x.At < l.From + l.Ms).ToArray();
+					return $"{Environment.NewLine}         {l.Ms:0} ms at {l.From:0}: {inside.Length} pieces of work, {inside.Sum(x => x.Ms):0} ms: " + string.Join(", ", inside.GroupBy(x => x.Name).OrderByDescending(g => g.Sum(x => x.Ms)).Take(4).Select(g => $"{g.Key} {g.Count()}x {g.Sum(x => x.Ms):0} ms"));
+				}));
+		}
+	}
+
+	[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+	private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint like);
+
+	// Windows forgets what it holds of these files in memory: they come from the disk again.
+	private static void Cold(string folder)
+	{
+		foreach (string f in Directory.GetFiles(folder))
+		{
+			if (folder.Contains("speed-test", StringComparison.Ordinal))   // (only what was made for this test)
+			{
+				File.SetLastWriteTimeUtc(f, DateTime.UtcNow);   // (what Windows has kept of them is out of date)
+			}
+			CreateFileW(f, 0x80000000u, 7u, 0, 3u, 0x20000000u, 0).Dispose();
+		}
+	}
+
+	private static void Stuck(string folder, bool one)
+	{
+		void Say(string s) => Lines.Add("     " + s);
+		string few = Made("few");
+		long still = Environment.TickCount64 + 900L;
+		Frames.Run(_ => Environment.TickCount64 < still);
+		Meter idle = new Meter();
+		Until(() => Environment.TickCount64 >= still, 3000);
+		Say("a movement in which nothing changes: " + idle.Told());
+		int all = Directory.GetFiles(folder).Length;
+		bool Whole(FilesWindow w) => w.QaList.Data.All.Length == all && w.QaList.QaSeen().All(e => e.PictureFor > 0 && e.Picture != null && !e.Waits);
+		foreach ((FileView view, int px) in one ? new[] { (FileView.Icons, 64) } : new[] { (FileView.Icons, 64), (FileView.Icons, 128), (FileView.Details, 64), (FileView.Columns, 64) })
+		{
+			FilesKept.Set("view", new FileManner(view, px, FileSort.Name, false, FileGroup.None).Text);
+			Cold(folder);
+			FilePictures.Forget();
+			FilesWindow w = new FilesWindow(few, null, Stopwatch.GetTimestamp(), StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000.0, Top = -6000.0, Width = 1500.0, Height = 900.0, ShowActivated = false };
+			w.Show();
+			Rest(500);
+			Say($"{view} {px}, {all} files:");
+			Meter m = new Meter();
+			long t = Stopwatch.GetTimestamp();
+			w.Go(folder);
+			Until(() => w.QaList.Data.All.Length == all, 5000);
+			double read = Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+			bool whole = Until(() => Whole(w), 9000);
+			Say($"  opening: files there after {read:0} ms, every picture seen after {(whole ? Stopwatch.GetElapsedTime(t).TotalMilliseconds.ToString("0") : "more than 9000")} ms; {m.Told()}");
+			m = new Meter();
+			double y = 0.0, end = Math.Max(1.0, w.QaList.QaHeight - 700.0);
+			t = Stopwatch.GetTimestamp();
+			int far = 0;
+			while (Stopwatch.GetElapsedTime(t).TotalMilliseconds < 2500.0)
+			{
+				y = (y + 40.0) % end;
+				w.QaList.QaScroll(y);
+				far++;
+				Rest(8);
+			}
+			Say($"  scrolling, {far} steps: {m.Told()}");
+			w.QaList.QaScroll(0.0);
+			w.QaList.QaChoose(0, false, false);
+			if (view != FileView.Columns)
+			{
+				w.QaDetailsSwitch();
+			}
+			Rest(200);
+			m = new Meter();
+			for (int i = 0; i < 25; i++)
+			{
+				w.QaList.QaKey(Key.Down);
+				Rest(60);
+			}
+			Say($"  going down with the keys, details {(view != FileView.Columns ? "beside" : "off")}: {m.Told()}");
+			if (view != FileView.Columns)
+			{
+				w.QaDetailsSwitch();
+			}
 			w.Close();
 			Rest(300);
 		}

@@ -87,6 +87,10 @@ internal sealed class FileDetails : FrameworkElement
 		_key = key;
 		Stop();
 		_all = picked;
+		if (_one != null)
+		{
+			_one.Passed = true;
+		}
 		_facts.Clear();
 		(_bytes, _files, _counted) = (-1L, 0, false);
 		if (picked.Count == 0)
@@ -372,7 +376,7 @@ internal sealed class FileDetails : FrameworkElement
 		(string What, string Value)[] all = Facts().Where(f => f.Item2.Length > 0).ToArray();
 		if (_one != null && FilePictures.HasPicture(_one) && _pictures.Of(_one, (int)Math.Round(box * dpi)) is BitmapSource seen && seen.PixelWidth > 0)
 		{
-			tall = Math.Clamp(Math.Round(box * seen.PixelHeight / seen.PixelWidth), 48.0, box);   // (a wide one leaves no hole below it)
+			tall = Math.Min(box, Math.Max(48.0, Math.Round(box * seen.PixelHeight / seen.PixelWidth)));   // (a wide one leaves no hole below it)
 		}
 		// all there is to say comes before a large picture
 		double says = 20.0 + 16.0 + 19.0 + 34.0 + all.Length * 27.0 + (all.Any(f => f.What == "Path") ? 5.0 * 16.0 : 0.0) + 8.0;

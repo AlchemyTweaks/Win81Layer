@@ -48,7 +48,9 @@ internal sealed class FileEntry
 
 	internal bool Waits;           // its picture is being made and there is nothing to show until then
 
-	internal long Came;            // and when it came after such a wait: it fades in
+	internal int Asked;            // its picture is on its way: 1 for later, 2 it is on the screen without it
+
+	internal volatile bool Passed; // nobody shows it any more: no picture is made for it
 
 	internal bool Folder => (Is & FileAttributes.Directory) != 0;
 

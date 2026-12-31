@@ -290,6 +290,7 @@ internal sealed partial class FilesWindow : Window
 		Task<FileReader.Listing> first = Task.Run(() => FileReader.Read(place, wish, stop.Token));
 
 		_pictures = new FilePictures(Dispatcher, Pictured);
+		_pulse = new FilesPulse(Dispatcher, () => $"{_manner.View} {_manner.Icon}, {_front?.Count ?? 0} item(s), {_pictures.Waiting} picture(s) on their way");
 		Title = FilePlace.NameOf(place);
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
@@ -330,6 +331,9 @@ internal sealed partial class FilesWindow : Window
 				Ahead();
 			}
 		};
+		IsVisibleChanged += delegate { _pulse.Run(IsActive && IsVisible); };
+		Deactivated += delegate { _pulse.Run(false); };
+		Activated += delegate { _pulse.Run(true); };
 		Activated += delegate
 		{
 			_lastFront = this;
@@ -497,6 +501,7 @@ internal sealed partial class FilesWindow : Window
 			f.Dispose();
 		}
 		_pictures.Close();
+		_pulse.Dispose();
 		if (FileUndo.Said == Say)
 		{
 			FileUndo.Said = null;
@@ -587,6 +592,8 @@ internal sealed partial class FilesWindow : Window
 		l.Resized = KeepColumns;
 		return l;
 	}
+
+	private readonly FilesPulse _pulse;
 
 	// Pictures that came: whatever shows files draws itself again, once for many.
 	private void Pictured(bool small)

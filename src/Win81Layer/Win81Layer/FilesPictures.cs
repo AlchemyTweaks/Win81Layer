@@ -1,7 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -151,8 +153,6 @@ internal sealed class FilePictures
 
 	private volatile bool _gone;
 
-	private bool _told, _toldSmall;
-
 	private int _batch;
 
 	private readonly string? _set;
@@ -202,6 +202,8 @@ internal sealed class FilePictures
 		_later.Start();
 	}
 
+	internal int Waiting => _lines[0].Count + _lines[1].Count;
+
 	internal static bool HasPicture(FileEntry e) => !e.Folder && Pictured.Contains(e.Ext);
 
 	// A new drawing begins: what it asks for goes before what was asked for earlier.
@@ -221,6 +223,10 @@ internal sealed class FilePictures
 
 	private ImageSource? Of(FileEntry e, int px, bool soon)
 	{
+		if (e.Asked == 1 && !soon)
+		{
+			e.Asked = 2;
+		}
 		if (e.PictureFor == px && e.Picture != null)
 		{
 			return e.Picture;
@@ -238,6 +244,7 @@ internal sealed class FilePictures
 			{
 				e.PictureFor = px;
 				e.Waits = px > 40 && e.Picture == null && HasPicture(e) && (e.Is & Away) == 0;
+				e.Asked = soon ? 1 : 2;
 				Ask(0, new Asked { E = e, Px = px, Kind = kind }, soon);
 			}
 		}
@@ -325,12 +332,16 @@ internal sealed class FilePictures
 				}
 				while (l.Wanted.Last is { } last)
 				{
-					if (last.Value.TryDequeue(out Asked? a))
+					if (!last.Value.TryDequeue(out Asked? a))
 					{
-						l.Count--;
+						l.Wanted.RemoveLast();
+						continue;
+					}
+					l.Count--;
+					if (!a.E.Passed)
+					{
 						return a;
 					}
-					l.Wanted.RemoveLast();
 				}
 				l.Idle++;
 				bool more = Monitor.Wait(l, LingerMs);
@@ -393,7 +404,11 @@ internal sealed class FilePictures
 			{
 				Logger.Log("Files: a picture: " + ex.Message);
 			}
-			_ui.BeginInvoke(DispatcherPriority.Render, (Action)(() => Put(a, own, thumb, kind, last)));
+			_here.Enqueue(new Here(a, own, thumb, kind, last));
+			if (Interlocked.Exchange(ref _telling, 1) == 0)
+			{
+				_ui.BeginInvoke(DispatcherPriority.Loaded, (Action)Hand);
+			}
 			if (!last || late)
 			{
 				Ask(last ? 2 : 1, a, false);
@@ -430,10 +445,13 @@ internal sealed class FilePictures
 		}
 		try
 		{
-			using FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536);
+			bool jpeg = ext.StartsWith(".j", StringComparison.OrdinalIgnoreCase);
+			// (a camera's own small picture is at the start of the file; everything else needs all of it: read in one go, for several
+			// that read bit by bit at the same time keep a hard disk busy with moving its head)
+			using WholeFile? whole = jpeg && px <= 160 ? null : WholeFile.Read(path);
+			using Stream s = whole != null ? whole.Open() : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536);
 			BitmapFrame f = BitmapDecoder.Create(s, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
 			int w = f.PixelWidth, h = f.PixelHeight, most = Math.Max(w, h);
-			bool jpeg = ext.StartsWith(".j", StringComparison.OrdinalIgnoreCase);
 			if (!jpeg && (long)w * h > 50_000_000L)
 			{
 				return null;
@@ -460,10 +478,12 @@ internal sealed class FilePictures
 			}
 			if (small == null)
 			{
+				using WholeFile? all = whole == null ? WholeFile.Read(path) : null;
+				using Stream? again = all?.Open();
 				s.Position = 0L;
 				BitmapImage b = new BitmapImage();
 				b.BeginInit();
-				(b.CacheOption, b.CreateOptions, b.StreamSource) = (BitmapCacheOption.OnLoad, BitmapCreateOptions.IgnoreColorProfile, s);
+				(b.CacheOption, b.CreateOptions, b.StreamSource) = (BitmapCacheOption.OnLoad, BitmapCreateOptions.IgnoreColorProfile, again ?? s);
 				if (most > px)
 				{
 					if (w >= h)
@@ -501,19 +521,119 @@ internal sealed class FilePictures
 		}
 	}
 
+	// A file in memory that is given back at once, not when the next collection comes.
+	private sealed unsafe class WholeFile : IDisposable
+	{
+		private const long Most = 80L * 1024L * 1024L;
+
+		private byte* _at;
+
+		private long _size;
+
+		internal static WholeFile? Read(string path)
+		{
+			using Microsoft.Win32.SafeHandles.SafeFileHandle h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.SequentialScan);
+			long size = RandomAccess.GetLength(h);
+			if (size is <= 0L or > Most)
+			{
+				return null;
+			}
+			WholeFile f = new WholeFile { _at = (byte*)NativeMemory.Alloc((nuint)size), _size = size };
+			try
+			{
+				long at = 0L;
+				while (at < size)
+				{
+					int n = RandomAccess.Read(h, new Span<byte>(f._at + at, (int)Math.Min(size - at, 1L << 20)), at);
+					if (n <= 0)
+					{
+						break;
+					}
+					at += n;
+				}
+				f._size = at;
+				return f;
+			}
+			catch
+			{
+				f.Dispose();
+				throw;
+			}
+		}
+
+		internal Stream Open() => new UnmanagedMemoryStream(_at, _size);
+
+		public void Dispose()
+		{
+			NativeMemory.Free(_at);
+			_at = null;
+		}
+	}
+
 	[DllImport("kernel32.dll")]
 	private static extern nint GetCurrentThread();
 
 	[DllImport("kernel32.dll")]
 	private static extern bool SetThreadPriority(nint thread, int priority);
 
-	private void Put(Asked a, ImageSource? own, bool thumb, ImageSource? plain, bool last)
+	// ----- what is ready goes to the window
+
+	private readonly record struct Here(Asked A, ImageSource? Own, bool Thumb, ImageSource? Plain, bool Last);
+
+	private readonly ConcurrentQueue<Here> _here = new ConcurrentQueue<Here>();
+
+	private int _telling;
+
+	private long _handed;
+
+	private DispatcherTimer? _pause;
+
+	private const double EveryMs = 33.0;
+
+	// The first at once, the others together, thirty times a second at most: every time the whole list is drawn, and one drawing
+	// for each picture left the window without an ear for the mouse and the keys while a folder of photographs came in.
+	private void Hand()
 	{
+		_pause?.Stop();
 		if (_gone)
 		{
+			_here.Clear();
 			return;
 		}
+		double left = _handed == 0L ? 0.0 : EveryMs - Stopwatch.GetElapsedTime(_handed).TotalMilliseconds;
+		if (left > 1.0)
+		{
+			if (_pause == null)
+			{
+				_pause = new DispatcherTimer(DispatcherPriority.Loaded, _ui);
+				_pause.Tick += delegate { Hand(); };
+			}
+			_pause.Interval = TimeSpan.FromMilliseconds(left);
+			_pause.Start();
+			return;
+		}
+		Interlocked.Exchange(ref _telling, 0);
+		bool drawn = false, small = false;
+		while (_here.TryDequeue(out Here h))
+		{
+			if (Put(h.A, h.Own, h.Thumb, h.Plain, h.Last))
+			{
+				drawn = true;
+				small |= h.A.Px <= 40;
+			}
+		}
+		if (drawn)
+		{
+			_handed = Stopwatch.GetTimestamp();
+			_came(small);
+		}
+	}
+
+	// true: something that is on the screen looks different now
+	private bool Put(Asked a, ImageSource? own, bool thumb, ImageSource? plain, bool last)
+	{
 		FileEntry e = a.E;
+		bool drawn = false;
 		if (plain != null)
 		{
 			lock (Kinds)
@@ -523,9 +643,9 @@ internal sealed class FilePictures
 		}
 		if (e.PictureFor == a.Px)
 		{
+			(ImageSource? had, bool waited) = (e.Picture, e.Waits);
 			if (own != null)
 			{
-				e.Came = e.Waits ? Environment.TickCount64 : 0L;
 				(e.Picture, e.Thumb, e.Waits) = (own, thumb, false);
 			}
 			else if (last || !e.Waits)
@@ -541,21 +661,13 @@ internal sealed class FilePictures
 					Keep(e, a.Px, plainly ? null : e.Picture, e.Thumb);
 				}
 			}
-		}
-		_toldSmall |= a.Px <= 40;
-		if (!_told)
-		{
-			_told = true;
-			_ui.BeginInvoke(DispatcherPriority.Render, (Action)delegate
+			drawn = e.Asked == 2 && (e.Waits != waited || !ReferenceEquals(e.Picture, had));
+			if (last)
 			{
-				bool small = _toldSmall;
-				_told = _toldSmall = false;
-				if (!_gone)
-				{
-					_came(small);
-				}
-			});
+				e.Asked = 0;
+			}
 		}
+		return drawn;
 	}
 
 	private static bool IsPlain(string file, int index) => index is 3 or -3 or 0 && (file.EndsWith("imageres.dll", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(file).StartsWith("folder-", StringComparison.OrdinalIgnoreCase));

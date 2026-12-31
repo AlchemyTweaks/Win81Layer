@@ -1149,20 +1149,6 @@ internal sealed class FileList : Grid
 			}
 			return;
 		}
-		bool fades = false;
-		if (e.Came != 0L)
-		{
-			double part = (Environment.TickCount64 - e.Came) / FadeMs;
-			if (part < 1.0 && Motion.Enabled)
-			{
-				fades = _fades = true;
-				dc.PushOpacity(0.15 + 0.85 * part);
-			}
-			else
-			{
-				e.Came = 0L;
-			}
-		}
 		double w = s is System.Windows.Media.Imaging.BitmapSource b ? b.PixelWidth / _dpi : s.Width, h = s is System.Windows.Media.Imaging.BitmapSource b2 ? b2.PixelHeight / _dpi : s.Height;
 		double k = Math.Min(1.0, Math.Min(box.Width / w, box.Height / h));
 		if (w < box.Width * 0.6 && h < box.Height * 0.6 && !e.Thumb)
@@ -1176,22 +1162,6 @@ internal sealed class FileList : Grid
 		{
 			dc.DrawRectangle(null, Look.Hair, new Rect(at.X + 0.5, at.Y + 0.5, Math.Max(0.0, w - 1.0), Math.Max(0.0, h - 1.0)));
 		}
-		if (fades)
-		{
-			dc.Pop();
-		}
-	}
-
-	private const double FadeMs = 130.0;
-
-	private bool _fades;
-
-	private long _fadeUntil;
-
-	private bool Fade(double dt)
-	{
-		_body.InvalidateVisual();
-		return _body.IsVisible && Environment.TickCount64 < _fadeUntil;
 	}
 
 	// The next page is made ready while nothing else is to be done, so that scrolling meets pictures and not empty places.
@@ -1289,17 +1259,11 @@ internal sealed class FileList : Grid
 		{
 			dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, ActualWidth, ActualHeight));
 			_l.Pictures.Begin();
-			_l._fades = false;
 			using (DrawingContext rows = _rows.RenderOpen())
 			{
 				_l.Paint(rows);
 			}
 			Under();
-			if (_l._fades)
-			{
-				_l._fadeUntil = Environment.TickCount64 + (long)FadeMs + 60L;
-				Frames.Run(_l.Fade);
-			}
 			if (!_l._ahead && _l._view == FileView.Icons)
 			{
 				_l._ahead = true;

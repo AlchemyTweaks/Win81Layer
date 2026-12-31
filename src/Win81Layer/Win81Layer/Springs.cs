@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Win81Layer;
 
@@ -81,6 +82,10 @@ internal static class Frames
 		}
 	}
 
+	internal static bool Moves => _on;
+
+	internal static bool LeaveOthers;   // for the comparison in the tests
+
 	internal static void Stop(Func<double, bool> step) => Moving.Remove(step);
 
 	private static void Next(object? sender, EventArgs e)
@@ -114,5 +119,19 @@ internal static class Frames
 			_on = false;
 			CompositionTarget.Rendering -= Next;
 		}
+		else if (!LeaveOthers)
+		{
+			LetOthers();
+		}
 	}
+
+	// While something moves, whatever has less priority than drawing (typed letters, menus that open, work of our own) can be left
+	// waiting for up to half a second: the dispatcher finds a message of the drawing thread in its way after each picture, puts the
+	// rest off with a timer of 10 ms, and on a screen of more than 100 Hz the next picture takes that timer away again. Two empty
+	// steps after each picture take it past that message, and what waits comes at once.
+	internal static void LetOthers() => Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, Past);
+
+	private static readonly Action Nothing = delegate { };
+
+	private static readonly Action Past = delegate { Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, Nothing); };
 }
