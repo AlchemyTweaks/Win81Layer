@@ -47,11 +47,17 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Slipstream: while a game is in front the shell rests (no hook on the mouse, no
   refreshing, its memory given back) and the programs in the background step back
   with Windows' own efficiency mode. All of it is put back when the game ends
+- Programs you minimized take less until they come back: efficiency mode for their
+  helpers and memory that goes first, except for what plays sound or is at work
 - Light mode, by itself on battery and on a small PC
 - Optional sign-in cover: a small native program shows the desktop and the bar
   until the shell is ready, then fades away
 - Ready sooner after a restart: a task reads the shell's files into memory while
-  Windows is still starting, then ends
+  Windows is still starting, then ends, and a second processor core prepares the code
+  the start is about to need
+- How long the PC took to start and where the time went, compared with the starts before
+- Watched over by a native program of about 1 MB that starts the shell again if it
+  crashes or hangs
 - Reversible by design. It changes per user settings and its own files only.
 
 ## Requirements
@@ -71,6 +77,13 @@ without it.
 
 ```
 powershell -ExecutionPolicy Bypass -File src/Win81Boot/build.ps1
+```
+
+The small guard is built the same way. Without it the shell's own supervisor, which
+needs about 20 MB, stays and does the same work.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File src/Win81Watch/build.ps1
 ```
 
 ## Run

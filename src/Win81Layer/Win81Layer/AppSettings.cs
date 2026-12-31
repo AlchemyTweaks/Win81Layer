@@ -369,6 +369,9 @@ public sealed class AppSettings
 
 	public bool SlipEase { get; set; } = true;
 
+	// A program whose windows are all minimized takes less until one of them comes back (MinimizedRest).
+	public bool RestMinimized { get; set; } = true;
+
 	// The Windows key does nothing while a game is in front.
 	public bool SlipNoWinKey { get; set; }
 

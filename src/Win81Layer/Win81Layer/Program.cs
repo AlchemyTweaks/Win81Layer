@@ -48,6 +48,7 @@ internal static class Program
 			// this. Without it a test process could write the settings' backup copy and would ignore the look it was asked for.
 			SettingsStore.ReadOnlyDiagnostics = true;
 		}
+		HeadStart.Begin(args);
 		App.Main();
 	}
 

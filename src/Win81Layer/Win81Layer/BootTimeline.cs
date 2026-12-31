@@ -38,6 +38,8 @@ internal static class BootTimeline
 
 		public int Jit;
 
+		public int JitMs;
+
 		public int Assemblies;
 
 		public int ThreadId;
@@ -108,6 +110,7 @@ internal static class BootTimeline
 			e.WallMs = (now - created) / 10000L;
 			e.CpuMs = (kernel + user) / 10000L;
 			e.Jit = (int)System.Runtime.JitInfo.GetCompiledMethodCount(false);
+			e.JitMs = (int)System.Runtime.JitInfo.GetCompilationTime(false).TotalMilliseconds;
 			e.Assemblies = Volatile.Read(ref _assemblies);
 			e.ThreadId = Environment.CurrentManagedThreadId;
 			e.A = a;
@@ -175,6 +178,7 @@ internal static class BootTimeline
 					await Task.Delay(TimeSpan.FromMilliseconds(left));
 				}
 				Close("+120 s");
+				LastStart.Note();
 				Write(ThreadCpuBlock());
 				await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0L, SteadyBlockMs - UptimeMs)));
 				Write(ThreadCpuBlock());
@@ -197,7 +201,7 @@ internal static class BootTimeline
 		sb.Append("[boot-timeline] ").Append(_role).Append(" pid ").Append(Environment.ProcessId.ToString(CultureInfo.InvariantCulture))
 			.Append(", created ").Append(created.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
 			.Append(", ").Append(why).Append(Environment.NewLine);
-		sb.Append("     +ms     cpu     jit asm tid  mark").Append(Environment.NewLine);
+		sb.Append("     +ms     cpu     jit   jitms asm tid  mark").Append(Environment.NewLine);
 		int i = _written;
 		for (; i < end; i++)
 		{
@@ -209,6 +213,7 @@ internal static class BootTimeline
 			sb.Append(e.WallMs.ToString(CultureInfo.InvariantCulture).PadLeft(8))
 				.Append(e.CpuMs.ToString(CultureInfo.InvariantCulture).PadLeft(8))
 				.Append(e.Jit.ToString(CultureInfo.InvariantCulture).PadLeft(8))
+				.Append(e.JitMs.ToString(CultureInfo.InvariantCulture).PadLeft(8))
 				.Append(e.Assemblies.ToString(CultureInfo.InvariantCulture).PadLeft(4))
 				.Append(e.ThreadId.ToString(CultureInfo.InvariantCulture).PadLeft(4))
 				.Append("  ").Append(e.Name);

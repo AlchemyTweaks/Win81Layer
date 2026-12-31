@@ -851,6 +851,7 @@ public partial class App : System.Windows.Application
 		try { Logger.Log($"=== Supervisor started (pid {Environment.ProcessId}) ==="); } catch { }
 		BootTimeline.Mark("supervisor first log");
 		SupervisorForensicsStart();   // last-breath record, previous-instance verdict, session/DWM watch, shell exit codes
+		SupervisorAfterWatch();
 		try { if (File.Exists(CleanExitMarkerPath)) { File.Delete(CleanExitMarkerPath); } } catch { }   // fresh boot Ã¢â€ â€™ run
 
 		while (true)
@@ -889,9 +890,14 @@ public partial class App : System.Windows.Application
 					SupervisorEnsureShellWatch();   // no-op while the launched shell is watched; covers a --healed restart
 					BootTimeline.Close("a healthy shell is up");   // nothing to write if the launch below already closed it
 					SupervisorHangSample(supStart);
+					if (SupervisorHandOver())
+					{
+						return;
+					}
 					System.Threading.Thread.Sleep(4000);   // healthy Ã¢â‚¬â€ keep watching
 					continue;
 				}
+				_steadyPid = 0;
 				// Not healthy on the first read. Before killing anything, CONFIRM it is really down Ã¢â‚¬â€ a lone stale read
 				// can be a transient heartbeat-file race (WriteHeartbeat truncates then writes) or a brief UI freeze.
 				// Killing a healthy shell here would show the user a needless restart, which must never happen.

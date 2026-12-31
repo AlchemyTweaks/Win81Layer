@@ -223,7 +223,11 @@ internal sealed class ShellClock : IDisposable
 		}
 		UiStallWatch.Mark("shell clock: " + Slipstream.Name);
 		try { Slipstream.Look(); } catch (Exception ex) { LogFailure(Slipstream.Name, ex); }
-		Mode m = Decide(idle, _locked || _displayOff, Slipstream.Resting, Lite.On);
+		UiStallWatch.Mark("shell clock: minimized programs");
+		try { MinimizedRest.Tick(now); } catch (Exception ex) { LogFailure("Minimized programs", ex); }
+		bool lite = Lite.On;
+		ProcessPerformancePolicy.Follow(lite);
+		Mode m = Decide(idle, _locked || _displayOff, Slipstream.Resting, lite);
 		if (m != _mode)
 		{
 			Mode old = _mode;

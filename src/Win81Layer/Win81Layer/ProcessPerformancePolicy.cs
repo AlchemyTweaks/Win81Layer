@@ -70,9 +70,37 @@ internal static class ProcessPerformancePolicy
 	// keyboard. Off again the moment the launcher is used.
 	internal static void Rest(bool on)
 	{
+		_resting = on;
+		if (_saving)
+		{
+			Quick(!on);
+		}
+		Whole(on);
+	}
+
+	// On battery and on a small PC (Lite): Windows decides which cores and what speed the launcher's background threads get, as
+	// for any other program, and only the thread that answers the user keeps full speed. On the UI thread.
+	internal static void Follow(bool save)
+	{
+		if (save == _saving)
+		{
+			return;
+		}
+		_saving = save;
+		if (!_resting)
+		{
+			Quick(save);
+			Whole(false);
+		}
+	}
+
+	private static bool _saving, _resting;
+
+	private static void Whole(bool rest)
+	{
 		try
 		{
-			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = ExecutionSpeed, StateMask = on ? ExecutionSpeed : 0u };
+			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = rest || !_saving ? ExecutionSpeed : 0u, StateMask = rest ? ExecutionSpeed : 0u };
 			SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
 		}
 		catch (Exception ex)
@@ -82,11 +110,13 @@ internal static class ProcessPerformancePolicy
 	}
 
 	// The calling thread never gets efficiency mode, whatever the process has.
-	internal static void AlwaysQuick()
+	internal static void AlwaysQuick() => Quick(true);
+
+	private static void Quick(bool on)
 	{
 		try
 		{
-			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = ExecutionSpeed, StateMask = 0u };
+			PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE { Version = 1, ControlMask = on ? ExecutionSpeed : 0u, StateMask = 0u };
 			SetThreadInformation(GetCurrentThread(), 3, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
 		}
 		catch

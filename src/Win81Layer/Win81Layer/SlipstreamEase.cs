@@ -114,6 +114,7 @@ internal static class SlipstreamEase
 	private sealed class Book
 	{
 		public List<Was> Eased { get; set; } = new List<Was>();
+		public List<Was> Rested { get; set; } = new List<Was>();
 		public List<string> Closed { get; set; } = new List<string>();
 		public uint Game { get; set; }
 		public long GameStarted { get; set; }
@@ -123,7 +124,15 @@ internal static class SlipstreamEase
 
 	private static Book _book = new Book();
 
-	private static readonly ProcessTable Table = new ProcessTable();
+	internal static readonly ProcessTable Table = new ProcessTable();   // inside Later only
+
+	internal static readonly uint Session = ReadSession();
+
+	private static uint ReadSession()
+	{
+		using Process me = Process.GetCurrentProcess();
+		return (uint)me.SessionId;
+	}
 
 	private static string FilePath => QaFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "slipstream.json");
 
@@ -141,7 +150,7 @@ internal static class SlipstreamEase
 	{
 		try
 		{
-			if (_book.Eased.Count == 0 && _book.Closed.Count == 0)
+			if (_book.Eased.Count == 0 && _book.Rested.Count == 0 && _book.Closed.Count == 0)
 			{
 				File.Delete(FilePath);
 				return;
@@ -160,7 +169,7 @@ internal static class SlipstreamEase
 
 	private static bool _over;
 
-	private static void Later(Action work)
+	internal static void Later(Action work)
 	{
 		Interlocked.Increment(ref _queued);
 		ThreadPool.UnsafeQueueUserWorkItem(delegate
@@ -204,7 +213,7 @@ internal static class SlipstreamEase
 				return;
 			}
 			uint self = (uint)Environment.ProcessId;
-			uint session = (uint)Process.GetCurrentProcess().SessionId;
+			uint session = Session;
 			if (first && close.Length > 0)
 			{
 				Close(close, game, session);
@@ -224,9 +233,14 @@ internal static class SlipstreamEase
 	}
 
 	// Writes down and changes the ones not yet eased.
-	internal static void Apply(List<ProcessRow> list)
+	internal static void Apply(List<ProcessRow> list) => Take(list, _book.Eased);
+
+	// The same for programs the user has minimized (MinimizedRest), in a list of their own. How many processes it was.
+	internal static int Hold(List<ProcessRow> list) => Take(list, _book.Rested);
+
+	private static int Take(List<ProcessRow> list, List<Was> into)
 	{
-		HashSet<(uint, long)> had = _book.Eased.Select(w => (w.Pid, w.Started)).ToHashSet();
+		HashSet<(uint, long)> had = _book.Eased.Concat(_book.Rested).Select(w => (w.Pid, w.Started)).ToHashSet();
 		List<(Was Was, nint Handle)> fresh = new List<(Was, nint)>();
 		foreach (ProcessRow r in list)
 		{
@@ -254,15 +268,15 @@ internal static class SlipstreamEase
 		}
 		if (fresh.Count == 0)
 		{
-			return;
+			return 0;
 		}
-		_book.Eased.RemoveAll(w => StartOf(w.Pid) != w.Started);
-		_book.Eased.AddRange(fresh.Select(f => f.Was));
+		into.RemoveAll(w => StartOf(w.Pid) != w.Started);
+		into.AddRange(fresh.Select(f => f.Was));
 		Write();   // before anything is changed
 		foreach ((Was w, nint h) in fresh)
 		{
 			Throttling eco = new Throttling { Version = 1u, Control = w.Control | 1u, State = w.State | 1u };
-			uint low = Math.Min(w.Memory, 2u);
+			uint low = Math.Min(w.Memory, LowMemory);
 			if (!w.Quick)
 			{
 				SetProcessInformation(h, 4, ref eco, 12u);
@@ -274,30 +288,76 @@ internal static class SlipstreamEase
 			}
 			CloseHandle(h);
 		}
+		return fresh.Count;
 	}
 
+	private const uint LowMemory = 2u;
+
+	// Only what this changed and nobody has changed since: browsers set these for their own helpers, and may have done so already
+	// for the window that is coming back.
 	private static void Restore(Was w)
 	{
-		nint h = OpenProcess(0x1200u, false, w.Pid);
+		nint h = OpenProcess(0x1600u, false, w.Pid);
 		if (h == 0)
 		{
 			return;
 		}
 		if (Started(h) == w.Started)
 		{
-			Throttling t = new Throttling { Version = 1u, Control = w.Control, State = w.State };
-			uint memory = w.Memory;
-			if (!w.Quick)
+			Throttling t = new Throttling { Version = 1u };
+			if (!w.Quick && (w.State & 1u) == 0u && GetProcessInformation(h, 4, ref t, 12u) && (t.State & 1u) != 0u)
 			{
+				t.Control = (t.Control & ~1u) | (w.Control & 1u);
+				t.State &= ~1u;
 				SetProcessInformation(h, 4, ref t, 12u);
 			}
-			SetProcessInformation(h, 0, ref memory, 4u);
+			uint memory = 0u;
+			if (w.Memory > LowMemory && GetProcessInformation(h, 0, ref memory, 4u) && memory == LowMemory)
+			{
+				memory = w.Memory;
+				SetProcessInformation(h, 0, ref memory, 4u);
+			}
 			if (w.Lowered && GetPriorityClass(h) == 0x4000u)
 			{
 				SetPriorityClass(h, w.Priority);
 			}
 		}
 		CloseHandle(h);
+	}
+
+	// A minimized program is back (null: all of them).
+	internal static void Wake(string? path)
+	{
+		List<Was> them = _book.Rested.Where(w => path == null || string.Equals(w.Path, path, StringComparison.OrdinalIgnoreCase)).ToList();
+		if (them.Count == 0)
+		{
+			return;
+		}
+		foreach (Was w in them)
+		{
+			Restore(w);
+		}
+		_book.Rested.RemoveAll(them.Contains);
+		RaiseBorn(them);
+		Write();
+	}
+
+	// What lowered programs started in the meantime was born with the lower priority.
+	private static void RaiseBorn(List<Was> them)
+	{
+		Dictionary<uint, Was> lowered = them.Where(w => w.Lowered).GroupBy(w => w.Pid).ToDictionary(g => g.Key, g => g.Last());
+		if (lowered.Count == 0 || !Table.Refresh())
+		{
+			return;
+		}
+		foreach (ProcessRow r in Table.Rows)
+		{
+			if (r.BasePriority == 6 && lowered.TryGetValue(r.Parent, out Was? from) && r.Started >= from.Started && !them.Any(w => w.Pid == r.Pid && w.Started == r.Started) && OpenProcess(0x1200u, false, r.Pid) is nint h && h != 0)
+			{
+				SetPriorityClass(h, 0x20u);
+				CloseHandle(h);
+			}
+		}
 	}
 
 	// The user went to this program in the middle of a game: all of its processes run as usual.
@@ -338,19 +398,7 @@ internal static class SlipstreamEase
 			{
 				Restore(w);
 			}
-			// what they started in the meantime was born with the lower priority
-			Dictionary<uint, Was> lowered = eased.Where(w => w.Lowered).GroupBy(w => w.Pid).ToDictionary(g => g.Key, g => g.Last());
-			if (lowered.Count > 0 && Table.Refresh())
-			{
-				foreach (ProcessRow r in Table.Rows)
-				{
-					if (r.BasePriority == 6 && lowered.TryGetValue(r.Parent, out Was? from) && r.Started >= from.Started && !eased.Any(w => w.Pid == r.Pid && w.Started == r.Started) && OpenProcess(0x1200u, false, r.Pid) is nint h && h != 0)
-					{
-						SetPriorityClass(h, 0x20u);
-						CloseHandle(h);
-					}
-				}
-			}
+			RaiseBorn(eased);
 			_book.Eased.Clear();
 			Write();
 			Logger.Log($"{Slipstream.Name}: {eased.Count} background processes run as before");
@@ -561,6 +609,7 @@ internal static class SlipstreamEase
 				_book.Closed.Clear();   // the PC has started since: nothing opens by itself at sign-in
 			}
 			PutBackNow();
+			Wake(null);
 			Write();
 		}
 		catch (Exception ex)
@@ -574,7 +623,7 @@ internal static class SlipstreamEase
 	internal static void Finish()
 	{
 		_over = true;
-		if (Volatile.Read(ref _queued) == 0 && _book.Eased.Count == 0)
+		if (Volatile.Read(ref _queued) == 0 && _book.Eased.Count == 0 && _book.Rested.Count == 0)
 		{
 			return;
 		}
@@ -585,6 +634,7 @@ internal static class SlipstreamEase
 			if (mine)
 			{
 				PutBackNow();
+				Wake(null);
 			}
 		}
 		catch
@@ -606,7 +656,7 @@ internal static class SlipstreamEase
 			_book = new Book();   // as if the launcher had ended without a word
 			_recovered = false;
 			RecoverOnce();
-			return _book.Eased.Count == 0 && !File.Exists(FilePath);
+			return _book.Eased.Count == 0 && _book.Rested.Count == 0 && !File.Exists(FilePath);
 		}
 	}
 
@@ -615,7 +665,7 @@ internal static class SlipstreamEase
 		lock (Gate)
 		{
 			PutBackNow();
-			return _book.Eased.Count == 0 && !File.Exists(FilePath);
+			return _book.Eased.Count == 0 && _book.Rested.Count == 0 && !File.Exists(FilePath);
 		}
 	}
 

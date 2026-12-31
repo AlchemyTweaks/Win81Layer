@@ -224,6 +224,7 @@ internal static class Slipstream
 	internal static void Begin()
 	{
 		SlipstreamEase.Recover();
+		MinimizedRest.Apply();
 		if (!SettingsStore.ReadOnlyDiagnostics)
 		{
 			System.Threading.Tasks.Task.Run(EventSession.StopLeftOver);
@@ -369,6 +370,7 @@ internal static class Slipstream
 		return _askedGame;
 	}
 
+	// Empty when Windows does not say.
 	internal static string ProgramOf(nint w) => ProgramOf(w, out _);
 
 	// The program of a window; for a Store app the app, not the frame around it.
@@ -403,6 +405,7 @@ internal static class Slipstream
 		LastPath = _path;
 		_hook = SetWinEventHook(3u, 3u, 0, Proc, 0u, 0u, 0u);
 		Logger.Log($"{Name}: {Path.GetFileName(_path)} is in front");
+		MinimizedRest.Pause();
 		SlipstreamEase.Ease(_pid, _path, true);
 	}
 

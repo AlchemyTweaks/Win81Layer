@@ -46,6 +46,15 @@ internal static class HangDump
 
 		internal bool Armed => _armed;
 
+		// The small guard saw this beat move and then stand still for longer than a hang takes: the next look at it dumps.
+		internal void Expect(long beat, int pid, long nowMs)
+		{
+			_lastPid = pid;
+			_lastBeat = beat;
+			_lastAdvanceMs = nowMs - StaleMs - 1L;
+			_armed = pid > 0 && beat > 0L;
+		}
+
 		// beat and pid: the shell's newest heartbeat in the section and whose it is; hold: a session end or a clean exit, nothing
 		// to record. True: dump now. Any change of the value is an advance, also a smaller one (the clock was set back).
 		internal bool Sample(long beat, int pid, long nowMs, bool hold)
@@ -91,6 +100,14 @@ internal static class HangDump
 	internal const uint StacksType = 0x00000000u /*Normal*/ | 0x00001000u /*WithThreadInfo*/ | 0x00000020u /*WithUnloadedModules*/ | 0x00000100u /*WithProcessThreadData*/ | 0x00020000u /*IgnoreInaccessibleMemory*/;
 
 	internal const uint HeapType = 0x00000200u /*WithPrivateReadWriteMemory*/ | 0x00000001u /*WithDataSegs*/ | 0x00000004u /*WithHandleData*/ | 0x00000020u /*WithUnloadedModules*/ | 0x00000800u /*WithFullMemoryInfo*/ | 0x00001000u /*WithThreadInfo*/ | 0x00040000u /*WithTokenInformation*/ | 0x00020000u /*IgnoreInaccessibleMemory*/;
+
+	internal static void ExpectHang(int pid)
+	{
+		if (pid > 0 && Heartbeat.ReadSectionPid() == pid)
+		{
+			Watch.Expect(Heartbeat.ReadSection(Heartbeat.Name), pid, UiStallWatch.NowMs());
+		}
+	}
 
 	// Called from the supervisor's loop, on its own 4 s cadence (no timer of its own).
 	internal static void Sample(bool hold)

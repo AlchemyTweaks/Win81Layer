@@ -309,6 +309,11 @@ public partial class App
 		}
 		_supervisorWatch = ProcessExitWatch.Open(sup.Pid, delegate(ProcessExitWatch w)
 		{
+			if (w.ExitCode == SmallGuard.HandedOver)
+			{
+				ExitForensics.Log($"supervisor pid {w.Pid} left the watch to the small guard");
+				return;
+			}
 			ExitForensics.Critical("supervisor-exited", $"supervisor pid {w.Pid} exited at {w.ExitUtc.ToLocalTime():HH:mm:ss.fff} with {ExitForensics.DescribeExitCode(w.ExitCode)}; the shell keeps running, unsupervised until the next logon", ExitForensics.StateRunning, logLine: true);
 		}, out string err);
 		ExitForensics.Log(_supervisorWatch != null ? $"watching supervisor pid {sup.Pid}" : $"cannot watch supervisor pid {sup.Pid}: {err}");

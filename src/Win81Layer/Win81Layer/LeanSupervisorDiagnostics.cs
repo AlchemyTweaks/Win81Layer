@@ -95,6 +95,7 @@ internal static class LeanSupervisorDiagnostics
 		bool guard = app.PrepareSupervisorProcess(out string guardDetail);
 		Check("end-session-guard", guard, guardDetail);
 		Check("shutdown-mode", app.ShutdownMode == ShutdownMode.OnExplicitShutdown, app.ShutdownMode.ToString());
+		GuardChecks(dir);
 		int ticks = 0;
 		DispatcherTimer pump = new DispatcherTimer(DispatcherPriority.Background)
 		{
@@ -117,6 +118,78 @@ internal static class LeanSupervisorDiagnostics
 			Finish(app, dir, assembliesAtBegin);
 		};
 		end.Start();
+	}
+
+	// The hand-over to the small guard, with a harmless program in the launcher's place and names of its own. The guard runs from
+	// a copy in the test's folder, where nothing lies that it could start.
+	private static void GuardChecks(string dir)
+	{
+		Check("guard-when", SmallGuard.Due(7, SmallGuard.SteadyMs, false, 0, 0L) && !SmallGuard.Due(0, SmallGuard.SteadyMs, false, 0, 0L) && !SmallGuard.Due(7, SmallGuard.SteadyMs - 1L, false, 0, 0L)
+			&& !SmallGuard.Due(7, SmallGuard.SteadyMs, true, 0, 0L) && !SmallGuard.Due(7, SmallGuard.SteadyMs, false, 1, SmallGuard.TryAgainMs - 1L) && SmallGuard.Due(7, SmallGuard.SteadyMs, false, 2, SmallGuard.TryAgainMs)
+			&& !SmallGuard.Due(7, SmallGuard.SteadyMs, false, SmallGuard.Tries, long.MaxValue), "stable for 2 minutes, not while the session ends, three tries");
+		SmallGuard.Seen? ended = SmallGuard.AfterWatch(new[] { "--supervisor", SmallGuard.Switch, "5440", "4294967295", "134431490596279315", "134431490843450299" });
+		SmallGuard.Seen? hung = SmallGuard.AfterWatch(new[] { "--supervisor", SmallGuard.Switch, "5", "259", "134431490596279315", "134431490843450299" });
+		Check("guard-note", ended is { Pid: 5440, ExitCode: uint.MaxValue, Hung: false } && Math.Abs((ended.Ended - ended.Started).TotalSeconds - 24.717) < 0.01 && hung is { Hung: true }
+			&& SmallGuard.AfterWatch(new[] { "--supervisor" }) == null && SmallGuard.AfterWatch(new[] { SmallGuard.Switch, "x", "1", "1", "1" }) == null && SmallGuard.AfterWatch(new[] { SmallGuard.Switch, "1", "1", "1" }) == null, ended?.ToString() ?? "");
+		HangDump.Monitor m = new HangDump.Monitor();
+		m.Expect(100L, 5, 50000L);
+		HangDump.Monitor moved = new HangDump.Monitor();
+		moved.Expect(100L, 5, 50000L);
+		Check("guard-hang-dump", m.Sample(100L, 5, 50000L, hold: false) && !m.Sample(100L, 5, 70000L, hold: false) && !moved.Sample(101L, 5, 50000L, hold: false), "a beat that still stands is dumped at the first look, one that moves is not");
+		string? exe = null;
+		for (DirectoryInfo? d = new DirectoryInfo(AppContext.BaseDirectory); d != null && exe == null; d = d.Parent)
+		{
+			foreach (string at in new[] { Path.Combine(d.FullName, SmallGuard.FileName), Path.Combine(d.FullName, "Win81Watch", "bin", SmallGuard.FileName) })
+			{
+				exe ??= File.Exists(at) ? at : null;
+			}
+		}
+		Check("guard-missing-stays", !SmallGuard.Start(dir, Environment.ProcessId, "none", "x", out string none, out _), none);
+		if (exe == null)
+		{
+			Check("guard-file", false, SmallGuard.FileName + " was not found");
+			return;
+		}
+		string home = Path.Combine(dir, "guard");
+		Directory.CreateDirectory(home);
+		File.Copy(exe, Path.Combine(home, SmallGuard.FileName), overwrite: true);
+		string name = "t" + Environment.ProcessId;
+		using System.Diagnostics.Process? stand = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 25 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true });
+		if (stand == null)
+		{
+			Check("guard-starts", false, "no program to guard");
+			return;
+		}
+		int pid = 0;
+		try
+		{
+			using System.IO.MemoryMappedFiles.MemoryMappedFile map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew("Local\\Win81Layer.Heartbeat." + name, 4096);
+			using System.IO.MemoryMappedFiles.MemoryMappedViewAccessor v = map.CreateViewAccessor(0, 32);
+			v.Write(0, 0x57384248u);
+			v.Write(4, 1);
+			v.Write(8, stand.Id);
+			v.Write(16, DateTime.UtcNow.Ticks);
+			System.Diagnostics.Stopwatch t = System.Diagnostics.Stopwatch.StartNew();
+			bool on = SmallGuard.Start(home, stand.Id, name, Path.Combine(home, "none.marker"), out string how, out pid);
+			long ms = t.ElapsedMilliseconds;
+			bool second = SmallGuard.Start(home, stand.Id, name, "x", out string again, out int other);
+			Check("guard-starts", on && pid > 0 && second && other == 0, $"{how} in {ms} ms; a second one: {again}");
+			Check("guard-other-launcher", !SmallGuard.Start(home, stand.Id, name + "x", "x", out string wrong, out _), wrong);
+		}
+		finally
+		{
+			foreach (int p in new[] { pid, stand.Id })
+			{
+				try
+				{
+					using System.Diagnostics.Process? q = p > 0 ? System.Diagnostics.Process.GetProcessById(p) : null;
+					q?.Kill();
+				}
+				catch (ArgumentException)
+				{
+				}
+			}
+		}
 	}
 
 	private static void Finish(App app, string dir, string assembliesAtBegin)

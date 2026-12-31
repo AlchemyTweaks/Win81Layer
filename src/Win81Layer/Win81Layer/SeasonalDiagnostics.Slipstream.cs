@@ -160,6 +160,8 @@ internal static partial class SeasonalDiagnostics
 			(uint, bool, uint) held = SlipstreamEase.StateOf(me2);
 			gone = SlipstreamEase.QaPutBack();
 			Check("windows-stay-quick", held.Item1 == before.Item1 && held.Item2 == before.Item2 && held.Item3 <= 2u && gone && SlipstreamEase.StateOf(me2) == before, before + " -> " + held);
+			MinimizedChecks(own, was, Now, Check);
+			StartChecks(outDir, Check);
 			ProcessRow one = own.First(r => r.Pid == (uint)mine[0].Id);
 			SlipstreamEase.SetCalm(one.Pid, one.Started, true);
 			bool calm = SlipstreamEase.StateOf(one.Pid) is (0x4000u, true, 5u);
@@ -260,7 +262,7 @@ internal static partial class SeasonalDiagnostics
 				string at = night ? "dark" : "light";
 				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), null, @"C:\Apps\Browser.exe", 1040, 700, out int shown), 1040, 700), Path.Combine(outDir, "activity-" + at + ".png"));
 				Check("activity-" + at, shown == 7 + 4, shown + " rows");
-				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), MadeUpStarts(), null, 760, 640, out _), 760, 640), Path.Combine(outDir, "activity-signin-" + at + ".png"));
+				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), MadeUpStarts(), null, 760, 640, out _, MadeUpLastStarts()), 760, 640), Path.Combine(outDir, "activity-signin-" + at + ".png"));
 			}
 			ShellTheme.ForceForTest(true);
 			using Process own = Process.GetCurrentProcess();
@@ -290,7 +292,7 @@ internal static partial class SeasonalDiagnostics
 			ShellTheme.ForceForTest(false);
 			hub.QaRender(Path.Combine(outDir, "settings-slipstream-light.png"), "slipstream", 1100.0, 1250.0);
 			hub.Close();
-			Check("settings-page", HubCatalog.Rows.Count(r => r.Page == "slipstream") == 9);
+			Check("settings-page", HubCatalog.Rows.Count(r => r.Page == "slipstream") == 10);
 		}
 		finally
 		{

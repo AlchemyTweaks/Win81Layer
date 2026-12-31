@@ -33,7 +33,7 @@ internal static unsafe class WarmStart
 
 	internal const int Done = 0, NoList = 10;
 
-	private const int Workers = 4, BoundMs = 30000, SlowestLogged = 6, MostFolderFiles = 3000, FolderDepth = 6;
+	private const int BoundMs = 30000, SlowestLogged = 6, MostFolderFiles = 3000, FolderDepth = 6;
 
 	private const long LogLimit = 64L * 1024, LargestOwnFile = 32L * 1024 * 1024, Whole = 1024L * 1024, Head = 64L * 1024, Tail = 512L * 1024;
 
@@ -69,7 +69,7 @@ internal static unsafe class WarmStart
 			return NoList;
 		}
 		int next = -1;
-		Thread[] threads = new Thread[Workers];
+		Thread[] threads = new Thread[Hardware.Readers(Hardware.Spins(dir), Environment.ProcessorCount)];
 		for (int i = 0; i < threads.Length; i++)
 		{
 			threads[i] = new Thread(() =>
@@ -89,7 +89,7 @@ internal static unsafe class WarmStart
 		{
 			t.Join((int)Math.Max(1L, BoundMs - (Environment.TickCount64 - began)));
 		}
-		Report(dir, items, Environment.TickCount64 - began);
+		Report(dir, items, Environment.TickCount64 - began, threads.Length);
 		return Done;
 	}
 
@@ -241,7 +241,7 @@ internal static unsafe class WarmStart
 		return ok;
 	}
 
-	private static void Report(string dir, List<Item> items, long ms)
+	private static void Report(string dir, List<Item> items, long ms, int threads)
 	{
 		try
 		{
@@ -259,7 +259,7 @@ internal static unsafe class WarmStart
 			CultureInfo c = CultureInfo.InvariantCulture;
 			StringBuilder text = new StringBuilder(1024);
 			text.Append(c, $"=== {DateTime.FromFileTime(created).ToString("yyyy-MM-dd HH:mm:ss.fff", c)} session={session} ===\r\n");
-			text.Append(c, $"{read} of {items.Count} files, {bytes / 1048576L} MB, {ms} ms with {Workers} threads; ended {(now - created) / 10000L} ms after creation\r\n");
+			text.Append(c, $"{read} of {items.Count} files, {bytes / 1048576L} MB, {ms} ms with {threads} threads; ended {(now - created) / 10000L} ms after creation\r\n");
 			List<Item> slow = new List<Item>(items);
 			slow.Sort((a, b) => b.Ms.CompareTo(a.Ms));
 			for (int i = 0; i < Math.Min(SlowestLogged, slow.Count); i++)

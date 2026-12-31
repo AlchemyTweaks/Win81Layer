@@ -562,6 +562,8 @@ internal sealed class SignInPage : ActivityPage
 
 	private Dictionary<string, long> _uses = new Dictionary<string, long>();
 
+	private List<LastStart.One> _starts = new List<LastStart.One>();
+
 	private readonly Dictionary<string, ImageSource?> _icons = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 
 	internal SignInPage(ActivityWindow w) : base(w)
@@ -571,8 +573,15 @@ internal sealed class SignInPage : ActivityPage
 	internal override void Enter() => Ask(delegate
 	{
 		_uses = W.Uses();
+		_starts = LastStart.Read();
 		return StartupItems.Read();
 	}, Put);
+
+	internal void Put(List<StartupItems.Item> items, List<LastStart.One> starts)
+	{
+		_starts = starts;
+		Put(items);
+	}
 
 	internal void Put(List<StartupItems.Item> items)
 	{
@@ -666,12 +675,19 @@ internal sealed class SignInPage : ActivityPage
 			none.Margin = new Thickness(12.0, 14.0, 12.0, 14.0);
 			card.Children.Add(none);
 		}
+		Border Sheet(UIElement child) => new Border { Background = Pal.Card, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(8.0, 4.0, 14.0, 12.0), VerticalAlignment = VerticalAlignment.Top, Child = child };
+		StackPanel all = new StackPanel();
+		if (Wanted.Length == 0 && LastStart.Card(_starts, (t, size, ink) => W.Text(t, size, ink), Pal) is FrameworkElement last)
+		{
+			all.Children.Add(Sheet(last));
+		}
+		all.Children.Add(Sheet(card));
 		return new ScrollViewer
 		{
 			Template = PcSettingsWindow.HubScrollViewerTemplate,
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			Focusable = false,
-			Content = new Border { Background = Pal.Card, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(8.0, 4.0, 14.0, 12.0), VerticalAlignment = VerticalAlignment.Top, Child = card }
+			Content = all
 		};
 	}
 

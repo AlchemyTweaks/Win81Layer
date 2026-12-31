@@ -1140,7 +1140,7 @@ internal sealed class ActivityWindow : Window
 		return (Page as ProgramsPage)?.QaNames ?? "";
 	}
 
-	internal static FrameworkElement QaPicture(ActivityModel.Reading[] readings, List<StartupItems.Item>? items, string? open, double width, double height, out int rows)
+	internal static FrameworkElement QaPicture(ActivityModel.Reading[] readings, List<StartupItems.Item>? items, string? open, double width, double height, out int rows, List<LastStart.One>? starts = null)
 	{
 		ActivityWindow w = new ActivityWindow(items == null ? "Programs" : "At sign-in");
 		if (items == null)
@@ -1158,7 +1158,7 @@ internal sealed class ActivityWindow : Window
 		}
 		else
 		{
-			((SignInPage)w.Page!).Put(items);
+			((SignInPage)w.Page!).Put(items, starts ?? new List<LastStart.One>());
 			rows = items.Count;
 		}
 		return w.QaTakeOut(width, height);

@@ -114,6 +114,16 @@ public partial class PcSettingsWindow
 		}
 		Dim(ButtonRow("slipstream.games", "Add…", AddGame, "Most games are found by themselves. Add one that is not"));
 
+		pg.Header("Out of sight");
+		string[] rest = MinimizedRest.Now;
+		pg.Add(ToggleRow("slipstream.minimized", s.RestMinimized, delegate(bool v)
+		{
+			HubSettings.Update(x => x.RestMinimized = v);
+			MinimizedRest.Apply();
+			RebuildCurrentPage();
+		}, "Half a minute after its last window was minimized, a program's helpers get Windows' efficiency mode and a lower priority, and all of it memory that goes first when something else needs it. What plays or records sound, what is hard at work, calls, terminals and editors are left alone.",
+			secondary: rest.Length > 0 ? "Now: " + string.Join(", ", rest.Take(4)) + (rest.Length > 4 ? " and " + (rest.Length - 4) + " more" : "") : "As before the moment a window comes back"));
+
 		pg.Header("Light mode");
 		pg.Add(ChoiceRow("slipstream.lite", new[] { "By itself", "Always", "Never" }, Math.Max(0, Array.IndexOf(Lite.Choices, s.LiteMode)), delegate(int i)
 		{
@@ -121,7 +131,7 @@ public partial class PcSettingsWindow
 			Lite.Forget();
 			RebuildCurrentPage();
 		}, "By itself: on battery, and on a PC with up to 8 GB of memory or 4 processor threads. The launcher rests sooner and gives its memory back sooner, and the cards on the desktop refresh less often. Nothing looks different.",
-			secondary: Lite.Reason switch { Lite.Why.Battery => "On now: the PC runs on battery", Lite.Why.SmallPc => "On now: this PC has little memory or few cores", Lite.Why.Chosen => "On now", _ => "Off now" }));
+			secondary: Lite.Reason switch { Lite.Why.Battery => "On now: the PC runs on battery", Lite.Why.SmallPc => "On now: this PC has little memory or few cores", Lite.Why.Chosen => "On now", _ => "Off now" } + "  ·  this PC: " + Hardware.Say(Hardware.Now, PowerStatus.Read().present)));
 
 		pg.Header("Activity");
 		pg.Add(ButtonRow("slipstream.activity", "Open", delegate { ActivityWindow.Show(); }, "What runs, what it takes, and what starts with Windows"));

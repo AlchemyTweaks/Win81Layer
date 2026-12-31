@@ -661,6 +661,7 @@ internal static class HubCatalog
 			R("slipstream.close", "Close for a game", "Programs to close when a game starts", "Προγράμματα που κλείνουν όταν ξεκινά παιχνίδι", "free memory ram close background|ελευθέρωση μνήμη κλείσιμο", Bt),
 			R("slipstream.reopen", "Close for a game", "Open them again after the game", "Άνοιγμα ξανά μετά το παιχνίδι", "reopen programs|άνοιγμα ξανά", Tg),
 			R("slipstream.games", "Games", "Add a game", "Προσθήκη παιχνιδιού", "game not found detect|παιχνίδι δεν βρέθηκε", Bt),
+			R("slipstream.minimized", "Out of sight", "Minimized programs take less", "Τα ελαχιστοποιημένα προγράμματα παίρνουν λιγότερα", "minimized background efficiency mode battery memory quiet|ελαχιστοποίηση παρασκήνιο μπαταρία μνήμη", Tg),
 			R("slipstream.lite", "Light mode", "Light mode", "Ελαφριά λειτουργία", "lite battery laptop weak slow pc memory|μπαταρία φορητός αδύναμος υπολογιστής μνήμη", Ch),
 			R("slipstream.activity", "Activity", "Activity", "Δραστηριότητα", "task manager processes memory cpu startup apps end program|διαχείριση εργασιών διεργασίες μνήμη εκκίνηση τερματισμός", Bt),
 			R("slipstream.taskmgr", "Activity", "Open Activity as the Task Manager", "Η Δραστηριότητα ως Διαχείριση Εργασιών", "ctrl shift esc task manager|διαχείριση εργασιών", Tg),
