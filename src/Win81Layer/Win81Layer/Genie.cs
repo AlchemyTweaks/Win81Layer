@@ -33,7 +33,16 @@ internal static class Genie
 		_ => How.Scale
 	};
 
-	private const double Lasts = 460.0, BackLasts = 370.0;
+	private const double Lasts = 280.0, BackLasts = 240.0;
+
+	// How many strips there are at most, and how few it may come down to. What a strip costs the compositor grows with the
+	// size of the window: 263 of them over a whole screen left out every other picture at 144 Hz.
+	internal const int Cap = 72, Least = 32;
+
+	// So many it takes on this computer: fewer as soon as pictures come late, more again when they all come in time.
+	internal static int Now = Cap;
+
+	internal static int? QaMost;
 
 	// One window that is about to be minimized: its strips are made while it still stands there, and Windows' own movement
 	// is called off for it. That works only beforehand, which is why any other minimized window shrinks into its icon.
@@ -213,15 +222,50 @@ internal static class Genie
 		return x * x * (3.0 - 2.0 * x);
 	}
 
-	// One strip at a moment (0 to 1): the lower edge runs ahead into the icon, the sides follow it in a bend, the top comes last.
-	internal static Rectangle Strip(Rectangle from, Rectangle icon, double p, int i, int of)
+	// The shape at a moment (0 to 1): the lower edge runs ahead into the icon, the sides follow it in a bend, the top comes last.
+	private static (double Top, double Low, double Bend, double End) Shape(Rectangle from, Rectangle icon, double p)
 	{
-		double x0 = from.Left, x1 = from.Right, y0 = from.Top, y1 = from.Bottom, ty = icon.Top + icon.Height * 0.4, tl = icon.Left + icon.Width * 0.12, tr = icon.Right - icon.Width * 0.12;
-		double late = Math.Clamp((p - 0.2) / 0.8, 0.0, 1.0);
-		double bend = Ease(p / 0.5), low = y1 + (ty - y1) * Ease(p / 0.5), top = y0 + (ty - y0) * (0.5 * late * late + 0.5 * Ease(late));
-		double a = top + (low - top) * i / of, b = top + (low - top) * (i + 1) / of, u = Ease(((a + b) / 2.0 - y0) / Math.Max(1.0, ty - y0)) * bend;
+		double y0 = from.Top, y1 = from.Bottom, ty = icon.Top + icon.Height * 0.4, late = Math.Clamp((p - 0.2) / 0.8, 0.0, 1.0), bend = Ease(p / 0.5);
+		return (y0 + (ty - y0) * (0.5 * late * late + 0.5 * Ease(late)), y1 + (ty - y1) * bend, bend, ty);
+	}
+
+	// The part of the window between two of its lines (0: its top, 1: its bottom).
+	internal static Rectangle Strip(Rectangle from, Rectangle icon, double p, double first, double last)
+	{
+		(double top, double low, double bend, double ty) = Shape(from, icon, p);
+		double x0 = from.Left, x1 = from.Right, tl = icon.Left + icon.Width * 0.12, tr = icon.Right - icon.Width * 0.12;
+		double a = top + (low - top) * first, b = top + (low - top) * last, u = Ease(((a + b) / 2.0 - from.Top) / Math.Max(1.0, ty - from.Top)) * bend;
 		int l = (int)Math.Round(x0 + (tl - x0) * u), r = (int)Math.Round(x1 + (tr - x1) * u);
 		return Rectangle.FromLTRB(l, (int)Math.Round(a), Math.Max(l + 1, r), (int)Math.Round(b));
+	}
+
+	// Which lines the window is cut at, anew for every picture: close together where its sides bend the most and far apart
+	// where they are almost straight, so that no step of a side is much longer than another.
+	internal static void Cut(Rectangle from, Rectangle icon, double p, int lines, Span<int> at)
+	{
+		(double top, double low, double bend, double ty) = Shape(from, icon, p);
+		const int Parts = 64;
+		Span<double> way = stackalloc double[Parts + 1];
+		double Side(double f) => Ease((top + (low - top) * f - from.Top) / Math.Max(1.0, ty - from.Top));
+		double begin = Side(0.0), whole = Side(1.0) - begin, share = whole > 0.001 ? 0.75 * bend : 0.0;
+		for (int k = 0; k <= Parts; k++)
+		{
+			double f = k / (double)Parts;
+			way[k] = (1.0 - share) * f + (share > 0.0 ? share * (Side(f) - begin) / whole : 0.0);
+		}
+		int last = at.Length - 1, on = 0;
+		at[0] = 0;
+		at[last] = lines;
+		for (int i = 1; i < last; i++)
+		{
+			double want = i / (double)last;
+			while (on < Parts - 1 && way[on + 1] < want)
+			{
+				on++;
+			}
+			double f = (on + Math.Clamp((want - way[on]) / Math.Max(1e-9, way[on + 1] - way[on]), 0.0, 1.0)) / Parts;
+			at[i] = Math.Clamp((int)Math.Round(f * lines), at[i - 1], lines);
+		}
 	}
 
 	private static void Play(Turn t, double lasts)
@@ -246,14 +290,15 @@ internal static class Genie
 			{
 				return;
 			}
-			strips = new nint[Many(from.Height)];
+			strips = new nint[QaMost ?? Now];
 			strips[0] = first;
+			int have = 1;
 			if (DwmQueryThumbnailSourceSize(first, out System.Drawing.Size shown) != 0 || shown.Width < 40 || shown.Height < 24)
 			{
 				return;
 			}
 			// from here on the first of them stands exactly over the window and shows what it shows, so nothing is missing for a
-			// moment when it goes; the others are made meanwhile
+			// moment when it goes; the others are made meanwhile, and the last of them while it is already moving
 			Whole(first, shown, from, screen);
 			ShowWindow(canvas, 8);
 			NextFrame();
@@ -267,10 +312,11 @@ internal static class Genie
 				ShowWindowAsync(window, 6);
 				sent = true;
 			}
-			Fill(strips, canvas, window);
+			More(strips, ref have, 16, canvas, window);
 			double ready = Since(), let = ready;
 			while (!IsIconic(window))
 			{
+				More(strips, ref have, 8, canvas, window);
 				NextFrame();
 				Pump();
 				if ((GetAsyncKeyState(1) & 0x8000) != 0)
@@ -294,23 +340,23 @@ internal static class Genie
 					_away[window] = (from, kept);
 				}
 			}
-			double begun = Since(), before = begun, longest = 0.0;
-			int frames = 0;
+			double begun = Since();
+			Watch pace = new Watch(begun, have);
 			while (IsIconic(window))   // (it may be wanted back at once)
 			{
 				NextFrame();
 				Pump();
 				double now = Since(), p = (now - begun) / lasts;
-				longest = Math.Max(longest, now - before);
-				before = now;
-				frames++;
+				pace.Frame(now);
 				if (p >= 1.0)
 				{
 					break;
 				}
-				Put(strips, shown, from, t.Icon, screen, p);
+				More(strips, ref have, 10, canvas, window);
+				Put(strips, pace.Use(have), shown, from, t.Icon, screen, p);
+				pace.Drawn(Since());
 			}
-			QaLast = $"{strips.Length} strips ready in {ready:0.0} ms, window gone after {begun:0.0} ms, {frames} frames in {before - begun:0} ms, longest {longest:0.0} ms, from {from.Left},{from.Top} {from.Width}x{from.Height}";
+			QaLast = $"begins after {ready:0.0} ms, window gone after {begun:0.0} ms, {pace.Say(begun)}, from {from.Left},{from.Top} {from.Width}x{from.Height}";
 			Note(QaLast);
 		}
 		finally
@@ -350,33 +396,33 @@ internal static class Genie
 			{
 				return;
 			}
-			strips = new nint[Many(t.From.Height)];
+			strips = new nint[QaMost ?? Now];
 			strips[0] = first;
+			int have = 1;
 			// (a program may have let go of its picture while it was away)
 			if (DwmQueryThumbnailSourceSize(first, out System.Drawing.Size shown) != 0 || Math.Abs(shown.Width - t.From.Width) > 40 || Math.Abs(shown.Height - t.From.Height) > 40)
 			{
 				return;
 			}
-			Fill(strips, canvas, window);
+			More(strips, ref have, 16, canvas, window);
 			quiet = DwmSetWindowAttribute(window, 3, ref on, 4) == 0;
 			if (!quiet)
 			{
 				return;
 			}
-			Put(strips, shown, t.From, t.Icon, screen, 1.0);
+			Put(strips, have, shown, t.From, t.Icon, screen, 1.0);
 			ShowWindow(canvas, 8);
-			NextFrame();
-			double begun = Since(), before = begun, longest = 0.0;
-			int frames = 0;
+			double begun = Since();
+			Watch pace = new Watch(begun, have);
 			while (true)
 			{
 				NextFrame();
 				Pump();
 				double now = Since(), p = 1.0 - Math.Min(1.0, (now - begun) / lasts);
-				longest = Math.Max(longest, now - before);
-				before = now;
-				frames++;
-				Put(strips, shown, t.From, t.Icon, screen, p);
+				pace.Frame(now);
+				More(strips, ref have, 10, canvas, window);
+				Put(strips, pace.Use(have), shown, t.From, t.Icon, screen, p);
+				pace.Drawn(Since());
 				if (p <= 0.0)
 				{
 					break;
@@ -395,7 +441,7 @@ internal static class Genie
 				NextFrame();
 				Pump();
 			}
-			QaLast = $"back: {strips.Length} strips ready in {begun:0.0} ms, {frames} frames in {full - begun:0} ms, longest {longest:0.0} ms, window there {there - full:0.0} ms later";
+			QaLast = $"back: begins after {begun:0.0} ms, {pace.Say(begun)}, window there {there - full:0.0} ms later";
 			Note(QaLast);
 		}
 		finally
@@ -415,14 +461,66 @@ internal static class Genie
 		return canvas;
 	}
 
-	// A strip is a straight piece of a bent side: four pixels of height are too little to be seen as a step.
-	internal static int Many(int height) => Math.Clamp(height / 4, 24, 280);
-
-	private static void Fill(nint[] strips, nint canvas, nint window)
+	// Makes some more of the strips: all of them at once would hold up the beginning.
+	private static void More(nint[] strips, ref int have, int some, nint canvas, nint window)
 	{
-		for (int i = 1; i < strips.Length; i++)
+		for (; some > 0 && have < strips.Length; some--)
 		{
-			DwmRegisterThumbnail(canvas, window, out strips[i]);
+			if (DwmRegisterThumbnail(canvas, window, out strips[have]) != 0)
+			{
+				return;
+			}
+			have++;
+		}
+	}
+
+	// Whether the pictures come in time. Two late ones and it goes on with fewer strips, here and from then on.
+	internal sealed class Watch
+	{
+		private readonly double _due = 1000.0 / Refresh();
+
+		private double _before, _drawing, _longest;
+
+		private int _frames, _late, _lately, _shown;
+
+		internal Watch(double begun, int have) => (_before, _shown) = (begun, have);
+
+		internal void Frame(double now)
+		{
+			double took = now - _before;
+			_longest = Math.Max(_longest, took);
+			if (took > 1.6 * _due && _frames > 0)
+			{
+				_late++;
+				if (++_lately == 2 && QaMost == null)
+				{
+					_lately = 0;
+					Now = Math.Max(Least, Math.Min(Now, _shown) * 2 / 3);
+				}
+			}
+			_before = now;
+			_frames++;
+		}
+
+		internal int Use(int have) => _shown = Math.Min(have, QaMost ?? Now);
+
+		internal void Drawn(double now) => _drawing += now - _before;
+
+		internal string Say(double begun)
+		{
+			if (_late == 0 && QaMost == null)
+			{
+				Now = Math.Min(Cap, Now + 8);
+			}
+			return $"{_shown} strips, {_frames} frames in {_before - begun:0} ms, {_late} late, longest {_longest:0.0} ms, {_drawing / Math.Max(1, _frames):0.00} ms each";
+		}
+
+		private static int Refresh()
+		{
+			nint dc = GetDC(IntPtr.Zero);
+			int hz = GetDeviceCaps(dc, 116);   // VREFRESH
+			ReleaseDC(IntPtr.Zero, dc);
+			return hz < 24 ? 60 : hz;
 		}
 	}
 
@@ -459,20 +557,28 @@ internal static class Genie
 		}
 	}
 
-	private static void Put(nint[] strips, System.Drawing.Size shown, Rectangle from, Rectangle icon, Rectangle screen, double p)
+	private static void Put(nint[] strips, int use, System.Drawing.Size shown, Rectangle from, Rectangle icon, Rectangle screen, double p)
 	{
 		byte strength = (byte)Math.Round(255.0 * (1.0 - Ease((p - 0.86) / 0.14)));   // it melts into the icon instead of ending on it
-		for (int i = 0; i < strips.Length; i++)
+		Span<int> at = stackalloc int[use + 1];
+		Cut(from, icon, p, shown.Height, at);
+		Piece none = new Piece { What = 8u };
+		for (int i = 0; i < strips.Length && strips[i] != IntPtr.Zero; i++)
 		{
-			Rectangle to = Strip(from, icon, p, i, strips.Length);
+			if (i >= use)
+			{
+				DwmUpdateThumbnailProperties(strips[i], ref none);
+				continue;
+			}
+			Rectangle to = Strip(from, icon, p, at[i] / (double)shown.Height, at[i + 1] / (double)shown.Height);
 			to.Offset(-screen.Left, -screen.Top);
 			Piece look = new Piece
 			{
 				What = 1u | 2u | 4u | 8u,
 				To = new Edges(to),
-				From = new Edges(Rectangle.FromLTRB(0, shown.Height * i / strips.Length, shown.Width, shown.Height * (i + 1) / strips.Length)),
+				From = new Edges(Rectangle.FromLTRB(0, at[i], shown.Width, at[i + 1])),
 				Opacity = strength,
-				Visible = to.Height > 0 ? 1 : 0
+				Visible = to.Height > 0 && at[i + 1] > at[i] ? 1 : 0
 			};
 			DwmUpdateThumbnailProperties(strips[i], ref look);
 		}
@@ -576,6 +682,9 @@ internal static class Genie
 	[DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
 	[DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int ex, string kind, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint module, nint more);
 	[DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
+	[DllImport("user32.dll")] private static extern nint GetDC(nint window);
+	[DllImport("user32.dll")] private static extern int ReleaseDC(nint window, nint dc);
+	[DllImport("gdi32.dll")] private static extern int GetDeviceCaps(nint dc, int what);
 	[DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int how);
 	[DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
 	[DllImport("user32.dll", EntryPoint = "PeekMessageW")] private static extern bool PeekMessage(out Message m, nint window, uint min, uint max, uint remove);

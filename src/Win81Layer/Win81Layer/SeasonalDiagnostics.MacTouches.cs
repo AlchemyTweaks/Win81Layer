@@ -112,7 +112,12 @@ internal static partial class SeasonalDiagnostics
 
 		// ----- a minimized window
 		System.Drawing.Rectangle from = new System.Drawing.Rectangle(300, 100, 900, 600), icon = new System.Drawing.Rectangle(940, 1020, 48, 48);
-		List<System.Drawing.Rectangle> At(double p) => Enumerable.Range(0, 60).Select(i => Genie.Strip(from, icon, p, i, 60)).ToList();
+		List<System.Drawing.Rectangle> At(double p)
+		{
+			int[] cut = new int[61];
+			Genie.Cut(from, icon, p, 600, cut);
+			return Enumerable.Range(0, 60).Select(i => Genie.Strip(from, icon, p, cut[i] / 600.0, cut[i + 1] / 600.0)).ToList();
+		}
 		bool whole = true, inside = true, joined = true;
 		for (double p = 0.0; p <= 1.0; p += 0.05)
 		{
@@ -122,7 +127,38 @@ internal static partial class SeasonalDiagnostics
 		}
 		whole = At(0.0).All(r => r.Left == 300 && r.Right == 1200) && At(0.0)[0].Top == 100 && At(0.0)[59].Bottom == 700;
 		check("pour-shape", whole && inside && joined && At(1.0).All(r => r.Height == 0 && r.Left >= 940 && r.Right <= 988) && At(0.5)[59].Width < 60 && At(0.5)[0].Width > 700, $"{At(0.5)[0].Width} and {At(0.5)[59].Width} wide half way");
-		check("pour-strips", Genie.Many(1052) == 263 && Genie.Many(60) == 24 && Genie.Many(4000) == 280, "");
+		// a whole screen: the longest step of a side, against strips of the same height
+		System.Drawing.Rectangle big = new System.Drawing.Rectangle(0, 27, 1920, 1053);
+		double cutStep = 0.0, evenStep = 0.0;
+		bool rising = true;
+		for (double p = 0.05; p < 0.95; p += 0.05)
+		{
+			int[] cut = new int[Genie.Cap + 1];
+			Genie.Cut(big, icon, p, 1053, cut);
+			rising &= cut[0] == 0 && cut[^1] == 1053 && Enumerable.Range(1, Genie.Cap).All(i => cut[i] >= cut[i - 1]);
+			System.Drawing.Rectangle[] own = Enumerable.Range(0, Genie.Cap).Where(i => cut[i + 1] > cut[i]).Select(i => Genie.Strip(big, icon, p, cut[i] / 1053.0, cut[i + 1] / 1053.0)).ToArray();
+			System.Drawing.Rectangle[] even = Enumerable.Range(0, Genie.Cap).Select(i => Genie.Strip(big, icon, p, i / (double)Genie.Cap, (i + 1.0) / Genie.Cap)).ToArray();
+			cutStep = Math.Max(cutStep, Enumerable.Range(1, own.Length - 1).Max(i => Math.Abs(own[i].Left - own[i - 1].Left)));
+			evenStep = Math.Max(evenStep, Enumerable.Range(1, even.Length - 1).Max(i => Math.Abs(even[i].Left - even[i - 1].Left)));
+		}
+		check("pour-strips", rising && cutStep < evenStep && cutStep <= 18.0, $"{Genie.Cap} strips, the longest step of a side {cutStep:0} px, cut evenly {evenStep:0} px");
+
+		// pictures that come late: fewer strips from the second one on, never too few, and more again after a turn without any
+		int[] paced = new int[4];
+		for (int i = 0; i < 3; i++)
+		{
+			Genie.Watch pace = new Genie.Watch(0.0, Genie.Cap);
+			pace.Frame(5.0);
+			pace.Frame(1005.0);
+			pace.Frame(2005.0);
+			paced[i] = pace.Use(Genie.Cap);
+		}
+		Genie.Watch calm = new Genie.Watch(0.0, Genie.Least);
+		calm.Frame(1.0);
+		calm.Say(0.0);
+		paced[3] = Genie.Now;
+		Genie.Now = Genie.Cap;
+		check("pour-pace", paced.SequenceEqual(new[] { 48, 32, 32, 40 }), string.Join(", ", paced));
 
 		// ----- taking a window of our own at its corner
 		int Grip(double x, double y, double s = 1.0) => WindowEdges.At(x, y, 900.0 * s, 600.0 * s, s);
@@ -301,6 +337,7 @@ internal static partial class SeasonalDiagnostics
 		nint window = nint.Parse(w[0]);
 		System.Drawing.Rectangle icon = new System.Drawing.Rectangle(int.Parse(w[1]) - 22, int.Parse(w[2]) - 22, 44, 44);
 		Genie.QaHow = w[3] == "genie" ? Genie.How.Pour : Genie.How.Scale;
+		Genie.QaMost = w.Length > 4 ? int.Parse(w[4]) : null;
 		SettingsStore.DiagnosticsOverride = new AppSettings { ShellLook = "Premium", DominantMode = true, TaskbarEnabled = true, MenuBar = true };
 		List<string> lines = new List<string>();
 		int shell = RegisterWindowMessageW("SHELLHOOK");
