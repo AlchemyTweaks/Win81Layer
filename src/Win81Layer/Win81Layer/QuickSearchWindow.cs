@@ -327,7 +327,7 @@ internal sealed class QuickSearchWindow : Window
 		_shake.Jump(0.0);
 		_slide.Jump(0.0);
 		_h.Jump(FieldTall);
-		_pane.Glass = GlassBack.Behind(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round((Head - Rise) * _k), (int)Math.Round(Wide * _k), (int)Math.Round((Full + Rise) * _k)), _pal.Page);
+		_pane.Take(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round((Head - Rise) * _k), (int)Math.Round(Wide * _k), (int)Math.Round((Full + Rise) * _k)), _pal.Page, _k);
 		_x.Jump(0.0);
 		_y.Jump(0.0);
 		_up.Jump(0.0);
