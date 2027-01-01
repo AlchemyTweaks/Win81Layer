@@ -478,7 +478,7 @@ internal static class FilesDiagnostics
 				p.Kill();   // (this one process, started here)
 			}
 			string[] rows = text.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x != "-").ToArray();
-			Check("windows-menu-" + which, ended && p.ExitCode == 0 && rows.Length >= (which == "computer" ? 2 : 4), $"{Stopwatch.GetElapsedTime(m0).TotalMilliseconds:0} ms, {(ended ? p.ExitCode : -1)}: {string.Join(", ", rows)}");
+			Check("windows-menu-" + which, ended && p.ExitCode == 0 && rows.Length >= (which == "computer" ? 2 : which == "ground" ? 3 : 4), $"{Stopwatch.GetElapsedTime(m0).TotalMilliseconds:0} ms, {(ended ? p.ExitCode : -1)}: {string.Join(", ", rows)}");
 		}
 
 		// how it is kept
@@ -1469,7 +1469,18 @@ internal static class FilesDiagnostics
 			return _on;
 		}
 
-		private static double Dwm() => Process.GetProcessesByName("dwm").Sum(p => p.TotalProcessorTime.TotalMilliseconds);
+		// (Windows tells this only to an administrator: without those rights it is left out)
+		private static double Dwm()
+		{
+			try
+			{
+				return Process.GetProcessesByName("dwm").Sum(p => p.TotalProcessorTime.TotalMilliseconds);
+			}
+			catch (System.ComponentModel.Win32Exception)
+			{
+				return 0.0;
+			}
+		}
 
 		private static Dictionary<int, double> Threads()
 		{

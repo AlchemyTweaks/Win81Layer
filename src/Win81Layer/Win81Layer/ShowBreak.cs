@@ -495,11 +495,7 @@ internal sealed class ShowBreak : Window
 		{
 			return;
 		}
-		if (!Activate() || GetForegroundWindow() != h)
-		{
-			uint thread = GetWindowThreadProcessId(_before, out _);
-			ForegroundBroker.Run(thread, _before, delegate { SetForegroundWindow(h); }, ForegroundBroker.TimeoutMs, () => ReferenceEquals(_now, this));
-		}
+		ShowScreen.Keys(this, h, _before, () => ReferenceEquals(_now, this));
 		StayOn.Ask(typeof(ShowBreak), true);
 	}
 
@@ -1001,7 +997,6 @@ internal sealed class ShowBreak : Window
 
 	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
 
-	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
 
 	[DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
 }

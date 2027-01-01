@@ -223,11 +223,7 @@ internal sealed class ShowWindow : Window
 		{
 			return;
 		}
-		if (!Activate() || GetForegroundWindow() != _h)
-		{
-			uint thread = GetWindowThreadProcessId(front, out _);
-			ForegroundBroker.Run(thread, front, delegate { SetForegroundWindow(_h); }, ForegroundBroker.TimeoutMs, () => !_gone);
-		}
+		ShowScreen.Keys(this, _h, front, () => !_gone);
 		_stage.Focus();
 	}
 

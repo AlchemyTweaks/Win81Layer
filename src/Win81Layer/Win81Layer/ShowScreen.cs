@@ -65,6 +65,42 @@ internal readonly record struct ShowScreen(Rectangle Px, double Scale, string Na
 	// Over everything there, or in a test below everything, and never with the keyboard.
 	internal static void Lay(nint window, Rectangle px, bool quiet) => SetWindowPos(window, quiet ? 1 : -1, px.X, px.Y, px.Width, px.Height, 0x10);
 
+	// The keyboard for a tool that was called by its key. The fingers let go of that key while the picture of the screen is made, and those
+	// letters go to the program in front: by then Windows may take that one for the program in use and refuse the front to us. Esc would
+	// then do nothing until somebody clicks. So it is asked for in three ways, each only when the one before was refused.
+	internal static void Keys(Window window, nint h, nint before, Func<bool> still)
+	{
+		string how = "at once";
+		bool own = window.Activate() && GetForegroundWindow() == h;
+		if (!own)
+		{
+			// (a movement of nothing by our own hand: with it the last input is ours, and the front may be asked for)
+			how = "after an empty movement";
+			Input[] none = new Input[1];
+			SendInput(1, none, Marshal.SizeOf<Input>());
+			own = SetForegroundWindow(h) && GetForegroundWindow() == h;
+		}
+		if (!own)
+		{
+			ForegroundBroker.Run(GetWindowThreadProcessId(before, out _), before, delegate { SetForegroundWindow(h); }, ForegroundBroker.TimeoutMs, still);
+			own = GetForegroundWindow() == h;
+			how = "beside the one before (" + ForegroundBroker.LastOutcome + ")";
+		}
+		if (!own || how != "at once")
+		{
+			Logger.Log($"[show] the keyboard {(own ? "came" : "was refused")} {how}; in front: {WindowUtil.ForegroundDescription()}");
+		}
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct Input { public int Kind; public int Gap; public int X, Y; public uint Data, Flags, Time; public nint Extra; }   // (kind 0: the mouse)
+
+	[DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] what, int size);
+
+	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+
+	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+
 	// On its place again when Windows moved it. What lies over it goes on lying over it: a break over a drawing.
 	internal static void Back(nint window, Rectangle px) => SetWindowPos(window, 0, px.X, px.Y, px.Width, px.Height, 0x14);
 
