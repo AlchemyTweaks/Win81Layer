@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -48,7 +49,7 @@ internal sealed class DesktopWallpaperSnapshot
 
 // Desktop wallpaper through the documented IDesktopWallpaper COM interface (per-monitor), with a
 // SystemParametersInfo fallback. Reads are always safe. Every setter refuses to run in read-only diagnostics.
-internal static class DesktopWallpaperApi
+internal static partial class DesktopWallpaperApi
 {
 	public const int PositionFill = 4;
 
@@ -126,6 +127,8 @@ internal static class DesktopWallpaperApi
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
 	private static extern bool SystemParametersInfoSet(uint action, uint uParam, string pvParam, uint fWinIni);
+
+	private static bool Everywhere(string path) => s_pretend != null ? s_pretend.All(path) : SystemParametersInfoSet(SPI_SETDESKWALLPAPER, 0u, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 
 	// "Set as wallpaper": the picture on every monitor, as Windows does.
 	internal static void SetPicture(string path)
@@ -237,6 +240,10 @@ internal static class DesktopWallpaperApi
 
 	private static IDesktopWallpaper Create()
 	{
+		if (s_pretend != null)
+		{
+			return s_pretend;
+		}
 		Type type = Type.GetTypeFromCLSID(DesktopWallpaperClsid, throwOnError: true)!;
 		return (IDesktopWallpaper)Activator.CreateInstance(type)!;
 	}
@@ -298,7 +305,7 @@ internal static class DesktopWallpaperApi
 		}
 		try
 		{
-			using RegistryKey? hist = Registry.CurrentUser.OpenSubKey(HistoryKey);
+			using RegistryKey? hist = s_pretend != null ? null : Registry.CurrentUser.OpenSubKey(HistoryKey);
 			if (hist?.GetValue("BackgroundType") is int bt)
 			{
 				backgroundType = bt;
@@ -428,7 +435,7 @@ internal static class DesktopWallpaperApi
 				desk?.SetValue("WallpaperStyle", "10");
 				desk?.SetValue("TileWallpaper", "0");
 			}
-			ok = SystemParametersInfoSet(SPI_SETDESKWALLPAPER, 0u, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) && SamePath(SpiWallpaper(), path);
+			ok = Everywhere(path) && SamePath(SpiWallpaper(), path);
 		}
 		catch (Exception ex)
 		{
@@ -562,6 +569,8 @@ internal static class DesktopWallpaperApi
 		GuardWrites();
 		int restored = 0;
 		int kept = 0;
+		bool others = false;          // another screen shows a picture of the user's own: nothing may go to every screen
+		string? failed = null;
 		bool allSolid = snap.Monitors.Count > 0 && snap.Monitors.All(m => string.IsNullOrEmpty(m.Path));
 		string firstPath = snap.Monitors.Select(m => m.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
 		bool allSame = snap.Monitors.Count > 0 && snap.Monitors.All(m => string.Equals(m.Path, snap.Monitors[0].Path, StringComparison.OrdinalIgnoreCase));
@@ -571,6 +580,7 @@ internal static class DesktopWallpaperApi
 			{
 				IDesktopWallpaper? dw = null;
 				bool anyOurs = false;
+				List<string> ours = new List<string>();
 				try
 				{
 					dw = Create();
@@ -585,11 +595,13 @@ internal static class DesktopWallpaperApi
 							{
 								kept++;
 							}
+							others |= now.Length > 0;
 							continue;
 						}
 						anyOurs = true;
 						if (allSolid)
 						{
+							ours.Add(id);
 							continue;
 						}
 						// A monitor connected after the snapshot (or one that had no picture of its own while others did)
@@ -597,8 +609,15 @@ internal static class DesktopWallpaperApi
 						string target = !string.IsNullOrEmpty(saved?.Path) ? saved!.Path : firstPath;
 						if (!string.IsNullOrEmpty(target))
 						{
-							dw.SetWallpaper(id, target);
-							restored++;
+							try
+							{
+								dw.SetWallpaper(id, target);
+								restored++;
+							}
+							catch (Exception ex)
+							{
+								failed = ex.Message;   // (a picture that is gone: the other screens still get theirs)
+							}
 						}
 					}
 					if (restored > 0 || (allSolid && anyOurs))
@@ -606,15 +625,23 @@ internal static class DesktopWallpaperApi
 						dw.SetPosition(snap.Position);
 						dw.SetBackgroundColor(snap.BackgroundColor);
 					}
+					if (allSolid && anyOurs && others)
+					{
+						foreach (string id in ours)
+						{
+							Plain(dw, id, snap.BackgroundColor);
+							restored++;
+						}
+					}
 				}
 				finally
 				{
 					Release(dw);
 				}
-				if (allSolid && anyOurs)
+				if (allSolid && anyOurs && !others)
 				{
 					// The user had a solid colour: clear the picture (the colour was put back above).
-					SystemParametersInfoSet(SPI_SETDESKWALLPAPER, 0u, "", SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+					Everywhere("");
 					restored++;
 				}
 			}
@@ -623,7 +650,7 @@ internal static class DesktopWallpaperApi
 				string now = SpiWallpaper();
 				if (isOurs(now))
 				{
-					SystemParametersInfoSet(SPI_SETDESKWALLPAPER, 0u, firstPath, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+					Everywhere(firstPath);
 					restored++;
 				}
 				else
@@ -633,8 +660,13 @@ internal static class DesktopWallpaperApi
 			}
 			if (restored > 0)
 			{
-				RestoreStyle(snap, allSame ? firstPath : null);
+				RestoreStyle(snap, allSame && !others ? firstPath : null);
 				RestoreHistory(snap, isOurs);
+			}
+			if (failed != null)
+			{
+				Logger.Log("Seasonal: a screen did not get its picture back: " + failed);
+				return "failed:" + failed;
 			}
 		}
 		catch (Exception ex)
@@ -647,6 +679,114 @@ internal static class DesktopWallpaperApi
 			return "kept-user";
 		}
 		return kept > 0 ? "partial" : "restored";
+	}
+
+	// One screen without a picture, while another shows one: Windows clears only all of them at once, so where it does not take
+	// an empty name the screen gets a small picture of the one colour.
+	private static void Plain(IDesktopWallpaper dw, string id, uint colour)
+	{
+		try
+		{
+			dw.SetWallpaper(id, "");
+			if (SafeGet(dw, id).Length == 0)
+			{
+				return;
+			}
+		}
+		catch
+		{
+		}
+		Directory.CreateDirectory(OwnArt.UserFolder);
+		string file = Path.Combine(OwnArt.UserFolder, $"colour-{colour & 0xFFFFFF:X6}.png");
+		if (!File.Exists(file))
+		{
+			byte[] all = new byte[64 * 64 * 4];
+			for (int i = 0; i < all.Length; i += 4)
+			{
+				(all[i], all[i + 1], all[i + 2], all[i + 3]) = ((byte)(colour >> 16), (byte)(colour >> 8), (byte)colour, 255);
+			}
+			System.Windows.Media.Imaging.PngBitmapEncoder png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+			png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(64, 64, 96.0, 96.0, System.Windows.Media.PixelFormats.Bgr32, null, all, 256)));
+			using FileStream to = File.Create(file);
+			png.Save(to);
+		}
+		dw.SetWallpaper(id, file);
+	}
+
+	// The name of a file that will still hold this picture after another was set: its own, or a copy in "folder" when Windows
+	// writes over it (its Themes folder) or when it is gone and only Windows' own copy is left.
+	internal static string Lasting(string path, string folder, string? themes = null)
+	{
+		if (string.IsNullOrEmpty(path))
+		{
+			return path;
+		}
+		try
+		{
+			themes ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes");
+			bool there = File.Exists(path);
+			if (there && !Path.GetFullPath(path).StartsWith(themes + "\\", StringComparison.OrdinalIgnoreCase))
+			{
+				return path;
+			}
+			string? from = there ? path : WindowsCopyOf(path, themes);
+			if (from == null)
+			{
+				return path;
+			}
+			Directory.CreateDirectory(folder);
+			string copy = Path.Combine(folder, $"{Guid.NewGuid():N}{ExtensionOf(from, path)}");
+			File.Copy(from, copy);
+			return copy;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Desktop picture: no copy of the user's own could be kept: " + ex.Message);
+			return path;
+		}
+	}
+
+	// Windows keeps what it shows: one file for every screen, or one for each, and the name it came from in the registry.
+	private static string? WindowsCopyOf(string path, string themes)
+	{
+		using RegistryKey? desk = Registry.CurrentUser.OpenSubKey(DesktopKey);
+		foreach (string name in desk?.GetValueNames() ?? Array.Empty<string>())
+		{
+			if (name.StartsWith("TranscodedImageCache", StringComparison.OrdinalIgnoreCase) && SamePath(NameIn(desk!.GetValue(name) as byte[]), path))
+			{
+				string file = Path.Combine(themes, name.Length > 20 ? "Transcoded" + name[20..] : "TranscodedWallpaper");
+				if (File.Exists(file))
+				{
+					return file;
+				}
+			}
+		}
+		return null;
+	}
+
+	internal static string NameIn(byte[]? cache)
+	{
+		if (cache == null || cache.Length < 26)
+		{
+			return "";
+		}
+		string all = System.Text.Encoding.Unicode.GetString(cache, 24, (cache.Length - 24) & ~1);
+		int end = all.IndexOf('\0');
+		return end < 0 ? all : all[..end];
+	}
+
+	// Windows' copies have no ending; the first bytes say what they are.
+	internal static string ExtensionOf(string file, string named)
+	{
+		byte[] head = new byte[4];
+		using (FileStream fs = File.OpenRead(file))
+		{
+			if (fs.ReadAtLeast(head, 4, throwOnEndOfStream: false) < 4)
+			{
+				return Path.GetExtension(named);
+			}
+		}
+		return head[0] == 0x89 && head[1] == 0x50 ? ".png" : head[0] == 0xFF && head[1] == 0xD8 ? ".jpg" : head[0] == 0x42 && head[1] == 0x4D ? ".bmp" : Path.GetExtension(named) is { Length: > 0 } e ? e : ".jpg";
 	}
 
 	private static string SafeGet(IDesktopWallpaper dw, string id)
@@ -665,6 +805,10 @@ internal static class DesktopWallpaperApi
 	// every monitor shared one picture, write the exact snapshot values back and re-issue the change.
 	private static void RestoreStyle(DesktopWallpaperSnapshot snap, string? samePath)
 	{
+		if (s_pretend != null)
+		{
+			return;
+		}
 		try
 		{
 			using RegistryKey? desk = Registry.CurrentUser.OpenSubKey(DesktopKey, writable: true);
@@ -688,7 +832,7 @@ internal static class DesktopWallpaperApi
 			{
 				desk.SetValue("TileWallpaper", snap.RegTileWallpaper);
 			}
-			SystemParametersInfoSet(SPI_SETDESKWALLPAPER, 0u, samePath, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+			Everywhere(samePath);
 		}
 		catch (Exception ex)
 		{
@@ -699,6 +843,10 @@ internal static class DesktopWallpaperApi
 	// Cosmetic: the Settings app's recent-pictures row. Only touched when it now lists a seasonal file.
 	private static void RestoreHistory(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs)
 	{
+		if (s_pretend != null)
+		{
+			return;
+		}
 		try
 		{
 			using RegistryKey? hist = Registry.CurrentUser.OpenSubKey(HistoryKey, writable: true);
@@ -788,7 +936,7 @@ internal static class DesktopWallpaperApi
 
 	private static void GuardWrites()
 	{
-		if (SettingsStore.ReadOnlyDiagnostics)
+		if (SettingsStore.ReadOnlyDiagnostics && s_pretend == null)
 		{
 			throw new InvalidOperationException("Desktop wallpaper changes are disabled in read-only diagnostics mode.");
 		}

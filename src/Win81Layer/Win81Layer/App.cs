@@ -501,6 +501,7 @@ public partial class App : System.Windows.Application
 
 	public void ApplyTaskbarEnabled(bool on)
 	{
+		try { TraySymbols.Reload(); } catch { }   // (without our bar the style is another one, and with it the signs)
 		// The icons beside the clock belong to whichever bar is on.
 		try { if (on && !_safeMode && !SettingsStore.ReadOnlyDiagnostics) { TrayHostService.Start(); } } catch { }
 		try { if (_taskbar != null) { if (on) { _taskbar.Activate(); } else { _taskbar.Deactivate(); } } } catch { }

@@ -107,7 +107,7 @@ public partial class PcSettingsWindow
 			});
 		}
 		back = HubButton("Put my picture back", delegate { Work(OwnArt.PutBack); });
-		back.Visibility = OwnArt.CanPutBack ? Visibility.Visible : Visibility.Collapsed;
+		back.Visibility = OwnArt.CanPutBack && shown.Any(OwnArt.IsOurs) ? Visibility.Visible : Visibility.Collapsed;
 		back.VerticalAlignment = VerticalAlignment.Center;
 		back.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
 		DockPanel top = new DockPanel();
@@ -154,7 +154,7 @@ public partial class PcSettingsWindow
 				tile.ContextMenuOpening += delegate(object _, ContextMenuEventArgs e)
 				{
 					e.Handled = true;
-					ContextMenu list = new ContextMenu { PlacementTarget = tile, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint, Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
+					ContextMenu list = new ContextMenu { PlacementTarget = tile, Placement = e.CursorLeft < 0.0 ? System.Windows.Controls.Primitives.PlacementMode.Bottom : System.Windows.Controls.Primitives.PlacementMode.MousePoint, Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
 					menu(list);
 					list.IsOpen = true;
 				};

@@ -209,17 +209,26 @@ if($Do -eq 'uninstall'){
   for($i=0;$i -lt 30 -and -not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s });$i++){ Start-Sleep -Milliseconds 500 }
   if(-not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s })){ Start-Process explorer.exe }
   foreach($x in $live,"$live.prev","$live.new","$live.bad"){ if(Test-Path $x){ for($i=0;$i -lt 5;$i++){ try { Remove-Item -LiteralPath $x -Recurse -Force; break } catch { Start-Sleep -Milliseconds 600 } }; if(Test-Path $x){ $good=$false; Say "  still there (in use): $x" } } }
-  # the pictures: only those on our own list, and never the one that is on the desktop
-  if(Test-Path "$web\pictures.json"){
-    try {
-      $shown=@((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper); $stays=$false
+  # what the screens show: Windows notes one name for all of them, or one for each
+  $desk=Get-Item 'HKCU:\Control Panel\Desktop'; $shown=@($desk.GetValue('WallPaper'))
+  foreach($n in @($desk.GetValueNames() | Where-Object { $_ -like 'TranscodedImageCache*' })){ $b=$desk.GetValue($n); if($b -is [byte[]] -and $b.Length -gt 26){ $shown+=([Text.Encoding]::Unicode.GetString($b,24,$b.Length-24) -split "`0")[0] } }
+  # the pictures: only those on our own list, never one that is on a screen, and not while another user of this PC has the shell
+  $others=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\*' -ErrorAction SilentlyContinue | Where-Object { $_.ProfileImagePath -and $_.ProfileImagePath -ne $env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $_.ProfileImagePath 'Win81Layer\before.json')) }).Count
+  if($others -and -not $gaveUp -and (Test-Path "$web\pictures.json")){ Say "  the desktop pictures stay for the other users: $web" }
+  if(-not $gaveUp -and -not $others -and (Test-Path "$web\pictures.json")){
+    try { $stays=$false
       foreach($p in @(Get-Content "$web\pictures.json" -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })){
         $f=Join-Path $web ([IO.Path]::GetFileName($p.file)); if(-not (Test-Path -LiteralPath $f)){ continue }
         if($shown -contains $f){ $stays=$true; Say "  on your desktop, so it stays: $f"; continue }
         Remove-Item -LiteralPath $f -Force }
       Remove-Item -LiteralPath "$web\pictures.json" -Force
       if(-not $stays -and -not (Get-ChildItem -LiteralPath $web -Force)){ Remove-Item -LiteralPath $web -Force } } catch { $good=$false; Say "  NOT taken away: $web ($($_.Exception.Message))" } }
-  if($RemoveSettings -and (Test-Path $data)){ Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue; Say '  your settings of the shell are gone too' }
+  if($RemoveSettings -and (Test-Path $data)){
+    # (a copy of your own desktop picture that is on a screen now is not a setting)
+    $own=@($shown | Where-Object { $_ -like "$data\pictures-own\*" }).Count
+    Get-ChildItem -LiteralPath $data -Force | Where-Object { -not ($own -and $_.Name -eq 'pictures-own') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if($own){ Say "  your desktop picture stays in $data\pictures-own" } else { Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
+    Say '  your settings of the shell are gone too' }
   if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
   if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }
     if((Test-Path $homeDir) -and -not (Get-ChildItem -LiteralPath $homeDir -Force)){ Remove-Item -LiteralPath $homeDir -Force -ErrorAction SilentlyContinue }

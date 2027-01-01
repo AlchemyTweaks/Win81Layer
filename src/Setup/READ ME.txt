@@ -13,6 +13,9 @@ What the installation changes
   - its bar and Start menu take the place of Windows' own while it runs
   - folders open in its own windows, also from the desktop and from other programs, only when you
     choose its file windows in its settings
+  - texts, photos, music and films open in its own programs, and its notepad takes the place of
+    Windows' own, only when you choose so in its settings, each by itself
+  - its desktop pictures: C:\Windows\Web\Alchemy. Your own desktop picture is not changed
   - icons, sounds, pointers and colours of Windows, only when you choose others in its settings
     (or when your own look came with this package: a folder named "look" beside Install.cmd)
 What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not

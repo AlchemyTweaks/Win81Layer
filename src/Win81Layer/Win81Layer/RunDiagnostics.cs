@@ -153,6 +153,7 @@ internal static class RunDiagnostics
 			t.Check("The collection: only files of its own folder", all.Length == 2 && all[1].Group == WebPictures.Groups[^1], string.Join(", ", all.Select(i => i.Name + " in " + i.Group)));
 			t.Check("The collection: the style's own first, light by day", day == "Two,One" && night == "One,Two" && eleven == "One", $"{day} / {night} / {eleven}");
 			t.Check("The collection is ours", OwnArt.IsOurs(all[0].Path) && !OwnArt.IsMade(all[0].Path) && !OwnArt.IsOurs(@"C:\Windows\Web\Wallpaper\Windows\img0.jpg"));
+			OwnArtDiagnostics.Run(t, all.Select(i => i.Path).ToArray());
 			File.WriteAllText(Path.Combine(dir, "pictures.json"), "{ not a list");
 			t.Check("The collection: a broken list shows none", WebPictures.All().Length == 0);
 			if (Environment.GetEnvironmentVariable("WIN81LAYER_WEB") is { Length: > 0 } real)

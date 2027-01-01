@@ -50,7 +50,17 @@ internal static class PutAllBack
 		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
 		Step("rescue shortcut", () => { bool had = File.Exists(Rescue.ShortcutPath); Rescue.KeepShortcut(false); return had ? "gone" : "never made"; });
-		Step("desktop picture", () => OwnArt.CanPutBack ? OwnArt.PutBack() is { Length: > 0 } no ? throw new InvalidOperationException(no) : "your own" : "never changed");
+		Step("desktop picture", () =>
+		{
+			bool had = OwnArt.CanPutBack || WallpaperModule.Changed;
+			string no = OwnArt.CanPutBack ? OwnArt.PutBack() : "";
+			// (the picture of Windows 8.1 over one of ours, or the other way round: each way back leads to the one below it)
+			if (WallpaperModule.Changed && WallpaperModule.Revert() && OwnArt.CanPutBack)
+			{
+				no = OwnArt.PutBack();
+			}
+			return no.Length > 0 ? throw new InvalidOperationException(no) : had ? "your own" : "never changed";
+		});
 		Step("free area of the screens", () => { TaskbarWorkArea.Restore(); return ""; });
 		Step("Windows' taskbar", () => { AppBar.ShowNativeTaskbar(); return ""; });
 		Step("Windows' memory savers", () =>

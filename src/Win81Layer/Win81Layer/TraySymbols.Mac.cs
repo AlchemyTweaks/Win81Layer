@@ -139,7 +139,7 @@ internal static partial class TraySymbols
 		}
 		for (int i = 0; i < 3; i++)
 		{
-			Fill(i < bars ? full : faint, ink, Fan(i));
+			Fill(i < Math.Clamp(bars, 1, 3) ? full : faint, ink, Fan(i));
 		}
 	});
 

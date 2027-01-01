@@ -3512,6 +3512,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ClockText.MinWidth = 0.0;
 			ClockText.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
 			ClockText.Margin = new Thickness(0.0, 8.0, 0.0, 6.0);
+			ApplyClockText();   // (the one bar: the time over the date here, both in one line at the bottom)
 			ClockTime.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
 			ClockDate.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
 		}

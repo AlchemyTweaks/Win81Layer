@@ -30,6 +30,8 @@ public static class WallpaperModule
 
 	public static bool AssetAvailable => File.Exists(AssetPath);
 
+	internal static bool Changed => File.Exists(SnapshotPath);
+
 	public static bool Apply()
 	{
 		if (SeasonalTheme.OwnsDesktopWallpaper)

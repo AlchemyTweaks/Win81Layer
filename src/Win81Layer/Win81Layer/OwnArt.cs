@@ -382,7 +382,11 @@ internal static class OwnArt
 
 	// ----- on the desktop
 
-	internal static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "pictures");
+	internal static string? HomeForTest;
+
+	private static string Home => HomeForTest ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer");
+
+	internal static string Folder => Path.Combine(Home, "pictures");
 
 	private static string BeforeFile => Path.Combine(Folder, "before.json");
 
@@ -432,7 +436,10 @@ internal static class OwnArt
 	// What is there is kept before the first of ours is set; the words say why none can be.
 	private static string Keep()
 	{
-		SettingsGuard.ThrowIfReadOnly("the desktop picture");
+		if (HomeForTest == null)
+		{
+			SettingsGuard.ThrowIfReadOnly("the desktop picture");
+		}
 		if (SeasonalTheme.OwnsDesktopWallpaper)
 		{
 			return "Dark rest has a picture of its own. Choose Light or Dark first.";
@@ -443,17 +450,100 @@ internal static class OwnArt
 		{
 			return "Your desktop shows a " + skip + ", which could not be put back. Choose a picture in Windows' settings first.";
 		}
-		if (!now.Monitors.Any(m => IsOurs(m.Path)))
+		DesktopWallpaperSnapshot? before = Noted();
+		for (int i = 0; i < now.Monitors.Count; i++)
 		{
-			File.WriteAllText(BeforeFile, JsonSerializer.Serialize(now));
+			if (!IsOurs(now.Monitors[i].Path))
+			{
+				now.Monitors[i].Path = DesktopWallpaperApi.Lasting(now.Monitors[i].Path, UserFolder);
+			}
+		}
+		if (Merge(before, now, IsOurs) is DesktopWallpaperSnapshot note)
+		{
+			Note(note);
+			Sweep(note, now);
 		}
 		return "";
 	}
 
+	// Copies of the user's own pictures whose file Windows writes over or that is gone; apart from ours, so none is taken for one.
+	internal static string UserFolder => Path.Combine(Home, "pictures-own");
+
+	private static DesktopWallpaperSnapshot? Noted()
+	{
+		try
+		{
+			return File.Exists(BeforeFile) ? JsonSerializer.Deserialize<DesktopWallpaperSnapshot>(File.ReadAllText(BeforeFile)) : null;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Desktop picture: the note of what was there cannot be read: " + ex.Message);
+			return null;
+		}
+	}
+
+	private static void Note(DesktopWallpaperSnapshot note)
+	{
+		File.WriteAllText(BeforeFile + ".new", JsonSerializer.Serialize(note));
+		File.Move(BeforeFile + ".new", BeforeFile, overwrite: true);
+	}
+
+	// What is to be put back, screen by screen: one that shows a picture of the user's own is noted as it is now, one that shows
+	// ours or is not connected keeps what was noted for it. Null: there is nothing of the user's own to note.
+	internal static DesktopWallpaperSnapshot? Merge(DesktopWallpaperSnapshot? before, DesktopWallpaperSnapshot now, Func<string?, bool> isOurs)
+	{
+		static bool Same(MonitorWallpaper a, MonitorWallpaper b) => string.Equals(a.MonitorId, b.MonitorId, StringComparison.OrdinalIgnoreCase);
+		List<MonitorWallpaper> own = now.Monitors.Where(m => !isOurs(m.Path)).ToList();
+		bool some = own.Count < now.Monitors.Count;
+		if (some && before == null && own.Count == 0)
+		{
+			return null;
+		}
+		// (the place of the picture and the colour are of the whole desktop: with one of ours on it they are the noted ones)
+		DesktopWallpaperSnapshot note = (some && before != null ? before : now).Clone();
+		note.Monitors = own.Select(m => new MonitorWallpaper { MonitorId = m.MonitorId, Path = m.Path }).ToList();
+		foreach (MonitorWallpaper m in before?.Monitors ?? new List<MonitorWallpaper>())
+		{
+			if (!note.Monitors.Any(x => Same(x, m)) && !isOurs(m.Path))
+			{
+				note.Monitors.Add(new MonitorWallpaper { MonitorId = m.MonitorId, Path = m.Path });
+			}
+		}
+		return note;
+	}
+
+	// Copies nobody needs any more.
+	private static void Sweep(DesktopWallpaperSnapshot note, DesktopWallpaperSnapshot now)
+	{
+		try
+		{
+			if (!Directory.Exists(UserFolder))
+			{
+				return;
+			}
+			HashSet<string> needed = new HashSet<string>(note.Monitors.Concat(now.Monitors).Select(m => m.Path), StringComparer.OrdinalIgnoreCase);
+			foreach (string file in Directory.GetFiles(UserFolder).Where(f => !needed.Contains(f)))
+			{
+				File.Delete(file);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Desktop picture: old copies stay: " + ex.Message);
+		}
+	}
+
 	internal static string PutBack()
 	{
-		SettingsGuard.ThrowIfReadOnly("the desktop picture");
-		if (!CanPutBack || JsonSerializer.Deserialize<DesktopWallpaperSnapshot>(File.ReadAllText(BeforeFile)) is not DesktopWallpaperSnapshot before)
+		if (HomeForTest == null)
+		{
+			SettingsGuard.ThrowIfReadOnly("the desktop picture");
+		}
+		if (SeasonalTheme.OwnsDesktopWallpaper)
+		{
+			return "Dark rest has a picture of its own. Choose Light or Dark first.";
+		}
+		if (Noted() is not DesktopWallpaperSnapshot before)
 		{
 			return "There is nothing to put back.";
 		}
@@ -462,7 +552,13 @@ internal static class OwnArt
 		{
 			return "Windows did not take the picture.";
 		}
-		File.Delete(BeforeFile);
+		// The note goes when each screen in it has its own again. One that is not connected now still waits for its picture, and a
+		// desktop with nothing of ours on it (the picture of another style, say) had nothing to take.
+		HashSet<string> here = new HashSet<string>(DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.MonitorId), StringComparer.OrdinalIgnoreCase);
+		if (how != "kept-user" && before.Monitors.All(m => here.Contains(m.MonitorId)))
+		{
+			File.Delete(BeforeFile);
+		}
 		return "";
 	}
 }

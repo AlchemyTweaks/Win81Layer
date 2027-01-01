@@ -31,8 +31,62 @@ internal static class VmDiagnostics
 			Service(t);
 			return;
 		}
+		if (t.More[0] == "pictures")
+		{
+			Pictures(t);
+			return;
+		}
 		Services(t);
 		Tasks(t);
+	}
+
+	// The user's own desktop picture, with Windows itself: it comes back also when its file is gone, and a plain colour too.
+	private static void Pictures(AppsDiagnostics.Test t)
+	{
+		bool was = SettingsStore.ReadOnlyDiagnostics;
+		SettingsStore.ReadOnlyDiagnostics = false;
+		try
+		{
+			string mine = Path.Combine(t.Out, "mine.jpg"), two = Path.Combine(t.Out, "two.jpg");
+			foreach ((string file, int art) in new[] { (mine, 1), (two, 3) })
+			{
+				System.Windows.Media.Imaging.JpegBitmapEncoder jpg = new System.Windows.Media.Imaging.JpegBitmapEncoder();
+				jpg.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(OwnArt.Picture(OwnArt.All[art], 1280, 720)));
+				using FileStream to = File.Create(file);
+				jpg.Save(to);
+			}
+			string[] ours = WebPictures.All().Select(i => i.Path).ToArray();
+			t.Check("the collection is in its place", ours.Length > 0, ours.Length + " in " + WebPictures.Folder);
+			string Now() => string.Join(" ", DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.Path));
+			string One(Action before)
+			{
+				string a = ours.Length > 0 ? OwnArt.SetFile(ours[0]) : OwnArt.Set(OwnArt.All[0]);
+				string shown = Now();
+				before();
+				string b = OwnArt.PutBack();
+				return (a + b).Length > 0 ? "said: " + a + b : shown == Now() ? "nothing changed: " + shown : "";
+			}
+			DesktopWallpaperApi.SetAll(mine);
+			string said = One(() => { });
+			t.Check("an own picture comes back", said == "" && Now().Equals(mine, StringComparison.OrdinalIgnoreCase), said + " " + Now());
+			DesktopWallpaperApi.SetAll(two);
+			System.Threading.Thread.Sleep(3000);
+			File.Delete(two);
+			said = One(() => { });
+			t.Check("an own picture whose file is gone comes back", said == "" && Now().StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.Exists(Now()), said + " " + Now());
+			DesktopWallpaperApi.SetAll(mine);
+			said = One(() => DesktopWallpaperApi.SetPicture(mine));
+			t.Check("what was chosen since stays", Now().Equals(mine, StringComparison.OrdinalIgnoreCase), said + " " + Now());
+			DesktopWallpaperApi.SetPlain();
+			System.Threading.Thread.Sleep(1000);
+			string plain = Now();
+			said = One(() => { });
+			t.Check("a plain colour comes back", said == "" && plain.Trim().Length == 0 && Now() == plain, said + " [" + plain + "] [" + Now() + "]");
+		}
+		finally
+		{
+			SettingsStore.ReadOnlyDiagnostics = was;
+		}
 	}
 
 	// The window of the services, with the ones of this machine.
