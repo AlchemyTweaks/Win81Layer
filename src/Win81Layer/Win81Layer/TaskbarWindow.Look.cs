@@ -225,7 +225,7 @@ public partial class TaskbarWindow
 		base.Resources["TB.BtnRunning"] = Brushes.Transparent;
 		base.Resources["TB.GlyphHover"] = Lift(1, day);
 		base.Resources["TB.GlyphPressed"] = Lift(3, day);
-		if (Magnifies)
+		if (Magnifies && !Motion.Still)   // (with reduced motion no icon grows: then it has a wash as elsewhere)
 		{
 			// the icon itself answers the mouse, and in a dock the dot tells which app is in front
 			base.Resources["TB.BtnHover"] = Brushes.Transparent;
