@@ -75,13 +75,14 @@ internal static partial class SeekDiagnostics
 		{
 			m.Add(30 + i * 3, Volume.Root, ("file " + i + (i % 9 == 0 ? " Έκθεση" : "") + ".txt").AsSpan(), default(NamesFile.Trait));
 		}
+		Mixed(m);
 		m.Place();
-		m.Write(folder, 'Y', 1, 0, 0);
+		m.Write(folder, 'Y', 1, 0, Disk);
 		string path = NamesFile.Latest(folder, 'Y')!;
 		bool opens;
 		using (NamesFile? f = NamesFile.Open(path))
 		{
-			opens = f is { Count: 300 };
+			opens = f?.Count == m.Count;
 		}
 		byte[] all = File.ReadAllBytes(path);
 		bool Whole(byte[] b)
@@ -118,6 +119,7 @@ internal static partial class SeekDiagnostics
 			t.Check("nor are sizes that were cut short", good && !SeekFacts.Whole(head, p));
 		}
 		File.Delete(bad);
+		Chosen(t, folder);
 		File.Delete(path);
 		Directory.Delete(folder);
 	}
@@ -544,6 +546,32 @@ internal static partial class SeekDiagnostics
 			bool aged = t.Until(() => w.QaOffers.AtFoot && w.QaRight.StartsWith("Names as of", StringComparison.Ordinal));
 			t.Check("without the rights: it is said, and the helper alone is offered them", said && none && quiet && offered && no && there && risen.All(r => r == "cd") && risen.Count == 2 && !w.QaOffers.InList, $"{said} {none} {quiet} {offered} {no} {there} {string.Join(",", risen)}");
 			t.Check("lists that cannot be kept up to date say from when they are", aged, w.QaRight);
+
+			// one drive has a list, the other one none: both is said, and after the helper was there it has been read or it cannot be
+			SeekEngine before = w.QaEngine;
+			w.Close();
+			t.Until(() => before.QaGone);
+			SeekBase.QaAway = new HashSet<char> { 'D' };
+			bool comes = false;
+			FileNamesHelper.QaRise = (_, _) =>
+			{
+				SeekBase.QaAway = comes ? null : SeekBase.QaAway;
+				return true;
+			};
+			w = t.Show(new SeekWindow("report", StyleKind.Mac, true, made.Folder, new[] { 'C', 'D' }), 640.0, 420.0);
+			bool Foot(string end) => t.Until(() => w.QaOffers.AtFoot && w.QaRight.StartsWith("Names as of", StringComparison.Ordinal) && (end.Length == 0 ? !w.QaRight.Contains("D:") : w.QaRight.EndsWith(". D: " + end, StringComparison.Ordinal)));
+			bool first = Foot("was not read yet");
+			string said1 = w.QaRight;
+			w.QaPress(Key.R, ctrl: true);
+			bool tried = Foot("could not be read");
+			string said2 = w.QaRight;
+			w.QaPress(Key.R, ctrl: true);
+			t.Rest(200);
+			bool stays = Foot("could not be read");
+			comes = true;
+			w.QaPress(Key.R, ctrl: true);
+			bool whole = Foot("");
+			t.Check("one drive without a list: from when the others are is still said, and what the helper could not read is not called unread", first && tried && stays && whole, $"{said1} / {said2} / {stays} / {w.QaRight}");
 		}
 		finally
 		{

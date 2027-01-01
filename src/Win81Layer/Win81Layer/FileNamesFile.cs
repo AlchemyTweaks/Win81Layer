@@ -27,7 +27,7 @@ internal sealed unsafe class NamesFile : IDisposable
 		public uint Magic, Version;
 		public int Count, Wide;
 		public ulong Journal;
-		public long Next, NameBytes, WideBytes, Made, Left;
+		public long Next, NameBytes, WideBytes, Made, Disk;   // Disk: the serial number of the disk; 0: not known (always so in lists from before it was written)
 	}
 
 	private const uint Magic = 0x534D414E, Version = 2, Oldest = 1;   // (1: the same file, with other places for some folders; it is made new in a quiet minute)
@@ -65,7 +65,8 @@ internal sealed unsafe class NamesFile : IDisposable
 
 	private static long SizeOf(in Header h) => sizeof(Header) + 4L * h.Count * 4 + 4 + 4L * h.Wide * 2 + 4 + h.NameBytes + h.WideBytes;
 
-	internal static NamesFile? Open(string path)
+	// letter: the drive it is wanted for; a list of another disk that had this letter once is none then.
+	internal static NamesFile? Open(string path, char letter = '\0')
 	{
 		MemoryMappedFile? map = null;
 		MemoryMappedViewAccessor? view = null;
@@ -83,7 +84,7 @@ internal sealed unsafe class NamesFile : IDisposable
 			byte* p = null;
 			view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
 			Header h = *(Header*)p;
-			if (h.Magic != Magic || h.Version is < Oldest or > Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size || !Whole(p))
+			if (h.Magic != Magic || h.Version is < Oldest or > Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size || !Whole(p) || (letter != '\0' && !Fits(h, letter)))
 			{
 				view.SafeMemoryMappedViewHandle.ReleasePointer();
 				view.Dispose();
@@ -115,6 +116,9 @@ internal sealed unsafe class NamesFile : IDisposable
 	}
 
 	internal static bool Old(Header h) => h.Version < Version;
+
+	// Two backup disks can take turns as E:. Asked without any rights; where one of the two numbers is not known the list is taken as it is.
+	internal static bool Fits(in Header h, char letter) => h.Disk == 0L || Volume.Serial(letter) is not uint now || now == h.Disk;
 
 	// Only its first lines, to see how old it is.
 	internal static Header? Peek(string path)
@@ -304,7 +308,7 @@ internal sealed unsafe class NamesFile : IDisposable
 			}
 		}
 
-		internal void Write(string folder, char letter, ulong journal, long next, long left)
+		internal void Write(string folder, char letter, ulong journal, long next, long disk)
 		{
 			List<uint> wideIndex = new List<uint>(), wideAt = new List<uint>();
 			MemoryStream wide = new MemoryStream();
@@ -319,7 +323,7 @@ internal sealed unsafe class NamesFile : IDisposable
 				}
 			}
 			wideAt.Add((uint)wide.Length);
-			Header h = new Header { Magic = Magic, Version = Version, Count = Count, Wide = wideIndex.Count, Journal = journal, Next = next, NameBytes = Bytes, WideBytes = wide.Length, Made = DateTime.UtcNow.Ticks, Left = left };
+			Header h = new Header { Magic = Magic, Version = Version, Count = Count, Wide = wideIndex.Count, Journal = journal, Next = next, NameBytes = Bytes, WideBytes = wide.Length, Made = DateTime.UtcNow.Ticks, Disk = disk };
 			Directory.CreateDirectory(folder);
 			string? last = Latest(folder, letter);
 			long number = last == null ? 1 : long.Parse(global::System.IO.Path.GetFileNameWithoutExtension(last).AsSpan(2)) + 1;
@@ -389,6 +393,19 @@ internal static unsafe class Volume
 	internal struct JournalFacts { public ulong Id; public long First, Next, Most; }
 
 	internal static SafeFileHandle Open(char letter) => CreateFileW(@"\\.\" + letter + ":", 0x80000000u, 7u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+
+	internal static Func<char, uint?>? QaSerial;   // the tests: disks that are made up
+
+	// The number a disk got when it was formatted. null: it does not say one.
+	internal static uint? Serial(char letter)
+	{
+		if (QaSerial != null)
+		{
+			return QaSerial(letter);
+		}
+		uint serial;
+		return GetVolumeInformationW(letter + ":\\", null, 0u, &serial, null, null, null, 0u) && serial != 0u ? serial : null;
+	}
 
 	internal static bool Journal(SafeFileHandle volume, out JournalFacts facts)
 	{
@@ -530,6 +547,7 @@ internal static unsafe class Volume
 		}
 	}
 
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool GetVolumeInformationW(string root, char* name, uint nameRoom, uint* serial, uint* longest, uint* flags, char* system, uint systemRoom);
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
 	[DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(SafeFileHandle device, uint code, void* input, uint inputSize, void* output, uint outputSize, out uint got, nint overlapped);
 }

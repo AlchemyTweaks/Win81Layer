@@ -62,6 +62,12 @@ internal sealed unsafe class FileNames : IDisposable
 					return Array.Empty<char>();
 				}
 				Drive? old = _drives.Find(d => d.Letter == letter);
+				if (old != null && !NamesFile.Fits(old.File.Head, letter))
+				{
+					_drives.Remove(old);   // (another disk has the letter now)
+					old.File.Dispose();
+					old = null;
+				}
 				string? file = NamesFile.Latest(Folder, letter);
 				if (file == null)
 				{
@@ -69,7 +75,7 @@ internal sealed unsafe class FileNames : IDisposable
 				}
 				else if (old == null || !string.Equals(old.File.Path, file, StringComparison.OrdinalIgnoreCase))
 				{
-					NamesFile? names = NamesFile.Open(file);
+					NamesFile? names = NamesFile.Open(file, letter);
 					if (names == null)
 					{
 						missing.Add(letter);

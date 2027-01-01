@@ -101,7 +101,7 @@ internal static class FileNamesHelper
 		using (SeekFacts.Step facts = new SeekFacts.Step(folder, asked))
 		{
 			part.Restart();
-			made.Write(folder, letter, j.Id, j.Next, 0);
+			made.Write(folder, letter, j.Id, j.Next, Volume.Serial(letter) ?? 0u);
 			QaSaid?.Invoke($"{letter} names written in {part.ElapsedMilliseconds}");
 			made = null!;   // (as much memory as the names take: what follows needs some of its own)
 			string more = facts.After(folder, letter, volume, j.Id, j.First);

@@ -133,7 +133,7 @@ internal sealed unsafe class SeekBase : IDisposable
 		List<Drive> drives = new List<Drive>();
 		foreach (char letter in letters)
 		{
-			if (QaAway?.Contains(letter) == true || NamesFile.Latest(folder, letter) is not string path || NamesFile.Open(path) is not NamesFile names)
+			if (QaAway?.Contains(letter) == true || NamesFile.Latest(folder, letter) is not string path || NamesFile.Open(path, letter) is not NamesFile names)
 			{
 				b.Missing.Add(letter);
 				continue;
@@ -298,6 +298,19 @@ internal sealed unsafe class SeekBase : IDisposable
 		}
 		Drive d = DriveOf(r);
 		return d.Names.Name(r - d.Base);
+	}
+
+	// The same letter for letter, without a text being made of it.
+	internal ReadOnlySpan<byte> Raw(int r)
+	{
+		if (r >= Total)
+		{
+			Item i = Items[r - Total];
+			return new ReadOnlySpan<byte>(i.Raw, i.RawLength);
+		}
+		Drive d = DriveOf(r);
+		uint at = d.Names.At[r - d.Base];
+		return new ReadOnlySpan<byte>(d.Names.Names + at, (int)(d.Names.At[r - d.Base + 1] - at) - 1);
 	}
 
 	internal byte Kind(int r)
@@ -723,9 +736,9 @@ internal sealed unsafe class SeekBase : IDisposable
 		s = default;
 		try
 		{
-			if (Path(r) is not string path)
+			if (Path(r) is not string path || FileShell.Odd(new[] { path }) != null)
 			{
-				return false;
+				return false;   // (not that of another file)
 			}
 			FileInfo f = new FileInfo(path);
 			if ((int)f.Attributes == -1)

@@ -238,12 +238,12 @@ internal sealed partial class SeekWindow : SmallApp
 		DockPanel.SetDock(_renew, Dock.Right);
 		_right = Text("", 12.0, L.Ink2);
 		_right.Margin = new Thickness(16.0, 0.0, 0.0, 0.0);
-		DockPanel.SetDock(_right, Dock.Right);
+		_right.HorizontalAlignment = HorizontalAlignment.Right;
 		_count = Text("", 12.0, L.Ink2);
 		AutomationProperties.SetLiveSetting(_count, AutomationLiveSetting.Polite);
 		Foot.Children.Add(_renew);
-		Foot.Children.Add(_right);
 		Foot.Children.Add(_count);
+		Foot.Children.Add(_right);   // (what is left for it: in a narrow window it is cut and not the number, and its tip has all of it)
 		Tell();
 	}
 
@@ -304,9 +304,11 @@ internal sealed partial class SeekWindow : SmallApp
 			}
 			string said = _words.Trim();
 			string where = (_group > 0 ? " in " + SeekGroups.List[_group].Name : "") + (_drive != 0 ? " on " + _drive + ":" : "");
-			return (said.Length > 0 ? "Nothing found for \u201C" + said + "\u201D" + where : "Nothing" + where) + (where.Length > 0 ? "\nCtrl+0 looks everywhere" : "") + (_unread.Length > 0 ? "\n" + _unread : "");
+			return (said.Length > 0 ? "Nothing found for \u201C" + said + "\u201D" + where : "Nothing" + where) + (where.Length > 0 ? "\nCtrl+0 looks everywhere" : "") + (_unread.Length > 0 ? "\n" + NotAll + _unread : "");
 		}
 	}
+
+	private const string NotAll = "Not all files are here. ";
 
 	private void Tell()
 	{
@@ -321,7 +323,7 @@ internal sealed partial class SeekWindow : SmallApp
 		left = _group == SeekGroups.Folders && n == 1 ? "1 folder" : left;
 		_count.Text = left + (picked > 0 ? "   \u00B7   " + picked.ToString("N0", CultureInfo.CurrentCulture) + " chosen" + (_size.Length > 0 ? ", " + _size : "") : "");
 		string trouble = v?.Trouble.FirstOrDefault() ?? "";
-		_right.Text = trouble.Length > 0 ? trouble : _state.Length > 0 ? _state : _unread.Length > 0 ? _unread : _aged is DateTime at ? "Names as of " + (at.Date == DateTime.Today ? "" : at.ToString("d", CultureInfo.CurrentCulture) + " ") + at.ToString("t", CultureInfo.CurrentCulture) : v is { HasFacts: false } && _nothing.Length == 0 ? "Sizes and dates are not there yet" : "";
+		_right.Text = trouble.Length > 0 ? trouble : _state.Length > 0 ? _state : _aged is DateTime at ? "Names as of " + (at.Date == DateTime.Today ? "" : at.ToString("d", CultureInfo.CurrentCulture) + " ") + at.ToString("t", CultureInfo.CurrentCulture) + (_unread.Length > 0 ? ". " + _unread : "") : _unread.Length > 0 ? NotAll + _unread : v is { HasFacts: false } && _nothing.Length == 0 ? "Sizes and dates are not there yet" : "";
 		_right.Foreground = trouble.Length > 0 ? L.Ink : L.Ink2;
 		_right.ToolTip = _right.Text.Length > 0 ? _right.Text : null;
 		bool can = ToolRun.CanRise;
@@ -377,9 +379,9 @@ internal sealed partial class SeekWindow : SmallApp
 			}
 		}
 		Tell();
-		if (_handle != 0 && QuickLook.LooksAt(_handle) && n is > 0 and <= 500)
+		if (_handle != 0 && QuickLook.LooksAt(_handle) && n is > 0 and <= 500 && Paths() is { } seen && FileShell.Odd(seen) == null)
 		{
-			QuickLook.Look(Paths(), _handle);
+			QuickLook.Look(seen, _handle);
 		}
 	}
 

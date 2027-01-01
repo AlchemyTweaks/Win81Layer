@@ -68,7 +68,7 @@ internal sealed class SeekEngine
 
 	internal Action<string, bool>? Said;   // a word for the foot; true: without it there is nothing to find
 
-	internal Action<string>? Unread;     // the drives that could not be read, and why; empty: none
+	internal Action<string>? Unread;     // the drives that could not be read, and why ("E: was not read yet"); empty: none
 
 	internal Action<DateTime?>? Aged;    // the drives cannot be opened: what is shown is from this time
 
@@ -212,6 +212,8 @@ internal sealed class SeekEngine
 
 	private bool _risen, _rising;   // (under the lock)
 
+	private bool _tried;            // the helper was here with administrator rights: what it has not read then cannot be read
+
 	private DateTime? _aged;
 
 	private void Post(Action what)
@@ -330,6 +332,7 @@ internal sealed class SeekEngine
 			if (_risen)
 			{
 				_risen = false;
+				_tried = true;
 				_sent.Clear();
 			}
 			foreach (SeekBase.Drive d in b.Drives)
@@ -359,6 +362,8 @@ internal sealed class SeekEngine
 				"no journal" => "keeps no journal of its changes",
 				"no access" => "could not be opened",
 				"empty" => "has no names",
+				"new" => "was not read yet",
+				"never" => "could not be read",
 				_ => "could not be read to its end"
 			};
 		}
@@ -370,7 +375,7 @@ internal sealed class SeekEngine
 		string said;
 		lock (_gate)
 		{
-			said = _bad.Count == 0 ? "" : "Not all files are here. " + string.Join("; ", _bad.GroupBy(x => x.Value).Select(g => string.Join(", ", g.Select(x => x.Key + ":")) + " " + g.Key));
+			said = string.Join("; ", _bad.GroupBy(x => x.Value).Select(g => string.Join(", ", g.Select(x => x.Key + ":")) + " " + g.Key));
 		}
 		Post(() => Unread?.Invoke(said));
 	}
@@ -451,6 +456,10 @@ internal sealed class SeekEngine
 				if (b.Drives.Length == 0)
 				{
 					Nothing();
+				}
+				else
+				{
+					b.Missing.ForEach(c => Failed(c, _tried ? "never" : "new"));   // (the others are there: without a word nobody would know that this one is not)
 				}
 				return;
 			}

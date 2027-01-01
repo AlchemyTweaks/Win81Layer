@@ -474,6 +474,37 @@ internal static class FileShell
 		return true;
 	}
 
+	// Names that another system wrote to the disk and that Windows' calls do not take as they stand: a dot or a space at the end is cut off,
+	// * and ? mean any letters, and what follows a colon is a part of a file. The call then does its work on another file, so such a path is
+	// not given to one. What to tell the user about the first of them, or null.
+	internal static string? Odd(System.Collections.Generic.IReadOnlyList<string> paths)
+	{
+		foreach (string path in paths)
+		{
+			bool drive = path.Length > 2 && path[1] == ':';
+			for (int at = drive ? 3 : 0; at < path.Length;)
+			{
+				int end = path.IndexOf('\\', at);
+				end = end < 0 ? path.Length : end;
+				string name = path.Substring(at, end - at);
+				at = end + 1;
+				if (name.Length == 0)
+				{
+					continue;
+				}
+				int sign = name.IndexOfAny(OddSigns);
+				string? what = sign >= 0 && (drive || name[sign] != ':') ? "has a " + name[sign] + " in it" : name[^1] == '.' ? "ends with a dot" : name[^1] == ' ' ? "ends with a space" : null;
+				if (what != null)
+				{
+					return "The name \u201C" + name + "\u201D " + what + ". Windows would take another file for it, so nothing was done.";
+				}
+			}
+		}
+		return null;
+	}
+
+	private static readonly char[] OddSigns = { '*', '?', '<', '>', '|', '"', ':' };
+
 	// Without what lies inside another one of them: it goes with that one, and is then not there any more when its own turn comes.
 	internal static string[] Topmost(System.Collections.Generic.IReadOnlyList<string> paths)
 	{
@@ -541,6 +572,11 @@ internal static class FileShell
 
 	internal static void RecycleNow(System.Collections.Generic.IReadOnlyList<string> paths, bool forever)
 	{
+		if (Odd(paths) is string odd)
+		{
+			Tell("Delete", odd);
+			return;
+		}
 		(paths, string[] far) = ByLength(Topmost(paths));
 		if (far.Length > 0)
 		{
@@ -592,6 +628,11 @@ internal static class FileShell
 	// Files copied or moved into a folder: Windows does it and shows how far it is, asks when a name is taken, and so on.
 	internal static (int Rc, bool Stopped) Bring(string[] from, string destDir, bool move)
 	{
+		if ((Odd(from) ?? Odd(new[] { destDir })) is string odd)
+		{
+			Tell(move ? "Move" : "Copy", odd);
+			return (3, false);
+		}
 		from = move ? Topmost(from) : from;
 		bool samePlace = Array.TrueForAll(from, f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), destDir.Length > 3 ? destDir.TrimEnd('\\') : destDir, StringComparison.OrdinalIgnoreCase));
 		if (move && (samePlace || Stay(from)))
@@ -613,6 +654,7 @@ internal static class FileShell
 			try { before = new System.Collections.Generic.HashSet<string>(Directory.EnumerateFileSystemEntries(destDir), StringComparer.OrdinalIgnoreCase); }
 			catch { }
 		}
+		Twins? twins = samePlace ? null : Twins.Of(plan);
 		SHFILEOPSTRUCT op = new SHFILEOPSTRUCT
 		{
 			wFunc = move ? FO_MOVE : FO_COPY,
@@ -635,24 +677,182 @@ internal static class FileShell
 		}
 		else if (!samePlace)
 		{
-			System.Collections.Generic.List<(string, string)> did = new System.Collections.Generic.List<(string, string)>();
+			System.Collections.Generic.List<(string, string)> did = twins?.Did(move, whole: rc == 0 && !op.fAnyOperationsAborted) ?? new System.Collections.Generic.List<(string, string)>();
 			for (int i = 0; i < plan.Length; i++)
 			{
-				if (free[i] && FileUndo.There(plan[i].To) && (!move || !FileUndo.There(plan[i].From)))
+				if (free[i] && twins?.Has(plan[i].To) != true && FileUndo.There(plan[i].To) && (!move || !FileUndo.There(plan[i].From)))
 				{
 					did.Add(plan[i]);
 				}
 			}
 			if (move)
 			{
-				FileUndo.Moved(did);
+				FileUndo.Moved(did, twins?.Joined);
 			}
 			else
 			{
-				FileUndo.Copied(did.ConvertAll(d => d.Item2));
+				FileUndo.Copied(did.ConvertAll(d => d.Item2), twins?.Joined);
 			}
 		}
 		return (rc, op.fAnyOperationsAborted);
+	}
+
+	// Files of one name from several folders, brought into one: by the user's answer Windows gives the later ones a number ("a (2).txt"), puts
+	// them in the place of the first, or leaves them. Which new file is which one is told by its size and date, which go along with it.
+	// Of folders with one name Windows makes one folder, and what was in which of them is not known afterwards.
+	internal sealed class Twins
+	{
+		internal readonly record struct Mark(long Size, DateTime When);
+
+		internal static Func<string, Mark?> Look = path =>
+		{
+			try
+			{
+				FileInfo f = new FileInfo(path);
+				return f.Exists ? new Mark(f.Length, f.LastWriteTimeUtc) : null;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				return null;
+			}
+		};
+
+		// The names a file has now that came as this one: the name itself, then those with a number, in the order they were given.
+		internal static Func<string, System.Collections.Generic.List<string>> Names = to =>
+		{
+			System.Collections.Generic.List<(int, string)> all = new System.Collections.Generic.List<(int, string)>();
+			string stem = Path.GetFileNameWithoutExtension(to) + " (", end = ")" + Path.GetExtension(to);
+			try
+			{
+				foreach (string f in Directory.EnumerateFiles(Path.GetDirectoryName(to)!, stem + "*" + end))
+				{
+					string name = Path.GetFileName(f);
+					if (int.TryParse(name.AsSpan(stem.Length, name.Length - stem.Length - end.Length), System.Globalization.NumberStyles.None, null, out int n))
+					{
+						all.Add((n, f));
+					}
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+			all.Sort();
+			System.Collections.Generic.List<string> names = all.ConvertAll(a => a.Item2);
+			if (File.Exists(to))
+			{
+				names.Insert(0, to);
+			}
+			return names;
+		};
+
+		internal static Func<string, bool> Folder = Directory.Exists;
+
+		// Whether something came into this folder, or went out of it, since then: Windows gives a folder the time of that. Looked at only
+		// where a folder stayed behind, or one was there before, and only the folders in it.
+		internal static Func<string, DateTime, bool> Touched = (path, since) =>
+		{
+			try
+			{
+				if (Directory.GetLastWriteTimeUtc(path) >= since)
+				{
+					return true;
+				}
+				foreach (string d in Directory.EnumerateDirectories(path, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+				{
+					if (Directory.GetLastWriteTimeUtc(d) >= since)   // (asked for each: the time in the list of a folder comes late)
+					{
+						return true;
+					}
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+			return false;
+		};
+
+		private sealed record Group(System.Collections.Generic.List<(string From, Mark? Was)> From, System.Collections.Generic.List<string> Before, string[] Folders, bool Free);
+
+		private readonly System.Collections.Generic.Dictionary<string, Group> _all = new(StringComparer.OrdinalIgnoreCase);
+
+		private readonly DateTime _began = DateTime.UtcNow.AddMilliseconds(-100.0);   // (the clock of a disk is a little coarser than this one)
+
+		// Names of which several folders were put together by what was done: that cannot be taken apart.
+		internal readonly System.Collections.Generic.List<string> Joined = new System.Collections.Generic.List<string>();
+
+		// null: every name is there once, as nearly always, and nothing is looked at.
+		internal static Twins? Of((string From, string To)[] plan)
+		{
+			if (plan.Length < 2)
+			{
+				return null;
+			}
+			Twins t = new Twins();
+			foreach (System.Linq.IGrouping<string, (string From, string To)> g in System.Linq.Enumerable.GroupBy(plan, p => p.To, StringComparer.OrdinalIgnoreCase))
+			{
+				if (System.Linq.Enumerable.Count(g) > 1)
+				{
+					t._all[g.Key] = new Group(System.Linq.Enumerable.ToList(System.Linq.Enumerable.Select(g, p => (p.From, Look(p.From)))), Names(g.Key), System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(System.Linq.Enumerable.Select(g, p => p.From), Folder)), !Folder(g.Key));
+				}
+			}
+			return t._all.Count > 0 ? t : null;
+		}
+
+		internal bool Has(string to) => _all.ContainsKey(to);
+
+		// Each with the name it got. The last one first: in one and the same place the later one is what lies there now.
+		// whole: Windows did all of it, without an error and without a no of the user's.
+		internal System.Collections.Generic.List<(string, string)> Did(bool move, bool whole = true)
+		{
+			System.Collections.Generic.List<(string, string)> did = new System.Collections.Generic.List<(string, string)>();
+			foreach ((string to, (System.Collections.Generic.List<(string From, Mark? Was)> from, System.Collections.Generic.List<string> before, string[] folders, bool free)) in _all)
+			{
+				if (folders.Length > 0 && Folder(to))
+				{
+					OfFolders(to, folders, free, move, whole, did);
+				}
+				System.Collections.Generic.List<string> came = Names(to);
+				came.RemoveAll(n => before.Exists(b => b.Equals(n, StringComparison.OrdinalIgnoreCase)));
+				for (int i = from.Count - 1; i >= 0; i--)
+				{
+					// (a folder has no mark)
+					if (from[i].Was is not Mark was || (move && Look(from[i].From) != null))
+					{
+						continue;
+					}
+					int at = came.FindLastIndex(n => Look(n) is Mark now && now.Size == was.Size && Math.Abs((now.When - was.When).TotalSeconds) <= 2.0);   // (2 s: as fine as the dates on a memory stick are)
+					if (at >= 0)
+					{
+						did.Add((from[i].From, came[at]));
+						came.RemoveAt(at);
+					}
+				}
+			}
+			return did;
+		}
+
+		private void OfFolders(string to, string[] folders, bool free, bool move, bool whole, System.Collections.Generic.List<(string, string)> did)
+		{
+			if (!move)
+			{
+				if (free)
+				{
+					did.Add((folders[0], to));   // all that is in it was made just now: it goes as one
+				}
+				else if (whole || Touched(to, _began))
+				{
+					Joined.Add(Path.GetFileName(to));
+				}
+				return;
+			}
+			string[] gone = Array.FindAll(folders, f => !Folder(f));
+			// (one that stayed may have given a part of what it had)
+			int parts = gone.Length + System.Linq.Enumerable.Count(folders, f => Folder(f) && Touched(f, _began));
+			if (parts + (free ? 0 : 1) > 1)
+			{
+				Joined.Add(Path.GetFileName(to));
+			}
+			else if (gone.Length == 1)
+			{
+				did.Add((gone[0], to));
+			}
+		}
 	}
 
 	private static bool CopyOf(string of, string made)
@@ -666,6 +866,11 @@ internal static class FileShell
 
 	internal static void LinksIn(string[] targets, string dir)
 	{
+		if ((Odd(targets) ?? Odd(new[] { dir })) is string odd)
+		{
+			Tell("Shortcut", odd);
+			return;
+		}
 		foreach (string t in targets)
 		{
 			WriteShortcut(dir, StemOf(t) + " - Shortcut", t);
@@ -735,6 +940,10 @@ internal static class FileShell
 			if (newName.Length == 0 || newName != Path.GetFileName(newName) || Path.IsPathRooted(newName) || newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 			{
 				return "A name cannot be empty or contain \\ / : * ? \" < > |";
+			}
+			if (Odd(new[] { path }) is string odd)
+			{
+				return odd;
 			}
 			string? dir = Path.GetDirectoryName(path);
 			if (dir == null)

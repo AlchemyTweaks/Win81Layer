@@ -27,13 +27,19 @@ internal sealed partial class SeekWindow
 		return b == null ? new List<string>() : _list.Picked(Much + 1).Where(b.Alive).Select(r => b.Path(r)).Where(p => p != null).Select(p => p!).ToList();
 	}
 
-	// The paths of what is chosen, and nothing when they are too many.
-	private bool Some(out List<string> paths)
+	// The paths of what is chosen, and nothing when they are too many, or when one of them would reach another file (bare: as text only, where
+	// that does not matter).
+	private bool Some(out List<string> paths, bool bare = false)
 	{
 		paths = Paths();
 		if (paths.Count > Much)
 		{
 			Say("That is too many at once. Choose up to " + Much.ToString("N0", CultureInfo.CurrentCulture) + ", or export the list (Ctrl+E).");
+			return false;
+		}
+		if (!bare && FileShell.Odd(paths) is string odd)
+		{
+			Say(odd, 6.0);
 			return false;
 		}
 		return paths.Count > 0;
@@ -136,7 +142,7 @@ internal sealed partial class SeekWindow
 
 	private void CopyPaths()
 	{
-		if (Some(out List<string> paths))
+		if (Some(out List<string> paths, bare: true))
 		{
 			Do("path", paths, () => FileShell.CopyPaths(paths, quoted: false));
 			Say(paths.Count == 1 ? "The path is copied." : paths.Count + " paths are copied.", 2.0);
@@ -151,7 +157,7 @@ internal sealed partial class SeekWindow
 			return;
 		}
 		SeekBase b = _list.V!.Base;
-		bool strange = _list.Picked(Much).Any(r => PlaceOf(b, r) is NamesFile.System or NamesFile.Programs);
+		bool strange = _list.Picked(Much).Any(r => PlaceOf(b, r) is NamesFile.System or NamesFile.Programs or NamesFile.Deep) || paths.Any(Theirs);
 		void All() => Do(forever ? "delete for good" : "recycle", paths, () =>
 		{
 			FileShell.Recycle(paths, forever);
@@ -166,6 +172,14 @@ internal sealed partial class SeekWindow
 		Ask((strange ? paths.Count == 1 ? "It belongs to Windows or to a program. " : "Some belong to Windows or to programs. " : "") + "Move " + what + " to the Recycle Bin?", ("To the Recycle Bin", All));
 	}
 
+	// In a folder at the top of a drive that is not the user's. The mark of the file does not tell it always: a cache, or AppData, is marked
+	// as that also inside Windows, and ProgramData as AppData is.
+	private static bool Theirs(string path)
+	{
+		int end = path.IndexOf('\\', 3);
+		return NamesFile.PlaceIn(NamesFile.Own, Encoding.UTF8.GetBytes(end < 0 ? path.Substring(3) : path.Substring(3, end - 3)), root: true) != NamesFile.Own;
+	}
+
 	private static unsafe byte PlaceOf(SeekBase b, int r) => r >= b.Total ? b.Items[r - b.Total].Place : b.DriveOf(r) is SeekBase.Drive d ? d.Names.Traits[r - d.Base].Place : (byte)0;
 
 	private void Rename()
@@ -173,6 +187,11 @@ internal sealed partial class SeekWindow
 		int n = One;
 		if (n < 0 || _list.V!.Base.Path(n) is not string path)
 		{
+			return;
+		}
+		if (FileShell.Odd(new[] { path }) is string odd)
+		{
+			Say(odd, 6.0);
 			return;
 		}
 		_list.Edit(n, name => Do("rename to " + name, new List<string> { path }, () => Task.Run(() => FileShell.TryRename(path, name)).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate

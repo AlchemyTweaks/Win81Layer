@@ -28,6 +28,7 @@ internal static partial class SeekDiagnostics
 		{
 			Order(t);
 			Parts(t);
+			Acts(t);
 			Made small = Make(t, "small", 60000);
 			Language(t, small);
 			Live(t, small);

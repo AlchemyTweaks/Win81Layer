@@ -259,21 +259,65 @@ internal abstract class SmallApp : Window
 	// In the middle of the screen the pointer is on, a little further for each one that is open already; then to the front.
 	internal void Present(bool activate = true)
 	{
-		System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-		double k = MonitorDpi.ScaleFor(s);
+		(System.Drawing.Rectangle s, double k) = UnderPointer;
 		WindowStartupLocation = WindowStartupLocation.Manual;
 		(Width, Height) = (Math.Min(Width, s.Width / k - 40.0), Math.Min(Height, s.Height / k - 40.0));
 		int before = Open_.Count(w => w != this && w.Id == Id && w.IsVisible) % 6;
 		Left = s.Left / k + Math.Round((s.Width / k - Width) / 2.0) + before * 26.0;
 		Top = s.Top / k + Math.Round((s.Height / k - Height) / 2.0) + before * 26.0;
 		ShowActivated = activate;
-		Show();
+		ShowAt(this, k);
 		OwnApps.Used(Id);
 		if (activate)
 		{
 			Activate();
 		}
 	}
+
+	internal static (System.Drawing.Rectangle Work, double Scale)? QaScreen;   // the tests: a screen that is made up
+
+	// The screen the pointer is on, without the bars, and its scaling.
+	internal static (System.Drawing.Rectangle Work, double Scale) UnderPointer
+	{
+		get
+		{
+			if (QaScreen is { } made)
+			{
+				return made;
+			}
+			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+			return (s, MonitorDpi.ScaleFor(s));
+		}
+	}
+
+	// Shows a window whose Left and Top were counted with the scaling k. WPF takes the two for the first screen they fit into, and where the
+	// screens have different scaling that can be another one than was meant. So the place is compared in pixels when the window has its
+	// handle and is not seen yet, and once more when it stands (Windows gives it a new size on a screen of another scaling). Where all have
+	// the same scaling it is right from the beginning, and nothing is done.
+	internal static void ShowAt(Window w, double k)
+	{
+		int x = (int)Math.Round(w.Left * k), y = (int)Math.Round(w.Top * k);
+		void Right()
+		{
+			nint h = new WindowInteropHelper(w).Handle;
+			if (h != 0 && w.WindowState == WindowState.Normal && GetWindowRect(h, out Box at) && (Math.Abs(at.Left - x) > 1 || Math.Abs(at.Top - y) > 1))
+			{
+				SetWindowPos(h, 0, x, y, 0, 0, 0x0015);   // (its size, its place among the windows and the keyboard stay as they are)
+			}
+		}
+		w.SourceInitialized += delegate { Right(); };
+		w.Show();
+		Right();
+	}
+
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+	private struct Box { public int Left, Top, Right, Bottom; }
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool GetWindowRect(nint window, out Box at);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
 	internal void Front()
 	{

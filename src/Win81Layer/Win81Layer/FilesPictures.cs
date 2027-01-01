@@ -25,7 +25,7 @@ internal sealed class FilePictures
 
 	private static readonly HashSet<string> Pictured = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".avif", ".dng", ".cr2", ".nef", ".arw", ".mp4", ".m4v", ".mov", ".mkv", ".avi", ".wmv", ".webm", ".mts", ".psd", ".pdf", ".svg", ".mp3", ".m4a", ".flac" };
 
-	private const FileAttributes Away = (FileAttributes)0x441000;   // in the cloud only: looking into it would bring it down
+	internal const FileAttributes Away = (FileAttributes)0x441000;   // in the cloud only: looking into it would bring it down
 
 	private const long Room = 64L * 1024L * 1024L, RoomClosed = 16L * 1024L * 1024L;
 

@@ -254,7 +254,16 @@ internal sealed class SeekList : Grid
 		}
 	}
 
-	internal static int Anew(SeekBase from, SeekBase to, int r) => r < 0 || Array.Find(to.Drives, d => d.Letter == from.DriveOf(r).Letter) is not SeekBase.Drive d ? -1 : to.Number(d, from.Rec(r));
+	// The same file in lists that were opened anew. Its number alone does not tell: the drive gives the number of a file that is gone to a new one soon.
+	internal static int Anew(SeekBase from, SeekBase to, int r)
+	{
+		if (r < 0 || Array.Find(to.Drives, d => d.Letter == from.DriveOf(r).Letter) is not SeekBase.Drive d)
+		{
+			return -1;
+		}
+		int n = to.Number(d, from.Rec(r));
+		return n >= 0 && to.Parent(n) == from.Parent(r) && to.Raw(n).SequenceEqual(from.Raw(r)) ? n : -1;
+	}
 
 	// Files that went, came, or were written: what is known of them is not true any more.
 	internal void Changed(SeekBase.News news)
