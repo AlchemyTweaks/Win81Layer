@@ -278,6 +278,24 @@ internal sealed class ShowPage
 		_at++;
 		return true;
 	}
+
+	// Found again on a screen of another size: as large as it fits there, in the middle.
+	internal void Fits(Size was, Size now)
+	{
+		if (was == now || was.Width <= 0.0 || was.Height <= 0.0)
+		{
+			return;
+		}
+		double k = Math.Min(now.Width / was.Width, now.Height / was.Height), x = (now.Width - was.Width * k) / 2.0, y = (now.Height - was.Height * k) / 2.0;
+		foreach (ShowMark m in _past.SelectMany(all => all).Distinct())
+		{
+			for (int i = 0; i < m.Points.Count; i++)
+			{
+				m.Points[i] = new Point(x + m.Points[i].X * k, y + m.Points[i].Y * k);
+			}
+			m.Width *= k;
+		}
+	}
 }
 
 // The ground, and everything drawn on it, each thing a picture of its own: what is there already is not made again for a new one.

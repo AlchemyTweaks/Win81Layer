@@ -63,6 +63,34 @@ internal static class AutoWords
 		return at < 0 ? i.Command : i.Host + i.Command.Substring(at + i.Host.Length).Replace("\"", at > 0 && i.Command[0] == '"' ? "" : "\"");
 	}
 
+	// Why one of Windows' own is left alone, by what is known of its file just now. Null: it can be switched off.
+	internal static string? Held(AutoItem i, AutoSign sign, AutoSays says)
+	{
+		if (i.IfWindows == null || sign == AutoSign.Later)
+		{
+			return null;
+		}
+		if (sign.OfWindows)
+		{
+			return i.IfWindows;
+		}
+		// (the libraries of Windows are signed in its catalogs: where these are damaged, everything of Windows looks as if nobody had made it)
+		return sign.State is AutoState.Not or AutoState.Wrong or AutoState.Unknown && AutoFiles.InWindows(i.File) && says.Company.Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
+			? i.IfWindows + " Its file says that it is Microsoft's, but that cannot be confirmed just now, so it is left alone here." : null;
+	}
+
+	// A copy from where any program can write is not put back with more rights than these have before somebody has seen what is in it.
+	internal static string Would(AutoKept k)
+	{
+		static string Inside(RegBranch? b) => b == null ? "nothing" : string.Join(", ", b.Values.Take(3).Select(v => RegText.NameOf(v.Name) + " = " + RegText.Show(v, 120))) is { Length: > 0 } some ? some + (b.Values.Count > 3 || b.Subs.Count > 0 ? ", and more below it" : "") : RegText.Many(b.Size().Keys, "key", "keys") + " below it";
+		List<string> all = k.Steps.Where(s => !RegKeys.Below(s.Path, AutoLook.Me)).Select(s => RegKeys.Short(s.Path) + ": " + (s.Act == RegAct.Value ? RegText.NameOf(s.Name) + " = " + (s.Was == null ? "nothing" : RegText.Show(s.Was, 200)) : Inside(s.WasBranch))).ToList();
+		if (k.Binding is AutoBinding w)
+		{
+			all.Add("WMI: " + w.Filter + " to " + w.Consumer);
+		}
+		return "The copy of it lies where any program can write, and it is put back with an administrator's rights. This would be written: " + string.Join("; ", all.Take(3)) + (all.Count > 3 ? "; and " + (all.Count - 3) + " more" : "") + ". Put it there?";
+	}
+
 	internal static string Seconds(double s) => (s < 10.0 ? s.ToString("0.0", CultureInfo.InvariantCulture) : s.ToString("0", CultureInfo.InvariantCulture)) + " s";
 
 	internal static List<string> Facts(AutoItem i, AutoSign sign)

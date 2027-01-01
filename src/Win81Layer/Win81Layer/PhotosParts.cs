@@ -152,6 +152,13 @@ internal sealed class PhotosFull
 		}
 	}
 
+	// A window that fills its screen by itself: only the bars are told, and nothing of the window is touched. (Until Forget.)
+	internal void Known()
+	{
+		_h = new WindowInteropHelper(_w).Handle;
+		lock (Filled) { Filled.Add(_h); }
+	}
+
 	// The window is gone for good
 	internal void Forget()
 	{

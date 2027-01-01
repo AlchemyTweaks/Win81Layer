@@ -75,6 +75,8 @@ internal sealed class AutoItem
 
 	internal AutoKept? Kept;       // it was changed here: what it was before
 
+	internal bool WasOn = true;    // and whether it started by itself then
+
 	internal bool Mine => Kept != null || Before;
 
 	internal bool Before;          // a task or service that was changed here, in this list or in its own window
@@ -204,13 +206,16 @@ internal static class AutoFiles
 {
 	internal static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows), System = Environment.SystemDirectory, Small = Windows + @"\SysWOW64";
 
+	// What these do when they are told something is not theirs. Alone they are only themselves: the Explorer, the registry editor.
+	private static readonly HashSet<string> Told = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "explorer.exe", "control.exe", "cmstp.exe", "net.exe", "net1.exe", "reg.exe", "regedit.exe", "hh.exe", "odbcconf.exe", "certutil.exe", "curl.exe", "wmic.exe", "sc.exe", "mmc.exe", "bitsadmin.exe", "netsh.exe", "runas.exe" };
+
 	private static readonly HashSet<string> Hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rundll32.exe", "regsvr32.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "msiexec.exe", "conhost.exe", "dllhost.exe", "forfiles.exe", "pcalua.exe", "installutil.exe", "regasm.exe", "msbuild.exe", "bash.exe", "wsl.exe", "schtasks.exe" };
 
 	internal static (string File, string Host, bool Vague) Of(string command, bool narrow, IAutoHost h) => Of(command, narrow, h, 0);
 
 	private static (string File, string Host, bool Vague) Of(string command, bool narrow, IAutoHost h, int deep)
 	{
-		string c = Environment.ExpandEnvironmentVariables(command.Trim());
+		string c = h.Expand(command.Trim());
 		if (c.Length == 0)
 		{
 			return ("", "", false);
@@ -220,9 +225,10 @@ internal static class AutoFiles
 		if (!file.Contains('\\') && name.Length > 0)
 		{
 			// (only a name, and not in the folders of Windows: a program can have said where it lies. If not, nobody can say that it is gone)
-			file = new[] { AutoLook.Me, AutoLook.Machine }.Select(top => h.Value(top + AutoLook.Cv + @"\App Paths\" + name, "", out _) is { } v ? Environment.ExpandEnvironmentVariables(RegText.Str(v.Data)).Trim('"') : "").FirstOrDefault(f => f.Contains('\\')) ?? "";
+			file = new[] { AutoLook.Me, AutoLook.Machine }.Select(top => h.Value(top + AutoLook.Cv + @"\App Paths\" + name, "", out _) is { } v ? h.Expand(RegText.Str(v.Data)).Trim('"') : "").FirstOrDefault(f => f.Contains('\\')) ?? "";
 		}
-		if (!Hosts.Contains(name))
+		// (/NOUACCHECK is how Windows itself starts the desktop)
+		if (!Hosts.Contains(name) && (!Told.Contains(name) || rest.Length == 0 || rest.Equals("/NOUACCHECK", StringComparison.OrdinalIgnoreCase)))
 		{
 			return (file, "", false);
 		}
@@ -250,13 +256,23 @@ internal static class AutoFiles
 				break;
 			case "cmd.exe":
 				int then = Math.Max(rest.IndexOf("/c", StringComparison.OrdinalIgnoreCase), rest.IndexOf("/k", StringComparison.OrdinalIgnoreCase));
-				if (then >= 0 && deep < 3)
+				if (then >= 0 && deep < 3 && !Several(rest.Substring(then + 2)))
 				{
 					string what = rest.Substring(then + 2).Trim();
 					what = what.StartsWith("\"\"", StringComparison.Ordinal) ? what.Substring(1) : what;
 					(string f, _, bool vague) = Of(what, narrow, h, deep + 1);
 					inner = !vague && h.File(f).There ? f : "";
 				}
+				break;
+			case "explorer.exe" or "control.exe" or "cmstp.exe" or "regedit.exe" or "hh.exe" or "mmc.exe":
+				// ("explorer /root,C:\x.exe": what stands behind the comma is opened)
+				inner = Words(rest).Select(w => w[0] == '/' ? w.Substring(w.IndexOf(',') + 1) : w).FirstOrDefault(w => w.Length > 0 && w[0] != '/' && h.File(Whole(w, narrow, h)).There) ?? "";
+				break;
+			case "reg.exe":
+				inner = Words(rest) is { Count: > 1 } file_ && file_[0].Equals("import", StringComparison.OrdinalIgnoreCase) ? file_[1] : "";
+				break;
+			case "sc.exe" or "net.exe" or "net1.exe":
+				inner = Service(Words(rest), name.StartsWith("sc", StringComparison.OrdinalIgnoreCase), h);
 				break;
 			case "conhost.exe":
 				if (deep < 3 && rest.IndexOf(' ') is int cut && rest.StartsWith("--", StringComparison.Ordinal) && cut > 0)
@@ -268,6 +284,45 @@ internal static class AutoFiles
 		}
 		inner = inner.Length > 0 ? Whole(inner, narrow, h) : "";
 		return inner.Contains('\\') ? (inner, name, false) : (file, name, true);
+	}
+
+	// "a.exe & b.exe": the first of them does not speak for the others. (Between marks it is a part of a name.)
+	private static bool Several(string c)
+	{
+		bool quoted = false;
+		foreach (char x in c.TrimStart().StartsWith("\"\"", StringComparison.Ordinal) ? c.TrimStart().AsSpan(1) : c)
+		{
+			quoted ^= x == '"';
+			if (!quoted && x is '&' or '|')
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// "sc start wuauserv" and "sc config upnphost start= auto", as tasks of Windows do it: what runs then is the service, so its file is what
+	// counts. Whatever stops it, switches it off or changes anything else about it runs nothing of it: that is not hidden behind its file.
+	private static string Service(List<string> words, bool sc, IAutoHost h)
+	{
+		string Word(int n) => words[n].ToLowerInvariant();
+		bool starts = words.Count >= 2 && Word(0) switch
+		{
+			"start" => true,
+			"config" => sc && string.Concat(words.Skip(2)).ToLowerInvariant() is "start=auto" or "start=delayed-auto",
+			"triggerinfo" => sc && words.Count > 2 && words.Skip(2).All(w => w.StartsWith("start/", StringComparison.OrdinalIgnoreCase)),
+			_ => false
+		};
+		if (!starts)
+		{
+			return "";
+		}
+		string key = AutoLook.Machine + @"\SYSTEM\CurrentControlSet\Services\" + words[1];
+		string Text(string at, string name) => h.Value(at, name, out _) is { } v && RegText.IsText(v.Type) ? RegText.Str(v.Data).Trim() : "";
+		string dll = Text(key + @"\Parameters", "ServiceDll");
+		dll = dll.Length > 0 ? dll : Text(key, "ServiceDll");
+		string program = dll.Length > 0 ? "" : Text(key, "ImagePath");
+		return dll.Length > 0 ? dll : program.Length == 0 || program.Contains("svchost.exe", StringComparison.OrdinalIgnoreCase) ? "" : Split(h.Expand(program), false, h).File;
 	}
 
 	private static string First(string s, char end)
@@ -349,7 +404,7 @@ internal static class AutoFiles
 	// The full path of a file as Windows would find it. A program of 32 bits looks into a system folder of its own.
 	internal static string Whole(string file, bool narrow, IAutoHost h)
 	{
-		string f = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+		string f = h.Expand(file.Trim().Trim('"'));
 		f = f.StartsWith(@"\??\", StringComparison.Ordinal) ? f.Substring(4) : f.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase) ? Windows + f.Substring(11) : f.StartsWith(@"\\?\", StringComparison.Ordinal) ? f.Substring(4) : f;
 		if (f.StartsWith(@"system32\", StringComparison.OrdinalIgnoreCase) || f.StartsWith(@"syswow64\", StringComparison.OrdinalIgnoreCase))
 		{
@@ -494,7 +549,7 @@ internal sealed class AutoPlace
 
 	private static void SignIn(AutoLook l)
 	{
-		Runs(l, U, "For you");
+		Runs(l, U, l.H.You);
 		Runs(l, M, "For everyone");
 		// (who else is signed in just now: the others' settings are not loaded, and nothing of them starts)
 		foreach (string sid in l.Names(AutoLook.Users))
@@ -521,8 +576,15 @@ internal sealed class AutoPlace
 				}
 				AutoItem i = l.Add(Path.GetFileNameWithoutExtension(f), "", folder, name);
 				(string target, string arguments) = name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? l.H.Link(f) : ("", "");
-				(i.File, i.Command) = (target.Length > 0 ? target : f, target.Length > 0 ? (target + " " + arguments).Trim() : f);
-				(i.Starts, i.Whom) = ("From the startup folder", everyone ? "For everyone" : "For you");
+				(i.File, i.Command) = (f, f);
+				if (target.Length > 0)
+				{
+					// (a shortcut to PowerShell or to wscript runs whatever it is told: what counts is that, as with a command)
+					i.Command = arguments.Length == 0 ? target : (target.Contains(' ') ? "\"" + target + "\"" : target) + " " + arguments;
+					(i.File, i.Host, i.Vague) = AutoFiles.Of("\"" + target + "\" " + arguments, false, l.H);
+					i.File = i.File.Length > 0 ? i.File : target;
+				}
+				(i.Starts, i.Whom) = ("From the startup folder", everyone ? "For everyone" : l.H.You);
 				i.When = l.H.File(f).Written;
 				i.Erasable = true;
 				Switch(l, i, (everyone ? M : U) + Approved + "StartupFolder", name);
@@ -608,7 +670,7 @@ internal sealed class AutoPlace
 					continue;
 				}
 				AutoItem i = l.Add(StartupItems.PackageName(package), "", at, "State");
-				(i.About, i.Starts, i.Whom, i.Command, i.When) = ("An app from the Store", "At every sign-in", "For you", package + "\\" + task, l.H.Written(at));
+				(i.About, i.Starts, i.Whom, i.Command, i.When) = ("An app from the Store", "At every sign-in", l.H.You, package + "\\" + task, l.H.Written(at));
 				(i.How, i.On) = (AutoHow.Flag, n is 2 or 4);
 				i.Off.Add(RegStep.Value(at, "State", RegVal.Of("State", 1u)));
 				i.Again = new List<RegStep> { RegStep.Value(at, "State", RegVal.Of("State", 2u)) };
@@ -648,21 +710,30 @@ internal sealed class AutoPlace
 	private static void Services(AutoLook l, bool drivers)
 	{
 		Dictionary<string, ServiceTable.Starts> before = l.H.Started();
+		HashSet<string> copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (ServiceTable.Service s in l.H.Services(drivers))
 		{
-			bool mine = before.ContainsKey(s.Name), off = s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.Off], hand = s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.ByHand];
+			bool each = s.Template.Length > 0;   // (everybody who signs in has a copy of it: what starts is said once, where they are made from)
+			if (each && !copied.Add(s.Book))
+			{
+				continue;
+			}
+			bool mine = before.TryGetValue(s.Book, out ServiceTable.Starts was), off = s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.Off], hand = s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.ByHand];
 			if (!mine && (off || hand && !drivers) || s.Start.Length == 0 && s.Path.Length == 0)
 			{
 				continue;
 			}
-			string key = M + @"\SYSTEM\CurrentControlSet\Services\" + s.Name;
-			AutoItem i = new AutoItem { Where = l.Where, Id = s.Name, Name = s.Title, About = s.About, Command = s.Path, File = s.File, Place = key, How = AutoHow.Service, On = !off && (!hand || drivers), Tag = s, Before = mine };
-			i.Starts = drivers ? hand ? "When its device or program is there" : s.Start == "With Windows" ? "With Windows itself" : "With this PC" : s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.Later] ? "With this PC, a little later" : hand ? "On request" : off ? "Not at all" : "With this PC";
+			string key = M + @"\SYSTEM\CurrentControlSet\Services\" + s.Book;
+			AutoItem i = new AutoItem { Where = l.Where, Id = s.Book, Name = s.Title, About = s.About, Command = s.Path, File = s.File, Place = key, How = AutoHow.Service, On = !off && (!hand || drivers), Tag = s, Before = mine, WasOn = !mine || was != ServiceTable.Starts.Off && (was != ServiceTable.Starts.ByHand || drivers) };
+			i.Starts = drivers ? hand ? "When its device or program is there" : s.Start == "With Windows" ? "With Windows itself" : "With this PC" : s.Start == ServiceTable.StartWords[(int)ServiceTable.Starts.Later] ? "With this PC, a little later" : hand ? "On request" : off ? "Not at all" : each ? "At every sign-in" : "With this PC";
+			i.Whom = each ? "For everyone, a copy for each" : "";
+			string end = s.Name.Substring(s.Book.Length);
+			i.Name = each && s.Title.EndsWith(end, StringComparison.OrdinalIgnoreCase) ? s.Title.Substring(0, s.Title.Length - end.Length) : s.Title;   // ("Clipboard_4f2a1")
 			if (!drivers && s.Group.Length > 0 && s.Path.Contains("svchost.exe", StringComparison.OrdinalIgnoreCase))
 			{
 				// (one of many in a program of Windows: what counts is its library)
 				string dll = l.H.Value(key + @"\Parameters", "ServiceDll", out _) is { } d ? RegText.Str(d.Data) : l.H.Value(key, "ServiceDll", out _) is { } e ? RegText.Str(e.Data) : "";
-				if (dll.Length == 0 && s.Name.LastIndexOf('_') is int cut && cut > 0)
+				if (dll.Length == 0 && !each && s.Name.LastIndexOf('_') is int cut && cut > 0)
 				{
 					dll = l.H.Value(key.Substring(0, key.Length - s.Name.Length + cut) + @"\Parameters", "ServiceDll", out _) is { } p ? RegText.Str(p.Data) : "";   // (the copy of it that each user has)
 				}
@@ -718,7 +789,7 @@ internal sealed class AutoPlace
 						{
 							i.Again.Add(RegStep.Value(M + AutoLook.Cv + blocked, id, null));
 						}
-						i.Whom = view.StartsWith(U, StringComparison.Ordinal) ? "For you" : "For everyone";
+						i.Whom = view.StartsWith(U, StringComparison.Ordinal) ? l.H.You : "For everyone";
 						i.About = called;
 						known[kind + id] = i;
 						l.Found.Add(i);
@@ -735,7 +806,7 @@ internal sealed class AutoPlace
 		AutoItem Part(string id, string name, string at, string entry, string says, bool narrow, bool value)
 		{
 			(string called, string file, DateTime when) = l.Part(id, narrow);
-			AutoItem i = new AutoItem { Where = l.Where, Id = at + "|" + entry, Name = name.Length > 0 && !name.StartsWith('{') ? name.Trim() : called.Length > 0 ? called : id, About = called, File = file, Command = id, Place = at, Entry = entry, Starts = says, Whom = at.StartsWith(U, StringComparison.Ordinal) ? "For you" : "For everyone", How = AutoHow.Away };
+			AutoItem i = new AutoItem { Where = l.Where, Id = at + "|" + entry, Name = name.Length > 0 && !name.StartsWith('{') ? name.Trim() : called.Length > 0 ? called : id, About = called, File = file, Command = id, Place = at, Entry = entry, Starts = says, Whom = at.StartsWith(U, StringComparison.Ordinal) ? l.H.You : "For everyone", How = AutoHow.Away };
 			i.When = value ? default : l.H.Written(at);
 			i.Off.Add(value ? RegStep.Value(at, entry, null) : RegStep.Key(at, null));
 			l.Found.Add(i);
@@ -786,9 +857,16 @@ internal sealed class AutoPlace
 
 	private const string Desktop = "Without it nobody gets a desktop after signing in.", Words = "Windows checks passwords through it. Taking it out can lock everybody out.";
 
+	// The password, the PIN, the card and the Microsoft account, by their numbers: they stay whatever becomes of their signature.
+	private static readonly HashSet<string> Ways = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		"{60b78e88-ead8-445c-9cfd-0b87f74ea6cd}", "{D6886603-9D2F-4EB2-B667-1971041FA96B}", "{cb82ea12-9f71-446d-89e1-8d0924e1256e}",
+		"{8FD7E19C-3BF7-489B-A72C-846AB3678C96}", "{94596c7e-3744-41ce-893e-bbf09122f76a}", "{1b283861-754f-4022-ad47-a5eaaa618894}", "{1ee7337f-85ac-45e2-a23c-37c753209769}", "{F8A0B131-5F68-486c-8040-7E8FC3C85BB6}"
+	};
+
 	private static void Logon(AutoLook l)
 	{
-		foreach ((string hive, string whom) in new[] { (M, "For everyone"), (U, "For you") })
+		foreach ((string hive, string whom) in new[] { (M, "For everyone"), (U, l.H.You) })
 		{
 			string win = hive + AutoLook.Nt + @"\Winlogon";
 			foreach ((string name, string says) in new[] { ("Userinit", "First after the sign-in: it prepares the desktop"), ("Shell", "The desktop itself"), ("Taskman", "In place of the Task Manager"), ("AppSetup", "At every sign-in, before the desktop"), ("VmApplet", "The page of Windows that sets its memory") })
@@ -844,6 +922,7 @@ internal sealed class AutoPlace
 			{
 				(string called, string file, _) = l.Part(id);
 				AutoItem i = new AutoItem { Where = l.Where, Id = top + "|" + id, Name = l.Text(top + "\\" + id, "") is { Length: > 0 } own ? own : called.Length > 0 ? called : id, File = file, Command = id, Place = top + "\\" + id, Starts = says, When = l.H.Written(top + "\\" + id), How = AutoHow.Away, IfWindows = "It is one of Windows' own ways to sign in.", Ask = "Make sure that you can sign in without it." };
+				i.Locked = Ways.Contains(id) ? i.IfWindows : null;
 				i.Off.Add(RegStep.Key(i.Place, null));
 				l.Found.Add(i);
 			}
@@ -922,7 +1001,7 @@ internal sealed class AutoPlace
 			if (l.Text(hive, "AutoRun") is { Length: > 0 } command)
 			{
 				AutoItem i = l.Add("Command Prompt", command, hive, "AutoRun");
-				(i.Starts, i.How, i.Whom) = ("Every time a command prompt opens", AutoHow.Away, hive.StartsWith(U, StringComparison.Ordinal) ? "For you" : "For everyone");
+				(i.Starts, i.How, i.Whom) = ("Every time a command prompt opens", AutoHow.Away, hive.StartsWith(U, StringComparison.Ordinal) ? l.H.You : "For everyone");
 				i.Off.Add(RegStep.Value(hive, "AutoRun", null));
 			}
 		}
@@ -946,7 +1025,7 @@ internal sealed class AutoPlace
 
 	private static void Office(AutoLook l)
 	{
-		foreach ((string top, string whom) in new[] { (U + @"\SOFTWARE\Microsoft\Office\", "For you"), (M + @"\SOFTWARE\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\WOW6432Node\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\Microsoft\Office\ClickToRun\REGISTRY\MACHINE\Software\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\Microsoft\Office\ClickToRun\REGISTRY\MACHINE\Software\WOW6432Node\Microsoft\Office\", "For everyone") })
+		foreach ((string top, string whom) in new[] { (U + @"\SOFTWARE\Microsoft\Office\", l.H.You), (M + @"\SOFTWARE\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\WOW6432Node\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\Microsoft\Office\ClickToRun\REGISTRY\MACHINE\Software\Microsoft\Office\", "For everyone"), (M + @"\SOFTWARE\Microsoft\Office\ClickToRun\REGISTRY\MACHINE\Software\WOW6432Node\Microsoft\Office\", "For everyone") })
 		{
 			foreach (string app in new[] { "Word", "Excel", "PowerPoint", "Outlook", "Access", "OneNote", "Publisher", "MS Project", "Visio" })
 			{

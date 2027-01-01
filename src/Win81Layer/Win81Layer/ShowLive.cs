@@ -26,7 +26,7 @@ internal sealed class ShowLens
 {
 	internal const double Near = 0.14;
 
-	internal readonly Rectangle At;
+	internal Rectangle At { get; private set; }
 
 	internal double X, Y;     // the upper left corner of what is seen, in dots of the desktop
 
@@ -39,6 +39,10 @@ internal sealed class ShowLens
 	internal double Wide => At.Width / Z;
 
 	internal double High => At.Height / Z;
+
+	// The mouse has gone to another screen, and the part that is seen goes with it: otherwise it would stay at the edge of the first
+	// one, and half of the other could neither be seen nor pointed at.
+	internal void Goes(Rectangle to) => At = to;
 
 	internal void Follow(Point p)
 	{
@@ -78,9 +82,7 @@ internal static class ShowLive
 {
 	internal static IShowLens? QaLens;
 
-	internal static Func<Point>? QaMouse;
-
-	internal static Rectangle? QaScreen;
+	internal static Func<Point?>? QaMouse;     // (null: Windows does not say where it is)
 
 	private static IShowLens? _lens;
 
@@ -98,7 +100,8 @@ internal static class ShowLive
 
 	internal static bool On => _view != null;
 
-	private static Point Mouse => QaMouse?.Invoke() ?? System.Windows.Forms.Cursor.Position;
+	// (while the PC is locked or Windows asks for a permission nobody can tell: then it is where it was, and not in the corner)
+	private static Point Mouse => (QaMouse != null ? QaMouse() : WindowUtil.TryGetCursorPos(out int x, out int y) ? new Point(x, y) : null) ?? _mouse;
 
 	internal static double FirstSize => double.TryParse(AppsKept.Get("show.level"), NumberStyles.Float, CultureInfo.InvariantCulture, out double z) ? Math.Clamp(z, 1.25, 8.0) : 2.0;
 
@@ -140,7 +143,7 @@ internal static class ShowLive
 		}
 		_mouse = Mouse;
 		_lens = lens;
-		_view = new ShowLens(QaScreen ?? System.Windows.Forms.Screen.FromPoint(_mouse).Bounds);
+		_view = new ShowLens(ShowScreen.At(_mouse).Px);
 		(_ends, _still, _told) = (false, 0.0, (1.0f, 0, 0));
 		_view.Size.Target = Math.Log2(FirstSize);
 		ShowChord key = ShowTools.KeyOf(ShowAct.Live);
@@ -217,6 +220,11 @@ internal static class ShowLive
 		Point p = Mouse;
 		_still = p == _mouse ? _still + dt : 0.0;
 		_mouse = p;
+		if (!_view.At.Contains(p))
+		{
+			_view.Goes(ShowScreen.At(p).Px);
+			_view.Follow(p);
+		}
 		bool more = _view.Step(dt, p);
 		Tell();
 		if (_view == null)
@@ -262,6 +270,23 @@ internal static class ShowLive
 				End(atOnce: true);
 			}
 		}
+	}
+
+	// Its screen has gone or has another size: everything is as it was. When it was another screen it goes on, and Windows is told once
+	// more how large (that it keeps this over such a change is not written anywhere).
+	internal static void ScreensChanged()
+	{
+		if (_view == null)
+		{
+			return;
+		}
+		if (!ShowScreen.Stands(_view.At))
+		{
+			End(atOnce: true);
+			return;
+		}
+		_told = default;
+		Tell();
 	}
 
 	internal static void End(bool atOnce)

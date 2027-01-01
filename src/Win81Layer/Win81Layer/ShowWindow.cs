@@ -63,7 +63,19 @@ internal sealed class ShowWindow : Window
 
 	private Point _mouse;
 
-	private ShowPage Page => _pages.TryGetValue(_ground, out ShowPage? p) ? p : _pages[_ground] = new ShowPage();
+	private ShowPage Page => _pages.TryGetValue(_ground, out ShowPage? p) ? p : _pages[_ground] = Found() ?? new ShowPage();
+
+	private bool _found;
+
+	private ShowGround? _board;     // the board that was seen last
+
+	// What had to go without being asked to. (Not for zoom, where nobody asks for what was drawn on the screen.)
+	private ShowPage? Found()
+	{
+		ShowPage? p = _ground == ShowGround.Screen && _fromZoom ? null : ShowKept.Take(_ground, Whole);
+		_found |= p != null;
+		return p;
+	}
 
 	private Size Whole => new Size(_view.W, _view.H);
 
@@ -84,12 +96,11 @@ internal sealed class ShowWindow : Window
 		AutomationProperties.SetName(_stage, Title);
 		_view.Fits(px.Width / scale, px.Height / scale);
 		_ink = ShowInks.Of(AppsKept.Get("show.colour"));
-		_ground = act == ShowAct.Board ? ShowGround.White : ShowGround.Screen;
+		_ground = act == ShowAct.Board ? ShowKept.Board : ShowGround.Screen;
 		_fromZoom = act == ShowAct.Zoom;
 		SourceInitialized += delegate
 		{
 			_h = new WindowInteropHelper(this).Handle;
-			HwndSource.FromHwnd(_h)?.AddHook(Hook);
 			int off = 1;
 			_ = DwmSetWindowAttribute(_h, 3, ref off, 4);   // (Windows would let it grow out of its middle)
 			Look.RoundWindow(_h, round: false);
@@ -106,6 +117,9 @@ internal sealed class ShowWindow : Window
 				RenderDevice.Small(target);   // (see Card)
 			}
 		};
+		// (the letters here are keys for colours and tools: an input method for Japanese, Chinese or Korean gets them only while one writes)
+		InputMethod.SetIsInputMethodEnabled(this, false);
+		InputMethod.SetIsInputMethodEnabled(_stage, false);
 		PreviewKeyDown += OnKey;
 		PreviewTextInput += (_, e) => { e.Handled = Types(e.Text); };
 		MouseWheel += (_, e) => Wheels(e.Delta / 120.0, Keyboard.Modifiers, e.GetPosition(_stage));
@@ -132,21 +146,23 @@ internal sealed class ShowWindow : Window
 	{
 		if (Now is { } there)
 		{
-			there.Again(act);
+			if (!there.Uncovers())
+			{
+				there.Again(act);
+			}
 			return;
 		}
 		Stopwatch sw = Stopwatch.StartNew();
-		Rectangle at = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).Bounds;
-		double scale = MonitorDpi.ScaleFor(at);
+		(Rectangle at, double scale, _) = ShowScreen.OfMouse();
 		// (the picture is taken while the window is being made)
 		long took = 0L;
 		Task<ShowShot?>? shot = act == ShowAct.Board ? null : Task.Run(delegate
 		{
-			ShowShot? s = ShowShot.Take(at, scale);
+			ShowShot? s = ShowScreen.Fake ? ShowScreen.QaPicture?.Invoke() : ShowShot.Take(at, scale);
 			took = sw.ElapsedMilliseconds;
 			return s;
 		});
-		ShowWindow w = new ShowWindow(act, at, scale, ShellStyle.Now, quiet: false);
+		ShowWindow w = new ShowWindow(act, at, scale, ShellStyle.Now, quiet: ShowScreen.Fake);
 		Now = w;
 		try
 		{
@@ -154,17 +170,21 @@ internal sealed class ShowWindow : Window
 		}
 		catch
 		{
-			w.Finish();   // (never a window over everything that nobody sees)
+			w.GivesWay();   // (never a window over everything that nobody sees; what it had found goes on waiting)
 			throw;
 		}
 	}
 
 	private void Opens(ShowAct act, Task<ShowShot?>? shot, Action seen)
 	{
-		_before = GetForegroundWindow();
-		bool over = _before != 0 && GetWindowRect(_before, out Box b) && Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom).Contains(_px) && GetShellWindow() != _before;
+		_before = ShowScreen.Front();
+		bool away = ShowScreen.BarsAway(_px);   // (asked before this window is one of those that lie there)
 		nint h = new WindowInteropHelper(this).EnsureHandle();
-		SetWindowPos(h, -1, _px.X, _px.Y, _px.Width, _px.Height, 0x10);
+		ShowScreen.Lay(h, _px, _quiet);
+		if (away)
+		{
+			Fills();
+		}
 		System.Windows.Point p = Here();
 		ShowShot? picture = shot?.GetAwaiter().GetResult();
 		if (shot != null && picture == null)
@@ -193,19 +213,41 @@ internal sealed class ShowWindow : Window
 		}
 		CompositionTarget.Rendering += Seen;
 		Show();
-		SetWindowPos(h, -1, _px.X, _px.Y, _px.Width, _px.Height, 0x10);
-		if (!Activate() || GetForegroundWindow() != h)
+		ShowScreen.Lay(h, _px, _quiet);
+		ToFront(_before);
+	}
+
+	private void ToFront(nint front)
+	{
+		if (_quiet)
 		{
-			uint thread = GetWindowThreadProcessId(_before, out _);
-			ForegroundBroker.Run(thread, _before, delegate { SetForegroundWindow(h); }, ForegroundBroker.TimeoutMs, () => !_gone);
+			return;
+		}
+		if (!Activate() || GetForegroundWindow() != _h)
+		{
+			uint thread = GetWindowThreadProcessId(front, out _);
+			ForegroundBroker.Run(thread, front, delegate { SetForegroundWindow(_h); }, ForegroundBroker.TimeoutMs, () => !_gone);
 		}
 		_stage.Focus();
-		if (over)
+	}
+
+	// A break lies over it, and nobody would see what a key does to it. So the first press only brings it back, as it was.
+	private bool Uncovers()
+	{
+		if (_gone || _leaving || IsActive || !ShowBreak.Covers(_h))
 		{
-			// (a talk or a film that fills the screen lies below: the bars stay away as they did for it)
-			_full = new PhotosFull(this);
-			_full.Begin(null);
+			return false;
 		}
+		ToFront(ShowScreen.Front());   // (first: a break that is in front gives the keyboard to whoever had it before)
+		ShowBreak.GivesWay();
+		return true;
+	}
+
+	// The bars are away for a talk or a film that fills the screen: they stay away for this window over it.
+	private void Fills()
+	{
+		_full ??= new PhotosFull(this);
+		_full.Known();
 	}
 
 	internal static ShowWindow ForTest(ShowAct act, StyleKind kind, ShowShot? shot, double w, double h, Point mouse)
@@ -232,7 +274,7 @@ internal sealed class ShowWindow : Window
 		}
 		_stage.Look(_g.View = _view.Now);
 		// The answer to the key is in the very first picture: until the graphics card is there nothing else is painted (see Card).
-		if (!Hint() && act == ShowAct.Zoom && live == null)
+		if (!_found && !Hint() && act == ShowAct.Zoom && live == null)
 		{
 			Says(Words(FirstSize), 1100);
 		}
@@ -255,20 +297,27 @@ internal sealed class ShowWindow : Window
 	// The first times it says how it is used, and then no more.
 	private bool Hint()
 	{
-		string name = _drawing ? "show.drawn" : "show.zoomed";
-		int times = int.TryParse(AppsKept.Get(name), out int n) ? n : 0;
-		if (times < 3)
+		if (Times(_drawing ? "show.drawn" : "show.zoomed"))
 		{
-			AppsKept.Set(name, (times + 1).ToString(CultureInfo.InvariantCulture));
 			Says(_drawing ? "Draw with the mouse. Space hides the bar, F1 shows all keys, Esc leaves" : "Wheel for the size, click to draw, F1 shows all keys, Esc leaves", 4200);
 			return true;
 		}
 		return false;
 	}
 
+	private static bool Times(string name)
+	{
+		int times = int.TryParse(AppsKept.Get(name), out int n) ? n : 0;
+		if (times < 3)
+		{
+			AppsKept.Set(name, (times + 1).ToString(CultureInfo.InvariantCulture));
+		}
+		return times < 3;
+	}
+
 	private Point Here()
 	{
-		System.Drawing.Point c = System.Windows.Forms.Cursor.Position;
+		System.Drawing.Point c = ShowScreen.Fake ? ShowScreen.QaMouse : System.Windows.Forms.Cursor.Position;
 		return new Point((c.X - _px.X) / _scale, (c.Y - _px.Y) / _scale);
 	}
 
@@ -278,7 +327,7 @@ internal sealed class ShowWindow : Window
 		switch (act)
 		{
 		case ShowAct.Zoom when !_drawing || _shot == null:
-			Leave();
+			Leaves();
 			break;
 		case ShowAct.Zoom:
 			Draws(false);
@@ -296,15 +345,25 @@ internal sealed class ShowWindow : Window
 			break;
 		case ShowAct.Board when _ground == ShowGround.Screen:
 			Draws(true);
-			Ground(ShowGround.White);
+			Ground(_board ?? ShowKept.Board);
 			break;
 		case ShowAct.Board when _shot != null:
 			Ground(ShowGround.Screen);
 			break;
 		default:
-			Leave();
+			Leaves();
 			break;
 		}
+	}
+
+	// (the keyboard is in another window, on another screen perhaps: then the key may have been meant to lead back here)
+	private void Leaves()
+	{
+		if (!IsActive && !_leaving)
+		{
+			Keeps();
+		}
+		Leave();
 	}
 
 	// ----- what is seen
@@ -312,12 +371,17 @@ internal sealed class ShowWindow : Window
 	private void Ground(ShowGround to)
 	{
 		EndText();
-		_ground = to;
+		(_ground, _found) = (to, false);
+		_board = to == ShowGround.Screen ? _board : to;
 		_stage.Takes(_shot, to, Whole);
 		_stage.Shows(Page.Marks, Whole);
 		(_g.Soft, _g.Flat) = (to == ShowGround.Screen ? _shot?.Soft : null, to == ShowGround.Black ? ShowStage.Black : ShowStage.White);
 		Glass();
 		Tells();
+		if (_found && Times(to == ShowGround.Screen ? "show.back" : "show.left"))
+		{
+			Says(to == ShowGround.Screen ? "Ctrl+Z brings back what was drawn before" : "As you left it. E clears it", 3200);
+		}
 	}
 
 	// What floats shows what lies below it: again when that has changed.
@@ -544,6 +608,7 @@ internal sealed class ShowWindow : Window
 			// (the letters stand where the mouse is, and not below it)
 			_new.Points[0] = new Point(at.X, at.Y - _new.Width * 0.66);
 			_writes = true;
+			InputMethod.SetIsInputMethodEnabled(_stage, true);
 			_stage.Draws(_new, Whole, caret: true);
 			if (!wrote && Hinted("show.wrote"))
 			{
@@ -676,6 +741,7 @@ internal sealed class ShowWindow : Window
 		{
 			return;
 		}
+		InputMethod.SetIsInputMethodEnabled(_stage, false);   // (first: a word that is being put together is given out by it)
 		ShowMark done = _new!;
 		(_new, _writes) = (null, false);
 		_stage.Draws(null, Whole);
@@ -702,9 +768,15 @@ internal sealed class ShowWindow : Window
 		}
 		else
 		{
-			Widens(Math.Sign(by));
+			int notches = _notches.Take((int)Math.Round(by * 120.0));
+			if (notches != 0)
+			{
+				Widens(notches);
+			}
 		}
 	}
+
+	private ShowNotches _notches;
 
 	private void Sizes(double by)
 	{
@@ -733,6 +805,10 @@ internal sealed class ShowWindow : Window
 
 	private void OnKey(object sender, KeyEventArgs e)
 	{
+		if (_writes && e.Key == Key.ImeProcessed)
+		{
+			return;   // (it belongs to the word the input method is putting together: Enter, Esc, the arrows and all)
+		}
 		Key key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
 		ModifierKeys m = Keyboard.Modifiers;
 		if (key == Key.F4 && (m & ModifierKeys.Alt) != 0)
@@ -789,6 +865,7 @@ internal sealed class ShowWindow : Window
 				Widens(key == Key.Up ? 1 : -1);
 				return true;
 			case Key.Z when ctrl:
+				InputMethod.SetIsInputMethodEnabled(_stage, false);
 				(_new, _writes) = (null, false);
 				_stage.Draws(null, Whole);
 				return true;
@@ -1287,7 +1364,7 @@ internal sealed class ShowWindow : Window
 
 	private void Elsewhere()
 	{
-		if (_quiet || _leaving || _gone)
+		if (_quiet && !ShowScreen.Fake || _leaving || _gone)
 		{
 			return;
 		}
@@ -1307,18 +1384,74 @@ internal sealed class ShowWindow : Window
 			_other.Stop();
 			return;
 		}
-		nint front = GetForegroundWindow();
-		if (front == 0 || front == _h)
+		nint front = ShowScreen.Front();
+		if (front == 0 || front == _h || !ShowScreen.Same(front, _h))
 		{
 			return;
 		}
+		if (ShowBreak.Is(front))
+		{
+			_other.Stop();   // (the break only lies over it, and says when it goes)
+			return;
+		}
 		GetWindowThreadProcessId(front, out uint process);
-		if (System.Windows.Forms.Screen.FromHandle(front).Bounds == _px && !(process == (uint)Environment.ProcessId && !GetWindowRect(front, out _)))
+		if (!(process == (uint)Environment.ProcessId && !GetWindowRect(front, out _)))
 		{
 			_other.Stop();
 			_before = 0;   // (the keyboard is where it is wanted)
-			Leave(atOnce: true);
+			GivesWay();
 		}
+	}
+
+	// A break that lay over it has gone. What is in front now?
+	internal static void Uncovered()
+	{
+		if (Now is { IsActive: false } w)
+		{
+			w.Elsewhere();
+		}
+	}
+
+	// It has to go and nobody asked for it: what is drawn is kept for the next one.
+	private void GivesWay()
+	{
+		if (!_leaving && !_gone)
+		{
+			Keeps();
+		}
+		Leave(atOnce: true);
+	}
+
+	private void Keeps()
+	{
+		EndText();
+		if (!_first && _new is { Empty: false } half)
+		{
+			Page.Add(half);   // (a line that was just being drawn)
+		}
+		ShowKept.Keep(_pages, _board, Whole);
+	}
+
+	internal static void ScreensChanged() => Now?.Fits();
+
+	// Its own screen is as it was: it stays, on its place and over the bars, which are made again in a moment. Otherwise the picture is
+	// one of a screen that is not there any more.
+	private void Fits()
+	{
+		if (_gone)
+		{
+			return;
+		}
+		if (!ShowScreen.Stands(_px, _scale))
+		{
+			GivesWay();
+			return;
+		}
+		if (!ShowScreen.Lies(_h, _px))
+		{
+			ShowScreen.Back(_h, _px);
+		}
+		Fills();
 	}
 
 	internal void Leave(bool atOnce = false)
@@ -1390,15 +1523,6 @@ internal sealed class ShowWindow : Window
 		Task.Delay(400).ContinueWith(delegate { GC.Collect(2, GCCollectionMode.Forced, blocking: false); }, TaskScheduler.Default);
 	}
 
-	private nint Hook(nint window, int what, nint w, nint l, ref bool handled)
-	{
-		if (what == 0x7E && !_quiet && !_gone)   // WM_DISPLAYCHANGE: the screen it is a picture of is not there any more as it was
-		{
-			Dispatcher.BeginInvoke((Action)delegate { Leave(atOnce: true); });
-		}
-		return 0;
-	}
-
 	// ----- for the tests
 
 	internal ShowStage QaStage => _stage;
@@ -1435,6 +1559,12 @@ internal sealed class ShowWindow : Window
 
 	internal Grid QaAll => _all;
 
+	internal nint QaHandle => _h;
+
+	internal bool QaLooks => _other?.IsEnabled == true;
+
+	internal void QaElsewhere() => Elsewhere();
+
 	internal void QaStarts(ShowAct act) => Starts(act, false);
 
 	internal void QaBack() => Back();
@@ -1460,11 +1590,7 @@ internal sealed class ShowWindow : Window
 	[StructLayout(LayoutKind.Sequential)]
 	private struct Box { public int Left, Top, Right, Bottom; }
 
-	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint how);
-
 	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-
-	[DllImport("user32.dll")] private static extern nint GetShellWindow();
 
 	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
 

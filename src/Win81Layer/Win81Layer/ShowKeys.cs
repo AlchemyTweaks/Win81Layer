@@ -410,6 +410,22 @@ internal static class ShowTools
 		}
 	}
 
+	// A screen came, went or has another size. Each looks for its own; what does not run has nothing to look for.
+	internal static void ScreensChanged()
+	{
+		foreach (Action look in new Action[] { ShowBreak.ScreensChanged, ShowWindow.ScreensChanged, ShowLive.ScreensChanged })
+		{
+			try
+			{
+				look();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("For presentations: the screens changed: " + ex.Message);
+			}
+		}
+	}
+
 	// ----- the rows of a menu: none at all while the tools are off
 
 	internal static MenuItem? Menu() => !On || !Mine ? null : TaskbarContextMenu.Sub(Name, Glyph, All.Select(t => (object)Row(t.Act)).ToArray());

@@ -41,6 +41,14 @@ internal interface IAutoHost
 {
 	string User { get; }   // whose HKEY_CURRENT_USER is read
 
+	string? Other => null;     // and their name, when that is not the account this window runs in
+
+	string You => Other is string name ? "For " + name : "For you";
+
+	bool Admin => true;        // whether it is read with an administrator's rights
+
+	string Expand(string s) => Environment.ExpandEnvironmentVariables(s);
+
 	List<string> Names(string key, out int error);
 
 	List<RegVal> Values(string key, out int error);
@@ -52,6 +60,9 @@ internal interface IAutoHost
 	RegBranch? Branch(string key, out string? wrong);
 
 	int Apply(RegStep step);
+
+	// What was changed in the key is on the disk when this comes back with 0.
+	int Flush(string key) => 0;
 
 	// An entry that goes for good is taken out through the journal of the registry editor, which can still undo it.
 	string? Erase(string what, List<RegStep> steps);
@@ -94,13 +105,23 @@ internal sealed class AutoReal : IAutoHost
 {
 	private readonly string? _below;   // (the test that writes: every key lies below one of its own)
 
-	internal AutoReal(string? below = null) => _below = below;
+	private readonly AutoPerson? _who;   // whose "HKEY_CURRENT_USER" is meant, when it is not that of the account this runs in
 
-	private string At(string key) => _below == null ? key : _below + "\\" + key;
+	internal AutoReal(string? below = null, AutoPerson? who = null) => (_below, _who) = (below, who ?? AutoPerson.Now);
+
+	private string At(string key) => _below == null ? _who?.Key(key) ?? key : _below + "\\" + key;
 
 	private static string? _user;
 
-	public string User => _user ??= WindowsIdentity.GetCurrent().User?.Value ?? "";
+	internal static string Me => _user ??= WindowsIdentity.GetCurrent().User?.Value ?? "";
+
+	public string User => _who?.Sid ?? Me;
+
+	public string? Other => _who?.Name;
+
+	public bool Admin => InteractiveProcessLauncher.Elevated;
+
+	public string Expand(string s) => _who?.Expand(s) ?? Environment.ExpandEnvironmentVariables(s);
 
 	public List<string> Names(string key, out int error) => RegKeys.Names(At(key), out error, default, sorted: false);
 
@@ -130,12 +151,32 @@ internal sealed class AutoReal : IAutoHost
 		return e != 0 ? e : at.Apply();
 	}
 
+	public int Flush(string key)
+	{
+		string at = At(key);
+		int e = RegKeys.Open(at, 1, out nint k);   // (to ask for its values is enough)
+		if (e is RegKeys.Gone or RegKeys.DeletedKey)
+		{
+			e = RegKeys.Open(RegKeys.ParentOf(at), 1, out k);   // (it was taken out: that is a change of the one above)
+		}
+		if (e != 0)
+		{
+			return e;
+		}
+		e = RegFlushKey(k);
+		RegKeys.Close(k);
+		return e;
+	}
+
+	[DllImport("advapi32.dll")] private static extern int RegFlushKey(nint key);
+
 	public string? Erase(string what, List<RegStep> steps)
 	{
 		if (ToolRun.Testing)
 		{
 			return "tests change nothing";
 		}
+		steps.ForEach(s => s.Path = At(s.Path));
 		return RegJournal.Now.Do(what, steps);
 	}
 
@@ -174,7 +215,7 @@ internal sealed class AutoReal : IAutoHost
 		return Convert.ToHexStringLower(SHA256.HashData(f));
 	}
 
-	public string Startup(bool everyone) => Environment.GetFolderPath(everyone ? Environment.SpecialFolder.CommonStartup : Environment.SpecialFolder.Startup);
+	public string Startup(bool everyone) => !everyone && _who != null ? _who.Startup : Environment.GetFolderPath(everyone ? Environment.SpecialFolder.CommonStartup : Environment.SpecialFolder.Startup);
 
 	public List<string> Files(string folder, out string? wrong)
 	{
@@ -190,7 +231,7 @@ internal sealed class AutoReal : IAutoHost
 		}
 	}
 
-	public (string File, string Arguments) Link(string shortcut) => (ShellLinkFile.Target(shortcut), "");
+	public (string File, string Arguments) Link(string shortcut) => ShellLinkFile.Command(shortcut);
 
 	public string? Recycle(string file)
 	{

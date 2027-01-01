@@ -66,7 +66,8 @@ internal sealed class AutoPage : ActivityPage
 
 	private readonly Dictionary<Only, ToggleButton> _chips = new Dictionary<Only, ToggleButton>();
 
-	private readonly ConcurrentDictionary<string, AutoSign> _signs = new ConcurrentDictionary<string, AutoSign>(StringComparer.OrdinalIgnoreCase);
+	// (with the file it was said of: another one in the same place has not been looked at yet)
+	private readonly ConcurrentDictionary<string, (AutoFile Of, AutoSign Sign)> _signs = new ConcurrentDictionary<string, (AutoFile, AutoSign)>(StringComparer.OrdinalIgnoreCase);
 
 	private readonly ConcurrentDictionary<string, AutoSays> _says = new ConcurrentDictionary<string, AutoSays>(StringComparer.OrdinalIgnoreCase);
 
@@ -241,7 +242,7 @@ internal sealed class AutoPage : ActivityPage
 				wrong = ex.Message.TrimEnd('.', ' ', '\r', '\n');
 				Logger.Log("What starts: " + p.Place.Name + ": " + ex.Message);
 			}
-			List<AutoItem> all = _book.Merge(p.Place.Where, l.Found, kept, last);
+			List<AutoItem> all = _book.Merge(p.Place.Where, l.Found, kept, last, wrong == null && l.Unread.Count == 0);
 			foreach (AutoItem i in all)
 			{
 				if (i.File.Length > 0)
@@ -421,24 +422,44 @@ internal sealed class AutoPage : ActivityPage
 
 	private void Learn(string file)
 	{
-		if (_signs.ContainsKey(file))
+		AutoFile now = _files[file] = _host.File(file);
+		bool had = _signs.TryGetValue(file, out (AutoFile Of, AutoSign Sign) known);
+		if (had && known.Of == now)
 		{
 			return;
 		}
 		AutoSign s = AutoSign.Of(_host, file);
-		if (s.State != AutoState.Gone && !_says.ContainsKey(file))
+		if (s.State == AutoState.Gone)
+		{
+			_says.TryRemove(file, out _);
+		}
+		else if (had || !_says.ContainsKey(file))
 		{
 			_says[file] = _host.Says(file);
 		}
-		_signs[file] = s;
+		_signs[file] = (now, s);
 	}
 
-	private readonly HashSet<string> _asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+	// What is known of the file that lies there now.
+	private bool Known(string file, out AutoSign s)
+	{
+		bool had = _signs.TryGetValue(file, out (AutoFile Of, AutoSign Sign) known) && known.Of == _files.GetValueOrDefault(file);
+		s = had ? known.Sign : AutoSign.Later;
+		return had;
+	}
+
+	private readonly Dictionary<string, List<Action>> _asked = new Dictionary<string, List<Action>>(StringComparer.OrdinalIgnoreCase);   // and what waits for the answer
 
 	// The one somebody looks at does not wait for its turn.
 	private void Now(AutoItem i, Action? then = null)
 	{
-		if (!_asked.Add(i.File))
+		bool asked = _asked.TryGetValue(i.File, out List<Action>? wait);
+		wait ??= _asked[i.File] = new List<Action>();
+		if (then != null)
+		{
+			wait.Add(then);
+		}
+		if (asked)
 		{
 			return;
 		}
@@ -449,11 +470,19 @@ internal sealed class AutoPage : ActivityPage
 			Dispatcher.BeginInvoke((Action)delegate
 			{
 				_asked.Remove(i.File);
-				if (!W.Over && _signs.ContainsKey(i.File))
+				if (W.Over)
+				{
+					return;
+				}
+				if (Known(i.File, out _))
 				{
 					Fill(_list.IsLoaded);
 					Shown();
-					then?.Invoke();
+					wait.ForEach(act => act());
+				}
+				else if (wait.Count > 0)
+				{
+					W.Say("Who made " + i.Name + " could not be read, so nothing was changed. Try again in a moment.");
 				}
 			});
 		});
@@ -471,7 +500,7 @@ internal sealed class AutoPage : ActivityPage
 			{
 				AutoLook l = new AutoLook(_host, where, over);
 				p.Place.Read(l);
-				List<AutoItem> all = _book.Merge(where, l.Found, _book.All(), _last);
+				List<AutoItem> all = _book.Merge(where, l.Found, _book.All(), _last, l.Unread.Count == 0);
 				foreach (AutoItem i in all.Where(i => i.File.Length > 0))
 				{
 					_files[i.File] = _host.File(i.File);
@@ -514,7 +543,7 @@ internal sealed class AutoPage : ActivityPage
 
 	// ---- what is in the list
 
-	private AutoSign SignOf(AutoItem i) => i.File.Length == 0 ? AutoSign.None : _signs.TryGetValue(i.File, out AutoSign s) ? s : AutoSign.Later;
+	private AutoSign SignOf(AutoItem i) => i.File.Length == 0 ? AutoSign.None : Known(i.File, out AutoSign s) ? s : AutoSign.Later;
 
 	private AutoSays SaysOf(AutoItem i) => i.File.Length > 0 && _says.TryGetValue(i.File, out AutoSays s) ? s : new AutoSays("", "", "");
 
@@ -522,11 +551,13 @@ internal sealed class AutoPage : ActivityPage
 	// back, so that hardly a row has to come or go again when it is.
 	private bool OfWindows(AutoItem i)
 	{
-		if (i.Gone || i.Vague || i.File.Length == 0)
+		// (a program of Windows that opens instead of another one, or when it ends, was put there by somebody: "systray.exe" in place of an
+		// antivirus program is only there so that this one never opens)
+		if (i.Gone || i.Vague || i.File.Length == 0 || i.Where == AutoWhere.Instead && i.Entry is "Debugger" or "MonitorProcess")
 		{
 			return false;
 		}
-		return _signs.TryGetValue(i.File, out AutoSign s) ? s.OfWindows : _files.GetValueOrDefault(i.File).There && AutoFiles.InWindows(i.File);
+		return Known(i.File, out AutoSign s) ? s.OfWindows : _files.GetValueOrDefault(i.File).There && AutoFiles.InWindows(i.File);
 	}
 
 	private bool Wants(AutoItem i, string[] words)
@@ -590,10 +621,7 @@ internal sealed class AutoPage : ActivityPage
 			List<AutoItem> shown = new List<AutoItem>();
 			foreach (AutoItem i in p.Items)
 			{
-				if (i.IfWindows != null && SignOf(i).OfWindows)
-				{
-					i.Locked = i.IfWindows;
-				}
+				i.Locked ??= Held(i);
 				mine |= i.Mine;
 				costs |= i.Cost != null;
 				if (Wants(i, words))
@@ -692,7 +720,7 @@ internal sealed class AutoPage : ActivityPage
 		{
 			IEnumerable<AutoItem> all = _parts.SelectMany(p => p.Items).Where(i => !i.Gone);
 			int on = all.Count(i => i.On && !OfWindows(i)), mine = all.Count(i => i.Mine);
-			return (_checking ? "Looking who made what…  ·  " : "") + on.ToString("N0") + " start by themselves" + (mine > 0 ? "  ·  " + mine + " changed here" : "") + (_hide && _only == Only.All && _ofWindows > 0 ? "  ·  " + _ofWindows.ToString("N0") + " that belong to Windows are hidden" : "") + (_broken > 0 ? "  ·  " + RegText.Many(_broken, "kept copy", "kept copies") + " could not be read" : "");
+			return (_checking ? "Looking who made what…  ·  " : "") + (_host.Other is string who ? "The settings of " + who + "  ·  " : "") + on.ToString("N0") + " start by themselves" + (mine > 0 ? "  ·  " + mine + " changed here" : "") + (_hide && _only == Only.All && _ofWindows > 0 ? "  ·  " + _ofWindows.ToString("N0") + " that belong to Windows are hidden" : "") + (_broken > 0 ? "  ·  " + RegText.Many(_broken, "kept copy", "kept copies") + " could not be read" : "") + (_only == Only.News && _last is AutoBook.State last && !_book.Compares(AutoWhere.Tasks, last) ? "  ·  Tasks and WMI cannot be compared with that state" : "");
 		}
 	}
 
@@ -766,7 +794,7 @@ internal sealed class AutoPage : ActivityPage
 				return;
 			}
 			AutoSign s = SignOf(i);
-			if (i.File.Length > 0 && !_signs.ContainsKey(i.File))
+			if (i.File.Length > 0 && !Known(i.File, out _))
 			{
 				Now(i);
 			}
@@ -858,7 +886,7 @@ internal sealed class AutoPage : ActivityPage
 			default:
 				if (i.Place.StartsWith("HKEY_", StringComparison.Ordinal))
 				{
-					RegWindow.Open(i.Place);
+					RegWindow.Open(AutoPerson.Now?.Key(i.Place) ?? i.Place);
 				}
 				else if (i.Place.Contains('\\'))
 				{
@@ -880,27 +908,35 @@ internal sealed class AutoPage : ActivityPage
 
 	// ---- switching
 
-	private void Turn(AutoItem i, bool on)
+	// Why it is left alone, with what is known of its file by now.
+	private string? Held(AutoItem i) => i.IfWindows == null || i.Kept is { Out: true } ? null : AutoWords.Held(i, SignOf(i), SaysOf(i));
+
+	// The row as it is now: everything can have been read again while a question stood there or a file was looked at.
+	private AutoItem Row(AutoItem i) => _parts.First(p => p.Place.Where == i.Where).Items.Find(x => x.Key == i.Key) ?? i;
+
+	// sure: the question has been answered. What keeps it from being switched is asked all the same.
+	private void Turn(AutoItem i, bool on, bool sure = false)
 	{
-		if (i.Gone || _busy.Contains(i.Key))
+		i = Row(i);
+		if (i.Gone || i.On == on || _busy.Contains(i.Key))
 		{
 			return;
 		}
-		if (i.Locked != null)
+		if ((i.Locked ?? Held(i)) is string why)
 		{
-			W.Say(i.Locked);
+			W.Say(why);
 			return;
 		}
-		if (i.IfWindows != null && i.File.Length > 0 && !_signs.ContainsKey(i.File))
+		if (i.IfWindows != null && i.File.Length > 0 && !Known(i.File, out _))
 		{
 			W.Say("Looking who made " + i.Name + "…");
-			Now(i, () => Turn(i, on));
+			Now(i, () => Turn(i, on, sure));
 			return;
 		}
 		bool windows = OfWindows(i);
-		if (!on && i.Kept == null && !i.Before && (i.Ask != null || windows))
+		if (!on && !sure && i.Kept == null && !i.Before && (i.Ask != null || windows))
 		{
-			W.Confirm((windows ? i.Name + " belongs to Windows. " : "Switch off " + i.Name + "? ") + (i.Ask ?? "Something you use may need it.") + " You can put it back here at any time.", "Switch off", () => Set(i, false, false));
+			W.Confirm((windows ? i.Name + " belongs to Windows. " : "Switch off " + i.Name + "? ") + (i.Ask ?? "Something you use may need it.") + (i.Ask == SvcCare.Keyboard() ? " Once you are signed in, you can put it back here." : " You can put it back here at any time."), "Switch off", () => Turn(i, false, true));
 			return;
 		}
 		Set(i, on, false);
@@ -955,14 +991,19 @@ internal sealed class AutoPage : ActivityPage
 					Shown();
 					return;
 				}
-				_done.Push((i.Key, was));
-				W.Say(a.Note ?? Said(i, on));
+				if (on != was)
+				{
+					_done.Push((i.Key, was));
+				}
+				W.Say(a.Note ?? (on != was ? Said(i, on) : i.Name + " is as it was before it was changed here."));
 				Again(i.Where);
 			});
 		});
 	}
 
-	private static string Said(AutoItem i, bool on) => i.Name + (on
+	private static string Said(AutoItem i, bool on) => i.Name + (i.Tag is ServiceTable.Service { Template.Length: > 0 }
+		? on ? " starts again with the next sign-in." : " does not start any more with the next sign-in. What runs of it now goes on until then."
+		: on
 		? i.How == AutoHow.Service ? " starts with this PC again." : " starts by itself again."
 		: i.Where is AutoWhere.Services or AutoWhere.Drivers ? " does not start any more. What runs of it now ends with the next start of this PC." : i.Where == AutoWhere.Explorer ? " is off. Explorer forgets it with the next sign-in." : " does not start by itself any more.");
 
@@ -974,10 +1015,17 @@ internal sealed class AutoPage : ActivityPage
 		}
 		if (i.Tag is ServiceTable.Service s && i.Kept == null)
 		{
-			Carry(i, true, _ => new AutoBook.Answer(_host.Start(s, _host.Started().GetValueOrDefault(s.Name, ServiceTable.Starts.Automatic))));
+			Carry(i, i.WasOn, _ => _host.Started().TryGetValue(s.Book, out ServiceTable.Starts was) ? new AutoBook.Answer(_host.Start(s, was)) : new AutoBook.Answer("how it started before is not known any more"));
 			return;
 		}
-		Set(i, !i.On, false);
+		if (i.Kept == null)
+		{
+			Set(i, !i.On, false);
+			return;
+		}
+		// (not simply the other way: somebody else can have switched it since, and then it may be as it was already)
+		void Back(bool anyway) => Carry(i, i.WasOn, was => _book.Back(was, anyway), () => Back(true));
+		Back(false);
 	}
 
 	private void ByHand(AutoItem i, ServiceTable.Service s)
@@ -1129,12 +1177,13 @@ internal sealed class AutoPage : ActivityPage
 			return;
 		}
 		List<AutoItem> all = _parts.SelectMany(p => p.Items).ToList();
+		List<AutoWhere> unread = _parts.Where(p => p.Wrong != null || p.Unread.Count > 0).Select(p => p.Place.Where).ToList();
 		Task.Run(delegate
 		{
 			string said;
 			try
 			{
-				_last = _book.Save(all);
+				_last = _book.Save(all, unread);
 				said = "Remembered. \"New since " + AutoWords.Day(_last.When) + "\" shows what has come or changed since.";
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

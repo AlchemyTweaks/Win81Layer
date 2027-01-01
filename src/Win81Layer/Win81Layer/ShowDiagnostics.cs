@@ -20,7 +20,7 @@ namespace Win81Layer;
 
 // --appstest <folder> show: the tools for presentations. On a made-up picture of a screen and on windows far off the real ones; no key
 // is taken, nothing is magnified, and the pictures it makes are copied and saved only into the test itself.
-internal static class ShowDiagnostics
+internal static partial class ShowDiagnostics
 {
 	private static AppsDiagnostics.Test T = null!;
 
@@ -33,6 +33,15 @@ internal static class ShowDiagnostics
 		ShowWindow.QaSave = (b, name) => { copied.Add(b); return name.EndsWith(".png", StringComparison.Ordinal); };
 		try
 		{
+			Part("over a talk", OverATalk);
+			Part("screens", Screens);
+			Part("in front", InFront);
+			Part("over the break", KeyOverBreak);
+			Part("boards", WhichBoard);
+			Part("live, two screens", LiveTwo);
+			Part("next break", NextBreak);
+			Part("words", Words);
+			Part("touchpad", Touchpad);
 			Part("keys", Keys);
 			Part("view", View);
 			Part("marks", Marks);
@@ -49,11 +58,12 @@ internal static class ShowDiagnostics
 			Part("memory", Memory);
 			Part("pictures", Pictures);
 			Part("settings", Settings);
+			Part("bar", Bar);
 		}
 		finally
 		{
 			(ShowWindow.QaCopy, ShowWindow.QaSave, ShowTools.QaKeys, ShowTools.QaTypes, ShowTools.QaDo) = (null, null, null, null, null);
-			(ShowLive.QaLens, ShowLive.QaMouse, ShowLive.QaScreen, ShowBreak.QaRing) = (null, null, null, null);
+			(ShowLive.QaLens, ShowLive.QaMouse, ShowBreak.QaRing) = (null, null, null);
 		}
 	}
 
@@ -539,7 +549,7 @@ internal static class ShowDiagnostics
 	{
 		FakeLens lens = new FakeLens();
 		System.Drawing.Point mouse = new System.Drawing.Point(1920 + 400, 300);
-		(ShowLive.QaLens, ShowLive.QaMouse, ShowLive.QaScreen) = (lens, () => mouse, new Rectangle(1920, 0, 2560, 1440));
+		(ShowLive.QaLens, ShowLive.QaMouse, ShowScreen.Qa) = (lens, () => mouse, new List<ShowScreen> { new ShowScreen(new Rectangle(1920, 0, 2560, 1440), 1.25, "") });
 		FakeKeys keys = new FakeKeys();
 		ShowTools.QaKeys = keys;
 		ShowTools.Switch(true);
@@ -617,6 +627,7 @@ internal static class ShowDiagnostics
 		finally
 		{
 			ShowTools.Switch(false);
+			ShowScreen.Qa = null;
 		}
 	}
 
@@ -661,6 +672,16 @@ internal static class ShowDiagnostics
 		c.Digit(0);
 		c.Digit(5);
 		T.Check("count: a nought first is nothing", c.Shown == 300, $"{c.Shown}");
+		now += 259000L;
+		c.By(-1);
+		T.Check("count: a minute less in its last minute does not make it longer", c.Shown == 41 && c.Whole == 300.0, $"{c.Shown} of {c.Whole}");
+		now -= 30000L;
+		c.By(-3);
+		T.Check("count: and before that it leaves the last one", c.Shown == 60, $"{c.Shown}");
+		now += 61000L;
+		c.By(-1);
+		T.Check("count: nothing is taken from one that is over", c.Over && c.Shown == -1, $"{c.Shown}");
+		c.By(5);
 		now += 3600000L;
 		T.Check("count: a PC that slept finds the right time", c.Over && ShowCount.Words(c.Shown) == "+55:00", ShowCount.Words(c.Shown));
 		T.Check("count: the words of an hour", ShowCount.Words(3900) == "1:05:00" && ShowCount.Words(0) == "0:00" && ShowCount.Words(61) == "1:01");
@@ -871,7 +892,8 @@ internal static class ShowDiagnostics
 	}
 
 	// Opened again and again: what is lost would be lost in every round. (The driver of the graphics card alone takes and gives back
-	// 10 MB as it likes, so one difference says nothing.)
+	// 10 MB as it likes, so one difference says nothing: the lowest of the last three rounds
+	// is held against the lowest of the first three.)
 	private static void Memory()
 	{
 		List<long> after = new List<long>();
@@ -893,7 +915,7 @@ internal static class ShowDiagnostics
 			after.Add(Bytes());
 		}
 		double[] more = after.Zip(after.Skip(1), (a, b) => (b - a) / 1048576.0).ToArray();
-		T.Check("memory: the pictures are given back", more.Skip(1).Order().ElementAt(1) < 2.0 && (after[^1] - after[1]) / 1048576.0 < 12.0, $"{after[0] / 1048576.0:0} MB after the first five, then with five more each time {string.Join(" ", more.Select(m => m.ToString("+0.0;-0.0", CultureInfo.InvariantCulture)))} MB (one picture of the screen is 8 MB)");
+		T.Check("memory: the pictures are given back", more.Skip(1).Order().ElementAt(1) < 2.0 && (after.Skip(3).Min() - after.Take(3).Min()) / 1048576.0 < 6.0, $"{after[0] / 1048576.0:0} MB after the first five, then with five more each time {string.Join(" ", more.Select(m => m.ToString("+0.0;-0.0", CultureInfo.InvariantCulture)))} MB (one picture of the screen is 8 MB)");
 	}
 
 	// What the processor needs to paint the first picture of each, as it does before the graphics card has the window. On a bitmap, as
@@ -1098,6 +1120,7 @@ internal static class ShowDiagnostics
 			w.QaArrive();
 			return w;
 		});
+		Sheet("back", 1280.0, 720.0, all, (kind, dark) => CameBack(kind, desk));
 		ImageSource calm = ShowShot.Calm(ShowShot.Of(desk, 1.0).Soft);
 		long now = 1000000L;
 		Sheet("break", 1280.0, 720.0, all, (kind, dark) =>

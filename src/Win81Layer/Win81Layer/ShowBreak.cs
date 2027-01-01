@@ -69,6 +69,10 @@ internal sealed class ShowCount
 	{
 		double left = Math.Max(0.0, Left);
 		double whole = minutes > 0 ? Math.Floor((left + 15.0) / 60.0) + minutes : Math.Ceiling((left - 15.0) / 60.0) + minutes;
+		if (minutes < 0 && Math.Max(whole * 60.0, 60.0) >= left)
+		{
+			return;   // (a minute is the least there is: what is shorter already does not become longer by less)
+		}
 		(bool held, double ring, bool full) = (Held, Whole, left >= Whole - 15.0);
 		Set(whole * 60.0);
 		// (while one still chooses it stays full; later a minute more or less is a piece of the ring)
@@ -421,8 +425,16 @@ internal sealed class ShowBreak : Window
 			there.Away();
 			return;
 		}
-		Opens(activate: true);
+		Opens(null);
 	}
+
+	internal static bool Is(nint window) => _now is { _gone: false } b && b._h == window;
+
+	// Whether it lies on the screen of this window, which is then not to be seen.
+	internal static bool Covers(nint window) => _now is { _gone: false } b && ShowScreen.Same(b._h, window);
+
+	// Something else is wanted there. Its time goes on.
+	internal static void GivesWay() => _now?.Away();
 
 	internal static void End()
 	{
@@ -432,49 +444,69 @@ internal sealed class ShowBreak : Window
 		_now?.Close();
 	}
 
-	private static void Opens(bool activate)
+	// over: one that ended while nobody saw it, for whoever wants to see for how long it has been over. Otherwise the one that was put
+	// away goes on, or a new one begins.
+	private static void Opens(ShowCount? over)
 	{
 		_end?.Stop();
 		_end = null;
-		_count ??= new ShowCount(Minutes);
-		Rectangle at = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).Bounds;
-		double scale = MonitorDpi.ScaleFor(at);
+		bool goesOn = _count is { Over: false };
+		_count = goesOn ? _count! : over ?? new ShowCount(Minutes, QaNow);
+		ShowScreen on = ShowScreen.OfMouse();
 		FilesLook look = new FilesLook(ShellStyle.Now, ShellStyle.Now != StyleKind.Windows81);
-		Task<BitmapSource?>? behind = look.Kind is StyleKind.Mac or StyleKind.Windows11 && !look.Pal.HighContrast ? Task.Run(() => ShowShot.Take(at, scale) is { } s ? ShowShot.Calm(s.Soft) : null) : null;
-		ShowBreak w = new ShowBreak(look, _count, at, scale, quiet: false);
+		Task<BitmapSource?>? behind = look.Kind is StyleKind.Mac or StyleKind.Windows11 && !look.Pal.HighContrast ? Task.Run(() => (ShowScreen.Fake ? ShowScreen.QaPicture?.Invoke() : ShowShot.Take(on.Px, on.Scale)) is { } s ? ShowShot.Calm(s.Soft) : null) : null;
+		ShowBreak w = new ShowBreak(look, _count, on, ShowScreen.Fake);
 		_now = w;
 		try
 		{
-			w.Comes(at, behind, activate);
+			w.Comes(behind);
 		}
 		catch
 		{
-			End();   // (never a window over everything that is not whole)
+			// (never a window over everything that is not whole. One that ran already goes on without it.)
+			if (goesOn)
+			{
+				w.Away();
+			}
+			else
+			{
+				End();
+			}
 			throw;
 		}
 	}
 
-	private void Comes(Rectangle at, Task<BitmapSource?>? behind, bool activate)
+	private void Comes(Task<BitmapSource?>? behind)
 	{
-		ShowBreak w = this;
-		w._face.Behind = behind?.GetAwaiter().GetResult();
-		w._before = GetForegroundWindow();
-		nint h = new WindowInteropHelper(w).EnsureHandle();
-		SetWindowPos(h, -1, at.X, at.Y, at.Width, at.Height, 0x10);
-		w.Opacity = 1.0;
-		w.Show();
-		SetWindowPos(h, -1, at.X, at.Y, at.Width, at.Height, 0x10);
-		if (activate && (!w.Activate() || GetForegroundWindow() != h))
+		_face.Behind = behind?.GetAwaiter().GetResult();
+		_before = ShowScreen.Front();
+		bool away = ShowScreen.BarsAway(_on.Px);   // (see ShowWindow: then they stay away for what lies over it)
+		nint h = new WindowInteropHelper(this).EnsureHandle();
+		ShowScreen.Lay(h, _on.Px, _quiet);
+		if (away)
 		{
-			uint thread = GetWindowThreadProcessId(w._before, out _);
-			ForegroundBroker.Run(thread, w._before, delegate { SetForegroundWindow(h); }, ForegroundBroker.TimeoutMs, () => ReferenceEquals(_now, w));
+			Fills();
 		}
-		w._full = new PhotosFull(w);
-		if (w._before != 0 && GetWindowRect(w._before, out Box b) && Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom).Contains(at) && GetShellWindow() != w._before)
+		Opacity = 1.0;
+		Show();
+		ShowScreen.Lay(h, _on.Px, _quiet);
+		ShowLive.End(atOnce: true);   // (enlarged, only a piece of it would be seen)
+		if (_quiet)
 		{
-			w._full.Begin(null);   // (see ShowWindow: the bars stay away as they did for what lies below)
+			return;
+		}
+		if (!Activate() || GetForegroundWindow() != h)
+		{
+			uint thread = GetWindowThreadProcessId(_before, out _);
+			ForegroundBroker.Run(thread, _before, delegate { SetForegroundWindow(h); }, ForegroundBroker.TimeoutMs, () => ReferenceEquals(_now, this));
 		}
 		StayOn.Ask(typeof(ShowBreak), true);
+	}
+
+	private void Fills()
+	{
+		_full ??= new PhotosFull(this);
+		_full.Known();
 	}
 
 	// ----- the window
@@ -491,7 +523,7 @@ internal sealed class ShowBreak : Window
 
 	private readonly ShowKey _hold, _sound;
 
-	private readonly Rectangle _px;
+	private ShowScreen _on;
 
 	private readonly bool _quiet;
 
@@ -503,9 +535,10 @@ internal sealed class ShowBreak : Window
 
 	private bool _gone, _rang, _ends;
 
-	private ShowBreak(FilesLook look, ShowCount count, Rectangle px, double scale, bool quiet)
+	private ShowBreak(FilesLook look, ShowCount count, ShowScreen on, bool quiet)
 	{
-		(_counts, _px, _quiet) = (count, px, quiet);
+		(Rectangle px, double scale, _) = on;
+		(_counts, _on, _quiet, _rang) = (count, on, quiet, count.Over);   // (one that is over has rung already)
 		_face = new ShowFace(look);
 		_g = new ShowGlass(look, look.Dark || look.Kind is StyleKind.Windows81 or StyleKind.Windows7);
 		(_g.Flat, _g.Whole) = (Brushes.Transparent, new Size(px.Width / scale, px.Height / scale));
@@ -515,6 +548,7 @@ internal sealed class ShowBreak : Window
 		(Topmost, ShowActivated) = (!quiet, !quiet);
 		Focusable = true;
 		FocusVisualStyle = null;
+		InputMethod.SetIsInputMethodEnabled(this, false);   // (nothing is written here: S, Space and the numbers are keys)
 		_note = new ShowNote(_g);
 		_bar = new ShowBar(_g) { Margin = new Thickness(0.0, 0.0, 0.0, look.Kind == StyleKind.Windows81 ? 0.0 : 24.0 - ShowBar.Room), Cursor = Cursors.Arrow };
 		ShowKey Add(int sign, string name, Action act)
@@ -556,10 +590,17 @@ internal sealed class ShowBreak : Window
 		Loaded += delegate { Tick(); };
 		PreviewKeyDown += delegate(object _, KeyEventArgs e)
 		{
-			Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+			Key key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
 			e.Handled = (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Control)) == 0 && Press(key, e.IsRepeat);
 		};
-		MouseWheel += (_, e) => By(Math.Sign(e.Delta));
+		MouseWheel += delegate(object _, MouseWheelEventArgs e)
+		{
+			int notches = _notches.Take(e.Delta);
+			if (notches != 0)
+			{
+				By(notches);
+			}
+		};
 		MouseMove += (_, e) => Moves(e.GetPosition(this));
 		MouseRightButtonUp += delegate { Ends(); };
 		Deactivated += delegate { Elsewhere(); };
@@ -570,7 +611,7 @@ internal sealed class ShowBreak : Window
 
 	internal static ShowBreak ForTest(StyleKind kind, ShowCount count, ImageSource? behind, double w, double h)
 	{
-		ShowBreak b = new ShowBreak(new FilesLook(kind, kind != StyleKind.Windows81), count, new Rectangle(-6000, -6000, (int)w, (int)h), 1.0, quiet: true);
+		ShowBreak b = new ShowBreak(new FilesLook(kind, kind != StyleKind.Windows81), count, new ShowScreen(new Rectangle(-6000, -6000, (int)w, (int)h), 1.0, ""), quiet: true);
 		b._face.Behind = behind;
 		return b;
 	}
@@ -604,7 +645,11 @@ internal sealed class ShowBreak : Window
 		}
 	}
 
+	private ShowNotches _notches;
+
 	internal static Action? QaRing;
+
+	internal static Func<long>? QaNow;
 
 	private static void Ring(bool quiet)
 	{
@@ -779,7 +824,7 @@ internal sealed class ShowBreak : Window
 
 	private void Elsewhere()
 	{
-		if (_quiet || _gone)
+		if (_quiet && !ShowScreen.Fake || _gone)
 		{
 			return;
 		}
@@ -794,8 +839,8 @@ internal sealed class ShowBreak : Window
 					_other.Stop();
 					return;
 				}
-				nint front = GetForegroundWindow();
-				if (front != 0 && front != _h && System.Windows.Forms.Screen.FromHandle(front).Bounds == _px)
+				nint front = ShowScreen.Front();
+				if (front != 0 && front != _h && ShowScreen.Same(front, _h))
 				{
 					_before = 0;
 					Away();
@@ -806,26 +851,77 @@ internal sealed class ShowBreak : Window
 		_other.Start();
 	}
 
-	// Out of sight; the clock goes on, and one single alarm is set for its end.
+	internal static void ScreensChanged()
+	{
+		if (_now is { _gone: false } there && there.Fits())
+		{
+			there.Fills();   // (the bars are made again in a moment, and not over it)
+		}
+	}
+
+	// As long as its screen is there it fills it, whatever size that has now. Without one it is put away, and not laid over what
+	// somebody works on at the screen that is left.
+	private bool Fits()
+	{
+		if (ShowScreen.Named(_on.Name) is not { } now)
+		{
+			Away();
+			return false;
+		}
+		_on = now;
+		_g.Whole = new Size(now.Px.Width / now.Scale, now.Px.Height / now.Scale);
+		for (int i = 0; i < 2 && !ShowScreen.Lies(_h, now.Px); i++)   // (twice: on the way to another scaling Windows gives it a size of its own)
+		{
+			ShowScreen.Back(_h, now.Px);
+		}
+		return true;
+	}
+
+	protected override void OnDpiChanged(DpiScale was, DpiScale now)
+	{
+		base.OnDpiChanged(was, now);
+		if (!_gone && IsVisible && _on.Name.Length > 0)
+		{
+			Dispatcher.BeginInvoke((Action)delegate { _ = !_gone && Fits(); });   // (after WPF has given it the size it thinks right)
+		}
+	}
+
+	// Out of sight; the clock goes on, and one single alarm is set for its end. One that is over already has nothing to come back for.
 	internal void Away()
 	{
 		if (_gone)
 		{
 			return;
 		}
-		if (!_counts.Held && !_counts.Over && !_quiet)
+		if (_counts.Over)
 		{
-			DispatcherTimer end = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(_counts.Left + 0.02) };
-			end.Tick += delegate
-			{
-				end.Stop();
-				Ring(quiet: false);
-				ShowWord.Say("The break is over", delegate { Opens(activate: true); });
-			};
-			_end = end;
-			end.Start();
+			_ends = true;
+		}
+		else if (!_counts.Held && (!_quiet || ShowScreen.Fake))
+		{
+			Alarm(_counts);
 		}
 		Close();
+	}
+
+	private static void Alarm(ShowCount count)
+	{
+		DispatcherTimer end = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(count.Left + 0.02) };
+		end.Tick += delegate
+		{
+			end.Stop();
+			(_end, _count) = (null, null);   // (told once, and the menu and the card say no more about it)
+			Ring(quiet: false);
+			ShowWord.Say("The break is over", delegate
+			{
+				if (_now == null)
+				{
+					Opens(count);
+				}
+			});
+		};
+		_end = end;
+		end.Start();
 	}
 
 	internal void Ends()
@@ -869,9 +965,16 @@ internal sealed class ShowBreak : Window
 		}
 		_face.Behind = null;
 		Content = null;
+		ShowWindow.Uncovered();
 	}
 
 	// ----- for the tests
+
+	internal static ShowBreak? QaThere => _now;
+
+	internal nint QaHandle => _h;
+
+	internal void QaElsewhere() => Elsewhere();
 
 	internal ShowFace QaFace => _face;
 
@@ -894,20 +997,11 @@ internal sealed class ShowBreak : Window
 		Faded();
 	}
 
-	[StructLayout(LayoutKind.Sequential)]
-	private struct Box { public int Left, Top, Right, Bottom; }
-
-	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint how);
-
 	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-
-	[DllImport("user32.dll")] private static extern nint GetShellWindow();
 
 	[DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
 
 	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
-
-	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Box at);
 
 	[DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
 }
@@ -935,8 +1029,15 @@ internal sealed class ShowWord : Window
 		Closed += delegate { _goes.Stop(); };
 	}
 
+	internal static Action<string, Action?>? QaSay;
+
 	internal static void Say(string text, Action? act)
 	{
+		if (QaSay != null)
+		{
+			QaSay(text, act);
+			return;
+		}
 		Rectangle at = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
 		double scale = MonitorDpi.ScaleFor(at);
 		ShowWord w = new ShowWord(text, act, ShellStyle.Now) { Left = at.Left / scale, Top = at.Top / scale };

@@ -488,17 +488,16 @@ internal sealed class ServicesPage : ActivityPage
 	internal override void Tick()
 	{
 		bool drivers = _drivers;
-		Ask(() => ServiceTable.Read(drivers), l => Take(l, drivers));
+		Ask(() => Tuple.Create(ServiceTable.Read(drivers), ServiceTable.Before()), r => Take(r.Item1, r.Item2, drivers));
 	}
 
-	private void Take(List<ServiceTable.Service> l, bool drivers)
+	private void Take(List<ServiceTable.Service> l, Dictionary<string, ServiceTable.Starts> before, bool drivers)
 	{
 		if (drivers != _drivers)
 		{
 			Tick();   // (the other ones were asked for in the meantime)
 			return;
 		}
-		Dictionary<string, ServiceTable.Starts> before = ServiceTable.Before();
 		if (before.Count != _before.Count)
 		{
 			_before = before;
@@ -530,7 +529,7 @@ internal sealed class ServicesPage : ActivityPage
 		}
 		if (_onlyMine)
 		{
-			q = q.Where(s => _before.ContainsKey(s.Name));
+			q = q.Where(s => _before.ContainsKey(s.Book));
 		}
 		if (Wanted.Length > 0)
 		{
@@ -545,7 +544,7 @@ internal sealed class ServicesPage : ActivityPage
 	private void Mark()
 	{
 		ServiceTable.Service? s = Chosen();
-		_start.IsEnabled = s is { State: 1 } && s.Start != "Off";
+		_start.IsEnabled = s is { CanStart: true };
 		_stop.IsEnabled = _again.IsEnabled = s is { State: 4 } && (s.Accepts & 1) != 0;
 		_how.IsEnabled = s != null;
 	}
@@ -580,7 +579,7 @@ internal sealed class ServicesPage : ActivityPage
 			}
 			into.Add(Checked(ServiceTable.StartWords[i], s.Start == ServiceTable.StartWords[i], () => Change(s, to)));
 		}
-		if (_before.TryGetValue(s.Name, out ServiceTable.Starts was))
+		if (_before.TryGetValue(s.Book, out ServiceTable.Starts was))
 		{
 			into.Add(TaskbarContextMenu.Sep());
 			into.Add(TaskbarContextMenu.Leaf("Put back: " + ServiceTable.StartWords[(int)was], 0xE7A7, () => Change(s, was)));
@@ -600,16 +599,17 @@ internal sealed class ServicesPage : ActivityPage
 					{
 						return;
 					}
-					W.Say(wrong ?? s.Title + ": " + (to == ServiceTable.Starts.Off ? "off from the next start of Windows on, or once it is stopped." : "starts " + ServiceTable.StartWords[(int)to].ToLowerInvariant() + "."));
+					W.Say(wrong ?? s.Title + ": " + (to == ServiceTable.Starts.Off ? s.Template.Length > 0 ? "off from the next sign-in on." : "off from the next start of Windows on, or once it is stopped." : "starts " + ServiceTable.StartWords[(int)to].ToLowerInvariant() + (s.Template.Length > 0 ? ", from the next sign-in on." : ".")));
 					Fresh();
 				});
 			});
 		}
-		bool back = _before.TryGetValue(s.Name, out ServiceTable.Starts was) && was == to;
+		bool back = _before.TryGetValue(s.Book, out ServiceTable.Starts was) && was == to;
 		bool same = s.Start == ServiceTable.StartWords[(int)to];   // (as the list shows it: then it is asked for again, without a question)
 		if (!back && !same && (s.OfWindows || s.Driver) && to is ServiceTable.Starts.Off or ServiceTable.Starts.ByHand)
 		{
-			W.Confirm(s.Title + (s.Driver ? " is a driver. The device it belongs to may stop working." : " is part of Windows. Something you use may need it.") + " You can put it back here at any time.", to == ServiceTable.Starts.Off ? "Turn it off" : "By hand", Now);
+			bool air = ServiceTable.Wireless(s);
+			W.Confirm(s.Title + (air ? " is a driver. " + SvcCare.Keyboard() : s.Driver ? " is a driver. The device it belongs to may stop working." : " is part of Windows. Something you use may need it.") + (air ? " Once you are signed in, you can put it back here." : " You can put it back here at any time."), to == ServiceTable.Starts.Off ? "Turn it off" : "By hand", Now);
 		}
 		else
 		{
@@ -646,7 +646,7 @@ internal sealed class ServicesPage : ActivityPage
 			W.Say((start ? "Starting " : again ? "Restarting " : "Stopping ") + s.Title + "…");
 			Task.Run(async delegate
 			{
-				string? wrong = ToolRun.Testing ? "tests change nothing" : ServiceTable.Do(s.Name, start);
+				string? wrong = ToolRun.Testing ? "tests change nothing" : ServiceTable.Do(s, start);
 				bool open = !again;
 				for (int i = 0; !open && wrong == null; i++)
 				{
@@ -658,7 +658,7 @@ internal sealed class ServicesPage : ActivityPage
 					await Task.Delay(150);
 					if (ServiceTable.Read(s.Driver).Find(x => x.Name == s.Name)?.State == 1)
 					{
-						wrong = ServiceTable.Do(s.Name, true);
+						wrong = ServiceTable.Do(s, true);
 						open = true;
 					}
 				}

@@ -19,7 +19,7 @@ using System.Windows.Threading;
 namespace Win81Layer;
 
 // The tests of "Starts by itself". Everything that changes something works on a PC that is only in memory, and once on a key of its own.
-internal static class AutoDiagnostics
+internal static partial class AutoDiagnostics
 {
 	// A whole PC in memory: its registry, files, tasks, services.
 	internal sealed class Pc : IAutoHost
@@ -28,7 +28,15 @@ internal static class AutoDiagnostics
 
 		internal readonly Dictionary<string, (AutoFile File, AutoSays Says, string Signer)> All = new Dictionary<string, (AutoFile, AutoSays, string)>(StringComparer.OrdinalIgnoreCase);
 
-		internal readonly Dictionary<string, string> Links = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		internal readonly Dictionary<string, string> Links = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), Words = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // where a shortcut leads, and what it says there
+
+		internal string? Whose;          // the window runs in the account of an administrator, and this is who sits in front of it
+
+		internal bool High = true;       // it is read with an administrator's rights
+
+		internal int NoFlush;            // what Windows answers when the registry is to be written to the disk
+
+		internal Action? OnFlush;
 
 		internal readonly HashSet<string> Closed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // keys Windows does not let us read
 
@@ -51,6 +59,16 @@ internal static class AutoDiagnostics
 		private readonly object _lock = new object();
 
 		public string User => "S-1-5-21-1-2-3-1001";
+
+		public string? Other => Whose;
+
+		public bool Admin => High;
+
+		public int Flush(string key)
+		{
+			OnFlush?.Invoke();
+			return NoFlush;
+		}
 
 		internal RegBranch? Find(string key, bool make = false)
 		{
@@ -227,7 +245,7 @@ internal static class AutoDiagnostics
 			return All.Keys.Where(k => Path.GetDirectoryName(k)!.Equals(folder, StringComparison.OrdinalIgnoreCase)).ToList();
 		}
 
-		public (string File, string Arguments) Link(string shortcut) => (Links.GetValueOrDefault(shortcut, ""), "");
+		public (string File, string Arguments) Link(string shortcut) => (Links.GetValueOrDefault(shortcut, ""), Words.GetValueOrDefault(shortcut, ""));
 
 		public string? Recycle(string file)
 		{
@@ -252,17 +270,20 @@ internal static class AutoDiagnostics
 				{
 					return new System.ComponentModel.Win32Exception(5).Message;
 				}
-				int at = Own.FindIndex(x => x.Name == s.Name);
+				int at = Own.FindIndex(x => x.Book == s.Book);
 				ServiceTable.Starts now = (ServiceTable.Starts)Array.IndexOf(ServiceTable.StartWords, Own[at].Start);
-				if (Was.TryGetValue(s.Name, out ServiceTable.Starts first) && first == to)
+				if (Was.TryGetValue(s.Book, out ServiceTable.Starts first) && first == to)
 				{
-					Was.Remove(s.Name);
+					Was.Remove(s.Book);
 				}
 				else
 				{
-					Was.TryAdd(s.Name, now);
+					Was.TryAdd(s.Book, now);
 				}
-				Own[at] = Own[at] with { Start = ServiceTable.StartWords[(int)to] };
+				for (; at < Own.Count; at++)   // (every copy of one that each user has starts like the one they are made from)
+				{
+					Own[at] = Own[at].Book == s.Book ? Own[at] with { Start = ServiceTable.StartWords[(int)to] } : Own[at];
+				}
 				return null;
 			}
 		}
@@ -461,6 +482,14 @@ internal static class AutoDiagnostics
 
 		internal bool Full;
 
+		internal Func<bool, bool, string>? Places;
+
+		internal Func<string, AutoSpot>? Spots;
+
+		public string Where(bool everyone, bool mine) => Places?.Invoke(everyone, mine) ?? "";
+
+		public AutoSpot Spot(string name) => Spots?.Invoke(name) ?? AutoSpot.Own;
+
 		public Dictionary<string, byte[]> All(string end) { lock (Files) { return Files.Where(f => f.Key.EndsWith(end, StringComparison.Ordinal)).ToDictionary(f => f.Key, f => f.Value); } }
 
 		public void Write(string name, byte[] data)
@@ -484,7 +513,7 @@ internal static class AutoDiagnostics
 		{
 			AutoLook l = new AutoLook(pc, p.Where, default);
 			p.Read(l);
-			all.AddRange(book.Merge(p.Where, l.Found, kept, book.Last()));
+			all.AddRange(book.Merge(p.Where, l.Found, kept, book.Last(), l.Unread.Count == 0));
 			unread.AddRange(l.Unread);
 		}
 		return all;
@@ -502,7 +531,9 @@ internal static class AutoDiagnostics
 		Store(t);
 		Saved(t);
 		OneKey(t);
+		Once(t);
 		Window(t);
+		Again(t);
 		Real(t);
 		Looks(t);
 	}
@@ -585,7 +616,7 @@ internal static class AutoDiagnostics
 		t.Check("services on request are not in it, a service shows its library", all.All(i => i.Name != "Quiet one") && all.First(i => i.Name == "Windows Audio").File.EndsWith("audiosrv.dll", StringComparison.OrdinalIgnoreCase), all.First(i => i.Name == "Windows Audio").File);
 		string[] open = all.Where(i => i.Locked == null && i.IfWindows == null).Where(i => i.Where == AutoWhere.Known || i.Place.EndsWith("Lsa", StringComparison.Ordinal) || i.Name is "userinit" or "explorer" or "autochk" or "Remote Procedure Call (RPC)").Select(i => i.Name).ToArray();
 		t.Check("what Windows cannot be without is locked, and says why", open.Length == 0 && all.Where(i => i.Locked != null).All(i => i.Locked!.EndsWith('.')), string.Join(", ", open));
-		t.Check("the ways to sign in of Windows are locked once it is known that they are", all.Where(i => i.Name == "PasswordProvider").All(i => i.IfWindows != null) && all.First(i => i.Name == "Northwind card").Locked == null);
+		t.Check("the ways to sign in of Windows are locked", all.Count(i => i.Name == "PasswordProvider") == 1 && all.First(i => i.Name == "PasswordProvider").Locked != null && all.First(i => i.Name == "Northwind card").Locked == null);
 
 		// A place that is closed or broken takes nothing away from the others.
 		pc.Closed.Add(AutoLook.Machine + AutoLook.Cv + @"\Run");
@@ -606,7 +637,7 @@ internal static class AutoDiagnostics
 		string before = pc.State();
 		List<string> wrong = new List<string>();
 		int tried = 0;
-		foreach (AutoItem i in Read(pc, book).Where(i => i.Locked == null && i.How != AutoHow.None && i.Id != pc.Book.Denied).ToList())
+		foreach (AutoItem i in Read(pc, book).Where(i => Free(pc, i) && i.How != AutoHow.None && i.Id != pc.Book.Denied).ToList())
 		{
 			// (a task or service of Windows' own book: only the two states)
 			tried++;
@@ -636,7 +667,7 @@ internal static class AutoDiagnostics
 		List<string> wrong = new List<string>();
 		foreach (bool back in new[] { false, true })
 		{
-			foreach (string key in Read(new Pc(), new AutoBook(new Pc(), new Memory())).Where(i => i.Locked == null && i.How is AutoHow.Away or AutoHow.Flag or AutoHow.Line).Select(i => i.Key))
+			foreach (string key in Read(new Pc(), new AutoBook(new Pc(), new Memory())).Where(i => Free(new Pc(), i) && i.How is AutoHow.Away or AutoHow.Flag or AutoHow.Line).Select(i => i.Key))
 			{
 				for (int at = 0; at < 4; at++)
 				{
@@ -942,7 +973,11 @@ internal static class AutoDiagnostics
 		p.Fresh();
 		t.Until(() => p.QaItem("Newcomer") is { News: true } && !p.QaChecking, 8000);
 		string news = p.QaOnly("News", true);
-		t.Check("new since the saved state", news == "Newcomer", news);
+		t.Check("new since the saved state", news == "Newcomer" && !w.QaFoot.Contains("cannot be compared"), news + " | " + w.QaFoot);
+		disk.Files["saved.txt"] = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(disk.Files["saved.txt"]).Replace("\nadmin\t1", ""));
+		p.Fresh();
+		t.Until(() => w.QaFoot.Contains("cannot be compared") && !p.QaChecking, 8000);
+		t.Check("with a state of an older version it says what is not compared", w.QaFoot.Contains("Tasks and WMI cannot be compared with that state") && p.QaItem("Newcomer") is { News: true }, w.QaFoot);
 		p.QaOnly("News", false);
 
 		// The keys.
@@ -1053,6 +1088,7 @@ internal static class AutoDiagnostics
 			AutoItem[] of = p.QaItems.Where(i => i.Where == place.Where).ToArray();
 			t.Note($"     {place.Where}: {of.Length}, not Windows' {of.Count(i => !p.QaOfWindows(i))}, locked {of.Count(i => i.Locked != null)}, missing {of.Count(i => p.QaSign(i).State == AutoState.Gone)}, not signed {of.Count(i => p.QaSign(i).State is AutoState.Not or AutoState.Wrong)}; {p.QaNote(place.Where)}");
 		}
+		t.Note("       in the folder of Windows and not signed: " + string.Join(", ", p.QaItems.Where(i => AutoFiles.InWindows(i.File) && p.QaSign(i).State == AutoState.Not).Select(i => i.Where + " " + i.Name + " " + Path.GetFileName(i.File)).Distinct().Take(40)));
 		foreach (AutoItem i in p.QaItems.Where(i => p.QaSign(i).State is AutoState.Gone or AutoState.Unknown or AutoState.Wrong).Take(60))
 		{
 			t.Note("       " + p.QaSign(i).State + ": " + i.Where + " " + i.Name + " | " + i.Command + " | " + i.File);
@@ -1142,6 +1178,10 @@ internal static class AutoDiagnostics
 		if (_real != null)
 		{
 			two.Insert(1, _real);
+		}
+		if (_asked != null)
+		{
+			two.Add(_asked);
 		}
 		t.Save(Sheet(one, 2), "styles");
 		t.Save(Sheet(two, 2), "more");

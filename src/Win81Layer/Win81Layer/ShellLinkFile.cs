@@ -44,23 +44,34 @@ internal static class ShellLinkFile
 	}
 
 	// The file or folder a shortcut points to; empty for a Store app, a web link or a broken file.
-	internal static string Target(string lnk)
+	internal static string Target(string lnk) => Command(lnk, 0).Target;
+
+	// The same, and what it is told to do. Windows allows 32767 letters there, and a shortcut with something to hide uses them.
+	internal static (string Target, string Arguments) Command(string lnk, int most = 32768)
 	{
 		if (!lnk.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
 		{
-			return string.Empty;
+			return (string.Empty, string.Empty);
 		}
 		IShellLinkW? link = null;
 		try
 		{
 			link = (IShellLinkW)new ShellLinkObject();
 			((IPersistFile)link).Load(lnk, 0);
-			StringBuilder path = new StringBuilder(1024);
-			return link.GetPath(path, path.Capacity, IntPtr.Zero, 0u) == 0 ? path.ToString() : string.Empty;
+			StringBuilder path = new StringBuilder(1024), arguments = new StringBuilder(most);
+			if (link.GetPath(path, path.Capacity, IntPtr.Zero, 0u) != 0)
+			{
+				return (string.Empty, string.Empty);
+			}
+			if (most > 0)
+			{
+				link.GetArguments(arguments, arguments.Capacity);
+			}
+			return (path.ToString(), arguments.ToString().Trim());
 		}
 		catch
 		{
-			return string.Empty;
+			return (string.Empty, string.Empty);
 		}
 		finally
 		{

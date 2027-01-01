@@ -92,33 +92,32 @@ internal static class SvcBook
 		{
 			return Exactly();
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 		{
 			Logger.Log("Services: what was done on a failure before: " + ex.Message);
 			return new Dictionary<string, SvcRecovery>(StringComparer.OrdinalIgnoreCase);
 		}
 	}
 
-	private static Dictionary<string, SvcRecovery> Exactly()
+	private static Dictionary<string, SvcRecovery> Exactly() => File.Exists(Now) ? Parsed(File.ReadAllText(Now)) : new Dictionary<string, SvcRecovery>(StringComparer.OrdinalIgnoreCase);
+
+	// (after a power cut a file can be full of zeros: that is no empty list, and it is not written over)
+	internal static Dictionary<string, SvcRecovery> Parsed(string text)
 	{
 		Dictionary<string, SvcRecovery> d = new Dictionary<string, SvcRecovery>(StringComparer.OrdinalIgnoreCase);
-		foreach (string line in File.Exists(Now) ? File.ReadAllLines(Now) : Array.Empty<string>())
+		foreach (string line in text.Split('\n'))
 		{
 			int cut = line.IndexOf('|');
-			if (cut > 0 && SvcRecovery.Of(line.Substring(cut + 1)) is SvcRecovery r)
+			if (cut > 0 && SvcRecovery.Of(line.Substring(cut + 1).TrimEnd('\r')) is SvcRecovery r)
 			{
 				d[line.Substring(0, cut)] = r;
 			}
 		}
-		return d;
+		return text.Contains('\0') || d.Count == 0 && text.Trim().Length > 0 ? throw new InvalidDataException("the list of what was changed here before is damaged") : d;
 	}
 
-	private static void Write(Dictionary<string, SvcRecovery> d)
-	{
-		Directory.CreateDirectory(Path.GetDirectoryName(Now)!);
-		File.WriteAllLines(Now + ".new", d.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "|" + p.Value.Line));
-		File.Move(Now + ".new", Now, true);
-	}
+	private static void Write(Dictionary<string, SvcRecovery> d) =>
+		AutoShared.Write(Now, System.Text.Encoding.UTF8.GetBytes(string.Concat(d.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "|" + p.Value.Line + "\r\n"))));
 
 	private static readonly object Gate = new object();
 
@@ -143,7 +142,7 @@ internal static class SvcBook
 						Write(noted);
 					}
 				}
-				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
 				{
 					Logger.Log("Services: " + ex.Message);
 				}
@@ -159,6 +158,11 @@ internal static class SvcBook
 				{
 					Write(before);
 				}
+			}
+			catch (InvalidDataException ex)
+			{
+				try { File.Move(Now, Now + ".damaged", true); } catch (Exception no) when (no is IOException or UnauthorizedAccessException) { return ex.Message + ", so nothing was changed: " + no.Message; }
+				return ex.Message + ", so nothing was changed. It was put aside, and a new one begins with the next try";
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
@@ -186,7 +190,7 @@ internal static class SvcOrders
 	{
 		string? wrong = order switch
 		{
-			SvcOrder.Start => Started(host, s.Name, stop),
+			SvcOrder.Start => Started(host, s.Name, stop, s),
 			SvcOrder.Stop => Stopped(host, s, stop),
 			SvcOrder.Pause => Told(host, s.Name, 2, SvcFacts.Paused, stop),
 			SvcOrder.GoOn => Told(host, s.Name, 3, SvcFacts.Running, stop),
@@ -214,7 +218,7 @@ internal static class SvcOrders
 		string? wrong = StoppedWithAll(host, s, out List<(string Name, string Title)> others, stop);
 		if (host.State(s.Name)?.State == SvcFacts.Stopped)
 		{
-			wrong ??= Started(host, s.Name, stop);
+			wrong ??= Started(host, s.Name, stop, s);
 		}
 		// (also when it did not work: what ran before shall run again)
 		others.Reverse();
@@ -240,10 +244,10 @@ internal static class SvcOrders
 		return Told(host, s.Name, 1, SvcFacts.Stopped, stop);
 	}
 
-	private static string? Started(ISvcHost host, string name, CancellationToken stop)
+	private static string? Started(ISvcHost host, string name, CancellationToken stop, ServiceTable.Service? s = null)
 	{
 		int e = host.Start(name);
-		return e is 0 or 1056 ? Wait(host, name, SvcFacts.Running, stop) : SvcFacts.Why(e);
+		return e is 0 or 1056 ? Wait(host, name, SvcFacts.Running, stop) : s != null ? SvcCare.Unstarted(s, e) : SvcFacts.Why(e);
 	}
 
 	private static string? Told(ISvcHost host, string name, int what, int wanted, CancellationToken stop)
@@ -391,8 +395,15 @@ internal static class SvcCare
 
 	private static readonly HashSet<string> Guard = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "BFE", "mpssvc", "WinDefend", "WdNisSvc", "MDCoreSvc", "Sense", "wscsvc", "SecurityHealthService", "webthreatdefsvc", "SgrmBroker" };
 
+	internal static string Keyboard(string through = "it") => "A Bluetooth keyboard or mouse works through " + through + ". Without another keyboard nobody could sign in.";
+
+	// Why Windows did not start it. The copy of a service that somebody got at the sign-in stays as it was made then, whatever is changed
+	// since: "choose how it starts first" would send around in a circle.
+	internal static string Unstarted(ServiceTable.Service s, int e) => e != 1058 || s.Template.Length == 0 ? SvcFacts.Why(e) :
+		"it was off at this sign-in. " + (s.Start == ServiceTable.StartWords[3] ? "Choose how it starts, and after the next sign-in it can be started" : "How it starts was changed since, and after the next sign-in it can be started");
+
 	// Null: an ordinary one.
-	internal static string? Of(ServiceTable.Service s) => ServiceTable.Fixed(s) is not string plain ? null : Words.GetValueOrDefault(s.Name) ?? Words.GetValueOrDefault(s.Name.Split('_')[0]) ?? plain;
+	internal static string? Of(ServiceTable.Service s) => ServiceTable.Fixed(s) is not string plain ? ServiceTable.Wireless(s) ? Keyboard() : null : Words.GetValueOrDefault(s.Name) ?? Words.GetValueOrDefault(s.Name.Split('_')[0]) ?? plain;
 
 	// Null: how it starts can be changed (after a question, when it is one of these). Otherwise why it is left alone.
 	internal static string? Left(ServiceTable.Service s)

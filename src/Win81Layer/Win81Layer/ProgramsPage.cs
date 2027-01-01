@@ -693,7 +693,7 @@ internal sealed class SignInPage : ActivityPage
 			}
 			StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 			text.Children.Add(W.Text(it.Name, 13.5, Pal.Ink));
-			string who = it.Kind is StartupItems.Kind.AllRun or StartupItems.Kind.AllRun32 or StartupItems.Kind.AllFolder ? "For everyone on this PC" : "For you";
+			string who = it.Kind is StartupItems.Kind.AllRun or StartupItems.Kind.AllRun32 or StartupItems.Kind.AllFolder ? "For everyone on this PC" : AutoPerson.Now is AutoPerson other ? "For " + other.Name : "For you";
 			text.Children.Add(W.Text(it.Path != null && _uses.TryGetValue(it.Path, out long mem) ? who + "  ·  uses " + ActivityModel.Size(mem) + " now" : who, 11.5, Pal.Ink2));
 			Grid.SetColumn(text, 1);
 			row.Children.Add(text);

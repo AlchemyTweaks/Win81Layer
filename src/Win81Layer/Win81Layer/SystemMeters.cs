@@ -946,8 +946,18 @@ internal sealed unsafe class DiskRate
 // The services of Windows and of the programs, and the drivers.
 internal static unsafe class ServiceTable
 {
-	internal sealed record Service(string Name, string Title, int State, uint Pid, string Start, string Group, string Path, string About, int Accepts, bool Driver = false, string Company = "", string File = "")
+	// Filter: Windows puts it between itself and every keyboard, disk and the like. Template: it is a copy that Windows makes for everybody who
+	// signs in, from the service of this name, and with another ending each time.
+	internal sealed record Service(string Name, string Title, int State, uint Pid, string Start, string Group, string Path, string About, int Accepts, bool Driver = false, string Company = "", string File = "", bool Filter = false, string Template = "")
 	{
+		// The name under which its start is read, changed and written down.
+		internal string Book => Template.Length > 0 ? Template : Name;
+
+		// It is off, so Windows would not start it. (Of a copy only the next one is known to be off: this one goes by how it was made.)
+		internal bool Shut => Start == StartWords[(int)Starts.Off] && Template.Length == 0;
+
+		internal bool CanStart => State == 1 && !Shut;
+
 		internal bool OfWindows => Driver || Company.Length > 0 ? Company.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) : File.Length == 0 || File.StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase);
 
 		internal string StateName => State switch { 1 => "Stopped", 2 => "Starting", 3 => "Stopping", 4 => "Running", 5 => "Continuing", 6 => "Pausing", 7 => "Paused", _ => "" };
@@ -998,9 +1008,45 @@ internal static unsafe class ServiceTable
 		return all;
 	}
 
-	private static readonly Dictionary<string, (string Start, string Group, string Path, string About)> Known = new Dictionary<string, (string, string, string, string)>(StringComparer.OrdinalIgnoreCase);
+	private static readonly Dictionary<string, (string Start, string Group, string Path, string About, string Template)> Known = new Dictionary<string, (string, string, string, string, string)>(StringComparer.OrdinalIgnoreCase);
 
-	internal static void Forget() { lock (Known) { Known.Clear(); } }
+	private static HashSet<string>? _filters;
+
+	internal static void Forget() { lock (Known) { Known.Clear(); _filters = null; } }
+
+	internal static int QaFilters;   // how often their list was read
+
+	// The drivers that Windows hangs on all devices of a kind: keyboards, mice, what is connected by USB, disks. When one of them cannot
+	// start, none of these devices does.
+	internal static HashSet<string> Filters(Func<string, string, IEnumerable<string>> lines)
+	{
+		HashSet<string> all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		foreach (string kind in new[] { "4d36e96b-e325-11ce-bfc1-08002be10318", "4d36e96f-e325-11ce-bfc1-08002be10318", "745a17a0-74d3-11d0-b6fe-00a0c90f57da", "36fc9e60-c465-11cf-8056-444553540000", "4d36e967-e325-11ce-bfc1-08002be10318", "71a27cdd-812a-11d0-bec7-08002be2092f", "4d36e97b-e325-11ce-bfc1-08002be10318" })
+		{
+			foreach (string value in new[] { "UpperFilters", "LowerFilters" })
+			{
+				all.UnionWith(lines(AutoLook.Control + @"\Class\{" + kind + "}", value));
+			}
+		}
+		return all;
+	}
+
+	private static HashSet<string> Filters()
+	{
+		lock (Known)
+		{
+			if (_filters is { } had)
+			{
+				return had;
+			}
+		}
+		QaFilters++;
+		HashSet<string> all = Filters(static (key, name) => RegKeys.Value(key, name, out _) is { } v && RegText.IsText(v.Type) ? RegText.Lines(v.Data).Select(l => l.Trim()).Where(l => l.Length > 0) : Array.Empty<string>());
+		lock (Known)
+		{
+			return _filters = all;
+		}
+	}
 
 	internal static List<Service> Read() => Read(false);
 
@@ -1008,9 +1054,10 @@ internal static unsafe class ServiceTable
 	{
 		List<Service> all = new List<Service>();
 		nint scm = 0;
+		HashSet<string>? filters = drivers ? Filters() : null;
 		foreach ((string name, string title, int state, uint pid, int accepts) in List(3u, drivers ? 0xBu : 0x30u))
 		{
-			(string Start, string Group, string Path, string About) c;
+			(string Start, string Group, string Path, string About, string Template) c;
 			bool had;
 			lock (Known)
 			{
@@ -1031,7 +1078,7 @@ internal static unsafe class ServiceTable
 				(company, string says) = MakerOf(file);
 				about = about.Length > 0 ? about : says;
 			}
-			all.Add(new Service(name, title.Length > 0 ? title : name, state, pid, c.Start, c.Group, c.Path, about, accepts, drivers, company, file));
+			all.Add(new Service(name, title.Length > 0 ? title : name, state, pid, c.Start, c.Group, c.Path, about, accepts, drivers, company, file, filters?.Contains(name) == true, c.Template));
 		}
 		if (scm != 0)
 		{
@@ -1090,17 +1137,19 @@ internal static unsafe class ServiceTable
 		return r;
 	}
 
-	private static (string, string, string, string) Config(nint scm, string name)
+	// say: also what it says about itself. Of the one that others are made from only the start is asked.
+	private static (string Start, string Group, string Path, string About, string Template) Config(nint scm, string name, bool say = true)
 	{
 		nint s = OpenService(scm, name, 1u);
 		if (s == 0)
 		{
-			return ("", "", "", "");
+			return ("", "", "", "", "");
 		}
 		byte* b = stackalloc byte[8192];
-		string start = "", path = "", group = "", about = "";
+		string start = "", path = "", group = "", about = "", template = "";
 		if (QueryServiceConfig(s, b, 8192, out _))
 		{
+			template = TemplateOf(name, *(int*)b);
 			path = new string(*(char**)(b + 16));
 			start = *(int*)(b + 4) switch { 2 => "Automatic", 3 => "By hand", 4 => "Off", _ => "With Windows" };
 			int k = path.IndexOf(" -k ", StringComparison.OrdinalIgnoreCase);
@@ -1110,13 +1159,22 @@ internal static unsafe class ServiceTable
 		{
 			start = "Automatic (later)";
 		}
-		if (QueryServiceConfig2(s, 1, b, 8192, out _) && *(char**)b != null)
+		if (say && QueryServiceConfig2(s, 1, b, 8192, out _) && *(char**)b != null)
 		{
 			about = new string(*(char**)b);
 		}
 		CloseServiceHandle(s);
-		return (start, group, path, about);
+		if (template.Length > 0)
+		{
+			// (Windows does not let the start of such a copy be changed, and the next one is made like the one it is made from)
+			string from = Config(scm, template, say: false).Start;
+			(start, template) = from.Length > 0 ? (from, template) : (start, "");
+		}
+		return (start, group, path, about, template);
 	}
+
+	// "CDPUserSvc_4f2a1" -> "CDPUserSvc", when the kind says that it is a copy for one who is signed in.
+	internal static string TemplateOf(string name, int kind) => (kind & 0x80) != 0 && name.LastIndexOf('_') is int cut && cut > 0 ? name.Substring(0, cut) : "";
 
 	// ---- how one starts
 
@@ -1134,15 +1192,38 @@ internal static unsafe class ServiceTable
 
 	private static readonly string[] Guards = { "Symantec", "Broadcom", "ESET", "Kaspersky", "Bitdefender", "Sophos", "McAfee", "Trend Micro", "Malwarebytes", "CrowdStrike", "SentinelOne", "Avast", "AVG", "F-Secure", "WithSecure", "Norton" };
 
-	// Null: it can be changed. Otherwise why it is left alone.
+	// They start when their device is there, so Windows does not count them among its own first ones. Without them nobody can type a password.
+	// (mshidumdf and WUDFRd carry the keyboards whose driver is no part of the kernel: those of Bluetooth LE)
+	private static readonly HashSet<string> Hands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		"kbdclass", "kbdhid", "i8042prt", "mouclass", "mouhid", "HidUsb", "hidi2c", "hidspi", "HidBth", "mshidumdf", "WUDFRd", "USBXHCI", "Ucx01000", "USBHUB3", "usbhub", "usbehci", "usbohci", "usbuhci", "usbccgp", "hyperkbd", "mpsdrv"
+	};
+
+	// Bluetooth itself. Who has another keyboard may want it off, so these are not held, but asked about in words of their own.
+	private static readonly HashSet<string> Air = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "BTHUSB", "BTHPORT", "BthEnum", "BthLEEnum" };
+
+	internal static bool Wireless(Service s) => s.Driver && s.Start != StartWords[(int)Starts.Off] && Air.Contains(s.Name);
+
+	// Null: it can be changed. Otherwise why it is left alone. (One that is off already is not held: it could not be put back.)
 	internal static string? Fixed(Service s) =>
 		s.Driver && s.Start == "With Windows" ? "It starts with Windows itself. Without it this PC may not start." :
+		s.Driver && s.Start != StartWords[(int)Starts.Off] && Hands.Contains(s.Name) ? s.Name.Equals("mpsdrv", StringComparison.OrdinalIgnoreCase) ? "The firewall of Windows works through it." : "Keyboard, mouse or USB work through it. Without it nobody could sign in and put it back." :
+		s.Driver && s.Start != StartWords[(int)Starts.Off] && s.Filter ? "It stands between Windows and every keyboard, mouse, USB device or disk. Without it none of them would start, and nobody could sign in and put it back. The program it came with takes it out." :
 		Vital.Contains(s.Name) || Vital.Contains(s.Name.Split('_')[0]) ? "Windows needs it to start, to sign in or to stay protected." :
 		Guards.Any(g => s.Company.Contains(g, StringComparison.OrdinalIgnoreCase)) ? "It belongs to the protection of this PC. Its own program changes it." : null;
 
-	private static string Journal => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "services.txt");
+	private const string Journal = "services.txt";
 
 	internal static string? QaJournal;
+
+	internal static IAutoDisk? QaKept;   // the lists in memory
+
+	internal static (Func<string, string> Starts, Func<string, Starts, string?> Put)? QaWindows;   // and what Windows would say and do
+
+	// Two lists: the one every account reads and only administrators write, where what is changed now goes, and the own one of before.
+	private static IAutoDisk Kept => QaKept ?? (QaJournal != null ? new AutoDisk(Path.GetDirectoryName(QaJournal)) : new AutoDisk(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer"), shared: true));
+
+	private static string JournalName => QaJournal != null ? Path.GetFileName(QaJournal) : Journal;
 
 	// How each service changed here started before, by its name.
 	internal static Dictionary<string, Starts> Before()
@@ -1158,27 +1239,84 @@ internal static unsafe class ServiceTable
 		}
 	}
 
+	private sealed class DamagedException(string list, IOException why) : IOException(why.Message, why) { internal readonly string List = list; }
+
 	// The same, or an error: a list that could not be read must not be written over.
 	private static Dictionary<string, Starts> BeforeExactly()
 	{
 		Dictionary<string, Starts> d = new Dictionary<string, Starts>(StringComparer.OrdinalIgnoreCase);
-		foreach (string line in File.Exists(QaJournal ?? Journal) ? File.ReadAllLines(QaJournal ?? Journal) : Array.Empty<string>())
+		foreach (Dictionary<string, Starts> one in Lists(Kept).Values)
 		{
-			string[] p = line.Split('|');
-			if (p.Length >= 2 && Enum.TryParse(p[1], out Starts was))
+			foreach ((string name, Starts was) in one)
 			{
-				d.TryAdd(p[0], was);
+				d.TryAdd(name, was);
 			}
 		}
 		return d;
 	}
 
-	private static void Remember(Dictionary<string, Starts> d)
+	// The lists by their names, the one for all accounts first: where both know of a service, that one counts.
+	private static SortedDictionary<string, Dictionary<string, Starts>> Lists(IAutoDisk kept)
 	{
-		string file = QaJournal ?? Journal;
-		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-		File.WriteAllLines(file + ".new", d.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "|" + p.Value));
-		File.Move(file + ".new", file, true);
+		SortedDictionary<string, Dictionary<string, Starts>> all = new SortedDictionary<string, Dictionary<string, Starts>>(Comparer<string>.Create(static (a, b) => b.Contains('\\').CompareTo(a.Contains('\\')) is int c && c != 0 ? c : string.CompareOrdinal(a, b)));
+		foreach ((string name, byte[] data) in kept.All(JournalName))
+		{
+			if (Path.GetFileName(name).Equals(JournalName, StringComparison.OrdinalIgnoreCase))
+			{
+				try { all[name] = Parsed(data); }
+				catch (IOException ex) { throw new DamagedException(name, ex); }
+			}
+		}
+		return all;
+	}
+
+	// After a power cut a file can have its length and nothing in it but zeros. That is no empty list: whatever it knew would be lost for
+	// good with the next change.
+	internal static Dictionary<string, Starts> Parsed(byte[] data)
+	{
+		Dictionary<string, Starts> d = new Dictionary<string, Starts>(StringComparer.OrdinalIgnoreCase);
+		string text = System.Text.Encoding.UTF8.GetString(data);
+		foreach (string line in text.Split('\n'))
+		{
+			string[] p = line.Trim('\r', '\uFEFF').Split('|');
+			if (p.Length >= 2 && Enum.TryParse(p[1], out Starts was))
+			{
+				d.TryAdd(p[0], was);
+			}
+		}
+		return text.Contains('\0') || d.Count == 0 && text.Trim('\uFEFF', '\r', '\n', ' ').Length > 0 ? throw new IOException("the list is damaged") : d;
+	}
+
+	private static void Remember(IAutoDisk kept, string list, Dictionary<string, Starts> d) =>
+		kept.Write(list, System.Text.Encoding.UTF8.GetBytes(string.Concat(d.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "|" + p.Value + "\r\n"))));
+
+	// From every list that has it.
+	private static void Unwritten(IAutoDisk kept, string name)
+	{
+		foreach ((string list, Dictionary<string, Starts> d) in Lists(kept))
+		{
+			if (d.Remove(name) && (kept.Spot(list) & AutoSpot.Closed) == 0)
+			{
+				Remember(kept, list, d);
+			}
+		}
+	}
+
+	// A damaged list stays as it is, under another name, and the next change begins a new one.
+	private static string Aside(IAutoDisk kept, DamagedException ex)
+	{
+		try
+		{
+			string to = ex.List.Substring(0, ex.List.Length - JournalName.Length) + "damaged " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss", System.Globalization.CultureInfo.InvariantCulture) + " " + JournalName + ".old";
+			kept.Write(to, kept.All(JournalName)[ex.List]);
+			kept.Delete(ex.List);
+			Logger.Log("Services: the list of what was changed here was damaged and is now " + to);
+			return "The list of what was changed here before is damaged, so nothing was changed. It was put aside as " + Path.GetFileName(to) + ", and a new one begins with the next try";
+		}
+		catch (Exception wrong) when (wrong is IOException or UnauthorizedAccessException)
+		{
+			return "The list of what was changed here before is damaged, so nothing was changed: " + wrong.Message;
+		}
 	}
 
 	// Somebody else has set it already: when it is as it was before the first change here, there is nothing to remember any more.
@@ -1190,10 +1328,9 @@ internal static unsafe class ServiceTable
 		}
 		try
 		{
-			Dictionary<string, Starts> before = BeforeExactly();
-			if (before.TryGetValue(name, out Starts first) && first == now && before.Remove(name))
+			if (BeforeExactly().TryGetValue(name, out Starts first) && first == now)
 			{
-				Remember(before);
+				Unwritten(Kept, name);
 			}
 		}
 		catch (Exception ex)
@@ -1206,8 +1343,8 @@ internal static unsafe class ServiceTable
 	internal static string? SetStart(Service s, Starts to)
 	{
 		// (as it starts now, not as the list shows it: another program may have changed it since)
-		nint scm = OpenSCManager(null, null, 1u);
-		string now = scm == 0 ? "" : Config(scm, s.Name).Item1;
+		nint scm = QaWindows != null ? 0 : OpenSCManager(null, null, 1u);
+		string now = QaWindows?.Starts(s.Book) ?? (scm == 0 ? "" : Config(scm, s.Book).Start);
 		if (scm != 0)
 		{
 			CloseServiceHandle(scm);
@@ -1217,31 +1354,38 @@ internal static unsafe class ServiceTable
 		{
 			if (at >= 0)
 			{
-				Settled(s.Name, to);
+				Settled(s.Book, to);
 			}
 			return at < 0 ? "Windows starts it in its own way." : null;
 		}
+		IAutoDisk kept = Kept;
 		Dictionary<string, Starts> before;
 		try { before = BeforeExactly(); }
+		catch (DamagedException ex) { return Aside(kept, ex); }
 		catch (Exception ex) { return "What was changed here before could not be read just now, so nothing was changed: " + ex.Message; }
-		bool back = before.TryGetValue(s.Name, out Starts first) && first == to;
-		bool added = !back && before.TryAdd(s.Name, (Starts)at);
-		if (added)
+		bool had = before.TryGetValue(s.Book, out Starts first), back = had && first == to;
+		if (!had)
 		{
-			try { Remember(before); }
+			try
+			{
+				string list = kept.Where(true, false) + JournalName;
+				Dictionary<string, Starts> d = Lists(kept).GetValueOrDefault(list) ?? new Dictionary<string, Starts>(StringComparer.OrdinalIgnoreCase);
+				d[s.Book] = (Starts)at;
+				Remember(kept, list, d);
+			}
 			catch (Exception ex) { return "What it was could not be written down, so nothing was changed: " + ex.Message; }
 		}
-		string? wrong = Configure(s.Name, to);
+		string? wrong = QaWindows != null ? QaWindows.Value.Put(s.Book, to) : Configure(s.Book, to);
 		lock (Known)
 		{
 			Known.Remove(s.Name);   // whoever reads it next sees what is there now
 		}
-		if (wrong == null ? back : added)
+		if (wrong == null ? back : !had)
 		{
-			before.Remove(s.Name);   // as it was: nothing to remember
-			try { Remember(before); } catch { }
+			try { Unwritten(kept, s.Book); }   // as it was: nothing to remember
+			catch (Exception ex) { Logger.Log("Services: " + s.Book + ": " + ex.Message); }
 		}
-		Logger.Log($"Services: {s.Name}: starts {now} -> {StartWords[(int)to]}: {wrong ?? "done"}");
+		Logger.Log($"Services: {s.Book}: starts {now} -> {StartWords[(int)to]}: {wrong ?? "done"}");
 		return wrong;
 	}
 
@@ -1272,9 +1416,9 @@ internal static unsafe class ServiceTable
 	}
 
 	// Null: done, or on its way. Otherwise what Windows said.
-	internal static string? Do(string name, bool start)
+	internal static string? Do(Service which, bool start)
 	{
-		nint scm = OpenSCManager(null, null, 1u), s = scm == 0 ? 0 : OpenService(scm, name, start ? 0x10u : 0x20u);
+		nint scm = OpenSCManager(null, null, 1u), s = scm == 0 ? 0 : OpenService(scm, which.Name, start ? 0x10u : 0x20u);
 		int error = s == 0 ? Marshal.GetLastWin32Error() : 0;
 		if (s != 0)
 		{
@@ -1286,7 +1430,7 @@ internal static unsafe class ServiceTable
 		{
 			CloseServiceHandle(scm);
 		}
-		return error == 0 ? null : new System.ComponentModel.Win32Exception(error).Message;
+		return error == 0 ? null : error == 1058 && which.Template.Length > 0 ? which.Title + " was not started: " + SvcCare.Unstarted(which, error) + "." : new System.ComponentModel.Win32Exception(error).Message;
 	}
 
 	[DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint OpenSCManager(string? machine, string? database, uint access);

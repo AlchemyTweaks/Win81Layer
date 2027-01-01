@@ -160,7 +160,7 @@ internal sealed class AutoPane : Border
 		Row("Version", says.Version);
 		Row("Size", file.There ? RegText.Size(file.Length) + "  ·  from " + file.Written.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) : "");
 		Row(i.Command.StartsWith('{') ? "Its number" : "Command", i.Command.Equals(i.File, StringComparison.OrdinalIgnoreCase) ? "" : i.Command);
-		Row(i.Where == AutoWhere.Tasks ? "Task" : i.Place.StartsWith("HKEY_", StringComparison.Ordinal) ? "Written in" : "Place", (i.Place.StartsWith("HKEY_", StringComparison.Ordinal) ? RegKeys.Short(i.Place) : i.Place) + (i.Entry.Length > 0 ? "  ›  " + i.Entry : "") + (i.More.Count > 0 ? "\nand " + RegText.Many(i.More.Count, "other key", "other keys") : ""));
+		Row(i.Where == AutoWhere.Tasks ? "Task" : i.Place.StartsWith("HKEY_", StringComparison.Ordinal) ? "Written in" : "Place", (i.Place.StartsWith("HKEY_", StringComparison.Ordinal) ? RegKeys.Short(AutoPerson.Now?.Key(i.Place) ?? i.Place) : i.Place) + (i.Entry.Length > 0 ? "  ›  " + i.Entry : "") + (i.More.Count > 0 ? "\nand " + RegText.Many(i.More.Count, "other key", "other keys") : ""));
 		Row("Added or changed", i.When == default ? "" : i.When.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture));
 		if (file.There && Sum != null)
 		{
