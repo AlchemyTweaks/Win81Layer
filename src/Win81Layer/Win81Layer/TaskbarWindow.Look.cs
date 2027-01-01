@@ -517,7 +517,7 @@ public partial class TaskbarWindow
 	}
 
 	// Sets IsMouseOver itself (it is read-only), so the templates' own hover triggers run without a real mouse.
-	private static void PretendMouseOver(DependencyObject target)
+	internal static void PretendMouseOver(DependencyObject target)
 	{
 		const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
 		object? key = typeof(UIElement).GetField("IsMouseOverPropertyKey", any)?.GetValue(null);

@@ -13,11 +13,11 @@ using Path = System.IO.Path;
 
 namespace Win81Layer;
 
-// --appstest <folder> styles [mac, windows11, ... dark, light, rest, halloween, 100, 150]: every surface of every style on sheets,
+// --appstest <folder> styles [mac, windows11, ... dark, light, rest, halloween, christmas, 100, 150, more]: every surface of every style on sheets,
 // one sheet for each style, light and size. Nothing on them comes from this moment: the clock, the names, the apps, the drives
 // and the settings are the test's own, so two runs of one build give the same pictures and a difference is a change of the code.
 // parts.txt says what stands where (compare.py reads it). 8.1 and 7 need a run of their own, for the look is read once:
-// WIN81LAYER_LOOK=classic. "before" draws the macOS style with its design of before. At 150 % each surface is laid out again for that size, as on such a screen.
+// WIN81LAYER_LOOK=classic. "before" draws the macOS style with its design of before, "more" the second half of the surfaces (SheetMore). At 150 % each surface is laid out again for that size, as on such a screen.
 internal static partial class SeasonalDiagnostics
 {
 	private sealed record Piece(string Name, BitmapSource Picture, double W, double H, ImageSource Ground);
@@ -35,7 +35,8 @@ internal static partial class SeasonalDiagnostics
 	internal static void StyleSheets(AppsDiagnostics.Test t)
 	{
 		bool Asked(params string[] any) => !t.More.Intersect(any).Any();   // (none of these was named: all of them)
-		string[] ids = Look.Premium ? new[] { "mac", "windows11", "native", "own" } : new[] { "windows81", "windows7" }, modes = { "dark", "light", "rest", "halloween" };
+		string[] ids = Look.Premium ? new[] { "mac", "windows11", "native", "own" } : new[] { "windows81", "windows7" }, modes = { "dark", "light", "rest", "halloween", "christmas" };
+		bool more = t.More.Contains("more");
 		string scene = Path.Combine(t.Out, "scene.png");
 		_sheetDesk = Scene(window: true);
 		_sheetDesk.Freeze();
@@ -60,9 +61,9 @@ internal static partial class SeasonalDiagnostics
 			{
 				foreach (string mode in modes.Where(m => Asked(modes) || t.More.Contains(m)))
 				{
-					if (mode == "rest" && id is "native" or "own" || mode == "halloween" && id is not ("mac" or "windows81"))
+					if (mode == "christmas" && id is not ("mac" or "windows81"))
 					{
-						continue;   // (these two have tables of their own; the same ones for every style of one look)
+						continue;   // (the same way as the other season, only with other colours: once for each look)
 					}
 					foreach (double scale in new[] { 1.0, 1.5 })
 					{
@@ -73,13 +74,13 @@ internal static partial class SeasonalDiagnostics
 						long begun = System.Diagnostics.Stopwatch.GetTimestamp();
 						_sheetScale = scale;
 						_pieces.Clear();
-						string name = $"{id}-{mode}-{(scale == 1.0 ? "100" : "150")}";
+						string name = $"{id}-{mode}-{(scale == 1.0 ? "100" : "150")}{(more ? "-more" : "")}";
 						SheetDress(id, mode, scene);
 						if (t.More.Contains("before"))
 						{
 							SettingsStore.DiagnosticsOverride!.MacDesign = MacTokens.BeforeId;
 						}
-						SheetSurfaces(t, id, metro);
+						SheetSurfaces(t, id, metro, more);
 						SheetPut(t, name, parts);
 						t.Note($"     {name}: {_pieces.Count} surfaces, {System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalSeconds:0} s");
 					}
@@ -115,9 +116,9 @@ internal static partial class SeasonalDiagnostics
 	private static void SheetDress(string id, string mode, string scene)
 	{
 		AppSettings s = SheetSettings(id);
-		if (mode is "rest" or "halloween")
+		if (mode is "rest" or "halloween" or "christmas")
 		{
-			SeasonPreset p = SeasonalTheme.Find(mode == "rest" ? SeasonalTheme.Rest : SeasonalTheme.Halloween)!;
+			SeasonPreset p = SeasonalTheme.Find(mode switch { "rest" => SeasonalTheme.Rest, "halloween" => SeasonalTheme.Halloween, _ => SeasonalTheme.Christmas })!;
 			(s.StartBgMode, s.StartPattern, s.StartBgColor, s.StartAccentColor, s.SeasonalActive) = ("pattern", p.Pattern, p.Base, p.Accent, p.Id);
 		}
 		SettingsStore.DiagnosticsOverride = s;
@@ -134,7 +135,7 @@ internal static partial class SeasonalDiagnostics
 		TraySymbols.Reload();
 	}
 
-	private static void SheetSurfaces(AppsDiagnostics.Test t, string id, StartScreen? metro)
+	private static void SheetSurfaces(AppsDiagnostics.Test t, string id, StartScreen? metro, bool more)
 	{
 		AppSettings s = SettingsStore.DiagnosticsOverride!;
 		StyleKind kind = ShellStyle.Now;
@@ -142,11 +143,20 @@ internal static partial class SeasonalDiagnostics
 		string[] exes = new[] { "explorer.exe", "System32\\notepad.exe", "System32\\mspaint.exe", "System32\\cmd.exe", "regedit.exe", "System32\\Taskmgr.exe", "System32\\charmap.exe" }.Select(n => Path.Combine(win, n)).Where(File.Exists).ToArray();
 		string name = "";
 		ImageSource? ground = null;
-		QaShot.Take = (v, w, h) => _pieces.Add(new Piece(name, SheetTake(v, w, h), w, h, ground ?? Crop(UnderPlace((int)w, (int)h), (int)Math.Ceiling(w + 2.0 * SheetEdge), (int)Math.Ceiling(h + 2.0 * SheetEdge), (int)SheetEdge)));
+		Queue<string> next = new Queue<string>();   // (for what hands over more than one; one without a name is not wanted)
+		QaShot.Take = (v, w, h) =>
+		{
+			string mine = next.Count > 0 ? next.Dequeue() : name;
+			if (mine.Length > 0)
+			{
+				_pieces.Add(new Piece(mine, SheetTake(v, w, h), w, h, ground ?? Crop(UnderPlace((int)w, (int)h), (int)Math.Ceiling(w + 2.0 * SheetEdge), (int)Math.Ceiling(h + 2.0 * SheetEdge), (int)SheetEdge)));
+			}
+		};
 		void As(string what, Action draw)
 		{
 			name = what;
 			ground = null;
+			next.Clear();
 			try
 			{
 				draw();
@@ -180,6 +190,13 @@ internal static partial class SeasonalDiagnostics
 			ground = SheetWall();
 			QaShot.Take!((Visual)w.Content, w.ActualWidth, w.ActualHeight);
 			w.Close();
+		}
+
+		if (more)
+		{
+			SheetMore(t, new Laying(As, names => next = new Queue<string>(names), Put, Window), exes);
+			QaShot.Take = null;
+			return;
 		}
 
 		// ----- the bars, and what opens from them
