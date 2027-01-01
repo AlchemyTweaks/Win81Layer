@@ -109,11 +109,13 @@ public sealed class AppSettings
 
 	public double TileScale { get; set; } = 1.0;
 
-	public string WeatherCity { get; set; } = "Kalamata";
+	public string WeatherCity { get; set; } = "";   // (empty: the city the time zone is named after)
 
 	public string WeatherUnits { get; set; } = "C";
 
-	public string NewsFeedUrl { get; set; } = "https://www.naftemporiki.gr/feed/";
+	public string NewsFeedUrl { get; set; } = NewsFeedService.WorldUrl;
+
+	public bool PublicAddress { get; set; }   // the network panel asks api.ipify.org itself; off: only when "Show" is clicked
 
 	public string PlaceSearchEngine { get; set; } = "Bing";
 

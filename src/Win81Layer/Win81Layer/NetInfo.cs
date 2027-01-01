@@ -89,6 +89,9 @@ public static class NetInfo
 		return new LocalNet("Offline", "N/A", "N/A", "N/A", "—", "—");
 	}
 
+	// Asked in the last ten minutes: the answer is there, and nothing goes out.
+	public static bool PublicIpKnown => !string.IsNullOrWhiteSpace(_cachedPublicIp) && DateTime.UtcNow < _publicIpExpiresUtc;
+
 	public static Task<string?> PublicIpAsync()
 	{
 		return PublicIpAsync(CancellationToken.None);

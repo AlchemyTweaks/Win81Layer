@@ -653,6 +653,7 @@ internal static class HubCatalog
 			R("taskbar.acpos", "Buttons", "Action center position", "Θέση κέντρου ενεργειών", "clock action center|ρολόι", Ch),
 			R("taskbar.symbols", "Clock & icons", "Network and sound symbols", "Σύμβολα δικτύου και ήχου", "tray icons thin line windows 8.1 volume wifi|εικονίδια λεπτά γραμμή ένταση", Ch),
 			R("taskbar.clockdate", "Clock & icons", "Show the date under the clock", "Ημερομηνία κάτω από το ρολόι", "clock date time only|ρολόι ημερομηνία μόνο ώρα", Tg),
+			R("taskbar.publicaddress", "Clock & icons", "Ask for the public address in the network panel", "Ερώτηση για τη δημόσια διεύθυνση στο πλαίσιο δικτύου", "public ip address ipify privacy network panel|δημόσια διεύθυνση ip ιδιωτικότητα δίκτυο", Tg),
 			R("taskbar.trayicons", "App icons beside the clock", "Apps you have not set", "Εικονίδια εφαρμογών δίπλα στο ρολόι", "app icons beside the clock tray notification area choose which show hidden arrow overflow|διάλεξε ποια εικονίδια φαίνονται περιοχή ειδοποιήσεων κρυφά βέλος μπάρα", Ch),
 			R("taskbar.hotcorners", "Corners & edges", "Open things from the screen corners", "Άνοιγμα από τις γωνίες της οθόνης", "hot corners charms start corner|γωνίες", Tg),
 			R("taskbar.edgecharms", "Corners & edges", "Pull in from the right edge for the charms", "Τράβηγμα από τη δεξιά άκρη για τα charms", "charms edge swipe|charms άκρη", Tg),

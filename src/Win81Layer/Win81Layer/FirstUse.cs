@@ -33,10 +33,7 @@ internal static class FirstUse
 			RegionInfo here = Country();
 			s.WeatherUnits = here.IsMetric ? "C" : "F";
 			s.WeatherCity = CityOf(TimeZoneInfo.Local.Id, here.TwoLetterISORegionName) ?? s.WeatherCity;
-			if (here.TwoLetterISORegionName is not ("GR" or "CY"))
-			{
-				s.NewsFeedUrl = "https://feeds.bbci.co.uk/news/world/rss.xml";
-			}
+			s.NewsFeedUrl = here.TwoLetterISORegionName is "GR" or "CY" ? NewsFeedService.GreekUrl : NewsFeedService.WorldUrl;
 		}
 		catch (Exception ex)
 		{
@@ -67,6 +64,22 @@ internal static class FirstUse
 	{
 		using RegistryKey? geo = Registry.CurrentUser.OpenSubKey(@"Control Panel\International\Geo");
 		return geo?.GetValue("Name") is string { Length: 2 } name ? new RegionInfo(name) : RegionInfo.CurrentRegion;
+	}
+
+	private static string? _home;
+
+	// Where no city was ever chosen.
+	internal static string HomeCity
+	{
+		get
+		{
+			if (_home == null)
+			{
+				try { _home = CityOf(TimeZoneInfo.Local.Id, Country().TwoLetterISORegionName) ?? "London"; }
+				catch (Exception ex) { Logger.Log("First use: the region could not be read: " + ex.Message); _home = "London"; }
+			}
+			return _home;
+		}
 	}
 
 	// The city a time zone is named after, in the user's own country where the zone has one there.

@@ -20,7 +20,7 @@ foreach($b in @('x64',$x64),@('arm64',$arm64)){
   $sums+=(Get-FileHash $zip -Algorithm SHA256).Hash+"  $kind.zip"
   "$kind`: $n files, $([math]::Round((Get-Item $zip).Length/1MB,1)) MB" }
 [IO.File]::WriteAllLines("$out\sums.txt",$sums)
-Copy-Item "$PSScriptRoot\Install.cmd","$PSScriptRoot\Uninstall.cmd","$PSScriptRoot\READ ME.txt" $out
+Copy-Item "$PSScriptRoot\Install.cmd","$PSScriptRoot\Uninstall.cmd","$PSScriptRoot\READ ME.txt","$PSScriptRoot\..\..\THIRD-PARTY-NOTICES.txt" $out
 Copy-Item "$PSScriptRoot\setup.ps1" "$out\setup"
 if($look){ Copy-Item $look "$out\look" -Recurse }
 if($pictures){ Copy-Item $pictures "$out\pictures" -Recurse }

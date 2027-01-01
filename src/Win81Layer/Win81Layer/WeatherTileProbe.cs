@@ -90,7 +90,7 @@ internal static class WeatherTileProbe
 				string comparisonPath = Path.Combine(qa, "WEATHER-TILE-LARGE-REFERENCE-COMPARISON.png");
 				SaveComparison(rendered.First(x => x.Scenario.FileName.Contains("LARGE-DAY", StringComparison.OrdinalIgnoreCase)).Bitmap, comparisonPath);
 
-				string city = string.IsNullOrWhiteSpace(SettingsStore.Current.WeatherCity) ? "Piraeus" : SettingsStore.Current.WeatherCity.Trim();
+				string city = string.IsNullOrWhiteSpace(SettingsStore.Current.WeatherCity) ? FirstUse.HomeCity : SettingsStore.Current.WeatherCity.Trim();
 				Stopwatch providerTimer = Stopwatch.StartNew();
 				WeatherService.Result? live = await WeatherService.GetAsync(city);
 				providerTimer.Stop();
@@ -196,7 +196,7 @@ internal static class WeatherTileProbe
 
 		return new List<Scenario>
 		{
-			new Scenario("WEATHER-TILE-SMALL-DAY-TEST-DATA.png", "Small / clear day", R(31, "Clear", 34, 24, "Kalamata", "Sunny", 33, 23, "Sunny", "clear"), TileSize.Small, WeatherTileArt.Band.Day),
+			new Scenario("WEATHER-TILE-SMALL-DAY-TEST-DATA.png", "Small / clear day", R(31, "Clear", 34, 24, "Athens", "Sunny", 33, 23, "Sunny", "clear"), TileSize.Small, WeatherTileArt.Band.Day),
 			new Scenario("WEATHER-TILE-MEDIUM-NIGHT-TEST-DATA.png", "Medium / clear night", R(18, "Clear", 22, 15, "Athens", "Clear", 21, 14, "Clear", "clear"), TileSize.Medium, WeatherTileArt.Band.Night),
 			new Scenario("WEATHER-TILE-WIDE-RAIN-GREEK-TEST-DATA.png", "Wide / rain / Greek / Celsius", R(-12, "\u0392\u03c1\u03bf\u03c7\u03ae \u03ba\u03b1\u03b9 \u03b9\u03c3\u03c7\u03c5\u03c1\u03bf\u03af \u03ac\u03bd\u03b5\u03bc\u03bf\u03b9", -8, -17, "\u0398\u03b5\u03c3\u03c3\u03b1\u03bb\u03bf\u03bd\u03af\u03ba\u03b7 \u039a\u03b5\u03bd\u03c4\u03c1\u03b9\u03ba\u03ae\u03c2 \u039c\u03b1\u03ba\u03b5\u03b4\u03bf\u03bd\u03af\u03b1\u03c2", "\u0399\u03c3\u03c7\u03c5\u03c1\u03ae \u03b2\u03c1\u03bf\u03c7\u03ae", -6, -15, "\u0392\u03c1\u03bf\u03c7\u03bf\u03c0\u03c4\u03ce\u03c3\u03b5\u03b9\u03c2", "rain"), TileSize.Wide, WeatherTileArt.Band.Day),
 			new Scenario("WEATHER-TILE-WIDE-STORM-FAHRENHEIT-TEST-DATA.png", "Wide / storm / Fahrenheit", R(43.3, "Thunderstorm", 46.1, 37.8, "Three Digit Temperature City", "Thunderstorms", 42.2, 36.7, "Heavy rain", "thunder"), TileSize.Wide, WeatherTileArt.Band.Dusk, Fahrenheit: true),

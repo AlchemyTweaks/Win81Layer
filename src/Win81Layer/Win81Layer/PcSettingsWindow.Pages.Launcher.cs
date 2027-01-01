@@ -642,6 +642,10 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}));
 		pg.Add(DrillRow("taskbar.icons", TrayCount(), delegate { Navigate("taskbar/icons", null, push: true); }));
+		pg.Add(ToggleRow("taskbar.publicaddress", s.PublicAddress, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.PublicAddress = on; });
+		}, "Asks api.ipify.org each time the panel opens. Off: only when you click Show there."));
 		pg.Header("Windows");
 		pg.Add(ToggleRow("taskbar.snap", s.SnapLayouts, delegate(bool on)
 		{

@@ -12,7 +12,7 @@ public sealed partial class LiveTileService
 	private readonly Dictionary<TileVm, string> _metroFaceKeys = new();
 	private GoogleServices.AgendaSnapshot? _agendaSnapshot;
 	private NewsFeedService.Feed? _newsSnapshot;
-	private string _newsUrl = NewsFeedService.DefaultUrl;
+	private string _newsUrl = NewsFeedService.WorldUrl;
 	private bool _metroReady, _agendaFailed, _newsFailed, _newsFetching, _disposed;
 	private long _googleRevision, _newsRevision, _lastNewsTicks;
 	private CancellationTokenSource? _newsCancellation;
@@ -102,7 +102,7 @@ public sealed partial class LiveTileService
 	}
 	public void SetNewsSource(string url)
 	{
-		url = NewsFeedService.NormalizeUrl(url) ?? NewsFeedService.DefaultUrl;
+		url = NewsFeedService.NormalizeUrl(url) ?? NewsFeedService.WorldUrl;
 		_newsRevision++;
 		_newsCancellation?.Cancel();
 		_newsUrl = url;

@@ -273,7 +273,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	private DispatcherTimer? _flipTimer;
 
-	private string _weatherCity = "Kalamata";
+	private string _weatherCity = "";
 
 	private string _weatherUnits = "C";
 
