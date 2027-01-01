@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -14,6 +15,35 @@ namespace Win81Layer;
 internal static class RegFile
 {
 	private const string Head = "Windows Registry Editor Version 5.00\r\n\r\n";
+
+	// The letters of a .reg file as they are, two bytes each, with the mark at the beginning. The registry also keeps halves of pairs, and
+	// Windows writes them as they are; the coding of .NET puts another sign in their place.
+	internal static readonly Encoding Plain = new Units();
+
+	private sealed class Units : Encoding
+	{
+		public override byte[] GetPreamble() => new byte[] { 0xFF, 0xFE };
+
+		public override int GetMaxByteCount(int chars) => chars * 2;
+
+		public override int GetMaxCharCount(int bytes) => bytes / 2;
+
+		public override int GetByteCount(char[] chars, int from, int count) => count * 2;
+
+		public override int GetCharCount(byte[] bytes, int from, int count) => count / 2;
+
+		public override int GetBytes(char[] chars, int from, int count, byte[] bytes, int to)
+		{
+			MemoryMarshal.AsBytes(chars.AsSpan(from, count)).CopyTo(bytes.AsSpan(to));
+			return count * 2;
+		}
+
+		public override int GetChars(byte[] bytes, int from, int count, char[] chars, int to)
+		{
+			bytes.AsSpan(from, count & ~1).CopyTo(MemoryMarshal.AsBytes(chars.AsSpan(to)));
+			return count / 2;
+		}
+	}
 
 	// Written beside its place first, so that the file is there as a whole or not at all. Returns the error, 0: done.
 	private static int Whole(string to, Encoding how, CancellationToken stop, Func<StreamWriter, int> write)
@@ -46,13 +76,13 @@ internal static class RegFile
 	}
 
 	// Everything below a key, as a file. What could not be read is named.
-	internal static int Export(string path, string to, List<string> unread, CancellationToken stop = default) => Whole(to, new UnicodeEncoding(false, true), stop, w =>
+	internal static int Export(string path, string to, List<string> unread, CancellationToken stop = default) => Whole(to, Plain, stop, w =>
 	{
 		w.Write(Head);
 		return Key(w, path, unread, stop, 0);
 	});
 
-	// The same as commands: a script for PowerShell, or lines for reg.exe in a batch file. What a line of a batch file cannot hold is told.
+	// The same as commands: a script for PowerShell, or lines for reg.exe in a batch file. What neither of them can say exactly is told.
 	internal static int Script(string path, string to, bool powerShell, List<RegVal>? only, List<string> unread, out int left, CancellationToken stop = default)
 	{
 		int missed = 0;
@@ -69,12 +99,14 @@ internal static class RegFile
 		{
 			if (powerShell)
 			{
-				string head = RegText.PowerShell(at, null);
-				w.Write("\r\n" + head + "\r\n");
-				foreach (RegVal v in values)
+				string? head = RegText.PowerShell(at, null);
+				w.Write("\r\n" + (head ?? "# left out with all its values, it does not fit into a command: " + Said(at)) + "\r\n");
+				missed += head == null ? values.Count + 1 : 0;
+				foreach (RegVal v in head == null ? new List<RegVal>() : values)
 				{
-					string one = RegText.PowerShell(at, v);
-					w.Write((one.StartsWith(head, StringComparison.Ordinal) ? one.Substring(head.Length).TrimStart('\r', '\n') : one) + "\r\n");
+					string? one = RegText.PowerShell(at, v);
+					missed += one == null ? 1 : 0;
+					w.Write((one == null ? "# left out, it does not fit into a command: " + Said(RegText.NameOf(v.Name)) : one.StartsWith(head!, StringComparison.Ordinal) ? one.Substring(head!.Length).TrimStart('\r', '\n') : one) + "\r\n");
 				}
 				return;
 			}
@@ -251,11 +283,16 @@ internal static class RegFile
 	{
 		if (all.Length >= 2 && all[0] == 0xFF && all[1] == 0xFE)
 		{
-			return Encoding.Unicode.GetString(all, 2, all.Length - 2);
+			return new string(MemoryMarshal.Cast<byte, char>(all.AsSpan(2)));
 		}
 		if (all.Length >= 2 && all[0] == 0xFE && all[1] == 0xFF)
 		{
-			return Encoding.BigEndianUnicode.GetString(all, 2, all.Length - 2);
+			char[] turned = MemoryMarshal.Cast<byte, char>(all.AsSpan(2)).ToArray();
+			for (int i = 0; i < turned.Length; i++)
+			{
+				turned[i] = (char)System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(turned[i]);
+			}
+			return new string(turned);
 		}
 		if (all.Length >= 3 && all[0] == 0xEF && all[1] == 0xBB && all[2] == 0xBF)
 		{
@@ -263,7 +300,7 @@ internal static class RegFile
 		}
 		if (all.Length >= 4 && all[1] == 0 && all[3] == 0)
 		{
-			return Encoding.Unicode.GetString(all);
+			return new string(MemoryMarshal.Cast<byte, char>(all));
 		}
 		try
 		{

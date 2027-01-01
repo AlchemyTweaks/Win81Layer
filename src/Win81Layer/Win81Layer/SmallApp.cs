@@ -489,6 +489,9 @@ internal abstract class SmallApp : Window
 	// What this window is called on the command line of a process with administrator rights, and what it should show there.
 	protected virtual (string Tool, string? Where)? AsAdmin => null;
 
+	// Something has been begun here that the new window would not have: then this one stays.
+	protected virtual bool HasWork => false;
+
 	protected void Say(string text, double seconds = 4.0)
 	{
 		if (IsOver || _card == null)
@@ -499,10 +502,16 @@ internal abstract class SmallApp : Window
 		{
 			Ask(text.TrimEnd() + " Open this window again as administrator?", ("As administrator", delegate
 			{
-				if (ToolRun.Rise(tool, where))
+				if (!ToolRun.Rise(tool, where))
 				{
-					Close();
+					return;
 				}
+				if (HasWork)
+				{
+					Say("This window stays open too: what you have begun is still here.");
+					return;
+				}
+				Close();
 			}));
 			return;
 		}

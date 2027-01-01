@@ -16,7 +16,8 @@ internal static class RegRights
 		internal string Id => Who + "\0" + May + "\0" + Where + "\0" + No;
 	}
 
-	internal sealed record Now(string Owner, List<Entry> All, bool Read, bool Change, bool Alone, string? Error);
+	// Open: it has no list at all, so everybody may do everything. A list in which nobody stands lets nobody in.
+	internal sealed record Now(string Owner, List<Entry> All, bool Read, bool Change, bool Alone, bool Open, string? Error);
 
 	private const int Set = 2, Make = 4, See = 0x19, Full = 0xF003F;
 
@@ -26,9 +27,13 @@ internal static class RegRights
 		byte[]? d = RegKeys.Guarded(path, out int error);
 		if (d == null)
 		{
-			return new Now("", new List<Entry>(), read, change, false, RegKeys.Why(error));
+			return new Now("", new List<Entry>(), read, change, false, false, RegKeys.Why(error));
 		}
-		RawSecurityDescriptor s = new RawSecurityDescriptor(d, 0);
+		return Of(new RawSecurityDescriptor(d, 0), read, change);
+	}
+
+	internal static Now Of(RawSecurityDescriptor s, bool read, bool change)
+	{
 		List<(string Who, int Mask, bool Here, bool Under, bool Given, bool No)> all = new List<(string, int, bool, bool, bool, bool)>();
 		foreach (GenericAce a in s.DiscretionaryAcl ?? new RawAcl(2, 0))
 		{
@@ -39,7 +44,7 @@ internal static class RegRights
 		}
 		// (Windows often writes the same twice, once for the key and once for those below it)
 		List<Entry> told = all.GroupBy(a => (a.Who, a.Mask, a.Given, a.No)).Select(g => new Entry(g.Key.Who, Word(g.Key.Mask, g.Key.No), g.Any(a => a.Here) ? g.Any(a => a.Under) ? "Here and below" : "Only here" : "Only below", g.Key.Given ? "The key above" : "This key", g.Key.No, (g.Key.Mask & (Set | Make)) != 0)).ToList();
-		return new Now(s.Owner == null ? "" : NameOf(s.Owner), told, read, change, (s.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0, null);
+		return new Now(s.Owner == null ? "" : NameOf(s.Owner), told, read, change, (s.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0, s.DiscretionaryAcl == null, null);
 	}
 
 	private static bool May(string path, int rights)

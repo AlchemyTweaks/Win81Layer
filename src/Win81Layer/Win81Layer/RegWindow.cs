@@ -93,6 +93,13 @@ internal sealed partial class RegWindow : SmallApp
 		Dress();
 		Journal.Changed += Happened;
 		Off(() => Journal.Next, n => { _next = n; Marks(); });
+		Off(() => Journal.Cut, m =>
+		{
+			if (m != null)
+			{
+				AskCut(m);
+			}
+		});
 		if (path != null)
 		{
 			Visit(path);
@@ -117,11 +124,16 @@ internal sealed partial class RegWindow : SmallApp
 		@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies", @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services"
 	};
 
-	// Work that may wait for the disk or for the registry, and what comes of it back in the window.
-	private void Off<T>(Func<T> work, Action<T> then) => Task.Run(work).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
+	// Work that may wait for the disk or for the registry, and what comes of it back in the window. late: what is done with it when the
+	// window is closed by then.
+	private void Off<T>(Func<T> work, Action<T> then, Action<T>? late = null) => Task.Run(work).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
 	{
 		if (IsOver)
 		{
+			if (t.IsCompletedSuccessfully)
+			{
+				late?.Invoke(t.Result);
+			}
 			return;
 		}
 		if (t.Exception?.GetBaseException() is Exception ex)
@@ -134,6 +146,108 @@ internal sealed partial class RegWindow : SmallApp
 			then(t.Result);
 		}
 	}), TaskScheduler.Default);
+
+	// ----- work that can take long
+
+	private readonly List<RegGoing> _goings = new List<RegGoing>();
+
+	private DispatcherTimer? _goingPulse;
+
+	private Border? _goingCard;
+
+	private TextBlock _goingText = null!;
+
+	private FilesButton _goingStop = null!;
+
+	// As Off, for what changes something. When it gives a key another name and that takes longer than a moment, a card says how far it is and
+	// has a button to cancel it. A large key is asked about first: then the work has done nothing, and is begun again when the answer is yes.
+	private void Long<T>(Func<RegGoing, T> work, Action<T> then, bool agreed = false)
+	{
+		RegGoing g = new RegGoing { Agreed = agreed };
+		_goings.Add(g);
+		_goingPulse ??= new DispatcherTimer(TimeSpan.FromMilliseconds(150.0), DispatcherPriority.Background, delegate { GoingShown(); }, Dispatcher);
+		_goingPulse.Start();
+		Off(() =>
+		{
+			try
+			{
+				return (Result: work(g), Wrong: (Exception?)null);
+			}
+			catch (Exception ex)
+			{
+				return (Result: default(T)!, Wrong: ex);
+			}
+		}, r =>
+		{
+			_goings.Remove(g);
+			GoingShown();
+			if (r.Wrong != null)
+			{
+				Logger.Log("Reg: " + r.Wrong);
+				Say("That did not work: " + r.Wrong.Message, 7.0);
+			}
+			else if (g.Large is (int keys, long bytes))
+			{
+				Ask("It holds " + RegText.Many(keys, "key", "keys") + " with " + RegText.Size(bytes) + ". The new name is given by making a copy and taking the old key away: programs that have it open do not follow to the new name, and the time of its last change is new. Go on?", ("Rename it", () => Long(work, then, agreed: true)));
+			}
+			else
+			{
+				then(r.Result);
+			}
+			if (_leaving && _goings.Count == 0)
+			{
+				Close();
+			}
+		});
+	}
+
+	private void GoingShown()
+	{
+		RegGoing? now = _goings.Find(x => x.Word.Length > 0);
+		if (_goings.Count == 0)
+		{
+			_goingPulse!.Stop();
+		}
+		if (now == null)
+		{
+			Host.Children.Remove(_goingCard);
+			_goingCard = null;
+		}
+		else if (Environment.TickCount64 - now.Since >= 400L)
+		{
+			if (_goingCard == null || !Host.Children.Contains(_goingCard))   // (the window may have been dressed anew meanwhile)
+			{
+				_goingText = Text("", 13.0, L.Ink);
+				_goingText.Width = 300.0;
+				_goingStop = new FilesButton(L, 0, "Cancel", "Cancel the new name", delegate { _goings.ForEach(x => x.Cancel()); }) { Focusable = true, Margin = new Thickness(14.0, 0.0, 0.0, 0.0) };
+				StackPanel both = new StackPanel { Orientation = Orientation.Horizontal };
+				both.Children.Add(_goingText);
+				both.Children.Add(_goingStop);
+				_goingCard = new Border { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16.0), Padding = new Thickness(Mac ? 20.0 : 16.0, 8.0, Mac ? 11.0 : 12.0, 8.0), Background = L.Pal.Card, BorderBrush = Mac && !L.Pal.HighContrast ? L.Rim : L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Mac ? 22.0 : Kind == StyleKind.Windows11 ? 8.0 : Kind == StyleKind.Windows7 ? 3.0 : 0.0), Child = both };
+				Grid.SetRowSpan(_goingCard, 3);
+				Panel.SetZIndex(_goingCard, 45);
+				Host.Children.Add(_goingCard);
+			}
+			_goingText.Text = now.Word + (now.Of > 0 ? ": " + Math.Min(now.Done, now.Of).ToString("N0") + " of " + RegText.Many(now.Of, "key", "keys") : now.Done > 0 ? ": " + RegText.Many(now.Done, "key", "keys") : "");
+			_goingStop.IsEnabled = !now.Late && !now.Stopped;
+		}
+	}
+
+	internal string QaGoing => _goingCard == null ? "" : _goingText.Text;
+
+	internal void QaCancel() => _goingStop.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+	private bool Naming => _goings.Exists(g => g.Word.Length > 0);
+
+	// A key was getting another name when the program or the PC stopped, or something kept it from being finished. Both keys may be there.
+	private void AskCut(RegJournal.Moving m, string first = "")
+	{
+		RegMove one = m.Moves[0];
+		(string, Action) back = ("Put it back", () => Settle(m.Id, back: true)), on = ("Finish it", () => Settle(m.Id, back: false));
+		Ask((first.Length > 0 ? Sentence(first) + " " : "") + "Giving the key \"" + RegKeys.NameOf(one.From) + "\" the name \"" + RegKeys.NameOf(one.To) + "\" was cut off half way, in " + RegKeys.Short(RegKeys.ParentOf(one.From)) + ". Nothing is lost." + (m.OnlyBack ? " Put it back?" : " Finish it or put it back?"), m.OnlyBack ? new[] { back } : new[] { on, back });
+	}
+
+	private void Settle(long id, bool back, bool anyway = false) => Long(g => Journal.Settle(id, back, anyway, g), a => Answered(a, back ? "Put back: " : "Finished: ", () => Settle(id, back, anyway: true)));
 
 	private string Cell(RegVal v, int c) => (V)c switch
 	{
@@ -397,7 +511,7 @@ internal sealed partial class RegWindow : SmallApp
 			_nothing = r.error == 0 ? "" : "Windows does not let you read this key with your rights.";
 			_info = (r.info.Subs, r.all.Count, r.info.Written);
 			Shown(r.all, again);
-		});
+		}, late: r => r.watch?.Dispose());
 	}
 
 	private DispatcherTimer? _fade;
@@ -493,7 +607,7 @@ internal sealed partial class RegWindow : SmallApp
 			return;
 		}
 		string? to = null;
-		string here = _lost != null && Environment.TickCount64 - _lostAt < 3000L ? _lost : _path;
+		string here = _lost != null && (Naming || Environment.TickCount64 - _lostAt < 3000L) ? _lost : _path;
 		foreach (RegStep s in c.Steps.Where(s => s.Act != RegAct.Value))
 		{
 			(string from, string now) = s.Act == RegAct.Rename ? c.Done ? (s.Path, s.NewPath) : (s.NewPath, s.Path) : ("", "");
@@ -523,11 +637,15 @@ internal sealed partial class RegWindow : SmallApp
 
 	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Registry, _path);
 
-	private void Undo(bool back, bool anyway = false) => Off(() => back ? Journal.Undo(anyway) : Journal.Redo(anyway), a => Answered(a, back ? "Undone: " : "Done again: ", () => Undo(back, anyway: true)));
+	private void Undo(bool back, bool anyway = false) => Long(g => back ? Journal.Undo(anyway, g) : Journal.Redo(anyway, g), a => Answered(a, back ? "Undone: " : "Done again: ", () => Undo(back, anyway: true)));
 
 	private void Answered(RegJournal.Answer a, string word, Action anyway)
 	{
-		if (a.Error != null)
+		if (a.Cut != null)
+		{
+			AskCut(a.Cut, a.Error ?? "");
+		}
+		else if (a.Error != null)
 		{
 			Say(Sentence(a.Error), 8.0);
 		}
@@ -544,11 +662,15 @@ internal sealed partial class RegWindow : SmallApp
 	private static string Sentence(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s.Substring(1);
 
 	// Every change goes this way: written down first, done afterwards, told when it did not work.
-	private void Do(string what, Func<IEnumerable<RegStep>> steps, Action? then = null) => Off(() => Journal.Do(what, steps()), e =>
+	private void Do(string what, Func<IEnumerable<RegStep>> steps, Action? then = null) => Long(g => Journal.Do(what, steps(), g) is string e ? (Wrong: e, Cut: g.Word.Length > 0 && Journal.Cut is RegJournal.Moving m && m.Change?.What == what ? m : null) : (Wrong: (string?)null, Cut: (RegJournal.Moving?)null), r =>
 	{
-		if (e != null)
+		if (r.Cut != null)
 		{
-			Say("Nothing was changed. " + Sentence(e), 8.0);
+			AskCut(r.Cut, r.Wrong!);
+		}
+		else if (r.Wrong != null)
+		{
+			Say("Nothing was changed. " + Sentence(r.Wrong), 8.0);
 		}
 		else
 		{
@@ -786,6 +908,7 @@ internal sealed partial class RegWindow : SmallApp
 		_fade?.Stop();
 		_search?.Stop();
 		_pulse?.Stop();
+		_goingPulse?.Stop();
 	}
 
 	internal string? QaCopied;

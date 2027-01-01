@@ -118,10 +118,20 @@ internal static class TskDiagnostics
 
 		internal (string Path, string? Guard, int Logon) Last;
 
-		public string? Register(string path, string xml, string? guard, int logon)
+		internal bool Plain;   // the rights of a task are refused
+
+		public (string? Wrong, bool Plain) Back(string path, string xml, string? guard, int logon) => Put(path, xml, guard, logon) is string wrong ? (wrong, false) : (null, Plain);
+
+		public string? Register(string path, string xml, int logon) => Put(path, xml, null, logon);
+
+		private string? Put(string path, string xml, string? guard, int logon)
 		{
 			lock (All)
 			{
+				if (path == Denied)
+				{
+					return RegKeys.Why(RegKeys.Denied);
+				}
 				if (All.ContainsKey(path))
 				{
 					return "there is one with this name already";
@@ -131,7 +141,7 @@ internal static class TskDiagnostics
 				{
 					return "Windows does not understand its description";
 				}
-				if (logon == 1)
+				if (logon is 1 or 6)
 				{
 					return TskReal.Password;
 				}
@@ -157,12 +167,15 @@ internal static class TskDiagnostics
 		Words(t);
 		Letters(t);
 		Each(t);
+		Again(t);
+		Accounts(t);
 		Book(t);
 		Kept(t);
 		TskBook.QaKept = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();   // (from here on in memory)
 		Window(t);
 		Form(t);
 		Apart(t);
+		Damaged(t);
 		Actual(t);
 		if (!t.More.Contains("quick"))
 		{
@@ -182,7 +195,7 @@ internal static class TskDiagnostics
 		host.Read(true);
 		double again = w.Elapsed.TotalMilliseconds;
 		string some = all.First().Path;
-		t.Check("a test changes nothing of this PC", ToolRun.Testing && new[] { host.Run(some), host.Stop(some), host.Switch(some, false), host.Delete(some), host.Register("\\x", "<Task/>", null, 3) }.All(r => r == "tests change nothing"));
+		t.Check("a test changes nothing of this PC", ToolRun.Testing && new[] { host.Run(some), host.Stop(some), host.Switch(some, false), host.Delete(some), host.Register("\\x", "<Task/>", 3), host.Back("\\x", "<Task/>", null, 3).Wrong }.All(r => r == "tests change nothing"));
 		// (counted again by Windows' own command)
 		int theirs = -1, off = -1;
 		try
@@ -274,6 +287,54 @@ internal static class TskDiagnostics
 		t.Check("one unreadable task hides no other", read.SequenceEqual(new[] { 1, 2, 3, 4, 5, 6 }) && told, string.Join(", ", read));
 	}
 
+	// What is asked of Windows when one is put back. Here it is only noted.
+	private static void Again(AppsDiagnostics.Test t)
+	{
+		static (string Did, string? Wrong, bool Plain) Back(string? guard, string has, bool refused, bool canRise, bool stays = false)
+		{
+			List<string> did = new List<string>();
+			(string? wrong, bool plain) = TskReal.Again("\\x", guard, (flags, rights) =>
+			{
+				did.Add(flags + (rights == null ? "" : " " + rights));
+				if (refused && rights != null)
+				{
+					throw new System.Runtime.InteropServices.COMException("not this owner", unchecked((int)0x8007051B));
+				}
+			}, () => has, () => { did.Add("away"); if (stays) { throw new UnauthorizedAccessException(); } }, canRise);
+			return (string.Join(", ", did), wrong, plain);
+		}
+		string denied = RegKeys.Why(RegKeys.Denied);
+		t.Check("put back without being started, and its rights only when they are others", Back(null, "D:A", false, true) == ("34", null, false) && Back("D:A", "D:A", false, true) == ("34", null, false) && Back("O:BA", "D:A", false, true) == ("34, 54 O:BA", null, false), Back("O:BA", "D:A", false, true).ToString());
+		t.Check("when its rights are refused an administrator can still do it, and otherwise it is said", Back("O:BA", "D:A", true, true) == ("34, 54 O:BA, away", denied, false) && Back("O:BA", "D:A", true, false) == ("34, 54 O:BA", null, true) && Back("O:BA", "D:A", true, true, stays: true) == ("34, 54 O:BA, away", null, true), Back("O:BA", "D:A", true, true).ToString());
+		bool away = false, told = false;
+		try { TskReal.Again("\\x", "O:BA", (_, _) => throw new System.Runtime.InteropServices.COMException("there is one", unchecked((int)0x800700B7)), () => "", () => away = true, true); } catch (System.Runtime.InteropServices.COMException) { told = true; }
+		t.Check("one that is there already is left alone", told && !away);
+		t.Check("a refused owner is a missing right", new[] { 0x80070005u, 0x8007051Bu, 0x80070522u }.All(n => TskReal.Why(new System.Runtime.InteropServices.COMException("x", unchecked((int)n))) == denied));
+	}
+
+	// As whom a task runs, and what that means.
+	private static void Accounts(AppsDiagnostics.Test t)
+	{
+		static TskTask As(string who)
+		{
+			TskTask x = new TskTask { Xml = "<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Principals><Principal>" + who + "</Principal></Principals></Task>" };
+			TskWords.Fill(x);
+			return x;
+		}
+		TskTask quiet = As("<UserId>S-1-5-18</UserId><LogonType>InteractiveToken</LogonType>"), local = As(@"<UserId>NT Authority\Local Service</UserId>"), plain = As(@"<UserId>S-1-5-4</UserId><LogonType>InteractiveToken</LogonType>");
+		t.Check("one that runs as the system is known by its account alone", quiet is { Service: true, Highest: false, LogonKind: 3 } && As("<UserId>SYSTEM</UserId>") is { Service: true, LogonKind: 5 } && local.Service && !plain.Service);
+		List<string> asked = new List<string>();
+		string? Number(string a) { asked.Add(a); return a == @"NT-AUTORITÄT\SYSTEM" ? "S-1-5-18" : null; }
+		TskTask german = As(@"<UserId>NT-AUTORITÄT\SYSTEM</UserId>"), other = As(@"<UserId>HOME\System</UserId>");
+		bool before = german.Service;
+		foreach (TskTask x in new[] { german, other, quiet, plain })
+		{
+			TskWords.Ask(x, Number);
+		}
+		t.Check("also by the name it has in another language", !before && german.Service && TskWords.User(german.Account) == "the system itself" && german.LogonKind == 0 && !other.Service && asked.SequenceEqual(new[] { @"NT-AUTORITÄT\SYSTEM", @"HOME\System" }) && TskWords.Number("SYSTEM") == "S-1-5-18" && TskWords.Number(Environment.MachineName + @"\there is no such one") == null, string.Join(", ", asked));
+		t.Check("both ways to sign in that need a password", As("<UserId>S-1-5-4</UserId><LogonType>InteractiveTokenOrPassword</LogonType>") is { Password: true, LogonKind: 6 } && As("<UserId>S-1-5-4</UserId><LogonType>Password</LogonType>") is { Password: true, LogonKind: 1 } && !quiet.Password);
+	}
+
 	// ----- what is written down
 
 	// In files, once: as few as can be.
@@ -287,11 +348,13 @@ internal static class TskDiagnostics
 		bool noted = TskBook.Before()[a.Path] && TskBook.Delete(f, a) == null;
 		TskBook.Deleted one = TskBook.All().Single();
 		t.Check("the same in files", w == null && noted && File.ReadAllText(one.File) == a.Xml && File.ReadAllLines(list).Length == 1);
+		byte[] copy = File.ReadAllBytes(one.File), lines = File.ReadAllBytes(list);
+		t.Check("the letters in them are as they were, and nothing half written stays", copy.AsSpan().SequenceEqual(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(a.Xml)).ToArray()) && lines.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(one.Line + "\r\n")) && Directory.GetFiles(TskBook.Folder, "*.new").Length == 0);
 		string was = File.ReadAllText(list), refused, back;
 		using (new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.None))
 		{
 			refused = TskBook.Delete(f, b) ?? "";
-			back = TskBook.PutBack(f, one) ?? "";
+			back = TskBook.PutBack(f, one, out _) ?? "";
 		}
 		t.Check("while another program holds the list nothing is deleted, and nothing in it is lost", refused.Contains("was not deleted") && f.All.ContainsKey(b.Path) && back == "" && f.All.ContainsKey(a.Path) && File.ReadAllText(list) == was && Directory.GetFiles(TskBook.Folder, "*.xml").SequenceEqual(new[] { one.File }), refused);
 	}
@@ -311,7 +374,7 @@ internal static class TskDiagnostics
 		w = TskBook.Delete(f, a);
 		List<TskBook.Deleted> gone = TskBook.All();
 		t.Check("deleted, and its copy is kept", w == null && !f.All.ContainsKey(a.Path) && gone.Count == 1 && kept[gone[0].File] == xml && gone[0].Path == a.Path && gone[0].Logon == 5, gone.FirstOrDefault()?.Line.Substring(0, 30) ?? "");
-		w = TskBook.PutBack(f, gone[0]);
+		w = TskBook.PutBack(f, gone[0], out _);
 		t.Check("put back with its rights", w == null && f.All[a.Path].Xml == xml && f.Last == (a.Path, "D:(A;;FA;;;BA)", 5) && TskBook.All().Count == 0 && !kept.ContainsKey(gone[0].File));
 		w = TskBook.Delete(f, f.All[f.Denied]);
 		t.Check("one that Windows does not let go leaves no copy", w == RegKeys.Why(RegKeys.Denied) && TskBook.All().Count == 0 && !kept.Keys.Any(k => k.EndsWith(".xml", StringComparison.Ordinal)));
@@ -325,7 +388,7 @@ internal static class TskDiagnostics
 		bool shown = TskBook.All().Select(d => d.Path).Order().SequenceEqual(new[] { @"\Fabrikam\Old report", @"\Microsoft\Windows\Maps\MapsUpdateTask" });
 		TskBook.Delete(f, a = f.All[@"\Contoso Update"]);
 		TskBook.Delete(f, f.All[f.Denied]);
-		TskBook.PutBack(f, TskBook.All().First(d => d.Path == @"\Fabrikam\Old report"));
+		TskBook.PutBack(f, TskBook.All().First(d => d.Path == @"\Fabrikam\Old report"), out _);
 		string[] now = kept[list].Split("\r\n");
 		t.Check("a damaged line of the deleted ones costs nobody else", shown && now.Length == 4 && now[0].EndsWith("|" + a.Path, StringComparison.Ordinal) && now.Skip(1).SequenceEqual(new[] { broken[0], broken[1], two[1].EndsWith("MapsUpdateTask", StringComparison.Ordinal) ? two[1] : two[0] }.Order(Comparer<string>.Create((x, y) => Array.IndexOf(new[] { broken[0], two[0], broken[1], two[1] }, x) - Array.IndexOf(new[] { broken[0], two[0], broken[1], two[1] }, y)))) && TskBook.All().Count == 2, string.Join(" / ", now.Select(l => l.Substring(0, Math.Min(l.Length, 24)))));
 
@@ -347,8 +410,30 @@ internal static class TskDiagnostics
 		f.Add(@"\With a password", 3, row.Xml.Replace("InteractiveToken", "Password"));
 		w = TskBook.Delete(f, f.All[@"\With a password"]);
 		TskBook.Deleted locked = TskBook.All().First(d => d.Path == @"\With a password");
-		string? no = TskBook.PutBack(f, locked);
+		string? no = TskBook.PutBack(f, locked, out _);
 		t.Check("one that needs its password says where that can be given", w == null && locked.Logon == 1 && no == TskReal.Password + ". Export it here and import it in Windows' own list, which asks for the password." && kept.ContainsKey(locked.File) && TskBook.All().Contains(locked), no ?? "");
+		f.Add(@"\With or without one", 3, row.Xml.Replace("InteractiveToken", "InteractiveTokenOrPassword"));
+		TskBook.Delete(f, f.All[@"\With or without one"]);
+		locked = TskBook.All().First(d => d.Path == @"\With or without one");
+		no = TskBook.PutBack(f, locked, out _);
+		t.Check("also one that can do without while somebody is signed in", locked.Logon == 6 && no?.StartsWith(TskReal.Password + ". Export it here", StringComparison.Ordinal) == true && TskBook.All().Contains(locked), no ?? "");
+
+		// changed by somebody else since it was read: what is written down fits the description beside it
+		const string changed = @"\Changed meanwhile";
+		f.Add(changed, 3, row.Xml);
+		TskTask old = f.One(changed)!;
+		f.Add(changed, 3, row.Xml.Replace("InteractiveToken", "S4U"));
+		w = TskBook.Delete(f, old);
+		bool fits = w == null && old.LogonKind == 3 && TskBook.All().First(d => d.Path == changed).Logon == 2;
+		f.Add(changed, 3, row.Xml.Replace("InteractiveToken", "Password"));
+		int many = TskBook.All().Count;
+		w = TskBook.Delete(f, old);
+		t.Check("how it signs in is taken from what is kept, and a new password is asked about first", fits && w?.Contains("runs with a password now") == true && f.All.ContainsKey(changed) && TskBook.All().Count == many && TskBook.Delete(f, f.One(changed)!) == null && TskBook.All().First(d => d.Path == changed).Logon == 1, w ?? "");
+
+		// its own rights are refused: it is there, and that is told
+		f.Plain = true;
+		w = TskBook.PutBack(f, TskBook.All().First(d => d.Path == @"\Microsoft\Windows\Maps\MapsUpdateTask"), out bool plain);
+		t.Check("one that comes back without its own rights is told as such", w == null && plain && !TskBook.All().Exists(d => d.Path.EndsWith("MapsUpdateTask", StringComparison.Ordinal)));
 	}
 
 	// ----- the window over tasks that do not exist
@@ -407,6 +492,20 @@ internal static class TskDiagnostics
 		w.To(TskWindow.G.Gone);
 		w.QaPick(contoso);
 		t.Check("the deleted one says all it did", w.QaPage.Contains("Runs contosoupdate.exe") && w.QaPage.Contains("Deleted"), string.Join(" | ", w.QaPage.Take(8)));
+		(string denied, f.Denied, ToolRun.QaCanRise) = (f.Denied, contoso, true);
+		w.Restore(new List<TskWindow.Tsk> { w.QaOf(contoso) });
+		t.Check("when Windows refuses it the administrator is offered, and its copy stays", t.Until(() => w.QaCard.Contains("as administrator")) && w.QaParts["Deleted here"] == 1 && TskBook.All().Count == 1 && w.QaAsAdmin is { Where: string place, Work: false } && place == TskBook.All()[0].File, w.QaCard);
+		w.QaAnswer("Cancel");
+		(f.Denied, ToolRun.QaCanRise, f.Plain) = (denied, null, true);
+		w.Restore(new List<TskWindow.Tsk> { w.QaOf(contoso) });
+		t.Check("and it says so when it comes back with other rights", t.Until(() => w.QaCard.Contains("is there again, but with the rights Windows gives by itself.")), w.QaCard);
+		f.Plain = false;
+		w.To(TskWindow.G.All);
+		w.Reveal(contoso);
+		w.Delete();
+		w.QaAnswer("Delete");
+		t.Until(() => w.QaParts["Deleted here"] == 1);
+		w.To(TskWindow.G.Gone);
 		w.Restore(new List<TskWindow.Tsk> { w.QaOf(contoso) });
 		t.Check("and is put back", t.Until(() => w.QaParts["Deleted here"] == 0 && f.All.ContainsKey(contoso)), w.QaCard);
 		w.To(TskWindow.G.All);
@@ -477,15 +576,22 @@ internal static class TskDiagnostics
 		t.Check("and it is written from the copy", File.ReadAllText(file) == TskBook.Text(copy), w.QaCard);
 		w.To(TskWindow.G.All);
 		w.Export(w.QaOf(backup), file);
-		t.Until(() => File.ReadAllText(file) == f.All[backup].Xml);
+		// (looked at in a way that lets another write it at the same time: otherwise the look itself can keep it from being written)
+		static string Held(string file)
+		{
+			using FileStream s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+			using StreamReader r = new StreamReader(s, Encoding.Unicode);
+			return r.ReadToEnd();
+		}
+		bool there = t.Until(() => Held(file) == f.All[backup].Xml);
 		static string Plain(IEnumerable<string> s) => string.Join(" | ", s).Replace("\u200B", "");
 		w.Import(file);
 		t.Until(() => w.QaCover.Contains("A task from a file"));
-		t.Check("a file says what it will do before it is let in", Plain(w.QaCover).Contains(@"C:\Program Files\Fabrikam\backup.exe") && Plain(w.QaCover).Contains("--all --to \"D:\\Backup\"") && w.QaCover.Contains("Every day at 03:00") && !f.All.ContainsKey(@"\Brought in"), Plain(w.QaCover));
+		t.Check("a file says what it will do before it is let in", there && Plain(w.QaCover).Contains(@"C:\Program Files\Fabrikam\backup.exe") && Plain(w.QaCover).Contains("--all --to \"D:\\Backup\"") && w.QaCover.Contains("Every day at 03:00") && !f.All.ContainsKey(@"\Brought in"), Plain(w.QaCover));
 		Press(w.QaPart<FilesButton>("Take it in"));
 		t.Check("and is taken in", t.Until(() => f.All.ContainsKey(@"\Brought in") && w.QaShown == @"\Brought in"), w.QaCard);
 
-		// one that says UTF-8, with five actions and long words behind them
+		// one that says UTF-8, with five actions and long words behind them, and that runs as the system without saying what that means
 		f.All.Remove(@"\Brought in");
 		w.Look();
 		t.Until(() => !w.QaNames.Contains(@"\Brought in"));
@@ -510,7 +616,7 @@ internal static class TskDiagnostics
 
 	private static void Press(FilesButton b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
-	private static string Long(string letters) => "<?xml version=\"1.0\" encoding=\"" + letters + "\"?>\r\n<Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Author>Fabrikam</Author><Description>Φτιάχνει τα αρχεία</Description></RegistrationInfo><Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers><Principals><Principal id=\"A\"><GroupId>S-1-5-32-545</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Actions Context=\"A\">"
+	private static string Long(string letters) => "<?xml version=\"1.0\" encoding=\"" + letters + "\"?>\r\n<Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Author>Fabrikam</Author><Description>Φτιάχνει τα αρχεία</Description></RegistrationInfo><Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers><Principals><Principal id=\"A\"><UserId>S-1-5-18</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals><Actions Context=\"A\">"
 		+ string.Concat(Enumerable.Range(1, 5).Select(i => Fake.Exec("powershell.exe", "-w hidden -step " + i + " -c " + (i == 2 ? new string('x', 900) + " end" : "\"Get-Date\"")))) + "</Actions></Task>";
 
 	// The form of a new one: the moment is what its fields say, whatever was chosen before.
@@ -547,6 +653,19 @@ internal static class TskDiagnostics
 		bool free = Can();
 		Write(time, "nine");
 		t.Check("a day that is not shown holds nothing up", wrong && free && !Can() && w.QaCover.Contains("Write the time as 09:00."));
+		// filled in, and then somebody takes his time
+		Open();
+		When("Once");
+		bool can = Can();
+		w.QaNew.At = DateTime.Now.AddSeconds(-1.0);
+		can &= Can();
+		w.Make();
+		t.Check("when its time has passed meanwhile that is said", can && !Can() && w.QaCover.Contains("This time is over."), string.Join(" | ", w.QaCover.TakeLast(5)));
+		// (the new window is not opened here: it is asked what it would be given, and whether this one would stay)
+		(string? place, bool work) = w.QaAsAdmin;
+		Press(w.QaPart<FilesButton>("Back to the list (Esc)"));
+		w.Reveal(@"\Contoso Update");
+		t.Check("what is filled in is not thrown away for a window with more rights", place == null && work && w.QaAsAdmin == (@"\Contoso Update", false), place + " " + work + " " + w.QaAsAdmin);
 		w.Close();
 		// (a start that is over would be made up for at once)
 		TskNew n = new TskNew { Name = "x", File = "x.exe", When = TskNew.Daily, At = DateTime.Today.AddDays(-3.0).AddHours(9.0) };
@@ -571,6 +690,31 @@ internal static class TskDiagnostics
 		w.Turn(false);
 		t.Check("one that was off already is not called changed here", old && t.Until(() => w.QaOf(@"\Contoso Update").State == "Off") && w.QaParts["Changed here"] == 0 && TskBook.Before().Count == 0 && f.Did.Count == 0, w.QaCard);
 		w.Close();
+		t.Rest(50);
+	}
+
+	// Lines of the deleted ones that name no file: the list comes all the same.
+	private static void Damaged(AppsDiagnostics.Test t)
+	{
+		TskBook.QaKept!.Clear();
+		TskBook.QaKept[Path.Combine(TskBook.Folder, "deleted.txt")] = "2027-01-01T10:00:00|5|||\\Without a name\r\n2027-01-01T11:00:00|5|C:\\x\0y.xml||\\With a zero";
+		TskWindow w = t.Show(new TskWindow(host: new Fake()), 1100.0, 760.0);
+		w.Live(false);
+		bool there = t.Until(() => w.QaNames.Count == 11) && w.QaParts["Deleted here"] == 2;
+		w.To(TskWindow.G.Gone);
+		w.Restore(new List<TskWindow.Tsk> { w.QaOf(@"\Without a name") });
+		t.Check("a line without the name of its copy does not keep the tasks away", there && t.Until(() => w.QaCard.Contains("its copy cannot be read")), w.QaNames.Count + " " + w.QaCard);
+		w.Close();
+		// (the same with files, which is only read)
+		var kept = TskBook.QaKept;
+		TskBook.QaKept = null;
+		int no = 0;
+		foreach (string name in new[] { "", "C:\\x\0y.xml" })
+		{
+			try { TskBook.Text(name); } catch (ArgumentException) { no++; }
+		}
+		TskBook.QaKept = kept;
+		t.Check("as it is with files", no == 2);
 		t.Rest(50);
 	}
 

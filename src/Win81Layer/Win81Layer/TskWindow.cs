@@ -154,7 +154,12 @@ internal sealed partial class TskWindow : SvcTool
 
 	protected override void Over() => _tick.Stop();
 
-	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Tsk, _list.Focused as string);
+	// (below a form the list may stand on any task: that one is not what was meant)
+	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Tsk, Covered ? null : _list.Focused as string);
+
+	protected override bool HasWork => Covered;
+
+	internal (string? Where, bool Work) QaAsAdmin => (AsAdmin?.Where, HasWork);
 
 	private static string Cell(Tsk r, C c) => c switch
 	{
@@ -179,7 +184,7 @@ internal sealed partial class TskWindow : SvcTool
 	private static Tsk Row(TskBook.Deleted d)
 	{
 		TskTask t = new TskTask { Path = d.Path, Name = d.Path.Substring(d.Path.LastIndexOf('\\') + 1), Result = TskWords.Never };
-		try { t.Xml = TskBook.Text(d.File); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
+		try { t.Xml = TskBook.Text(d.File); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException) { Logger.Log("Tasks: " + ex.Message); }
 		TskWords.Fill(t);
 		return new Tsk { T = t, Gone = d };
 	}

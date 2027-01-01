@@ -190,7 +190,13 @@ internal sealed partial class TskWindow
 		if (mine.Count > 0)
 		{
 			string name = NameOf(mine);
-			Give(mine, "Putting back…", r => TskBook.PutBack(_host, r.Gone!), n => name + (n == 1 ? " is there again." : " are there again."), "put back", whole: true);
+			int other = 0;   // those that did not get their own rights again
+			Give(mine, "Putting back…", r =>
+			{
+				string? wrong = TskBook.PutBack(_host, r.Gone!, out bool plain);
+				other += plain ? 1 : 0;
+				return wrong;
+			}, n => name + (n == 1 ? " is there again" : " are there again") + (other == 0 ? "." : ", but " + (other == n ? "" : other + " of them ") + "with the rights Windows gives by itself."), "put back", whole: true);
 		}
 	}
 
@@ -199,6 +205,7 @@ internal sealed partial class TskWindow
 		TskNew n = _new;
 		if (n.Wrong != null)
 		{
+			NewCheck();   // (the time may have passed since the last letter: then that is said)
 			return;
 		}
 		string path = "\\" + n.Name.Trim(), xml = n.Xml(Environment.UserDomainName + "\\" + Environment.UserName);
@@ -214,7 +221,7 @@ internal sealed partial class TskWindow
 	{
 		_giving++;
 		_orders++;
-		Off(() => _host.Register(path, xml, null, logon), wrong =>
+		Off(() => _host.Register(path, xml, logon), wrong =>
 		{
 			_giving--;
 			_orders++;
@@ -271,6 +278,7 @@ internal sealed partial class TskWindow
 		{
 			TskTask t = new TskTask { Name = Path.GetFileNameWithoutExtension(file), Xml = TskWords.Told(File.ReadAllBytes(file)) };
 			TskWords.Fill(t);
+			TskWords.Ask(t, TskWords.Number);
 			return (t, wrong: "");
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

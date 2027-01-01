@@ -19,7 +19,8 @@ internal sealed record RegHit(string Path, string? Name, uint Type, string Data,
 }
 
 // Looks through a part of the registry on several threads. Each works its way down by itself and gives keys away as soon as another
-// one has nothing to do, so a single large key keeps all of them busy. Links are not followed: nothing is found twice.
+// one has nothing to do, so a single large key keeps all of them busy. Links are not followed: nothing is found twice. Only where it
+// begins one is: what somebody has open and searches is what is behind it.
 internal sealed class RegSearch
 {
 	internal const int Most = 20000;
@@ -35,6 +36,8 @@ internal sealed class RegSearch
 	private readonly CancellationTokenSource _stop = new CancellationTokenSource();
 
 	private readonly ConcurrentStack<string> _wait = new ConcurrentStack<string>();
+
+	private readonly HashSet<string> _tops = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // (read by all the threads, written before they begin)
 
 	private readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -81,6 +84,7 @@ internal sealed class RegSearch
 			else
 			{
 				_wait.Push(t);
+				_tops.Add(t);
 			}
 		}
 		threads = threads > 0 ? threads : Math.Clamp(Environment.ProcessorCount - 2, 2, 12);
@@ -132,7 +136,7 @@ internal sealed class RegSearch
 					idle = false;
 				}
 				spin.Reset();
-				if (RegKeys.Open(path, 9, out nint key, link: true) is int e && e == 0)
+				if (RegKeys.Open(path, 9, out nint key, link: !_tops.Contains(path)) is int e && e == 0)
 				{
 					Look(key, path, room);
 					RegKeys.Close(key);
@@ -192,7 +196,7 @@ internal sealed class RegSearch
 				{
 					string n = name.ToString();
 					RegVal? v = _data ? new RegVal(n, type, new ReadOnlySpan<byte>(room.Data, Math.Min(size, 2048)).ToArray()) : RegKeys.Value(path, n, out _);
-					Hit(new RegHit(path, n, type, RegText.Show(v, 300), inName && inData ? "Name and data" : inName ? "Name" : "Data", 0));
+					Hit(new RegHit(path, n, type, RegText.Show(v, 300, size), inName && inData ? "Name and data" : inName ? "Name" : "Data", 0));
 				}
 			}
 		}
@@ -224,7 +228,12 @@ internal sealed class RegSearch
 				later.RemoveAt(later.Count - 1);
 			}
 			string at = later[i];
-			int e = RegOpenKeyExW(key, at.Substring(path.Length + 1), 8, 9 | 0x100, out nint sub);
+			// (a name with a zero in it would open the key with the shorter name)
+			(nint sub, int e) = (0, RegKeys.Denied);
+			if (!at.Contains('\0'))
+			{
+				e = RegOpenKeyExW(key, at.Substring(path.Length + 1), 8, 9 | 0x100, out sub);
+			}
 			if (e == 0)
 			{
 				Look(sub, at, room);
@@ -423,9 +432,12 @@ internal sealed class RegWatch : IDisposable
 		return new RegWatch(key, changed);
 	}
 
+	internal static int QaOpen;   // how many there are
+
 	private RegWatch(nint key, Action changed)
 	{
 		_key = key;
+		Interlocked.Increment(ref QaOpen);
 		if (Arm())
 		{
 			_wait = ThreadPool.RegisterWaitForSingleObject(_rang, delegate
@@ -456,6 +468,7 @@ internal sealed class RegWatch : IDisposable
 			}
 			_over = true;
 		}
+		Interlocked.Decrement(ref QaOpen);
 		_wait?.Unregister(null);
 		RegKeys.Close(_key);
 		_rang.Dispose();
