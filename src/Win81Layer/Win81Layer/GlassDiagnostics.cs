@@ -355,6 +355,52 @@ internal static class GlassDiagnostics
 		}
 	}
 
+	// What the processor needs to draw the panel again, as it stands and a little smaller (while it moves).
+	private static void Draws(AppsDiagnostics.Test t)
+	{
+		foreach ((double w, double h) in new[] { (376.0, 444.0), (676.0, 620.0) })
+		{
+			foreach (double size in new[] { 1.0, 0.97 })
+			{
+				double[] middle = new double[2];
+				RimBorder[] panels = new RimBorder[2];
+				Window[] windows = new Window[2];
+				for (int which = 0; which < 2; which++)
+				{
+					Dress(true, before: which == 0);
+					MacSet m = MacTokens.Now;
+					RimBorder p = panels[which] = new RimBorder { Width = w, Height = h, CornerRadius = new CornerRadius(16.0), BorderThickness = new Thickness(1.0), BorderBrush = m.Rim, Background = m.PanelBody, RenderTransform = new ScaleTransform(size, size) };
+					GlassBack.QaLive = true;
+					p.TakeGlass(new Rectangle(200, 120, (int)w, (int)h));
+					GlassBack.QaLive = false;
+					windows[which] = t.Show(new Window { Content = p, SizeToContent = SizeToContent.WidthAndHeight });
+					t.Rest(60);
+				}
+				List<double>[] l = { new(), new() };
+				RenderTargetBitmap r = new RenderTargetBitmap((int)w, (int)h, 96.0, 96.0, PixelFormats.Pbgra32);
+				for (int i = 0; i < 60; i++)
+				{
+					int which = i % 4 is 1 or 2 ? 1 : 0;
+					r.Clear();
+					long start = Stopwatch.GetTimestamp();
+					r.Render(panels[which]);
+					if (i >= 4)
+					{
+						l[which].Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+					}
+				}
+				for (int which = 0; which < 2; which++)
+				{
+					l[which].Sort();
+					middle[which] = l[which][l[which].Count / 2];
+					windows[which].Close();
+				}
+				t.Check($"drawing {w:0} x {h:0} at {size * 100:0} % of its size", middle[1] - middle[0] < 1.0, $"{middle[0]:0.00} ms before, {middle[1]:0.00} ms new; glass: {panels[0].HasGlass}, {panels[1].HasPane}");
+			}
+		}
+		Dress(true);
+	}
+
 	// What is left in this program and in Windows' compositor after 50 openings of a large panel, before and new, each twice.
 	private static void Stays(AppsDiagnostics.Test t)
 	{
@@ -615,6 +661,7 @@ internal static class GlassDiagnostics
 		Stays(t);
 		Dress(true);
 		Costs(t);
+		Draws(t);
 		Shadows(t);
 		Windows(t);
 		Called(t);
