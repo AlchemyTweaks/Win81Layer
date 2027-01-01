@@ -445,7 +445,10 @@ internal static class FilesSearch
 				return;
 			}
 		}
-		more(all, wish.Looks ? all.Count : Math.Max(count, all.Count), walk.Count == 0);
+		if (all.Count > 0 || walk.Count == 0)   // (nothing yet is no answer)
+		{
+			more(all, wish.Looks ? all.Count : Math.Max(count, all.Count), walk.Count == 0);
+		}
 		if (walk.Count > 0)
 		{
 			Walk(walk, wish, hidden, hideEnds, all, stop, more);

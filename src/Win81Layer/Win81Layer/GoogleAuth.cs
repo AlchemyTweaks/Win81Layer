@@ -408,7 +408,7 @@ internal sealed class GoogleAuthSession
 	{
 		try
 		{
-			byte[] body = Encoding.UTF8.GetBytes("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Alchemy Shell: Google connection</title><body><h1>Google connection</h1><p>" + WebUtility.HtmlEncode(message) + "</p></body></html>");
+			byte[] body = Encoding.UTF8.GetBytes("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Alchemy Launcher: Google connection</title><body><h1>Google connection</h1><p>" + WebUtility.HtmlEncode(message) + "</p></body></html>");
 			context.Response.StatusCode = status;
 			context.Response.ContentType = "text/html; charset=utf-8";
 			context.Response.Headers["Cache-Control"] = "no-store";

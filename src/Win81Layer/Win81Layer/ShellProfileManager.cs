@@ -79,6 +79,7 @@ internal sealed class ShellProfileOwnedSettings
 	public bool CharmBlur { get; set; }
 	public string StartLogo { get; set; } = "";
 	public bool MenuBar { get; set; }
+	public bool BarsJoined { get; set; }
 	public bool TaskbarMagnify { get; set; }
 	public bool DesktopWidgets { get; set; } = true;
 	public string? ShellLook { get; set; }   // null: kept before looks belonged to the styles, the look stays as it is
@@ -129,6 +130,7 @@ internal sealed class ShellProfileOwnedSettings
 			CharmBlur = source.CharmBlur,
 			StartLogo = source.StartLogo ?? "",
 			MenuBar = source.MenuBar,
+			BarsJoined = source.BarsJoined,
 			TaskbarMagnify = source.TaskbarMagnify,
 			DesktopWidgets = source.DesktopWidgets,
 			ShellLook = source.ShellLook
@@ -182,6 +184,7 @@ internal sealed class ShellProfileOwnedSettings
 		target.CharmBlur = CharmBlur;
 		target.StartLogo = StartLogo ?? "";
 		target.MenuBar = MenuBar;
+		target.BarsJoined = BarsJoined;
 		target.TaskbarMagnify = TaskbarMagnify;
 		target.DesktopWidgets = DesktopWidgets;
 		target.ShellLook = ShellLook ?? target.ShellLook;

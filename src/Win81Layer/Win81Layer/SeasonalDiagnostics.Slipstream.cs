@@ -265,6 +265,8 @@ internal static partial class SeasonalDiagnostics
 				string at = night ? "dark" : "light";
 				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), null, @"C:\Apps\Browser.exe", 1040, 700, out int shown), 1040, 700), Path.Combine(outDir, "activity-" + at + ".png"));
 				Check("activity-" + at, shown == 7 + 4, shown + " rows");
+				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), null, null, 1040, 700, out int simple), 1040, 700), Path.Combine(outDir, "activity-simple-" + at + ".png"));
+				Check("activity-simple-" + at, simple == 7 + MadeUp()[1].Apps.Select(ProgramsPage.GroupOf).Distinct().Count(), simple + " rows with the names of the groups");
 				SavePng(Picture(ActivityWindow.QaPicture(MadeUp(), MadeUpStarts(), null, 760, 640, out _, MadeUpLastStarts()), 760, 640), Path.Combine(outDir, "activity-signin-" + at + ".png"));
 			}
 			ShellTheme.ForceForTest(true);

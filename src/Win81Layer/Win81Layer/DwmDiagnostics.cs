@@ -285,7 +285,7 @@ public static class DwmDiagnostics
 		long bestWs = -1L;
 		try
 		{
-			foreach (Process p in Process.GetProcessesByName("Win81Layer"))
+			foreach (Process p in ProgramFile.Running())
 			{
 				try
 				{

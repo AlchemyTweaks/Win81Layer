@@ -18,7 +18,7 @@ internal static class WindowGlass
 	// The tests, which never show glass otherwise.
 	internal static bool Qa;
 
-	internal static bool On => Qa || GlassBack.On && SettingsStore.FastSnapshot.WindowGlassWhen != OffId && !SettingsStore.ReadOnlyDiagnostics && !Lite.On && Environment.OSVersion.Version.Build >= 22621;
+	internal static bool On => Qa || GlassBack.On && SettingsStore.FastSnapshot.WindowGlassWhen != OffId && !ToolRun.Testing && !Lite.On && Environment.OSVersion.Version.Build >= 22621;
 
 	internal const string FrontId = "Front", OffId = "Off";
 
@@ -120,8 +120,13 @@ internal static class WindowGlass
 
 	internal static bool IsDark(Color c) => GlassBack.Light(c.R, c.G, c.B) < 0.3;
 
-	// (the page of a window, where one reads, keeps more of its own colour than its side)
-	private static byte Share(bool dark, bool clear, bool page) => (byte)((dark ? clear ? 0x98 : 0xB0 : clear ? 0xA6 : 0xC4) + (page ? 0x16 : 0));
+	// (the page of a window, where one reads, keeps more of its own colour than its side). A Mac's window is glass one looks through:
+	// far less colour, and lighter soft letters instead (HubPalette).
+	private static byte Share(bool dark, bool clear, bool page) => Airy
+		? (byte)(dark ? page ? clear ? 0x4C : 0x68 : clear ? 0x38 : 0x52 : page ? clear ? 0x62 : 0x88 : clear ? 0x4E : 0x6C)
+		: (byte)((dark ? clear ? 0x98 : 0xB0 : clear ? 0xA6 : 0xC4) + (page ? 0x16 : 0));
+
+	internal static bool Airy => Whole && !DarkRest.Visuals && !SystemParameters.HighContrast;
 
 	// Whole windows of glass and not only their side: with the Mac's look.
 	internal static bool Whole => On && (Qa || SettingsStore.FastSnapshot is AppSettings s && TaskbarWindow.WantsMenuBar(s));
@@ -168,7 +173,8 @@ internal static class WindowGlass
 	}
 
 	// The window's own colour over the glass, made darker (or lighter, in a light window) until this text can be read at 4.5:1
-	// over a white page behind it ("Light glass" 3.7:1). What Windows makes of a white page is a grey of 150, of a black one 134.
+	// over a white page behind it ("Light glass" 3.7:1; on a Mac's window the soft text, which is what callers ask for, 3.1:1, and
+	// with that the text itself more than 4.5:1). What Windows makes of a white page is a grey of 150, of a black one 134.
 	internal static Brush Tint(Color c, Brush text, bool page = false)
 	{
 		bool clear = GlassBack.Kind == GlassBack.ClearId;
@@ -179,7 +185,7 @@ internal static class WindowGlass
 			for (int i = 0; i < 40; i++)
 			{
 				double under = GlassBack.Light(c.R * share + behind, c.G * share + behind, c.B * share + behind);
-				if ((Math.Max(under, of) + 0.05) / (Math.Min(under, of) + 0.05) >= (clear ? 3.7 : 4.5))
+				if ((Math.Max(under, of) + 0.05) / (Math.Min(under, of) + 0.05) >= (Airy ? 3.1 : clear ? 3.7 : 4.5))
 				{
 					break;
 				}
@@ -197,7 +203,7 @@ internal static class WindowGlass
 	internal static Brush Light(bool dark, double tall)
 	{
 		LinearGradientBrush g = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(0.0, tall), MappingMode = BrushMappingMode.Absolute };
-		foreach ((double at, byte a) in dark ? new (double, byte)[] { (0.0, 0x1E), (0.35, 0x10), (1.0, 0x00) } : new (double, byte)[] { (0.0, 0x70), (0.35, 0x38), (1.0, 0x00) })
+		foreach ((double at, byte a) in dark ? new (double, byte)[] { (0.0, 0x26), (0.30, 0x12), (1.0, 0x00) } : new (double, byte)[] { (0.0, 0x70), (0.35, 0x38), (1.0, 0x00) })
 		{
 			g.GradientStops.Add(new GradientStop(Color.FromArgb(a, 0xFF, 0xFF, 0xFF), at));
 		}

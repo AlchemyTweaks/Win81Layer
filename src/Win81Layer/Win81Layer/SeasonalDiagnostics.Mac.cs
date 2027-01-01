@@ -177,6 +177,7 @@ internal static partial class SeasonalDiagnostics
 		SoundChecks(outDir, Check);
 		ProgramIconChecks(outDir, real, Check);
 		StyleChecks(outDir, real, Check);
+		TraySigns(outDir, mac);
 		foreach (string look in new[] { "rest", "dark", "light" })
 		{
 			AppSettings s = look == "rest" ? RestSettings(mac) : mac.Clone();
@@ -245,7 +246,7 @@ internal static partial class SeasonalDiagnostics
 					(Rect around, _, _) = with.QaIslands();
 					Rect sign = with.QaSearch();
 					SavePng(Zoom(scene, found, new Int32Rect(560, 0, 800, found.PixelHeight), 1080 - found.PixelHeight), Path.Combine(outDir, "dock-search-" + shape.ToLowerInvariant() + ".png"));
-					Check("dock-search-" + shape.ToLowerInvariant(), sign.Width == (shape == "Field" ? 148.0 : 48.0) && Math.Abs(around.Left + around.Right - 1920.0) < 1.0 && over.QaSearch().Width == 0.0, $"{sign.Left:0}..{sign.Right:0} in {around.Left:0}..{around.Right:0}");
+					Check("dock-search-" + shape.ToLowerInvariant(), sign.Width == (shape == "Field" ? 132.0 : 48.0) && Math.Abs(around.Left + around.Right - 1920.0) < 1.0 && over.QaSearch().Width == 0.0, $"{sign.Left:0}..{sign.Right:0} in {around.Left:0}..{around.Right:0}");
 					string even = with.QaEven(around);
 					Check("dock-even-" + shape.ToLowerInvariant(), even.Length == 0, even);
 					if (shape == "Sign")
@@ -667,6 +668,40 @@ internal static partial class SeasonalDiagnostics
 		}
 		return Render(dv, part.Width * 2, part.Height * 2);
 	}
+
+	// The launcher's own sign beside the clock, for every style on dark and on light, at its size and large.
+	private static void TraySigns(string outDir, AppSettings mac)
+	{
+		bool was = ShellTheme.IsDark;
+		DrawingVisual v = new DrawingVisual();
+		StyleKind[] all = { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 };
+		using (DrawingContext d = v.RenderOpen())
+		{
+			for (int i = 0; i < all.Length * 2; i++)
+			{
+				bool dark = i % 2 == 0;
+				ShellStyle.ForTest = all[i / 2];
+				ShellTheme.ForceForTest(dark);
+				AppSettings s = mac.Clone();
+				s.SeasonalActive = "";
+				s.StartLogo = all[i / 2] == StyleKind.Mac ? mac.StartLogo : "";
+				SettingsStore.DiagnosticsOverride = s;
+				StartLogo.Apply();
+				d.DrawRectangle(new SolidColorBrush(dark ? Color.FromRgb(0x24, 0x24, 0x27) : Color.FromRgb(0xF2, 0xF2, 0xF4)), null, new Rect(i * 130.0, 0.0, 130.0, 100.0));
+				using System.Drawing.Icon icon = StartLogo.TrayIcon(32, StartLogo.TrayInk());
+				BitmapSource b = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+				d.DrawImage(b, new Rect(i * 130.0 + 16.0, 18.0, 64.0, 64.0));
+				d.DrawImage(b, new Rect(i * 130.0 + 96.0, 42.0, 16.0, 16.0));
+			}
+		}
+		RenderTargetBitmap r = new RenderTargetBitmap(all.Length * 260, 100, 96.0, 96.0, PixelFormats.Pbgra32);
+		r.Render(v);
+		SavePng(r, Path.Combine(outDir, "tray-signs.png"));
+		ShellStyle.ForTest = null;
+		ShellTheme.ForceForTest(was);
+		SettingsStore.DiagnosticsOverride = mac;
+		StartLogo.Apply();
+	}
 }
 
 public partial class TaskbarWindow
@@ -692,18 +727,28 @@ public partial class TaskbarWindow
 				wrong.Add($"{what} {a:0.0}/{b:0.0}");
 			}
 		}
-		Same("ends", first.Left - island.Left, island.Right - last.Right);
+		bool field = QaField().Width > 0.0;
+		if (field)
+		{
+			Same("the field's end and top", box.Left - island.Left, box.Top - island.Top);
+			Same("the field's foot and top", island.Bottom - box.Bottom, box.Top - island.Top);
+			Same("after the field", Of(places[0]).Left - box.Right, (Place - TaskbarMetrics.IconSize) * 0.5);
+		}
+		else
+		{
+			Same("ends", first.Left - island.Left, island.Right - last.Right);
+			Same("next to it", first.Right, Of(places[0]).Left);
+		}
 		Same("middle of its place", box.Left + box.Right, first.Left + first.Right);
 		foreach (FrameworkElement p in places)
 		{
 			if (FindIcon(p) is FrameworkElement icon)
 			{
-				Same("line", Of(icon).Top + Of(icon).Bottom, box.Top + box.Bottom);
+				Same("line", Of(icon).Top + Of(icon).Bottom, field ? Of(FindIcon(places[0])!).Top + Of(FindIcon(places[0])!).Bottom : box.Top + box.Bottom);
 				Same("icon in its place", Of(icon).Left + Of(icon).Right, Of(p).Left + Of(p).Right);
 			}
 			Same("widths", p.ActualWidth, places[0].ActualWidth);
 		}
-		Same("next to it", first.Right, Of(places[0]).Left);
 		return string.Join(", ", wrong.Distinct());
 	}
 

@@ -1,4 +1,4 @@
-# Alchemy Shell: install, update, uninstall. Windows PowerShell 5.1, pure ASCII.
+# Alchemy Launcher: install, update, uninstall. Windows PowerShell 5.1, pure ASCII.
 #
 #   setup.ps1 -Do install     puts the right build for this PC in its place, notes what Windows had before, starts the shell,
 #                             and goes back by itself when the shell does not come up well
@@ -38,7 +38,8 @@ $build=[int]$os.CurrentBuildNumber
 $machine=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 $kind=switch($machine){ 'AMD64' {'x64'} 'ARM64' {'arm64'} default {''} }
 $live=Join-Path $homeDir "Launcher-$kind"
-$exe=Join-Path $live 'Win81Layer.exe'
+# what runs; an older version in the same folder has only the first of its names
+function Exe { foreach($n in 'AlchemyLauncher.exe','Win81Layer.exe'){ $p=Join-Path $live $n; if(Test-Path $p){ return $p } }; return $p }
 
 # --- what Windows had before: only what the shell may change ------------------------------------------------------------------
 $places=@(
@@ -91,15 +92,15 @@ function Compare-Before {
     Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
-function Ours { @(Get-CimInstance Win32_Process -Filter "Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
+function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.exe' OR Name='AlchemyGuard.exe' OR Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
 function Stop-Shell {
   # the small guard first, then the supervisor: each would start the shell again
-  $rank={ if($_.Name -eq 'Win81Watch.exe'){0} elseif($_.CommandLine -match '--supervisor'){1} else {2} }
+  $rank={ if($_.Name -in 'Win81Watch.exe','AlchemyGuard.exe'){0} elseif($_.CommandLine -match '--supervisor'){1} else {2} }
   Get-ScheduledTask -TaskName 'Win81Layer Logon' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
   for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ return $true }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
   return -not (Ours) }
 function Invoke-Shell([string[]]$with,[int]$ms=60000){
-  $p=Start-Process -FilePath $exe -ArgumentList $with -PassThru -WorkingDirectory $live; $null=$p.Handle
+  $p=Start-Process -FilePath (Exe) -ArgumentList $with -PassThru -WorkingDirectory $live; $null=$p.Handle
   if(-not $p.WaitForExit($ms)){ Stop-Process -Id $p.Id -Force; return 258 }; return $p.ExitCode }
 function Start-Shell {
   $beat=Join-Path $data 'heartbeat.dat'; $t=Get-Date
@@ -117,7 +118,7 @@ function Start-Shell {
 # ==============================================================================================================================
 if($Do -eq 'check'){
   Say ("Windows {0}, build {1}.{2}, processor {3}" -f $os.DisplayVersion,$build,$os.UBR,$machine)
-  Say ("Installed here: {0}" -f $(if(Test-Path $exe){ (Get-Item $exe).VersionInfo.ProductVersion } else { 'no' }))
+  Say ("Installed here: {0}" -f $(if(Test-Path (Exe)){ (Get-Item (Exe)).VersionInfo.ProductVersion } else { 'no' }))
   $r=@(Ours); Say ("Running: {0}" -f $(if($r){ ($r | ForEach-Object { $_.Name + ' ' + $_.ProcessId }) -join ', ' } else { 'no' }))
   foreach($t in $tasks){ $x=Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue; Say ("Task {0}: {1}" -f $t,$(if($x){ $x.State } else { 'none' })) }
   if(Test-Path $before){ $d=@(Compare-Before); Say "Different from before the installation: $($d.Count)"; $d | ForEach-Object { Say ("  {0}`n    was {1}`n    now {2}" -f $_.Id,$_.Was,$_.Now) } }
@@ -133,9 +134,9 @@ if($Do -eq 'install'){
   if((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want){ Say "$kind.zip is not whole (its check number differs). Copy the package again. Nothing was changed."; Done 2 }
   $free=(New-Object IO.DriveInfo ($homeDir.Substring(0,1))).AvailableFreeSpace/1GB
   if($free -lt 1.5){ Say ('Only {0:0.0} GB are free; 1.5 GB are needed. Nothing was changed.' -f $free); Done 2 }
-  $update=Test-Path $exe
+  $update=Test-Path (Exe)
   $look=Join-Path (Split-Path $PSScriptRoot) 'look'
-  Say ("Alchemy Shell for this PC: Windows 11 {0} (build {1}), {2}." -f $os.DisplayVersion,$build,$kind)
+  Say ("Alchemy Launcher for this PC: Windows 11 {0} (build {1}), {2}." -f $os.DisplayVersion,$build,$kind)
   if(-not $Quiet){
     Write-Host ''
     Write-Host "What changes:"
@@ -157,7 +158,7 @@ if($Do -eq 'install'){
   Write-Host 'Unpacking. This takes about half a minute...'
   [IO.Compression.ZipFile]::ExtractToDirectory($zip,$new)
   Get-ChildItem -LiteralPath $new -Recurse -File | Unblock-File
-  if(-not (Test-Path (Join-Path $new 'Win81Layer.exe'))){ Say 'The package has no shell in it. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 2 }
+  if(-not (Test-Path (Join-Path $new 'AlchemyLauncher.exe'))){ Say 'The package has no shell in it. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 2 }
   if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 3 }
   if($update){
     foreach($keep in 'boot','golden'){ if(Test-Path "$live\$keep"){ Copy-Item "$live\$keep" "$new\$keep" -Recurse -Force } }
@@ -179,19 +180,19 @@ if($Do -eq 'install'){
   else {
     New-Item $listed -Force | Out-Null
     $run='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Do uninstall' -f "$keptSetup\setup.ps1"
-    foreach($v in @('DisplayName','Alchemy Shell'),@('DisplayVersion',(Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]),@('Publisher','AlchemyTweaks'),@('DisplayIcon',"$exe,0"),@('InstallLocation',$live),@('UninstallString',$run),@('QuietUninstallString',"$run -Quiet")){ Set-ItemProperty $listed $v[0] $v[1] }
+    foreach($v in @('DisplayName','Alchemy Launcher'),@('DisplayVersion',(Get-Item (Exe)).VersionInfo.ProductVersion.Split('+')[0]),@('Publisher','AlchemyTweaks'),@('DisplayIcon',"$(Exe),0"),@('InstallLocation',$live),@('UninstallString',$run),@('QuietUninstallString',"$run -Quiet")){ Set-ItemProperty $listed $v[0] $v[1] }
     Set-ItemProperty $listed NoModify 1 -Type DWord; Set-ItemProperty $listed NoRepair 1 -Type DWord
-    Say 'Alchemy Shell runs. To take it away: Settings > Apps > Installed apps > Alchemy Shell, or Uninstall.cmd.'; Done 0 } }
+    Say 'Alchemy Launcher runs. To take it away: Settings > Apps > Installed apps > Alchemy Launcher, or Uninstall.cmd.'; Done 0 } }
 
 # ==============================================================================================================================
 if($Do -eq 'uninstall'){
   if(-not $gaveUp){
-    if(-not (Test-Path $exe) -and -not (Test-Path $before)){ Say 'Alchemy Shell is not installed for this user.'; Done 0 }
-    if(-not (Ask "Take Alchemy Shell away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
+    if(-not (Test-Path (Exe)) -and -not (Test-Path $before)){ Say 'Alchemy Launcher is not installed for this user.'; Done 0 }
+    if(-not (Ask "Take Alchemy Launcher away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
     if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?') } }
   if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Done 3 }
   $good=$true
-  if(Test-Path $exe){
+  if(Test-Path (Exe)){
     $report=Join-Path $homeDir 'put-back.txt'; $code=Invoke-Shell @('--put-all-back',"`"$report`"") 90000
     if(Test-Path $report){ Get-Content $report | ForEach-Object { Say "  $_" } }
     if($code -ne 0){ $good=$false; Say "  (the shell's own part ended with $code)" } }
@@ -210,5 +211,5 @@ if($Do -eq 'uninstall'){
   if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
   if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }
     if((Test-Path $homeDir) -and -not (Get-ChildItem -LiteralPath $homeDir -Force)){ Remove-Item -LiteralPath $homeDir -Force -ErrorAction SilentlyContinue }
-    Say $(if($gaveUp){ 'Windows is as it was before.' } else { 'Alchemy Shell is gone and Windows is as it was.' }); Done $(if($gaveUp){4}else{0}) }
+    Say $(if($gaveUp){ 'Windows is as it was before.' } else { 'Alchemy Launcher is gone and Windows is as it was.' }); Done $(if($gaveUp){4}else{0}) }
   Say "Not everything could be put back; the list is above, and what was there before stays noted in $before."; Done 6 }

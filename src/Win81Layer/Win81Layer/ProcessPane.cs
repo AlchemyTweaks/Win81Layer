@@ -93,7 +93,7 @@ internal sealed class ProcessPane : Grid
 		_pal = w.Palette;
 		RowDefinitions.Add(new RowDefinition { Height = new GridLength(34.0) });
 		RowDefinitions.Add(new RowDefinition());
-		DockPanel d = new DockPanel { LastChildFill = true, Margin = new Thickness(4.0, 0.0, 8.0, 0.0) };
+		DockPanel d = new DockPanel { LastChildFill = true, Margin = new Thickness(4.0, 0.0, 4.0, 0.0) };
 		for (int i = 0; i < Names.Length; i++)
 		{
 			Tab t = (Tab)i;
@@ -118,6 +118,7 @@ internal sealed class ProcessPane : Grid
 		_who.Margin = new Thickness(12.0, 0.0, 8.0, 0.0);
 		d.Children.Add(_who);
 		Children.Add(d);
+		_body.Margin = ActivityPage.Edge;
 		SetRow(_body, 1);
 		Children.Add(_body);
 		Mark();

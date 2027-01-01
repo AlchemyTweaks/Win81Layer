@@ -11,7 +11,8 @@ namespace Win81Layer;
 // Shortcut files through the shell's own link object: any alphabet in the path, no script host started.
 internal static class ShellLinkFile
 {
-	internal static void Create(string lnk, string target)
+	// key: as Windows keeps it, the letter and above it 1 Shift, 2 Ctrl, 4 Alt.
+	internal static void Create(string lnk, string target, string arguments = "", string about = "", short key = 0)
 	{
 		IShellLinkW link = (IShellLinkW)new ShellLinkObject();
 		try
@@ -21,6 +22,18 @@ internal static class ShellLinkFile
 			if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
 			{
 				link.SetWorkingDirectory(folder);
+			}
+			if (arguments.Length > 0)
+			{
+				link.SetArguments(arguments);
+			}
+			if (about.Length > 0)
+			{
+				link.SetDescription(about);
+			}
+			if (key != 0)
+			{
+				link.SetHotkey(key);
 			}
 			((IPersistFile)link).Save(lnk, true);
 		}

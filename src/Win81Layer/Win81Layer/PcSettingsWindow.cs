@@ -216,6 +216,7 @@ public sealed partial class PcSettingsWindow : Window
 		base.SourceInitialized += delegate
 		{
 			nint h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+			RenderDevice.Follow(this);
 			Look.RoundWindow(h, !_fullScreen);
 			WindowGlass.Moves(h);
 		};
@@ -1008,7 +1009,7 @@ public sealed partial class PcSettingsWindow : Window
 			return;
 		}
 		List<NavEntry> shown = _entries.Where(e => e.Visible && e.Page != null).ToList();
-		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 24.0, 30.0);
+		double row = shown.Count == 0 ? 30.0 : Math.Clamp(Math.Floor((room - 48.0 - shown.Sum(e => e.Item.Margin.Top)) / shown.Count), 23.0, 30.0);
 		foreach (NavEntry e in shown)
 		{
 			e.Item.Height = row;
@@ -1346,6 +1347,7 @@ public sealed partial class PcSettingsWindow : Window
 			"start" => StartPage(),
 			"habits" => HabitsPage(),
 			"files" => FilesPage(),
+			"programs" => ProgramsPage(),
 			"slipstream" => SlipstreamPage(),
 			"taskbar/icons" => TrayIconsPage(),
 			"notifications" => NotificationsPage(),
@@ -1357,6 +1359,8 @@ public sealed partial class PcSettingsWindow : Window
 			"launcher" => LauncherPage(),
 			"launcher/experiments" => ExperimentsPage(),
 			"launcher/diagnostics" => DiagnosticsPage(),
+			"launcher/safety" => SafetyPage(),
+			"appearance/pictures" => PicturesPage(),
 			"tools" => ToolsPage(),
 			_ when id.StartsWith("fix/", StringComparison.Ordinal) => FixPage(id),
 			_ => HomePage()
@@ -2040,7 +2044,15 @@ public sealed partial class PcSettingsWindow : Window
 		}
 	}
 
-	protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new LatePeer(this);
+	protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new LatePeer(this, _opened == 0 ? TimeSpan.Zero : System.Diagnostics.Stopwatch.GetElapsedTime(_opened));
+
+	private long _opened;   // since when it is on the screen
+
+	protected override void OnContentRendered(EventArgs e)
+	{
+		_opened = System.Diagnostics.Stopwatch.GetTimestamp();
+		base.OnContentRendered(e);
+	}
 
 	protected override void OnActivated(EventArgs e)
 	{

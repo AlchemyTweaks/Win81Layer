@@ -226,6 +226,7 @@ internal static class HubCatalog
 			new HubPage("keyboard", "Keyboard", "Πληκτρολόγιο", 3, '', "#6430D2", "typing keys repeat layout language|πληκτρολόγηση πλήκτρα επανάληψη διάταξη γλώσσα"),
 			new HubPage("touchpad", "Touchpad & pen", "Επιφάνεια αφής και πένα", 3, '', "#3A5FC4", "trackpad touch pen stylus|αφή πένα γραφίδα"),
 			new HubPage("appearance", "Appearance", "Εμφάνιση", 4, '', "#C72382", "theme colour color look accent wallpaper dark light|θέμα χρώμα εμφάνιση ταπετσαρία σκούρο φωτεινό"),
+			new HubPage("appearance/pictures", "Desktop pictures", "Εικόνες επιφάνειας εργασίας", 0, '', "#C72382", "wallpaper background gallery picture art|ταπετσαρία φόντο εικόνα συλλογή", "appearance"),
 			new HubPage("appearance/pointers", "Pointers", "Δείκτες", 0, '', "#C72382", "cursor pointer scheme alchemy|δείκτης κέρσορας", "appearance"),
 			new HubPage("appearance/frames", "Window frames", "Πλαίσια παραθύρων", 0, '', "#C72382", "composition aero glass transparency shadows|σύνθεση διαφάνεια σκιές", "appearance"),
 			new HubPage("appearance/colors", "Colours and ready looks", "Χρώματα και έτοιμα στυλ", 0, '\uE790', "#C72382", "colour color theme preset palette graphite midnight alchemy forest burgundy plum steel minimal|χρώματα θέμα παλέτα έτοιμα στυλ", "appearance"),
@@ -233,6 +234,7 @@ internal static class HubCatalog
 			new HubPage("taskbar", "Desktop & taskbar", "Επιφάνεια εργασίας και γραμμή εργασιών", 4, '', "#008299", "taskbar corners edges hot corners charms|γραμμή εργασιών γωνίες άκρες", null),
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
 			new HubPage("files", "Files", "Αρχεία", 4, '\uE8B7', "#2F6FA8", "file explorer folders finder windows own native tabs explorer|αρχεία φάκελοι εξερεύνηση αρχείων παράθυρα καρτέλες"),
+			new HubPage("programs", "Built-in programs", "Ενσωματωμένα προγράμματα", 4, '\uE7B8', "#4C6A92", "own apps notepad calculator photos media player registry group policy run winver task manager tools|δικά μας προγράμματα σημειωματάριο αριθμομηχανή φωτογραφίες αναπαραγωγή μητρώο πολιτικές εκτέλεση εργαλεία"),
 			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
 			new HubPage("modes", "Focus and modes", "Συγκέντρωση και λειτουργίες", 4, '\uE7B3', "#6852C4", "focus study pomodoro sleep bedtime wind down recording do not disturb dim timer|συγκέντρωση μελέτη διάβασμα ύπνος εγγραφή μην ενοχλείτε χρονόμετρο"),
 			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
@@ -245,6 +247,7 @@ internal static class HubCatalog
 			new HubPage("about", "About this PC", "Πληροφορίες υπολογιστή", 5, '', "#4A5459", "system specs storage update recovery|σύστημα προδιαγραφές αποθήκευση ενημέρωση ανάκτηση"),
 			new HubPage("launcher", "Launcher", "Εκκινητής", 6, '', LauncherTile, "alchemy shell launcher startup profile|κέλυφος εκκίνηση προφίλ"),
 			new HubPage("launcher/experiments", "Experiments", "Πειράματα", 0, '', LauncherTile, "experimental allowlist|πειραματικά", "launcher"),
+			new HubPage("launcher/safety", "Safety", "Ασφάλεια και διάσωση", 0, '', LauncherTile, "rescue black screen recovery restore point safe mode winre|διάσωση μαύρη οθόνη ανάκτηση σημείο επαναφοράς ασφάλεια", "launcher"),
 			new HubPage("launcher/diagnostics", "Diagnostics", "Διαγνωστικά", 0, '', LauncherTile, "dwm telemetry status|διαγνωστικά κατάσταση", "launcher"),
 			new HubPage("tools", "Control Panel & tools", "Πίνακας Ελέγχου και εργαλεία", 6, '', "#5A5A5A", "control panel administrative tools performance|πίνακας ελέγχου εργαλεία διαχείρισης απόδοση"),
 			// Fix a problem: drill-ins of Home, named the way people describe the problem (search lists them in a group of
@@ -319,7 +322,7 @@ internal static class HubCatalog
 	internal static readonly HashSet<string> NoLiveTopHit = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
 		"launcher.logon", "launcher.bootcover", "launcher.runkey", "launcher.dominant", "launcher.taskbar", "launcher.suspend", "launcher.replacestart",
-		"launcher.lightrender", "launcher.softwarerender", "launcher.autorecover", "launcher.forcereboot"
+		"launcher.lightrender", "launcher.softwarerender", "launcher.windowscard", "launcher.autorecover", "launcher.forcereboot"
 	};
 
 	// Short names of the pages, ranked as names ("power", "οθόνη", "γραμμή εργασιών" find the page first).
@@ -360,6 +363,7 @@ internal static class HubCatalog
 			"colors" => "appearance/colors",
 			"experiments" => "launcher/experiments",
 			"diag" => "launcher/diagnostics",
+			"safety" => "launcher/safety",
 			"evening" => "displays/evening",
 			"access" => "accessibility",
 			_ => page
@@ -582,6 +586,7 @@ internal static class HubCatalog
 			R("appearance.nightlight", "Dark rest", "Night light", "Νυχτερινός φωτισμός", "blue light warm|μπλε φως", Ln, P("ms-settings:nightlight", parent: "ms-settings:display")),
 			R("appearance.accent", "Colour", "Accent colour", "Χρώμα έμφασης", "accent colour color tile|χρώμα έμφασης πλακίδια", Cu),
 			R("appearance.frameaccent", "Colour", "Use a different colour for window frames", "Διαφορετικό χρώμα για τα πλαίσια παραθύρων", "window border caption colour|περίγραμμα παραθύρου", Tg),
+			R("appearance.pictures", "Pictures", "Desktop pictures", "Εικόνες επιφάνειας εργασίας", "wallpaper gallery background art|ταπετσαρία φόντο εικόνες συλλογή", Dr),
 			R("appearance.background", "Pictures", "Desktop background", "Φόντο επιφάνειας εργασίας", "wallpaper background picture desktop slideshow|ταπετσαρία φόντο εικόνα επιφάνεια εργασίας", Ln, P("ms-settings:personalization-background", "control.exe", "/name Microsoft.Personalization /page pageWallpaper")),
 			R("appearance.windowglass", "Look", "Glass of windows", "Γυαλί παραθύρων", "files explorer activity window glass transparent always inactive background|αρχεία παράθυρο γυαλί διαφάνεια πάντα ανενεργό", Ch),
 			R("appearance.glass", "Look", "Start, menus and panels", "Start, μενού και πάνελ", "glass transparent transparency blur acrylic frosted see through macos solid opaque|γυαλί διαφάνεια διάφανο θόλωμα συμπαγές", Ch),
@@ -607,6 +612,7 @@ internal static class HubCatalog
 			R("pointers.scheme", "Pointers", "Pointer style", "Στυλ δείκτη", "cursor scheme alchemy windows 8.1|σχήμα κέρσορα", Ch),
 			R("frames.mode", "Mode", "Composition mode", "Λειτουργία σύνθεσης", "aero glass flat native|γυαλί επίπεδο", Cu),
 			R("frames.buttons", "Options", "Close, minimize and enlarge", "Κλείσιμο, ελαχιστοποίηση και μεγέθυνση", "window buttons traffic lights left right side mac|κουμπιά παραθύρων δεξιά αριστερά θέση", Ch),
+			R("frames.buttonsize", "Options", "Size of the window buttons", "Μέγεθος των κουμπιών των παραθύρων", "close minimize enlarge larger bigger traffic lights mac|κλείσιμο ελαχιστοποίηση μεγαλύτερα κουμπιά", Ch),
 			R("frames.transparency", "Options", "Transparency effects", "Εφέ διαφάνειας", "glass translucent|διαφάνεια", Tg),
 			R("frames.shadows", "Options", "Window shadows", "Σκιές παραθύρων", "drop shadow|σκιά", Tg),
 			R("frames.optimize", "Options", "Optimize for performance", "Βελτιστοποίηση για απόδοση", "reduce effects|λιγότερα εφέ", Tg),
@@ -617,6 +623,7 @@ internal static class HubCatalog
 			R("taskbar.position", "Taskbar", "Taskbar position", "Θέση γραμμής εργασιών", "bottom top left right|κάτω πάνω αριστερά δεξιά", Ch),
 			R("taskbar.size", "Taskbar", "Taskbar size", "Μέγεθος γραμμής εργασιών", "small medium large|μικρό μεσαίο μεγάλο", Ch),
 			R("taskbar.menubar", "Taskbar", "Menu bar and dock", "Γραμμή μενού και dock", "macos mac top bar two bars dock menu|πάνω γραμμή μενού dock δύο γραμμές", Tg),
+			R("taskbar.joined", "Taskbar", "One bar for everything", "Μία μπάρα για όλα", "single island join menu bar dock together macos position|ενιαία μπάρα ένωση γραμμή μενού dock μαζί νησί", Tg),
 			R("taskbar.makeroom", "Taskbar", "Maximized windows get the whole screen", "Τα μεγιστοποιημένα παράθυρα παίρνουν όλη την οθόνη", "hide menu bar dock maximize macos room|απόκρυψη μπάρα γραμμή μενού μεγιστοποίηση", Tg),
 			R("taskbar.menubarstays", "Taskbar", "Always show the menu bar", "Η πάνω μπάρα μένει μόνιμα", "keep pin top bar menu bar permanent macos|μόνιμη πάνω μπάρα γραμμή μενού σταθερή", Tg),
 			R("taskbar.magnify", "Taskbar", "Icons grow under the mouse", "Τα εικονίδια μεγαλώνουν κάτω από το ποντίκι", "magnification zoom dock macos hover|μεγέθυνση ζουμ", Tg),
@@ -662,6 +669,7 @@ internal static class HubCatalog
 			R("files.elsewhere", "Windows", "Folders opened from elsewhere", "Φάκελοι που ανοίγουν από αλλού", "new tab new window show in folder|νέα καρτέλα νέο παράθυρο εμφάνιση στον φάκελο", Ch),
 			R("files.way", "Windows", "Path as text", "Διαδρομή ως κείμενο", "path address bar full copy breadcrumb|διαδρομή γραμμή διευθύνσεων πλήρης αντιγραφή", Tg),
 			R("files.same", "Folders", "The same view in every folder", "Η ίδια προβολή σε κάθε φάκελο", "global all folders view everywhere remember|καθολική όλοι οι φάκελοι παντού θυμάται", Tg),
+			R("files.signs", "Windows", "Icons at the side", "Εικονίδια στο πλάι", "sidebar signs symbols pictures finder favourites|πλαϊνή στήλη σύμβολα εικόνες αγαπημένα", Ch),
 			R("files.close", "Folders", "Rows closer together", "Πιο κοντά οι γραμμές", "compact view dense spacing|συμπαγής προβολή πυκνά διάστημα", Tg),
 			R("files.open", "Windows", "File window", "Παράθυρο αρχείων", "open files folders|άνοιγμα αρχεία φάκελοι", Bt),
 			R("files.view", "Folders", "How folders show", "Πώς φαίνονται οι φάκελοι", "view list icons columns tiles details|προβολή λίστα εικονίδια στήλες πλακίδια", Ch),
@@ -730,6 +738,18 @@ internal static class HubCatalog
 			R("slipstream.lite", "Light mode", "Light mode", "Ελαφριά λειτουργία", "lite battery laptop weak slow pc memory|μπαταρία φορητός αδύναμος υπολογιστής μνήμη", Ch),
 			R("slipstream.activity", "Activity", "Activity", "Δραστηριότητα", "task manager processes memory cpu startup apps end program|διαχείριση εργασιών διεργασίες μνήμη εκκίνηση τερματισμός", Bt),
 			R("slipstream.taskmgr", "Activity", "Open Activity as the Task Manager", "Η Δραστηριότητα ως Διαχείριση Εργασιών", "ctrl shift esc task manager|διαχείριση εργασιών", Tg),
+
+			// ---- Built-in programs
+			R("programs.notes", "For every day", "Notes, the notepad", "Σημειώσεις, το σημειωματάριο", "notepad text editor txt notepad++ tabs|σημειωματάριο κείμενο επεξεργαστής", Ch),
+			R("programs.photos", "For every day", "Photos", "Φωτογραφίες", "picture viewer image jpg png crop rotate slide show|εικόνες προβολή φωτογραφιών", Ch),
+			R("programs.play", "For every day", "Player, for films and music", "Αναπαραγωγή ταινιών και μουσικής", "media player video music mp4 mp3 subtitles|βίντεο μουσική υπότιτλοι αναπαραγωγή", Ch),
+			R("programs.calc", "For every day", "Calculator", "Αριθμομηχανή", "calc calculate scientific|υπολογισμοί αριθμομηχανή", Tg),
+			R("programs.run", "For the PC", "Run", "Εκτέλεση", "win+r run dialog command open program|εκτέλεση εντολή άνοιγμα προγράμματος", Tg),
+			R("programs.about", "For the PC", "About Windows", "Πληροφορίες για τα Windows", "winver version about build|έκδοση πληροφορίες", Tg),
+			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
+			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo|μητρώο κλειδιά τιμές", Bt),
+			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx|πολιτική ομάδας πολιτικές", Bt),
+			R("programs.advanced", "Advanced", "Use them in place of Windows' own", "Στη θέση των εργαλείων των Windows", "regedit gpedit replace|μητρώο πολιτικές αντικατάσταση", Tg),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),
@@ -833,10 +853,19 @@ internal static class HubCatalog
 			R("launcher.replacestart", "Shell", "Windows key opens this Start", "Το πλήκτρο Windows ανοίγει αυτή την Έναρξη", "replace the start button windows key start button|πλήκτρο windows", Tg),
 			R("launcher.lightrender", "Performance", "Use less memory on other monitors", "Λιγότερη μνήμη στις άλλες οθόνες", "light rendering on other monitors software rendering memory second monitor|μνήμη δεύτερη οθόνη", Tg),
 			R("launcher.softwarerender", "Performance", "Use less memory", "Λιγότερη μνήμη", "lighter rendering software rendering memory gpu graphics card restart lighter|λογισμικό μνήμη κάρτα γραφικών επανεκκίνηση ελαφρύ", Tg),
+			R("launcher.windowscard", "Performance", "Smooth windows", "Ομαλά παράθυρα", "smooth scrolling animations graphics card gpu file explorer files settings task manager window|κάρτα γραφικών ομαλή κύλιση κινήσεις παράθυρα αρχεία", Tg),
 			R("launcher.fullscreen", "PC settings window", "Open full screen", "Άνοιγμα σε πλήρη οθόνη", "window size full screen|πλήρης οθόνη", Tg),
 			R("launcher.allsettingshub", "PC settings window", "All settings opens this window", "Το «Όλες οι ρυθμίσεις» ανοίγει αυτό το παράθυρο", "action center opens pc settings all settings action center quick settings shift|όλες οι ρυθμίσεις κέντρο ενεργειών", Tg),
 			R("launcher.autorecover", "Recovery", "Repair the taskbar automatically", "Αυτόματη επιδιόρθωση γραμμής εργασιών", "auto-recover the shell explorer restart|επανεκκίνηση explorer", Tg),
 			R("launcher.forcereboot", "Recovery", "Restart the PC if Windows cannot recover", "Επανεκκίνηση υπολογιστή αν δεν ανακάμψουν τα Windows", "force-reboot if explorer can't recover reboot last resort|επανεκκίνηση", Tg),
+			R("launcher.safety", "Recovery", "Safety", "Ασφάλεια και διάσωση", "rescue black screen recovery restore point|διάσωση μαύρη οθόνη ανάκτηση σημείο επαναφοράς", Dr),
+			R("safety.rescue", "When the screen shows nothing useful", "Rescue page", "Σελίδα διάσωσης", "black screen blind recovery graphics driver restart safe resolution winre|μαύρη οθόνη διάσωση ανάκτηση οδηγός γραφικών επανεκκίνηση", Bt),
+			R("safety.watch", "When the screen shows nothing useful", "Watch for a black screen", "Έλεγχος για μαύρη οθόνη", "black screen detect automatic|μαύρη οθόνη ανίχνευση αυτόματα", Tg),
+			R("safety.voice", "When the screen shows nothing useful", "Say the choices aloud", "Οι επιλογές ακούγονται", "voice speak speech|φωνή ομιλία", Tg),
+			R("safety.key", "When the screen shows nothing useful", "Keys that work without the launcher", "Πλήκτρα και χωρίς τον εκκινητή", "shortcut hotkey rescue start menu|συντόμευση πλήκτρα", Tg),
+			R("safety.recovery", "Before something changes", "Windows recovery", "Ανάκτηση των Windows", "winre recovery environment repair|περιβάλλον ανάκτησης επιδιόρθωση", In),
+			R("safety.point", "Before something changes", "Restore point", "Σημείο επαναφοράς", "system restore checkpoint backup driver|επαναφορά συστήματος αντίγραφο οδηγός", Bt),
+			R("safety.back", "Before something changes", "Go back to a restore point", "Επιστροφή σε σημείο επαναφοράς", "system restore rstrui|επαναφορά συστήματος", Bt),
 			R("launcher.export", "Profiles", "Back up my layout", "Αντίγραφο της διάταξής μου", "portable profile export import backup layout|εξαγωγή εισαγωγή αντίγραφο", Bt),
 			R("launcher.mods", "Advanced", "Customize menus and colours", "Προσαρμογή μενού και χρωμάτων", "mods modding theme own commands context menu hide rows|προσαρμογή δικές μου εντολές χρώματα θέμα", Bt),
 			R("launcher.experiments", "Advanced", "Experiments", "Πειράματα", "experimental|πειραματικά", Dr),
@@ -851,6 +880,8 @@ internal static class HubCatalog
 			R("diag.profile", "Status", "Experience profile status", "Κατάσταση προφίλ", "active profile slots|ενεργό προφίλ", In),
 
 			// ---- Control Panel & tools
+			R("tools.own", "Control Panel", "Open this page as the Control Panel", "Αυτή η σελίδα ως Πίνακας Ελέγχου", "control panel quick own launcher|πίνακας ελέγχου γρήγορα", Tg),
+			R("tools.windows", "Control Panel", "Windows' own Control Panel", "Ο Πίνακας Ελέγχου των Windows", "classic control panel explorer native|κλασικός πίνακας ελέγχου", Bt),
 			R("tools.controlpanel", "Control Panel", "Control Panel items", "Στοιχεία Πίνακα Ελέγχου", "applets cpl|μικροεφαρμογές", Cu),
 			R("tools.admin", "Administrative tools", "Administrative tools", "Εργαλεία διαχείρισης", "services event viewer task scheduler|υπηρεσίες προβολή συμβάντων", Cu),
 			R("tools.performance", "Performance tools", "Performance tools", "Εργαλεία απόδοσης", "task manager resource monitor process explorer latencymon|διαχείριση εργασιών", Cu)
@@ -917,6 +948,39 @@ internal static class HubCatalog
 			}
 			return _index;
 		}
+	}
+
+	internal const string Link = "win81:pcsettings?";
+
+	// What the search box of the bar shows of them, best first: pages and rows with a control of their own.
+	internal static List<(SystemHit Hit, int Match)> Find(SearchQuery query, HubCaps? caps, int most)
+	{
+		List<(SystemHit, int)> list = new List<(SystemHit, int)>();
+		foreach ((SystemHit h, int m) in SearchIndex.Rank(query).OrderByDescending(x => x.Match).ThenBy(x => x.Hit.Kind == SystemHitKind.SettingsPage ? 0 : 1))
+		{
+			// (a page also by a word that only describes it, as "wallpaper" does)
+			if (list.Count == most || m < (h.Kind == SystemHitKind.SettingsPage ? 150 : SystemSearchIndex.NameFloor))
+			{
+				if (list.Count == most)
+				{
+					break;
+				}
+				continue;
+			}
+			string id = h.Id.Substring(4);
+			if (Row(id) is HubRow r && h.Kind == SystemHitKind.Setting ? StartSearchable(r, caps) : h.Kind == SystemHitKind.SettingsPage && id is not ("home" or "touchpad"))
+			{
+				list.Add((h, m));
+			}
+		}
+		return list;
+	}
+
+	// Under which page of them a setting is, for the line below its name.
+	internal static string PageOf(SystemHit h)
+	{
+		string id = h.Id.Substring(4), page = h.Kind == SystemHitKind.Setting ? Row(id)?.Page ?? "" : id.Contains('/') ? id.Substring(0, id.IndexOf('/')) : "";
+		return Pages.FirstOrDefault(p => p.Id == page)?.Title is string t ? "PC settings  \u00B7  " + t : "PC settings";
 	}
 
 	private static string[] SplitKeywords(string keywords)

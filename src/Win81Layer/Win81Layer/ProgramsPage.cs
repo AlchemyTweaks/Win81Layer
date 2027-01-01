@@ -30,6 +30,8 @@ internal sealed class ActivityRow : INotifyPropertyChanged
 
 	internal bool Child;
 
+	internal bool Heading;   // the name of a group
+
 	internal long Memory;
 
 	internal double CpuShare, IoRate;
@@ -58,9 +60,11 @@ internal sealed class ActivityRow : INotifyPropertyChanged
 
 	public bool CanEnd { get => _canEnd; set => Set(ref _canEnd, value, nameof(CanEnd)); }
 
-	public Visibility Many => App != null && App.Rows.Count > 1 ? Visibility.Visible : Visibility.Hidden;
+	internal bool Whole;   // its processes are not shown one by one
 
-	public double Height => Child ? 28.0 : 40.0;
+	public Visibility Many => !Whole && App != null && App.Rows.Count > 1 ? Visibility.Visible : Visibility.Hidden;
+
+	public double Height => Heading ? 32.0 : Child ? 28.0 : 40.0;
 
 	internal void Tell(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
@@ -111,8 +115,8 @@ internal sealed class ProgramsPage : ActivityPage
 	{
 		RowDefinitions.Add(new RowDefinition { Height = new GridLength(96.0) });
 		RowDefinitions.Add(new RowDefinition());
-		UniformGrid tiles = new UniformGrid { Rows = 1, Margin = new Thickness(0.0, 0.0, 8.0, 8.0) };
-		string[] names = { "Processor", "Memory", "Read and written", "Network" }, parts = { "cpu", "memory", "disk0", "net" };
+		UniformGrid tiles = new UniformGrid { Rows = 1, Margin = new Thickness(0.0, 0.0, 0.0, 8.0) };
+		string[] names = { "Processor", "Memory", "Disks", "Network" }, parts = { "cpu", "memory", "disk0", "net" };
 		for (int i = 0; i < 4; i++)
 		{
 			string part = parts[i];
@@ -143,16 +147,17 @@ internal sealed class ProgramsPage : ActivityPage
 
 	private Grid Running()
 	{
-		Grid g = new Grid();
+		Grid g = new Grid { Margin = Edge };
 		g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26.0) });
 		g.RowDefinitions.Add(new RowDefinition());
-		Grid head = new Grid { Margin = new Thickness(8.0, 0.0, 16.0, 0.0) };
+		Grid head = new Grid { Margin = new Thickness(8.0, 0.0, ProgramRow.Right, 0.0) };
 		string[] names = { "Program", "Memory", "Processor", "Read/written" };
 		double[] widths = { 0.0, 84.0, 80.0, 92.0, 78.0 };
 		for (int i = 0; i < 5; i++)
 		{
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = i == 0 ? new GridLength(1.0, GridUnitType.Star) : new GridLength(widths[i]) });
 		}
+		_moving = head.ColumnDefinitions[3];
 		for (int i = 0; i < 4; i++)
 		{
 			string column = Columns[i];
@@ -195,7 +200,7 @@ internal sealed class ProgramsPage : ActivityPage
 		}));
 		_list.PreviewMouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
 		{
-			if ((e.OriginalSource as FrameworkElement)?.DataContext is ActivityRow r)
+			if ((e.OriginalSource as FrameworkElement)?.DataContext is ActivityRow { Heading: false } r)
 			{
 				_list.SelectedItem = r;
 				MenuFor(r);
@@ -204,9 +209,38 @@ internal sealed class ProgramsPage : ActivityPage
 		};
 		Grid.SetRow(_list, 1);
 		g.Children.Add(_list);
-		MarkHeads();
+		DepthChanged();
 		return g;
 	}
+
+	private ColumnDefinition _moving = null!;
+
+	// Simple: the programs in three groups, each as one line with what matters. Advanced: one list, by any column, with the
+	// processes of each.
+	internal override void DepthChanged()
+	{
+		bool deep = W.Deep;
+		_list.Io = deep;
+		_moving.Width = new GridLength(deep ? 92.0 : 0.0);
+		((FrameworkElement)_heads[0].Parent).Margin = new Thickness(deep ? 52.0 : 30.0, 0.0, 0.0, 0.0);
+		_heads[3].Visibility = deep ? Visibility.Visible : Visibility.Collapsed;
+		if (!deep && _sort == "io")
+		{
+			(_sort, _up) = ("memory", false);
+		}
+		foreach (ProgramRow r in _list.Rows())
+		{
+			r.InvalidateVisual();
+		}
+		_rows.Clear();
+		MarkHeads();
+		Fill();
+	}
+
+	internal static readonly string[] Groups = { "Open", "In the background", "System" };
+
+	// (a launcher of the whole desktop is not a program someone opened)
+	internal static int GroupOf(ActivityModel.App a) => a.Path == null ? 2 : a.Window && !a.Guarded ? 0 : 1;
 
 	private static ControlTemplate? _listTemplate;
 
@@ -297,18 +331,37 @@ internal sealed class ProgramsPage : ActivityPage
 		if (_list.IsMouseOver && Environment.TickCount64 - _moved < 4000)
 		{
 			// nothing changes places under the mouse
-			Dictionary<string, int> place = _rows.Where(r => !r.Child).Select((r, i) => (r.Key, i)).ToDictionary(x => x.Key, x => x.i, StringComparer.OrdinalIgnoreCase);
+			Dictionary<string, int> place = _rows.Where(r => !r.Child && !r.Heading).Select((r, i) => (r.Key, i)).ToDictionary(x => x.Key, x => x.i, StringComparer.OrdinalIgnoreCase);
 			list = list.OrderBy(a => place.TryGetValue(a.Key, out int i) ? i : int.MaxValue).ToList();
 		}
+		bool deep = W.Deep;
+		if (!deep)
+		{
+			list = list.OrderBy(GroupOf).ToList();   // (keeps the order within a group)
+		}
 		long now = Environment.TickCount64;
-		int at = 0;
+		int at = 0, group = -1;
 		foreach (ActivityModel.App a in list)
 		{
+			if (!deep && GroupOf(a) != group)
+			{
+				group = GroupOf(a);
+				ActivityRow title = Put("group:" + group, at++, null);
+				(title.Heading, title.Child) = (true, false);
+				title.Name = Groups[group];
+				int many2 = list.Count(x => GroupOf(x) == group);
+				title.Note = group == 2 ? "" : many2.ToString();
+			}
 			ActivityRow row = Put(a.Key, at++, a);
-			bool open = _open.Contains(a.Key) && a.Rows.Count > 1;
+			if (row.Whole == deep)
+			{
+				row.Whole = !deep;
+				row.Tell(nameof(ActivityRow.Many));
+			}
+			bool open = deep && _open.Contains(a.Key) && a.Rows.Count > 1;
 			row.Open = open;
 			row.Name = a.Name;
-			string rests = ActivityModel.NotUsed(a.NotUsedMs), many = a.Rows.Count > 1 ? a.Rows.Count + " processes" : "";
+			string rests = ActivityModel.NotUsed(a.NotUsedMs), many = deep && a.Rows.Count > 1 ? a.Rows.Count + " processes" : "";
 			row.Note = a.Hung ? "Not responding" : many.Length > 0 && rests.Length > 0 ? many + "  ·  " + rests : many + rests;
 			row.CanEnd = !a.Guarded;
 			Numbers(row, a.Memory, a.Cpu, a.Io);
@@ -405,7 +458,7 @@ internal sealed class ProgramsPage : ActivityPage
 
 	private void Toggle(ActivityRow? r)
 	{
-		if (r?.App != null && r.App.Rows.Count > 1)
+		if (W.Deep && r?.App != null && r.App.Rows.Count > 1)
 		{
 			if (!_open.Remove(r.Key))
 			{
@@ -546,7 +599,7 @@ internal sealed class ProgramsPage : ActivityPage
 
 	internal int QaRows => _rows.Count;
 
-	internal string QaNames => string.Join(", ", _rows.Select(r => r.Name));
+	internal string QaNames => string.Join(", ", _rows.Where(r => !r.Heading).Select(r => r.Name));
 
 	internal void QaOpen(string key)
 	{
@@ -675,7 +728,7 @@ internal sealed class SignInPage : ActivityPage
 			none.Margin = new Thickness(12.0, 14.0, 12.0, 14.0);
 			card.Children.Add(none);
 		}
-		Border Sheet(UIElement child) => new Border { Background = Pal.Card, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(8.0, 4.0, 14.0, 12.0), VerticalAlignment = VerticalAlignment.Top, Child = child };
+		Border Sheet(UIElement child) => new Border { Background = Pal.Card, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 0.0, 16.0, 12.0), VerticalAlignment = VerticalAlignment.Top, Child = child };
 		StackPanel all = new StackPanel();
 		if (Wanted.Length == 0 && LastStart.Card(_starts, (t, size, ink) => W.Text(t, size, ink), Pal) is FrameworkElement last)
 		{
@@ -687,6 +740,7 @@ internal sealed class SignInPage : ActivityPage
 			Template = PcSettingsWindow.HubScrollViewerTemplate,
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			Focusable = false,
+			Margin = new Thickness(0.0, 0.0, -12.0, 0.0),   // (its scroll bar stands beside the cards)
 			Content = all
 		};
 	}

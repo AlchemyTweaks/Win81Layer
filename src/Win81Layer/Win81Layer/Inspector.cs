@@ -40,7 +40,7 @@ internal static class Inspector
 			return false;
 		}
 		string? exe = Environment.ProcessPath;
-		if (exe == null || !Path.GetFileName(exe).Equals("Win81Layer.exe", StringComparison.OrdinalIgnoreCase))
+		if (exe == null || !ProgramFile.Is(exe))
 		{
 			return false;
 		}

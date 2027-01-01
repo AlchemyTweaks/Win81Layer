@@ -17,6 +17,19 @@ internal sealed class ProgramList : ListBox
 {
 	internal HubPalette Pal = null!;
 
+	internal bool Io = true;   // with what each reads and writes
+
+	internal System.Collections.Generic.IEnumerable<ProgramRow> Rows()
+	{
+		for (int i = 0; i < Items.Count; i++)
+		{
+			if (ItemContainerGenerator.ContainerFromIndex(i) is ProgramRow r)
+			{
+				yield return r;
+			}
+		}
+	}
+
 	protected override DependencyObject GetContainerForItemOverride() => new ProgramRow(this);
 
 	protected override bool IsItemItsOwnContainerOverride(object item) => false;
@@ -26,7 +39,9 @@ internal sealed class ProgramList : ListBox
 // and are made when the row is pointed at or chosen.
 internal sealed class ProgramRow : ListBoxItem
 {
-	private const double Right = 16.0, Numbers = 84.0 + 80.0 + 92.0 + 78.0;
+	internal const double Right = 20.0;
+
+	private double Numbers => 84.0 + 80.0 + (_list.Io ? 92.0 : 0.0) + 78.0;
 
 	private readonly ProgramList _list;
 
@@ -64,6 +79,7 @@ internal sealed class ProgramRow : ListBoxItem
 			_row.PropertyChanged -= Changed;
 		}
 		_row = newContent as ActivityRow;
+		Focusable = IsHitTestVisible = _row?.Heading != true;
 		if (_row != null)
 		{
 			_row.PropertyChanged += Changed;
@@ -87,7 +103,7 @@ internal sealed class ProgramRow : ListBoxItem
 
 	// ---- the buttons
 
-	private bool Pointed => IsMouseOver || IsSelected;
+	private bool Pointed => (IsMouseOver || IsSelected) && _row?.Heading != true;
 
 	private void Buttons()
 	{
@@ -245,6 +261,17 @@ internal sealed class ProgramRow : ListBoxItem
 		{
 			return;
 		}
+		if (r.Heading)
+		{
+			OneLine title = Words(0, r.Name, 12.5, pal.Ink2, Math.Max(8.0, w - 80.0));
+			double line = Math.Round(h - 7.0 - title.Height);
+			title.Draw(dc, 8.0, line);
+			if (r.Note.Length > 0)
+			{
+				Words(1, r.Note, 12.5, pal.Ink2, 0.0).Draw(dc, Math.Round(8.0 + title.Width + 8.0), line);
+			}
+			return;
+		}
 		double x = Start;
 		if (r.Many == Visibility.Visible)
 		{
@@ -269,7 +296,7 @@ internal sealed class ProgramRow : ListBoxItem
 				dc.Pop();
 			}
 		}
-		x += 22.0;
+		x += _list.Io ? 22.0 : 0.0;   // (no arrow when a program is one line)
 		if (r.Icon != null)
 		{
 			dc.DrawImage(r.Icon, new Rect(x, (h - 20.0) / 2.0, 20.0, 20.0));
@@ -287,7 +314,7 @@ internal sealed class ProgramRow : ListBoxItem
 		}
 		double edge = w - Right - Numbers;
 		int slot = 2;
-		foreach ((string text, double room) in new[] { (r.Mem, 84.0), (r.Cpu, 80.0), (r.Io, 92.0) })
+		foreach ((string text, double room) in new[] { (r.Mem, 84.0), (r.Cpu, 80.0), (_list.Io ? r.Io : "", 92.0) })
 		{
 			edge += room;
 			if (text.Length > 0)

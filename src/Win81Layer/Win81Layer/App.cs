@@ -339,6 +339,11 @@ public partial class App : System.Windows.Application
 
 	private int _lastToggleTick;
 
+	internal static string CleanExitNote => CleanExitMarkerPath;
+
+	// Set by the rescue page: a supervisor that stands aside starts the launcher again.
+	internal const string SupervisorAgain = "Local\\Win81Layer.Supervisor.Again";
+
 	private static string CleanExitMarkerPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "clean-exit.marker");
 
 	private static string RelaunchStampPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "shell-relaunch.txt");
@@ -569,7 +574,7 @@ public partial class App : System.Windows.Application
 			{
 				_restarting = true;
 				Logger.Log("Restart: " + why);
-				Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--autostart --healed" + (_managed ? " --managed" : "") + (_pcSettings != null ? " --open-settings --settings-page=" + _pcSettings.CurrentPage : ""))
+				Process.Start(new ProcessStartInfo(ProgramFile.Here, "--autostart --healed" + (_managed ? " --managed" : "") + (_pcSettings != null ? " --open-settings --settings-page=" + _pcSettings.CurrentPage : ""))
 				{
 					UseShellExecute = false,
 					WorkingDirectory = AppContext.BaseDirectory
@@ -856,6 +861,7 @@ public partial class App : System.Windows.Application
 			return;
 		}
 		GCHandle.Alloc(supervisorMutex);   // root for the process lifetime: the loop never returns, so a dead local could be finalized and drop the name
+		using EventWaitHandle again = NamedEvent.ForEverybodyHere(SupervisorAgain);
 		System.DateTime supStart = System.DateTime.UtcNow;
 		bool gaveUp = false;   // hard cap hit THIS session: stay stood-down (native shell up) until the machine reboots (a new supervisor process resets this)
 		try { Logger.Log($"=== Supervisor started (pid {Environment.ProcessId}) ==="); } catch { }
@@ -870,15 +876,17 @@ public partial class App : System.Windows.Application
 			{
 				// mtime-aware: honor the marker ONLY if written during THIS supervisor session (ignore a stale one
 				// left by a previous shutdown whose boot-storm delete failed — else a degraded cold-boot shell is abandoned).
-				if (CleanExitInProgress(supStart))
+				if (gaveUp || CleanExitInProgress(supStart))
 				{
-					System.Threading.Thread.Sleep(3000);// user intentionally quit Ã¢â‚¬â€ stand down until reboot
-					continue;
-				}
-				if (gaveUp)
-				{
-					System.Threading.Thread.Sleep(5000);   // terminal stand-down: native shell up; don't resurrect a known-failing boot
-					continue;
+					if (again.WaitOne(gaveUp ? 5000 : 3000))
+					{
+						// "Restart the launcher" on the rescue page
+						Logger.Log("Supervisor: asked to begin again");
+						try { File.Delete(CleanExitMarkerPath); } catch { }
+						try { File.Delete(UnhealthyBootStampPath); } catch { }
+						gaveUp = false;
+					}
+					continue;   // (closed on purpose, or a start that is known to fail: Windows' own desktop is up and stays until somebody asks)
 				}
 				if (EarlyShell.Note != null)
 				{
@@ -897,6 +905,7 @@ public partial class App : System.Windows.Application
 				}
 				if (SupervisorShellHealthy())
 				{
+					again.Reset();
 					SupervisorEnsureShellWatch();   // no-op while the launched shell is watched; covers a --healed restart
 					BootTimeline.Close("a healthy shell is up");   // nothing to write if the launch below already closed it
 					SupervisorHangSample(supStart);
@@ -966,7 +975,7 @@ public partial class App : System.Windows.Application
 				BootTimeline.Mark("shell launch call");
 				try
 				{
-					if (!InteractiveProcessLauncher.TryStartManagedShell(Environment.ProcessPath!, shellArgs, out launchedPid, out IntPtr shellHandle, out string launchError))
+					if (!InteractiveProcessLauncher.TryStartManagedShell(ProgramFile.Here, shellArgs, out launchedPid, out IntPtr shellHandle, out string launchError))
 					{
 						throw new InvalidOperationException(launchError);
 					}
@@ -1070,10 +1079,10 @@ public partial class App : System.Windows.Application
 		{
 			int me = Environment.ProcessId;
 			int c = 0;
-			Process[] all = Process.GetProcessesByName("Win81Layer");
+			Process[] all = ProgramFile.Running();
 			foreach (Process p in all)
 			{
-				try { if (p.Id != me && p.SessionId == OwnSession) { c++; } } catch { }   // not WarmStart, nor another user's shell
+				try { if (p.Id != me && p.SessionId == OwnSession && !ToolRun.Is(p.Id)) { c++; } } catch { }   // not WarmStart, nor another user's shell
 				try { p.Dispose(); } catch { }
 			}
 			n = c;
@@ -1090,10 +1099,10 @@ public partial class App : System.Windows.Application
 		RunBounded(delegate
 		{
 			int me = Environment.ProcessId;
-			Process[] all = Process.GetProcessesByName("Win81Layer");
+			Process[] all = ProgramFile.Running();
 			foreach (Process p in all)
 			{
-				try { if (p.Id != me && p.SessionId == OwnSession) { p.Kill(); } } catch { }
+				try { if (p.Id != me && p.SessionId == OwnSession && !ToolRun.Is(p.Id)) { p.Kill(); } } catch { }
 				try { p.Dispose(); } catch { }
 			}
 		}, 5000);
@@ -1228,7 +1237,7 @@ public partial class App : System.Windows.Application
 				if (!CleanExitInProgress(wdStart) && RelaunchAllowed())
 				{
 					NoteRelaunch();
-					Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--autostart --healed")
+					Process.Start(new ProcessStartInfo(ProgramFile.Here, "--autostart --healed")
 					{
 						UseShellExecute = false,
 						CreateNoWindow = true
@@ -1442,6 +1451,10 @@ public partial class App : System.Windows.Application
 			if (sender is Visual visual && PresentationSource.FromVisual(visual) is System.Windows.Interop.HwndSource hs && !hs.IsDisposed)
 			{
 				System.Windows.Interop.HwndTarget target = hs.CompositionTarget;
+				if (target != null)
+				{
+					RenderDevice.Small(target);
+				}
 				if (target != null && target.RenderMode != System.Windows.Interop.RenderMode.SoftwareOnly
 					&& IsOnSecondaryMonitor(hs.Handle) && SettingsStore.FastSnapshot.SecondaryMonitorSoftwareRender)
 				{
@@ -1504,6 +1517,11 @@ public partial class App : System.Windows.Application
 		if (Array.IndexOf(e.Args, "--supervisor") >= 0)
 		{
 			StartSupervisorMode();
+			return;
+		}
+		if (ToolRun.On)
+		{
+			ToolRun.Start(this, e.Args);
 			return;
 		}
 		OnShellStartup(e);
@@ -1693,6 +1711,14 @@ public partial class App : System.Windows.Application
 			SettingsStore.ReadOnlyDiagnostics = true;
 			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
 			FilesDiagnostics.Begin(this, e.Args);
+			return;
+		}
+		if (e.Args.Contains("--appstest"))
+		{
+			// Checks and pictures of the launcher's small programs. Read-only, like --looktest.
+			SettingsStore.ReadOnlyDiagnostics = true;
+			PersistenceDiagnostics.SuppressAutomaticPostBootVerification = true;
+			AppsDiagnostics.Begin(this, e.Args);
 			return;
 		}
 		if (e.Args.Contains("--modestest"))
@@ -3869,6 +3895,7 @@ public partial class App : System.Windows.Application
 		};
 		BootTimeline.Mark("hook ctor");
 		ApplyTaskManagerKeys();
+		ApplyRunKeys();
 		// Hot corners: armed by the mouse hook's zone changes instead of a 10 Hz poll; the poll comes back whenever the
 		// mouse hook is not installed.
 		_winHook.HooksInstalled += delegate
@@ -3929,6 +3956,14 @@ public partial class App : System.Windows.Application
 			Logger.Log("Panic hotkey (Ctrl+Alt+Shift+Backspace): restoring native shell and exiting.");
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ExitApp), Array.Empty<object>());
 		};
+		_winHook.RescueAsked += delegate { Rescue.Open(); };
+		Rescue.Listen(delegate { RestartShell("asked on the rescue page"); }, delegate
+		{
+			_exitReason = "rescue page";
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ExitApp), Array.Empty<object>());
+		});
+		BlackScreen.Start();
+		Rescue.KeepShortcutLater();
 		_winHook.WinETapped += delegate
 		{
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
@@ -4258,7 +4293,7 @@ public partial class App : System.Windows.Application
 			{
 				_trayIcon = new NotifyIcon
 				{
-					Icon = StartLogo.TrayIcon(32, TrayMetro.Accent()),
+					Icon = StartLogo.TrayIcon(32, StartLogo.TrayInk()),
 					Text = Brand.Name,
 					Visible = true
 				};
@@ -4288,7 +4323,7 @@ public partial class App : System.Windows.Application
 							if (_trayIcon != null)
 							{
 								System.Drawing.Icon prev = _trayIcon.Icon;
-								_trayIcon.Icon = StartLogo.TrayIcon(32, TrayMetro.Accent());
+								_trayIcon.Icon = StartLogo.TrayIcon(32, StartLogo.TrayInk());
 								prev?.Dispose();
 							}
 						}
@@ -4893,6 +4928,26 @@ public partial class App : System.Windows.Application
 				if (open.Status == DispatcherOperationStatus.Pending && open.Abort())
 				{
 					TaskbarContextMenu.Launch("taskmgr.exe");
+				}
+			}, TaskScheduler.Default);
+		};
+	}
+
+	// Win+R: the same, for the same reason.
+	internal void ApplyRunKeys()
+	{
+		if (_winHook == null)
+		{
+			return;
+		}
+		_winHook.RunKeys = !SettingsStore.FastSnapshot.OwnRun ? null : delegate
+		{
+			DispatcherOperation open = Dispatcher.BeginInvoke(DispatcherPriority.Send, (Action)RunWindow.Open);
+			Task.Delay(1500).ContinueWith(delegate
+			{
+				if (open.Status == DispatcherOperationStatus.Pending && open.Abort())
+				{
+					TaskbarContextMenu.WindowsRun();
 				}
 			}, TaskScheduler.Default);
 		};

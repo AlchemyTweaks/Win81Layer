@@ -16,6 +16,9 @@ internal static class SmallGuard
 {
 	internal const string FileName = "Win81Watch.exe";
 
+	// The same program under the launcher's name, as Windows lists it; a folder without it uses the first one.
+	internal const string Named = "AlchemyGuard.exe";
+
 	internal const string Switch = "--after-watch";
 
 	// The supervisor's exit code when it left on purpose: the launcher logs that instead of an alarm.
@@ -40,7 +43,11 @@ internal static class SmallGuard
 	internal static bool Start(string folder, int pid, string name, string marker, out string how, out int guard)
 	{
 		guard = 0;
-		string exe = Path.Combine(folder, FileName);
+		string exe = Path.Combine(folder, Named);
+		if (!File.Exists(exe))
+		{
+			exe = Path.Combine(folder, FileName);
+		}
 		if (!File.Exists(exe))
 		{
 			how = FileName + " is not there";

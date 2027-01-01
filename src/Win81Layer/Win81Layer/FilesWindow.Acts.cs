@@ -28,6 +28,12 @@ internal sealed partial class FilesWindow
 
 	private StackPanel? _columnRow;
 
+	private Grid? _columnArea;
+
+	private ScrollBar? _columnBar;
+
+	private bool _columnBarSet;
+
 	private string[] Paths => _front.Picked.Where(e => !e.Drive && e.Was == null).Select(e => e.Path).ToArray();
 
 	// ----- acts
@@ -1181,8 +1187,8 @@ internal sealed partial class FilesWindow
 		_columns.Clear();
 		if (_columnRoom != null)
 		{
-			_host.Children.Remove(_columnRoom);
-			(_columnRoom, _columnRow) = (null, null);
+			_host.Children.Remove(_columnArea);
+			(_columnArea, _columnRoom, _columnRow, _columnBar) = (null, null, null, null);
 		}
 		_list.Visibility = Visibility.Visible;
 		_front = _list;
@@ -1208,9 +1214,8 @@ internal sealed partial class FilesWindow
 		_watch = null;
 		if (_columnRoom == null)
 		{
-			_columnRow = new StackPanel { Orientation = Orientation.Horizontal };
-			_columnRoom = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _columnRow, Focusable = false, CanContentScroll = false, Template = PcSettingsWindow.HubScrollViewerTemplate };
-			_host.Children.Add(_columnRoom);
+			ColumnRoom();
+			_host.Children.Add(_columnArea!);
 			_list.Visibility = Visibility.Collapsed;
 		}
 		// it begins at the folder of the side that this one is in, or at the drive
@@ -1255,6 +1260,94 @@ internal sealed partial class FilesWindow
 		}
 		Status();
 	}
+
+	// The row of columns, and below it the bar that moves it sideways when there are more than fit.
+	private void ColumnRoom()
+	{
+		_columnRow = new StackPanel { Orientation = Orientation.Horizontal };
+		ScrollViewer room = _columnRoom = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _columnRow, Focusable = false, CanContentScroll = false, Template = PcSettingsWindow.HubScrollViewerTemplate };
+		ScrollBar bar = _columnBar = Sheet.Bar(false);
+		(bar.Height, bar.VerticalAlignment, bar.Visibility) = (16.0, VerticalAlignment.Stretch, Visibility.Visible);
+		System.Windows.Automation.AutomationProperties.SetName(bar, "Move between the columns");
+		FilesButton all = new FilesButton(_look, 0xE9A6, "", "Show all columns side by side", ColumnsSideBySide) { SignSize = 12.0, Width = 26.0, Height = 20.0, Margin = new Thickness(4.0, 0.0, 2.0, 0.0), VerticalAlignment = VerticalAlignment.Bottom };
+		DockPanel foot = new DockPanel { Height = 22.0, Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
+		DockPanel.SetDock(all, Dock.Right);
+		foot.Children.Add(all);
+		foot.Children.Add(bar);
+		room.ScrollChanged += (_, e) =>
+		{
+			if (!ReferenceEquals(e.OriginalSource, room))
+			{
+				return;
+			}
+			_columnBarSet = true;
+			(bar.Maximum, bar.ViewportSize, bar.LargeChange, bar.SmallChange, bar.Value) = (room.ScrollableWidth, room.ViewportWidth, Math.Max(80.0, room.ViewportWidth * 0.7), 60.0, room.HorizontalOffset);
+			_columnBarSet = false;
+			foot.Visibility = room.ScrollableWidth > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+		};
+		bar.ValueChanged += delegate
+		{
+			if (!_columnBarSet)
+			{
+				Frames.Stop(ColumnsGlide);
+				_columnsAt.Jump(bar.Value);
+				room.ScrollToHorizontalOffset(Math.Round(bar.Value));
+			}
+		};
+		// what the keys reach comes into view in the same manner as a new column
+		_columnRow.RequestBringIntoView += (_, e) =>
+		{
+			e.Handled = true;
+			if (e.TargetObject is DependencyObject to && _columnRow?.Children.OfType<Grid>().FirstOrDefault(c => c.IsAncestorOf(to)) is Grid column)
+			{
+				double left = column.TransformToAncestor(_columnRow).Transform(default).X, right = left + column.ActualWidth, at = _columnsAt.Resting ? room.HorizontalOffset : _columnsAt.Target;
+				ColumnsTo(left < at ? left : right > at + room.ViewportWidth ? right - room.ViewportWidth : at);
+			}
+		};
+		_columnArea = new Grid();
+		_columnArea.RowDefinitions.Add(new RowDefinition());
+		_columnArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		_columnArea.Children.Add(room);
+		_columnArea.Children.Add(foot);
+		Grid.SetRow(foot, 1);
+		// over the bar the wheel moves the row, with Shift everywhere
+		_columnArea.MouseWheel += (_, e) =>
+		{
+			e.Handled = true;
+			ColumnsBy(-e.Delta);
+		};
+	}
+
+	private void ColumnsBy(double by)
+	{
+		if (_columnRoom is { } room)
+		{
+			ColumnsTo((_columnsAt.Resting ? room.HorizontalOffset : _columnsAt.Target) + by);
+		}
+	}
+
+	// Every column narrow enough to be seen at the same time.
+	private void ColumnsSideBySide()
+	{
+		if (_columnRoom is { } room && _columns.Count > 0)
+		{
+			double each = Math.Max(120.0, Math.Floor(room.ViewportWidth / _columns.Count));
+			foreach (Grid c in _columnRow!.Children.OfType<Grid>())
+			{
+				c.Width = each;
+			}
+		}
+	}
+
+	internal (double At, double Most, bool Bar) QaColumnsAt => (_columnRoom!.HorizontalOffset, _columnRoom.ScrollableWidth, _columnBar!.IsVisible);
+
+	internal double QaColumnsRoom => _columnRoom!.ViewportWidth;
+
+	internal void QaColumnsBar(double to) => _columnBar!.Value = to;
+
+	internal void QaColumnsBy(double by) => ColumnsBy(by);
+
+	internal void QaColumnsAll() => ColumnsSideBySide();
 
 	private bool _quiet;
 
@@ -1345,16 +1438,32 @@ internal sealed partial class FilesWindow
 		{
 			return;
 		}
-		if (!Motion.Enabled || !IsVisible || _columns.Count < 2)
+		if (_columns.Count < 2)
 		{
 			room.ScrollToRightEnd();
+			return;
+		}
+		ColumnsTo(room.ScrollableWidth);
+	}
+
+	private void ColumnsTo(double to)
+	{
+		if (_columnRoom is not { } room)
+		{
+			return;
+		}
+		to = Math.Clamp(to, 0.0, room.ScrollableWidth);
+		if (!Motion.Enabled || !IsVisible)
+		{
+			_columnsAt.Jump(to);
+			room.ScrollToHorizontalOffset(to);
 			return;
 		}
 		if (_columnsAt.Resting)
 		{
 			_columnsAt.Jump(room.HorizontalOffset);
 		}
-		_columnsAt.Target = room.ScrollableWidth;
+		_columnsAt.Target = to;
 		Frames.Run(ColumnsGlide);
 	}
 
@@ -1381,11 +1490,35 @@ internal sealed partial class FilesWindow
 				_quiet = true;
 				l.Show(t.Result, again, 0.0, pick);
 				_quiet = false;
+				if (_columns.IndexOf(l) is int i && i + 1 < _columns.Count && !Array.Exists(t.Result.All, e => e.Folder && Same(e.Path, _columns[i + 1].Data.Place)))
+				{
+					Gone(l, _columns[i + 1]);
+				}
 				if (rename && l.Focused is FileEntry e)
 				{
 					l.Rename(e);
 				}
 				Status();
+			}
+		}));
+	}
+
+	// The folder that was open beside a column is not among its names now. When it is not on the disk either (deleted, renamed),
+	// its column goes: what is pasted or made next belongs to the folder that is left.
+	private void Gone(FileList l, FileList beside)
+	{
+		string place = beside.Data.Place;
+		Task.Run(() => Directory.Exists(place)).ContinueWith(t => Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
+		{
+			int i = _columns.IndexOf(l);
+			if (_over || !t.IsCompletedSuccessfully || t.Result || i < 0 || i + 1 >= _columns.Count || _columns[i + 1] != beside)
+			{
+				return;
+			}
+			ColumnPicked(l);
+			if (!_columns.Contains(_front))
+			{
+				Front(l);
 			}
 		}));
 	}

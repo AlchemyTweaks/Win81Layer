@@ -123,19 +123,20 @@ internal sealed class ActivityLine : FrameworkElement
 // page reads, and nothing reads while the window is not on screen.
 internal sealed class ActivityWindow : Window
 {
-	private sealed record PageKind(string Name, int Glyph, string About, Func<ActivityWindow, ActivityPage> Make);
+	// Deep: only with "Advanced". The others stand in the same place either way.
+	private sealed record PageKind(string Name, int Glyph, string About, Func<ActivityWindow, ActivityPage> Make, bool Deep = false);
 
 	private static readonly PageKind[] Kinds =
 	{
 		new PageKind("Programs", 0xE71D, "What runs and what it takes", w => new ProgramsPage(w)),
-		new PageKind("Processes", 0xE8FD, "Every process, who started it and what is inside", w => new ProcessesPage(w)),
 		new PageKind("Performance", 0xE9D9, "Processor, memory, disks, network and graphics", w => new PerformancePage(w)),
-		new PageKind("Live events", 0xE945, "What programs do with files, the registry and the network, as it happens", w => new LivePage(w)),
-		new PageKind("Connections", 0xE774, "Who talks to whom", w => new ConnectionsPage(w)),
-		new PageKind("Services", 0xE90F, "The programs behind the scenes", w => new ServicesPage(w)),
 		new PageKind("At sign-in", 0xE7E8, "What starts together with Windows", w => new SignInPage(w)),
-		new PageKind("Users", 0xE716, "Who is signed in", w => new UsersPage(w)),
-		new PageKind("Find", 0xE8E5, "Which program uses a file, a folder, a DLL or a registry key", w => new FindPage(w))
+		new PageKind("Processes", 0xE8FD, "Every process, who started it and what is inside", w => new ProcessesPage(w), true),
+		new PageKind("Services", 0xE90F, "The programs and drivers behind the scenes", w => new ServicesPage(w), true),
+		new PageKind("Connections", 0xE774, "Who talks to whom", w => new ConnectionsPage(w), true),
+		new PageKind("Live events", 0xE945, "What programs do with files, the registry and the network, as it happens", w => new LivePage(w), true),
+		new PageKind("Users", 0xE716, "Who is signed in", w => new UsersPage(w), true),
+		new PageKind("Find", 0xE8E5, "Which program uses a file, a folder, a DLL or a registry key", w => new FindPage(w), true)
 	};
 
 	private static ActivityWindow? _live;
@@ -167,6 +168,12 @@ internal sealed class ActivityWindow : Window
 	private Border _ask = null!;
 
 	private ColumnDefinition _railColumn = null!;
+
+	private WordSwitch _mode = null!;
+
+	private RailButton _modeSmall = null!;
+
+	private Border _between = null!;   // what everybody needs, and the rest
 
 	private readonly bool _glass;   // (the side is Windows' live glass)
 
@@ -214,7 +221,7 @@ internal sealed class ActivityWindow : Window
 			{
 				ActivityWindow w = new ActivityWindow(page);
 				_live = w;
-				w.Closed += delegate { _live = null; };
+				w.Closed += delegate { if (_live == w) { _live = null; } };
 				System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
 				double k = MonitorDpi.ScaleFor(s);
 				w.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -235,6 +242,10 @@ internal sealed class ActivityWindow : Window
 				((Window)w).Show();
 				if (like != null)
 				{
+					if (like.Value.Active)
+					{
+						w.Activate();
+					}
 					w.WindowState = like.Value.State;
 					return;
 				}
@@ -283,6 +294,7 @@ internal sealed class ActivityWindow : Window
 		Resources["Hub.ScrollThumb"] = _pal.ScrollThumb;
 		Resources["Hub.ScrollThumbHover"] = _pal.ScrollThumbHover;
 		Resources["MenuAccent"] = _pal.ToggleOn;
+		Resources["Metro81.FocusBorder"] = _pal.ToggleOn;
 		Resources["Metro81.TextSelection"] = _pal.ToggleOn;
 		Resources["Act.Hover"] = _pal.RowHover;
 		Resources["Act.Selected"] = _pal.Pressed;
@@ -297,6 +309,7 @@ internal sealed class ActivityWindow : Window
 		{
 			QaMark?.Invoke("handle");
 			nint h = new WindowInteropHelper(this).Handle;
+			RenderDevice.Follow(this);
 			Look.RoundWindow(h);
 			WindowGlass.Moves(h);
 			if (_glass)
@@ -327,6 +340,9 @@ internal sealed class ActivityWindow : Window
 		Pace();
 		string first = page ?? Kept("page") ?? Kinds[0].Name;
 		int at = Math.Max(0, Array.FindIndex(Kinds, k => k.Name == first));
+		// (who was on a page of the advanced ones before there were two ways of seeing it keeps them all)
+		_deep = Kept("all") is string all ? all == "1" : Kinds[at].Deep;
+		Depth(_deep || Kinds[at].Deep, keep: false);
 		Choose(at, enter: false);
 		QaMark?.Invoke("page");
 		Loaded += delegate { QaMark?.Invoke("loaded"); Awake(true); };
@@ -410,8 +426,11 @@ internal sealed class ActivityWindow : Window
 			return;
 		}
 		(string page, Rect at, WindowState state, bool active) = (Kinds[_on].Name, WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds, WindowState, IsActive);
-		Close();
+		// (the new one is there before the old one goes: otherwise Windows gives the front to another program in between, and
+		// does not let the new window have it back)
+		_live = null;
 		Show(page, (at, state, active));
+		Close();
 	});
 
 	internal static ActivityWindow? QaLive
@@ -422,7 +441,7 @@ internal sealed class ActivityWindow : Window
 			_live = value;
 			if (value != null)
 			{
-				value.Closed += delegate { _live = null; };
+				value.Closed += delegate { if (_live == value) { _live = null; } };
 			}
 		}
 	}
@@ -633,7 +652,7 @@ internal sealed class ActivityWindow : Window
 		line.Margin = new Thickness(0.0, 5.0, 0.0, 0.0);
 		Grid.SetRow(line, 2);
 		g.Children.Add(line);
-		return (new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 0.0, 4.0, 0.0), Child = g }, value, line);
+		return (new Border { Background = _pal.Sheet, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 0.0, 4.0, 0.0), Child = g }, value, line);
 	}
 
 	private Grid Build()
@@ -668,7 +687,7 @@ internal sealed class ActivityWindow : Window
 		title.IsHitTestVisible = false;
 		top.Children.Add(title);
 		Grid field = new Grid { Width = 300.0, Height = 30.0 };
-		field.Children.Add(new Border { Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.ControlRadius });
+		field.Children.Add(new Border { Background = _pal.Sheet, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.ControlRadius });
 		TextBlock lens = Text("\uE721", 13.0, _pal.Ink2, Glyphs);
 		lens.Margin = new Thickness(10.0, 0.0, 0.0, 0.0);
 		lens.HorizontalAlignment = HorizontalAlignment.Left;
@@ -706,34 +725,46 @@ internal sealed class ActivityWindow : Window
 		DockPanel rail = new DockPanel { LastChildFill = false, Margin = new Thickness(10.0, 4.0, 10.0, 8.0) };
 		Grid.SetRow(rail, 1);
 		Grid.SetRowSpan(rail, 3);
+		_mode = new WordSwitch(_pal, "Simple", "Advanced", on: false, "Advanced", on => Depth(on, keep: true)) { Margin = new Thickness(0.0, 0.0, 0.0, 10.0), ToolTip = "Advanced also shows every process, the services and drivers, connections and live events" };
+		ToolTipService.SetInitialShowDelay(_mode, 700);
+		DockPanel.SetDock(_mode, Dock.Top);
+		rail.Children.Add(_mode);
 		for (int i = 0; i < Kinds.Length; i++)
 		{
 			int which = i;
+			if (Kinds[i].Deep && !Kinds[i - 1].Deep)
+			{
+				_between = new Border { Height = 1.0, Background = _pal.Separator, Margin = new Thickness(8.0, 5.0, 8.0, 7.0) };
+				DockPanel.SetDock(_between, Dock.Top);
+				rail.Children.Add(_between);
+			}
 			_rail[i] = RailItem(Kinds[i].Glyph, Kinds[i].Name, Kinds[i].About, () => Choose(which));
 			DockPanel.SetDock(_rail[i], Dock.Top);
 			rail.Children.Add(_rail[i]);
 		}
-		Button more = RailItem(0xE712, "Options", "How often it reads, always on top", null);
+		Button more = RailItem(0xE712, "Options", "How often it reads, always on top, Windows' own Task Manager", null);
 		more.Click += delegate { Options(more); };
-		Button native = RailItem(0xE8A7, "Task Manager", "Opens the one of Windows", delegate { TaskbarContextMenu.Launch("taskmgr.exe"); });
 		Button run = RailItem(0xE710, "Run new task", "Opens a program by its name", TaskbarContextMenu.RunDialog);
-		foreach (Button b in new[] { more, native, run })
+		_modeSmall = RailItem(0xE9E9, "Advanced", "Every process, the services and drivers, connections and live events", delegate { Depth(!_deep, keep: true); });
+		_modeSmall.Visibility = Visibility.Collapsed;
+		foreach (Button b in new[] { more, run, _modeSmall })
 		{
 			DockPanel.SetDock(b, Dock.Bottom);
 			rail.Children.Add(b);
 		}
 		all.Children.Add(rail);
 
-		_host = new Grid { Margin = new Thickness(0.0, 4.0, 8.0, 0.0) };
+		// (the same room at both sides of the page)
+		_host = new Grid { Margin = new Thickness(12.0, 4.0, 12.0, 0.0) };
 		Grid.SetRow(_host, 1);
 		Grid.SetColumn(_host, 1);
 		all.Children.Add(_host);
-		_ask = new Border { Visibility = Visibility.Collapsed, Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(4.0, 8.0, 16.0, 0.0), Padding = new Thickness(14.0, 8.0, 8.0, 8.0) };
+		_ask = new Border { Visibility = Visibility.Collapsed, Background = _pal.Card, BorderBrush = _pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.CardRadius, Margin = new Thickness(16.0, 8.0, 16.0, 0.0), Padding = new Thickness(14.0, 8.0, 8.0, 8.0) };
 		Grid.SetRow(_ask, 2);
 		Grid.SetColumn(_ask, 1);
 		all.Children.Add(_ask);
 		_foot = Text("", 12.5, _pal.Ink2);
-		_foot.Margin = new Thickness(8.0, 0.0, 16.0, 0.0);
+		_foot.Margin = new Thickness(24.0, 0.0, 24.0, 0.0);   // (under the words of the rows)
 		Grid.SetRow(_foot, 3);
 		Grid.SetColumn(_foot, 1);
 		all.Children.Add(_foot);
@@ -760,10 +791,55 @@ internal sealed class ActivityWindow : Window
 	{
 		bool small = ActualWidth < 860.0;
 		_railColumn.Width = new GridLength(small ? 56.0 : 184.0);
+		_mode.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+		_modeSmall.Visibility = small ? Visibility.Visible : Visibility.Collapsed;
+		int rows = _railAll.Count(b => b.Visibility == Visibility.Visible);
+		double room = ActualHeight - 48.0 - 12.0 - (small ? 0.0 : 40.0) - (_deep ? 13.0 : 0.0);
+		double high = Math.Clamp(Math.Floor(room / Math.Max(1, rows)) - 2.0, 24.0, 34.0);   // (a low window has them all too)
 		foreach (RailButton b in _railAll)
 		{
 			b.Small = small;
+			b.Height = high;
 		}
+	}
+
+	private bool _deep;
+
+	internal bool Deep => _deep;
+
+	// Simple or advanced: fewer pages and fewer words, or everything there is.
+	private void Depth(bool deep, bool keep)
+	{
+		bool same = deep == _deep;
+		_deep = deep;
+		_mode.IsChecked = deep;
+		_modeSmall.On = deep;
+		for (int i = 0; i < Kinds.Length; i++)
+		{
+			_rail[i].Visibility = deep || !Kinds[i].Deep ? Visibility.Visible : Visibility.Collapsed;
+		}
+		_between.Visibility = deep ? Visibility.Visible : Visibility.Collapsed;
+		if (ActualWidth > 0.0)
+		{
+			Narrow();
+		}
+		if (keep)
+		{
+			Keep("all", deep ? "1" : "0");
+		}
+		if (same || _on < 0)
+		{
+			return;
+		}
+		if (!deep && Kinds[_on].Deep)
+		{
+			Choose(0);
+		}
+		foreach (ActivityPage? p in _pages)
+		{
+			p?.DepthChanged();
+		}
+		TellFoot();
 	}
 
 	internal void MarkRail()
@@ -792,6 +868,8 @@ internal sealed class ActivityWindow : Window
 		top.IsCheckable = true;
 		top.IsChecked = Topmost;
 		m.Items.Add(top);
+		m.Items.Add(TaskbarContextMenu.Sep());
+		m.Items.Add(TaskbarContextMenu.Leaf("Windows' own Task Manager", 0xE8A7, delegate { TaskbarContextMenu.Launch("taskmgr.exe"); }));
 		m.IsOpen = true;
 	}
 
@@ -813,6 +891,10 @@ internal sealed class ActivityWindow : Window
 		}
 		CloseAsk();
 		_on = which;
+		if (Kinds[which].Deep && !_deep)
+		{
+			Depth(true, keep: _awake);   // (someone asked for what only the advanced ones show)
+		}
 		ActivityPage p = _pages[which] ??= Kinds[which].Make(this);
 		if (p.Parent == null)
 		{
@@ -973,7 +1055,7 @@ internal sealed class ActivityWindow : Window
 
 	internal static void SearchOnline(string text)
 	{
-		if (SearchView.Target("\"" + text.Trim() + "\"", 0) is string link && !SettingsStore.ReadOnlyDiagnostics)
+		if (SearchView.Target("\"" + text.Trim() + "\"", 0) is string link && !ToolRun.Testing)
 		{
 			Browsers.Open(Browsers.Default(), link);
 		}
@@ -1091,6 +1173,8 @@ internal sealed class ActivityWindow : Window
 
 	// ---- keys
 
+	private int Shown => _deep ? Kinds.Length : Kinds.Count(k => !k.Deep);
+
 	private void OnKey(object sender, KeyEventArgs e)
 	{
 		bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
@@ -1118,13 +1202,13 @@ internal sealed class ActivityWindow : Window
 			_search.Focus();
 			_search.SelectAll();
 		}
-		else if (ctrl && e.Key >= Key.D1 && e.Key < Key.D1 + Kinds.Length)
+		else if (ctrl && e.Key >= Key.D1 && e.Key < Key.D1 + Shown)
 		{
 			Choose(e.Key - Key.D1);
 		}
 		else if (ctrl && e.Key == Key.Tab)
 		{
-			Choose((_on + ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? Kinds.Length - 1 : 1)) % Kinds.Length);
+			Choose((_on + ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? Shown - 1 : 1)) % Shown);
 		}
 		else if (_ask.IsKeyboardFocusWithin || Page?.OnKey(e) != true)
 		{
@@ -1136,6 +1220,8 @@ internal sealed class ActivityWindow : Window
 	// ---- tests
 
 	internal static readonly string[] QaPages = Kinds.Select(k => k.Name).ToArray();
+
+	internal void QaDepth(bool deep) => Depth(deep, keep: false);
 
 	internal T QaPage<T>(string name) where T : ActivityPage => (T)Open(name);
 
@@ -1154,6 +1240,7 @@ internal sealed class ActivityWindow : Window
 		ActivityWindow w = new ActivityWindow(items == null ? "Programs" : "At sign-in");
 		if (items == null)
 		{
+			w.Depth(open != null, keep: false);   // (with something opened: the advanced way)
 			ProgramsPage p = (ProgramsPage)w.Page!;
 			foreach (ActivityModel.Reading r in readings)
 			{

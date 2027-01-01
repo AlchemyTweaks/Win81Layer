@@ -766,10 +766,12 @@ public sealed partial class ActionCenter : Window
 		{
 			_menuOpen = false;
 			base.Topmost = true;
+			(_frame as RimBorder)?.ShadowFollows();
 			Dismiss("power-menu closed");
 		};
 		_menuOpen = true;
 		base.Topmost = false;   // let the menu popup render above this (otherwise a Topmost window can cover it)
+		(_frame as RimBorder)?.ShadowFollows();
 		ctx.IsOpen = true;
 	}
 
@@ -783,10 +785,12 @@ public sealed partial class ActionCenter : Window
 		{
 			_menuOpen = false;
 			base.Topmost = true;
+			(_frame as RimBorder)?.ShadowFollows();
 			Dismiss("mode-menu closed");
 		};
 		_menuOpen = true;
 		base.Topmost = false;
+		(_frame as RimBorder)?.ShadowFollows();
 		ctx.IsOpen = true;
 	}
 

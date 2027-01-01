@@ -148,9 +148,17 @@ public static class Look
 
 	public static Thickness TipEdge => new Thickness(Premium ? 1.0 : 2.0);
 
+	// The ring around what has the keyboard: in the premium look a line in the accent with a faint light one inside it, which is what
+	// is seen on something that is filled with the accent; in the classic look the white and the dotted black line of Windows 8.1.
 	public static double FocusRadius => Premium ? 8.0 : 0.0;
 
-	// The inner line of the keyboard focus ring: dotted in the classic look, a plain dark line in the premium one.
+	public static Thickness FocusMargin => new Thickness(Premium ? 0.0 : 2.0);
+
+	public static Visibility FocusOne => Premium ? Visibility.Visible : Visibility.Collapsed;
+
+	public static Visibility FocusPair => Premium ? Visibility.Collapsed : Visibility.Visible;
+
+	// The black line of the classic ring is dotted.
 	public static DoubleCollection? FocusDash { get; } = Dash();
 
 	// The switch: a pill with a round knob instead of a square track with a bar.
@@ -222,6 +230,14 @@ public static class Look
 	[System.Runtime.InteropServices.DllImport("dwmapi.dll")]
 	private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
+	// The window is there and is drawn, only Windows does not put it on the screen yet. For one that is shown before its place
+	// is known: it would stand somewhere in the middle for a moment.
+	internal static void Cloak(nint window, bool on)
+	{
+		int value = on ? 1 : 0;
+		_ = DwmSetWindowAttribute(window, 13, ref value, sizeof(int));
+	}
+
 	// Space between the taskbar and a flyout (physical pixels at 100%).
 	internal static double FlyoutGap(double classic) => Premium ? 10.0 : classic;
 
@@ -241,12 +257,27 @@ public static class Look
 	internal static void GlassEdge(DrawingContext dc, Rect at, double r, bool dark)
 	{
 		dc.DrawRoundedRectangle(null, dark ? HairDark : HairLight, new Rect(at.X + 0.5, at.Y + 0.5, Math.Max(0.0, at.Width - 1.0), Math.Max(0.0, at.Height - 1.0)), Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
-		dc.DrawRoundedRectangle(null, dark ? ShineDark : ShineLight, new Rect(at.X + 1.5, at.Y + 1.5, Math.Max(0.0, at.Width - 3.0), Math.Max(0.0, at.Height - 3.0)), Math.Max(0.0, r - 1.5), Math.Max(0.0, r - 1.5));
+		dc.DrawRoundedRectangle(null, dark ? ShellStyle.Mac ? ShineMac : ShineDark : ShineLight, new Rect(at.X + 1.5, at.Y + 1.5, Math.Max(0.0, at.Width - 3.0), Math.Max(0.0, at.Height - 3.0)), Math.Max(0.0, r - 1.5), Math.Max(0.0, r - 1.5));
+	}
+
+	// The same with the light in measures of its own, not of the pane's height, for one that is drawn in pieces.
+	internal static void GlassEdge(DrawingContext dc, Rect at, double r, bool dark, bool top, bool foot)
+	{
+		dc.DrawRoundedRectangle(null, dark ? HairDark : HairLight, new Rect(at.X + 0.5, at.Y + 0.5, Math.Max(0.0, at.Width - 1.0), Math.Max(0.0, at.Height - 1.0)), Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
+		(byte up, byte side, byte down) = dark ? ((byte)0x66, (byte)0x1E, (byte)0x2E) : ((byte)0xD0, (byte)0x80, (byte)0x60);
+		LinearGradientBrush b = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0.0, at.Y), EndPoint = new Point(0.0, at.Y + Math.Max(40.0, at.Height)) };
+		double all = Math.Max(40.0, at.Height);
+		b.GradientStops.Add(new GradientStop(Light(top ? up : side, 0xFF, 0xFA, 0xF4), 0.0));
+		b.GradientStops.Add(new GradientStop(Light(side, 0xFF, 0xFA, 0xF4), 20.0 / all));
+		b.GradientStops.Add(new GradientStop(Light(side, 0xFF, 0xFA, 0xF4), 1.0 - 12.0 / all));
+		b.GradientStops.Add(new GradientStop(Light(foot ? down : side, 0xFF, 0xFA, 0xF4), 1.0));
+		b.Freeze();
+		dc.DrawRoundedRectangle(null, Line(b), new Rect(at.X + 1.5, at.Y + 1.5, Math.Max(0.0, at.Width - 3.0), Math.Max(0.0, at.Height - 3.0)), Math.Max(0.0, r - 1.5), Math.Max(0.0, r - 1.5));
 	}
 
 	private static readonly Pen HairDark = Line(Solid(Color.FromArgb(0x78, 0x00, 0x00, 0x00))), HairLight = Line(Solid(Color.FromArgb(0x30, 0x00, 0x00, 0x00)));
 
-	private static readonly Pen ShineDark = Line(Lit(0x66, 0x1E, 0x2E)), ShineLight = Line(Lit(0xD0, 0x80, 0x60));
+	private static readonly Pen ShineDark = Line(Lit(0x66, 0x1E, 0x2E)), ShineLight = Line(Lit(0xD0, 0x80, 0x60)), ShineMac = Line(Lit(0x8C, 0x30, 0x46));
 
 	private static Pen Line(Brush b)
 	{

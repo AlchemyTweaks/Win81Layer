@@ -39,6 +39,8 @@
   <SolidColorBrush x:Key="Metro81.ControlFillBorder" Color="#808080" />
   <SolidColorBrush x:Key="Metro81.ToggleTrack" Color="#B0B0B0" />
   <SolidColorBrush x:Key="Metro81.ToggleThumb" Color="#000000" />
+  <!-- the knob of a switch that is on: white on the accent in the Premium look, as Windows 11 has it; else as the one above -->
+  <SolidColorBrush x:Key="Metro81.ToggleThumbOn" Color="#000000" />
   <SolidColorBrush x:Key="Metro81.SwitchOff" Color="#CFCFD4" />
   <SolidColorBrush x:Key="Metro81.SwitchKnob" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Metro81.SliderThumbFill" Color="#000000" />
@@ -68,9 +70,11 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Control">
-          <Grid Margin="2" IsHitTestVisible="False">
-            <Rectangle Stroke="White" StrokeThickness="2" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
-            <Rectangle Stroke="Black" StrokeThickness="1" StrokeDashArray="{x:Static local:Look.FocusDash}" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
+          <Grid Margin="{x:Static local:Look.FocusMargin}" IsHitTestVisible="False">
+            <Rectangle Visibility="{x:Static local:Look.FocusOne}" Stroke="{DynamicResource Metro81.FocusBorder}" StrokeThickness="2" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" />
+            <Rectangle Visibility="{x:Static local:Look.FocusOne}" Margin="2" Stroke="#73FFFFFF" StrokeThickness="1" RadiusX="7" RadiusY="7" />
+            <Rectangle Visibility="{x:Static local:Look.FocusPair}" Stroke="White" StrokeThickness="2" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
+            <Rectangle Visibility="{x:Static local:Look.FocusPair}" Stroke="Black" StrokeThickness="1" StrokeDashArray="{x:Static local:Look.FocusDash}" RadiusX="{x:Static local:Look.FocusRadius}" RadiusY="{x:Static local:Look.FocusRadius}" SnapsToDevicePixels="True" />
           </Grid>
         </ControlTemplate>
       </Setter.Value>
@@ -243,6 +247,7 @@
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Fill" Property="Background" Value="{DynamicResource MenuAccent}" />
               <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+              <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Metro81.ToggleThumbOn}" />
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rail" Property="BorderBrush" Value="{DynamicResource Metro81.Ink}" /></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Metro81.ToggleThumbPressed}" /></Trigger>
@@ -316,6 +321,7 @@
               <Setter TargetName="Track" Property="Background" Value="{DynamicResource MenuAccent}" />
               <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource MenuAccent}" />
               <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+              <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Metro81.ToggleThumbOn}" />
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Metro81.Ink}" /></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Metro81.ToggleThumbPressed}" /></Trigger>

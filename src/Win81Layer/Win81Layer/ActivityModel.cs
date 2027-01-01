@@ -25,6 +25,8 @@ internal sealed class ActivityModel : IDisposable
 
 	private readonly PerfMonitor _net = new PerfMonitor();
 
+	private readonly DiskRate _disks = new DiskRate();
+
 	private long _at;
 
 	// Parts of Windows that run for the signed-in user.
@@ -62,7 +64,7 @@ internal sealed class ActivityModel : IDisposable
 		(Dictionary<uint, bool> shown, HashSet<uint> hung) = Windows();
 		Dictionary<string, (string? Path, List<ProcessRow> Rows, List<double> Shares, double Io)> groups = new Dictionary<string, (string?, List<ProcessRow>, List<double>, double)>(StringComparer.OrdinalIgnoreCase);
 		HashSet<uint> live = new HashSet<uint>();
-		double idle = 0.0, io = 0.0;
+		double idle = 0.0, io = 0.0;   // (io: of the disks)
 		int count = 0;
 		foreach (ProcessRow r in _table.Rows)
 		{
@@ -78,7 +80,6 @@ internal sealed class ActivityModel : IDisposable
 				continue;
 			}
 			count++;
-			io += rate;
 			string? path = r.Pid <= 4u ? null : ProcessPaths.Of(r.Pid, r.Started);
 			string key = r.Name.StartsWith("vmmem", StringComparison.OrdinalIgnoreCase) ? "vmmem" : IsPartOfWindows(r.Name, path, r.Session, windows) ? WindowsKey : path!;
 			if (!groups.TryGetValue(key, out (string? Path, List<ProcessRow> Rows, List<double> Shares, double Io) g))
@@ -101,6 +102,7 @@ internal sealed class ActivityModel : IDisposable
 			Rested(apps, now);
 			try { _net.Update(); } catch { }
 		}
+		try { io = _disks.Read(); } catch { }
 		MemoryFacts m = new MemoryFacts { Size = 64u };
 		GlobalMemoryStatusEx(ref m);
 		return new Reading(apps, count, span > 0.0 ? Math.Clamp(1.0 - idle, 0.0, 1.0) : 0.0, (long)(m.All - m.Free), (long)m.All, io, _net.DownBytesPerSec, _net.UpBytesPerSec);
@@ -383,7 +385,7 @@ internal static class StartupItems
 	// False: Windows did not let it be changed (an entry for all users, without administrator rights).
 	internal static bool Set(Item item, bool on)
 	{
-		if (SettingsStore.ReadOnlyDiagnostics)
+		if (ToolRun.Testing)
 		{
 			return false;
 		}

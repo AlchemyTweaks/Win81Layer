@@ -1,0 +1,763 @@
+#nullable enable
+
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Windows.Media.Editing;
+using Windows.Media.MediaProperties;
+using Windows.Media.Transcoding;
+using Windows.Storage;
+
+namespace Win81Layer;
+
+// --appstest <folder> play: films and sounds made here (the sounds are silence), played without any sound. PLAY_ONLY=text,film,... does a part.
+internal static class PlayDiagnostics
+{
+	private static AppsDiagnostics.Test T = null!;
+
+	private static string Here = "";
+
+	private static readonly uint[] Colours = { 0xFFD02020, 0xFF20B030, 0xFF2040D0, 0xFFD0C020, 0xFFB030B0, 0xFF20B0C0, 0xFFE08020, 0xFF909090 };
+
+	internal static void Run(AppsDiagnostics.Test t)
+	{
+		T = t;
+		PlayEngine.Silent = true;   // before anything else: no sound, and nothing in Windows' media panel
+		FileShell.QaQuiet = true;
+		Here = Path.Combine(t.Out, "made");
+		if (Directory.Exists(Here))
+		{
+			Directory.Delete(Here, recursive: true);   // (left by a run that was stopped)
+		}
+		Directory.CreateDirectory(Here);
+		string only = Environment.GetEnvironmentVariable("PLAY_ONLY") ?? "";
+		foreach ((string name, Action what) in new (string, Action)[] { ("text", Texts), ("make", Make), ("sound", Sounds), ("film", Film), ("list", Lists), ("bad", Bad), ("places", Places), ("full", Fulls), ("speed", Speed), ("extra", Extra), ("pictures", Shots) })
+		{
+			if (only.Length == 0 || only.Split(',').Contains(name) || name == "make")
+			{
+				Stopwatch sw = Stopwatch.StartNew();
+				try
+				{
+					what();
+				}
+				catch (Exception ex)
+				{
+					T.Check(name, false, ex.ToString());
+				}
+				foreach (PlayWindow w in SmallApp.All<PlayWindow>().ToArray())
+				{
+					w.Close();
+				}
+				T.Note($"     ({name}: {sw.Elapsed.TotalSeconds:0.0} s)");
+			}
+		}
+		try
+		{
+			Directory.Delete(Here, recursive: true);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			T.Check("all files are free in the end", false, ex.Message);
+		}
+	}
+
+	// ----- subtitles
+
+	private static void Texts()
+	{
+		static string Said(string text) => string.Join(" / ", PlayText.Parse(text).Select(l => $"{l.From.TotalSeconds:0.###}-{l.To.TotalSeconds:0.###} {l.Text.Replace("\n", "|")}"));
+		string plain = "1\r\n00:00:01,000 --> 00:00:02,500\r\nHello\r\nthere\r\n\r\n2\r\n00:01:00,040 --> 00:01:01,000\r\n<i>Away</i> {\\an8}& on\r\n";
+		T.Check("an ordinary file", Said(plain) == "1-2.5 Hello|there / 60.04-61 Away & on", Said(plain));
+		string odd = "\n\n00:00:01.5-->00:00:02\nno number\n2\n0:0:3,2 --> 0:0:2,9\nends before it begins\n\n\n3\n00:00:09,000 --> 00:00:10,000\nfirst\n\nsecond after an empty line\n\n4\nnonsense --> 12\nlost\n\n5\n00:00:05,000 --> 00:00:06,000\n\n6\n00:07,250 --> 00:08,000 position:50%\nno hours\n99";
+		T.Check("a broken one", Said(odd) == "1.5-2 no number / 3.2-5.2 ends before it begins / 7.25-8 no hours|99 / 9-10 first|second after an empty line", Said(odd));
+		T.Check("nothing in it", PlayText.Parse("").Count == 0 && PlayText.Parse("words only\n\nno times").Count == 0);
+		const string greek = "\u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1 \u03ba\u03cc\u03c3\u03bc\u03b5, \u03c4\u03b9 \u03ba\u03ac\u03bd\u03b5\u03b9\u03c2;", russian = "\u0414\u043e\u0431\u0440\u043e\u0435 \u0443\u0442\u0440\u043e, \u043a\u0430\u043a \u0434\u0435\u043b\u0430 \u0443 \u0442\u0435\u0431\u044f", french = "D\u00e9j\u00e0 vu, \u00e7a va tr\u00e8s bien merci beaucoup";
+		List<string> wrong = new List<string>();
+		foreach ((string name, Encoding e, string text) in new[] { ("UTF-8", new UTF8Encoding(false), greek), ("UTF-8 with a mark", new UTF8Encoding(true), greek), ("UTF-16", new UnicodeEncoding(false, true), greek), ("UTF-16 the other way round", new UnicodeEncoding(true, true), greek), ("UTF-16 without a mark", new UnicodeEncoding(false, false), french), ("Greek", CodePagesEncodingProvider.Instance.GetEncoding(1253)!, greek), ("Cyrillic", CodePagesEncodingProvider.Instance.GetEncoding(1251)!, russian), ("Western", CodePagesEncodingProvider.Instance.GetEncoding(1252)!, french) })
+		{
+			string all = $"1\r\n00:00:01,000 --> 00:00:02,000\r\n{text}\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n{text}\r\n";
+			List<PlayText.Line> l = PlayText.Parse(PlayText.Decode(e.GetPreamble().Concat(e.GetBytes(all)).ToArray()));
+			if (l.Count != 2 || l[0].Text != text)
+			{
+				wrong.Add(name + ": " + (l.Count > 0 ? l[0].Text : "nothing"));
+			}
+		}
+		T.Check("encodings", wrong.Count == 0, string.Join("; ", wrong));
+		List<PlayText.Line> two = PlayText.Parse("1\n00:00:01,000 --> 00:00:04,000\na\n\n2\n00:00:02,000 --> 00:00:03,000\nb\n");
+		TimeSpan S(double s) => TimeSpan.FromSeconds(s);
+		T.Check("what is said when", PlayText.At(two, S(0.5)) == ("", S(1)) && PlayText.At(two, S(1)) == ("a", S(2)) && PlayText.At(two, S(2.5)) == ("a\nb", S(3)) && PlayText.At(two, S(3)) == ("a", S(4)) && PlayText.At(two, S(4)) == ("", null));
+		List<PlayText.Line> many = Enumerable.Range(0, 20000).Select(i => new PlayText.Line(S(i), S(i + 0.5), "x")).ToList();
+		Stopwatch sw = Stopwatch.StartNew();
+		for (int i = 0; i < 1000; i++)
+		{
+			PlayText.At(many, S(i * 19.0));
+		}
+		T.Check("found quickly among 20000", sw.Elapsed.TotalMilliseconds < 50.0, $"{sw.Elapsed.TotalMilliseconds * 1000.0 / 1000.0:0.0} us each");
+	}
+
+	// ----- making files
+
+	// Silence, written by hand.
+	private static byte[] Wav(double seconds, int rate = 44100, int bytes = 2)
+	{
+		int n = (int)(seconds * rate) * bytes;
+		byte[] b = new byte[44 + n];
+		"RIFF"u8.CopyTo(b);
+		BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(4), 36 + n);
+		"WAVEfmt "u8.CopyTo(b.AsSpan(8));
+		BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(16), 16);
+		BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(20), 1);
+		BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(22), 1);
+		BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(24), rate);
+		BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(28), rate * bytes);
+		BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(32), (short)bytes);
+		BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(34), (short)(bytes * 8));
+		"data"u8.CopyTo(b.AsSpan(36));
+		BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(40), n);
+		if (bytes == 1)
+		{
+			b.AsSpan(44).Fill(128);
+		}
+		return b;
+	}
+
+	private static string _film = "", _wav = "", _mp3 = "";
+
+	private static void Make()
+	{
+		_wav = Path.Combine(Here, "Silence.wav");
+		File.WriteAllBytes(_wav, Wav(8.0));
+		string music = Path.Combine(Here, "music"), films = Path.Combine(Here, "films");
+		Directory.CreateDirectory(music);
+		Directory.CreateDirectory(films);
+		_film = Path.Combine(films, "Colours 2.mp4");
+		_mp3 = Path.Combine(music, "01 Quiet.mp3");
+		Task made = Task.Run(async () =>
+		{
+			StorageFolder to = await StorageFolder.GetFolderFromPathAsync(films);
+			MediaComposition c = new MediaComposition();
+			foreach (uint k in Colours)
+			{
+				c.Clips.Add(MediaClip.CreateFromColor(Windows.UI.Color.FromArgb(255, (byte)(k >> 16), (byte)(k >> 8), (byte)k), TimeSpan.FromSeconds(1.0)));
+			}
+			c.BackgroundAudioTracks.Add(await BackgroundAudioTrack.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_wav)));
+			MediaEncodingProfile p = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD720p);
+			(p.Video.Width, p.Video.Height, p.Video.Bitrate) = (640u, 360u, 800_000u);
+			TranscodeFailureReason why = await c.RenderToFileAsync(await to.CreateFileAsync("Colours 2.mp4", CreationCollisionOption.ReplaceExisting), MediaTrimmingPreference.Precise, p);
+			if (why != TranscodeFailureReason.None)
+			{
+				throw new InvalidOperationException("the film: " + why);
+			}
+			StorageFolder m = await StorageFolder.GetFolderFromPathAsync(music);
+			PrepareTranscodeResult r = await new MediaTranscoder().PrepareFileTranscodeAsync(await StorageFile.GetFileFromPathAsync(_wav), await m.CreateFileAsync("01 Quiet.mp3", CreationCollisionOption.ReplaceExisting), MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium));
+			if (!r.CanTranscode)
+			{
+				throw new InvalidOperationException("the music: " + r.FailureReason);
+			}
+			await r.TranscodeAsync();
+		});
+		T.Until(() => made.IsCompleted, 30000);
+		T.Check("a film and a piece of music were made", made.IsCompletedSuccessfully, made.Exception?.InnerException?.Message ?? $"{new FileInfo(_film).Length / 1024} KB, {new FileInfo(_mp3).Length / 1024} KB");
+		if (made.IsCompletedSuccessfully)
+		{
+			File.WriteAllBytes(_mp3, Tagged(File.ReadAllBytes(_mp3)));
+		}
+	}
+
+	// Title, artist, album and a picture in front of the music (ID3 2.3).
+	private static byte[] Tagged(byte[] mp3)
+	{
+		MemoryStream all = new MemoryStream();
+		void Put(string id, byte[] data)
+		{
+			all.Write(Encoding.ASCII.GetBytes(id));
+			byte[] n = new byte[6];
+			BinaryPrimitives.WriteInt32BigEndian(n, data.Length);
+			all.Write(n);
+			all.Write(data);
+		}
+		byte[] Words(string s) => new byte[] { 1, 0xFF, 0xFE }.Concat(Encoding.Unicode.GetBytes(s)).ToArray();
+		Put("TIT2", Words("Evening over the hills"));
+		Put("TPE1", Words("The Quiet Ones"));
+		Put("TALB", Words("Nothing to hear"));
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen())
+		{
+			dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xE8, 0xA0, 0x58), Color.FromRgb(0x50, 0x30, 0x60), 70.0), null, new Rect(0.0, 0.0, 500.0, 500.0));
+			dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xFF, 0xE0, 0xA8)), null, new Point(330.0, 190.0), 62.0, 62.0);
+			dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0x38, 0x24, 0x40)), null, new Point(160.0, 560.0), 340.0, 220.0);
+		}
+		RenderTargetBitmap b = new RenderTargetBitmap(500, 500, 96.0, 96.0, PixelFormats.Pbgra32);
+		b.Render(v);
+		JpegBitmapEncoder e = new JpegBitmapEncoder();
+		e.Frames.Add(BitmapFrame.Create(b));
+		MemoryStream pic = new MemoryStream();
+		e.Save(pic);
+		Put("APIC", new byte[] { 0 }.Concat(Encoding.ASCII.GetBytes("image/jpeg")).Concat(new byte[] { 0, 3, 0 }).Concat(pic.ToArray()).ToArray());
+		int size = (int)all.Length, skip = mp3.Length > 10 && mp3[0] == 'I' && mp3[1] == 'D' && mp3[2] == '3' ? 10 + (mp3[6] << 21 | mp3[7] << 14 | mp3[8] << 7 | mp3[9]) : 0;
+		return new byte[] { (byte)'I', (byte)'D', (byte)'3', 3, 0, 0, (byte)(size >> 21 & 127), (byte)(size >> 14 & 127), (byte)(size >> 7 & 127), (byte)(size & 127) }.Concat(all.ToArray()).Concat(mp3.Skip(skip)).ToArray();
+	}
+
+	// ----- helpers
+
+	private static PlayWindow Opened(string[] paths, double w = 940.0, double h = 620.0, bool wait = true)
+	{
+		PlayWindow p = new PlayWindow(paths);
+		T.Show(p, w, h);
+		if (wait)
+		{
+			T.Until(() => p.QaEngine is { Ready: true } || p.QaTrouble.Length > 0, 10000);
+		}
+		return p;
+	}
+
+	// The window as Windows shows it, film and all.
+	private static BitmapSource? Real(nint h)
+	{
+		GetClientRect(h, out Box b);
+		if (b.Right < 2 || b.Bottom < 2)
+		{
+			return null;
+		}
+		nint screen = GetDC(0), dc = CreateCompatibleDC(screen), bmp = CreateCompatibleBitmap(screen, b.Right, b.Bottom), old = SelectObject(dc, bmp);
+		try
+		{
+			if (!PrintWindow(h, dc, 3))   // what is inside, as the compositor has it
+			{
+				return null;
+			}
+			BitmapSource s = Imaging.CreateBitmapSourceFromHBitmap(bmp, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+			s.Freeze();
+			return s;
+		}
+		finally
+		{
+			SelectObject(dc, old);
+			DeleteObject(bmp);
+			DeleteDC(dc);
+			ReleaseDC(0, screen);
+		}
+	}
+
+	private static BitmapSource? Real(Window w) => Real(new WindowInteropHelper(w).Handle);
+
+	private static uint At(BitmapSource? b, double x, double y)
+	{
+		if (b == null)
+		{
+			return 0u;
+		}
+		uint[] one = new uint[1];
+		new FormatConvertedBitmap(b, PixelFormats.Bgr32, null, 0.0).CopyPixels(new Int32Rect(Math.Clamp((int)(x * b.PixelWidth), 0, b.PixelWidth - 1), Math.Clamp((int)(y * b.PixelHeight), 0, b.PixelHeight - 1), 1, 1), one, 4, 0);
+		return one[0] | 0xFF000000u;
+	}
+
+	// Which second of the film is seen in the middle of it; -1: none of them
+	private static int Second(PlayWindow w)
+	{
+		uint c = At(Real(w), 0.35, 0.45);
+		for (int i = 0; i < Colours.Length; i++)
+		{
+			if (Enumerable.Range(0, 3).All(k => Math.Abs((int)(c >> k * 8 & 255) - (int)(Colours[i] >> k * 8 & 255)) < 26))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	private static bool Free(string path)
+	{
+		try
+		{
+			using FileStream f = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+			return true;
+		}
+		catch (IOException)
+		{
+			return false;
+		}
+	}
+
+	private static double Cpu(int ms)
+	{
+		Process me = Process.GetCurrentProcess();
+		TimeSpan t0 = me.TotalProcessorTime;
+		T.Rest(ms);
+		me.Refresh();
+		return (me.TotalProcessorTime - t0).TotalMilliseconds;
+	}
+
+	// ----- the checks
+
+	private static void Sounds()
+	{
+		PlayWindow w = Opened(new[] { _mp3 }, wait: false);
+		T.Until(() => w.QaEngine is { Ready: true } && w.QaFacts != null, 10000);
+		PlayEngine e = w.QaEngine!;
+		T.Check("no sound in the tests", e.Player.IsMuted && e.Player.Volume == 0.0 && !e.Player.CommandManager.IsEnabled);
+		T.Check("music: length and what it is", Math.Abs(e.Duration.TotalSeconds - 8.0) < 0.2 && !e.Video && w.QaFacts is { Title: "Evening over the hills", Artist: "The Quiet Ones", Album: "Nothing to hear", Shown: not null } && w.Title == "Evening over the hills", $"{e.Duration.TotalSeconds:0.00} s; {w.QaFacts?.Title}, {w.QaFacts?.Artist}, {w.QaFacts?.Album}, picture {w.QaFacts?.Picture?.Length / 1024} KB");
+		T.Check("for Windows' media panel", e.QaNames == ("Evening over the hills", "The Quiet Ones"), e.QaNames.ToString());
+		T.Until(() => e.Position.TotalSeconds > 0.3, 4000);
+		T.Check("it plays at once", e.Plays && e.Position.TotalSeconds > 0.3 && w.QaTicks, w.QaTime);
+		w.QaPress(Key.Space);
+		T.Until(() => !e.Plays);
+		T.Rest(150);
+		TimeSpan at = e.Position;
+		T.Rest(400);
+		T.Check("it stands still", e.Position == at && !w.QaTicks, e.Position.ToString());
+		w.QaPress(Key.Right);
+		T.Until(() => !e.Seeking);
+		T.Check("five seconds on", Math.Abs((e.Position - at).TotalSeconds - 5.0) < 0.06, (e.Position - at).TotalSeconds.ToString("0.000"));
+		for (int i = 0; i < 40; i++)
+		{
+			w.Drag(i / 50.0, still: true);
+		}
+		w.Drag(0.25, still: false);
+		T.Until(() => !e.Seeking);
+		T.Rest(100);
+		T.Check("a knob that is pulled about ends where it was left", Math.Abs(e.Position.TotalSeconds - 2.0) < 0.08, e.Position.TotalSeconds.ToString("0.000"));
+		w.SetVolume(0.4);
+		T.Check("the volume is kept, and still no sound", AppsKept.Get("play.volume") == "0.4" && e.Player.IsMuted && e.Player.Volume == 0.0);
+		// fast: the same stretch in half the time
+		foreach (double rate in new[] { 2.0, 0.5 })
+		{
+			e.Seek(TimeSpan.FromSeconds(1.0));
+			T.Until(() => !e.Seeking);
+			w.SetRate(rate);
+			e.Play();
+			T.Until(() => e.Position.TotalSeconds > 1.3);
+			(TimeSpan p0, long t0) = (e.Position, Stopwatch.GetTimestamp());
+			T.Rest(1000);
+			double real = (e.Position - p0).TotalSeconds / Stopwatch.GetElapsedTime(t0).TotalSeconds;
+			T.Check("speed " + rate, Math.Abs(real - rate) < rate * 0.12, real.ToString("0.00"));
+		}
+		w.SetRate(1.0);
+		e.Pause();
+		w.Close();
+		T.Until(() => Free(_mp3), 3000);
+		T.Check("closed: the music is free", Free(_mp3));
+	}
+
+	private static void Film()
+	{
+		File.WriteAllText(Path.ChangeExtension(_film, ".el.srt"), "1\n00:00:02,000 --> 00:00:03,000\nThird second\n\n2\n00:00:05,000 --> 00:00:06,000\nSixth\n");
+		PlayWindow w = Opened(new[] { _film });
+		PlayEngine e = w.QaEngine!;
+		T.Check("a film", e.Video && (e.W, e.H) == (640, 360) && Math.Abs(e.Duration.TotalSeconds - 8.0) < 0.15, $"{e.W} x {e.H}, {e.Duration.TotalSeconds:0.00} s; {w.QaTrouble}");
+		T.Check("its surface", w.QaSurface is { Window: not 0, Trouble: null }, w.QaSurface?.Trouble ?? "");
+		T.Until(() => Second(w) >= 0, 4000);
+		T.Check("it is seen", Second(w) >= 0, $"{At(Real(w), 0.35, 0.45):X8}");
+		w.QaPress(Key.Space);
+		T.Until(() => !e.Plays);
+		List<string> wrong = new List<string>();
+		double most = 0.0;
+		foreach (double s in new[] { 2.5, 6.1, 0.2, 4.96, 5.04, 7.5, 3.3 })
+		{
+			long t0 = Stopwatch.GetTimestamp();
+			e.Seek(TimeSpan.FromSeconds(s));
+			T.Until(() => !e.Seeking, 3000);
+			most = Math.Max(most, Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+			T.Until(() => Second(w) == (int)s, 800);
+			if (Second(w) != (int)s || Math.Abs(e.Position.TotalSeconds - s) > 0.045)
+			{
+				wrong.Add($"{s}: at {e.Position.TotalSeconds:0.000}, second {Second(w)} is seen");
+			}
+		}
+		T.Check("seeking finds the exact place", wrong.Count == 0, string.Join("; ", wrong) + $" {most:0} ms at most");
+		BitmapSource? whole = Real(w);
+		T.Check("kept in proportion, black only beside it", (At(whole, 0.005, 0.45) & 0xFFFFFF) == 0u && (At(whole, 0.035, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.965, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.995, 0.45) & 0xFFFFFF) == 0u, $"{At(whole, 0.005, 0.45):X8} {At(whole, 0.035, 0.45):X8}");
+		double idle = Cpu(1500);
+		T.Check("nothing is done while it stands still", idle < 60.0 && !w.QaTicks, $"{idle:0} ms of a processor in 1.5 s");
+
+		// subtitles beside it
+		e.Seek(TimeSpan.FromSeconds(2.4));
+		T.Until(() => w.QaSaid == "Third second", 2000);
+		T.Check("the subtitles beside it", w.QaSaid == "Third second" && w.QaWords is { IsVisible: true }, w.QaSaid);
+		if (w.QaWords is { } words)
+		{
+			Rect at = new Rect(w.Left, w.Top, w.ActualWidth, w.ActualHeight);
+			T.Check("they lie in the film and take no clicks", at.Contains(new Rect(words.Left, words.Top, words.ActualWidth, words.ActualHeight)) && !words.IsActive, $"{words.Left:0},{words.Top:0} {words.ActualWidth:0} x {words.ActualHeight:0}");
+			double before = words.Left;
+			w.Left += 40.0;
+			T.Rest(50);
+			T.Check("and go with the window", Math.Abs(words.Left - before - 40.0) < 1.0);
+		}
+		if (Real(w) is BitmapSource real)
+		{
+			T.Save(real, "real");
+		}
+		e.Seek(TimeSpan.FromSeconds(3.5));
+		T.Until(() => w.QaSaid.Length == 0, 2000);
+		T.Check("and go when they are over", w.QaSaid.Length == 0 && w.QaWords is not { IsVisible: true });
+
+		// another look while it plays
+		e.Play();
+		SmallApp.Restyle();
+		T.Rest(300);
+		T.Check("another look in the middle of a film", e.Plays && Second(w) >= 0, Second(w).ToString());
+
+		// to the end
+		w.QaRepeat("");
+		bool ended = false;
+		w.QaCame = what => ended |= what == "ended";
+		e.Seek(TimeSpan.FromSeconds(7.6));
+		T.Until(() => ended, 5000);
+		T.Rest(150);
+		T.Check("at the end it stops", ended && !e.Plays && !w.QaTicks, w.QaTime);
+		w.QaPress(Key.Space);
+		T.Until(() => e.Plays && e.Position.TotalSeconds is > 0.05 and < 2.0, 3000);
+		T.Check("and begins again", e.Plays && e.Position.TotalSeconds < 2.0, e.Position.ToString());
+		ended = false;
+		w.QaRepeat("one");
+		e.Seek(TimeSpan.FromSeconds(7.6));
+		T.Until(() => ended, 5000);
+		T.Until(() => e.Plays && e.Position.TotalSeconds < 2.0, 3000);
+		T.Check("over and over", e.Plays && e.Position.TotalSeconds < 2.0, e.Position.ToString());
+		w.QaRepeat("");
+		WeakReference held = new WeakReference(e);
+		e = null!;
+		double close = Ms(w.Close);
+		T.Until(() => Free(_film), 3000);
+		T.Check("closed: the film is free", Free(_film), $"closing took {close:0} ms");
+		File.Delete(Path.ChangeExtension(_film, ".el.srt"));
+	}
+
+	private static double Ms(Action act)
+	{
+		long t0 = Stopwatch.GetTimestamp();
+		act();
+		return Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+	}
+
+	private static void Lists()
+	{
+		string dir = Path.Combine(Here, "list");
+		Directory.CreateDirectory(dir);
+		foreach (string n in new[] { "Track 10.wav", "Track 2.wav", "track 1.wav" })
+		{
+			File.WriteAllBytes(Path.Combine(dir, n), Wav(1.2, 8000, 1));
+		}
+		File.Copy(_film, Path.Combine(dir, "Track 3.mp4"));
+		File.WriteAllText(Path.Combine(dir, "notes.txt"), "x");
+		PlayWindow w = Opened(new[] { Path.Combine(dir, "Track 2.wav") });
+		T.Until(() => w.QaAll.Count > 1);
+		T.Check("the others of its kind in its folder", string.Join("|", w.QaAll.Select(Path.GetFileName)) == "track 1.wav|Track 2.wav|Track 10.wav", string.Join("|", w.QaAll.Select(Path.GetFileName)));
+		T.Until(() => w.QaPath.EndsWith("Track 10.wav") && w.QaEngine!.Plays, 6000);
+		T.Check("the next one follows by itself", w.QaPath.EndsWith("Track 10.wav"), w.Title);
+		T.Until(() => !w.QaEngine!.Plays && w.QaEngine.Position.TotalSeconds > 1.0, 6000);
+		T.Check("after the last one it is quiet", w.QaPath.EndsWith("Track 10.wav") && !w.QaEngine!.Plays);
+		w.QaPress(Key.PageDown);
+		T.Until(() => w.QaPath.EndsWith("track 1.wav") && w.QaEngine!.Ready, 4000);
+		T.Check("asked for: the first one again", w.QaPath.EndsWith("track 1.wav"));
+		w.QaRepeat("all");
+		w.QaPress(Key.PageUp);
+		T.Until(() => w.QaPath.EndsWith("Track 10.wav") && w.QaEngine!.Ready, 4000);
+		T.Until(() => w.QaPath.EndsWith("track 1.wav"), 6000);
+		T.Check("the whole list over and over", w.QaPath.EndsWith("track 1.wav"), w.QaPath);
+		w.QaRepeat("");
+		w.Take(new[] { dir });
+		T.Until(() => w.QaAll.Count == 4, 4000);
+		T.Check("a folder that is dropped", string.Join("|", w.QaAll.Select(Path.GetFileName)) == "track 1.wav|Track 2.wav|Track 3.mp4|Track 10.wav", string.Join("|", w.QaAll.Select(Path.GetFileName)));
+		w.SetShuffle(true);
+		T.Check("shuffled: each of them once, this one first", w.QaOrder.OrderBy(i => i).SequenceEqual(Enumerable.Range(0, 4)) && w.QaAll[w.QaOrder[0]] == w.QaPath, string.Join(",", w.QaOrder));
+		w.SetShuffle(false);
+		w.Take(new[] { Path.Combine(dir, "Track 10.wav"), Path.Combine(dir, "track 1.wav") });
+		T.Until(() => w.QaAll.Count == 2, 4000);
+		T.Check("several files: these, as they were given", w.QaPath.EndsWith("Track 10.wav") && w.QaAll[1].EndsWith("track 1.wav"));
+		w.List();
+		w.UpdateLayout();
+		T.Check("the list", w.QaRows is { ActualHeight: > 100.0 });
+		w.List();
+		w.Close();
+		T.Until(() => w.QaEngine == null);
+		string many = Path.Combine(Here, "many");
+		Directory.CreateDirectory(many);
+		byte[] one = Wav(0.5, 8000, 1);
+		for (int i = 1; i <= 800; i++)
+		{
+			File.WriteAllBytes(Path.Combine(many, $"Song {i}.wav"), one);
+		}
+		AppsKept.Set("play.list", "1");
+		w = Opened(new[] { Path.Combine(many, "Song 400.wav") });
+		w.QaEngine?.Pause();
+		T.Until(() => w.QaAll.Count == 800);
+		w.Rested();
+		T.Check("800 in the list: only what is seen is drawn", w.QaRows is { QaDrawn: > 5 and < 40 }, w.QaRows?.QaDrawn.ToString() ?? "no list");
+		AppsKept.Set("play.list", null);
+		w.Close();
+	}
+
+	private static void Rested(this PlayWindow w)
+	{
+		w.UpdateLayout();
+		T.Rest(120);
+	}
+
+	private static void Bad()
+	{
+		string empty = Path.Combine(Here, "empty.mp4"), noise = Path.Combine(Here, "noise.mp4"), half = Path.Combine(Here, "half.mkv");
+		File.WriteAllBytes(empty, Array.Empty<byte>());
+		File.WriteAllBytes(noise, Enumerable.Range(0, 60000).Select(i => (byte)(i * 31 + i / 7)).ToArray());
+		File.WriteAllBytes(half, File.ReadAllBytes(_film).Take(3000).ToArray());
+		List<string> said = new List<string>();
+		foreach (string p in new[] { empty, noise, half, Path.Combine(Here, "not there.mp3") })
+		{
+			PlayWindow w = Opened(new[] { p }, 700.0, 480.0);
+			said.Add(w.QaTrouble);
+			if (p == noise)
+			{
+				w.Take(new[] { _mp3 });
+				T.Until(() => w.QaEngine is { Ready: true }, 6000);
+				T.Check("after a broken one another one plays", w.QaTrouble.Length == 0 && w.QaEngine!.Ready);
+			}
+			w.Close();
+		}
+		T.Check("what cannot be played is told in words", said.All(s => s.Length > 10), string.Join(" / ", said));
+		T.Check("names of codecs", PlayEngine.Codec("HEVC") == "HEVC (H.265)" && PlayEngine.Codec("{00002001-0000-0010-8000-00AA00389B71}") == "DTS" && PlayEngine.Codec("{12345678-0000-0010-8000-00AA00389B71}").StartsWith("a kind"));
+		// closed before it was ready
+		PlayWindow quick = new PlayWindow(new[] { _film });
+		T.Show(quick, 700.0, 480.0);
+		quick.Close();
+		T.Until(() => Free(_film), 4000);
+		T.Check("closed before it was ready", Free(_film));
+	}
+
+	private static void Places()
+	{
+		string dir = Path.Combine(Here, "long");
+		Directory.CreateDirectory(dir);
+		string talk = Path.Combine(dir, "Talk.wav");
+		File.WriteAllBytes(talk, Wav(780.0, 8000, 1));
+		PlayWindow w = Opened(new[] { talk });
+		PlayEngine e = w.QaEngine!;
+		e.Seek(TimeSpan.FromSeconds(300.0));
+		T.Until(() => !e.Seeking);
+		w.Close();
+		T.Check("where one stopped is kept", w.QaPlaces.Contains("Talk.wav<300"), w.QaPlaces);
+		w = Opened(new[] { talk });
+		T.Until(() => w.QaEngine!.Position.TotalSeconds > 290.0 && w.QaNoted != null, 3000);
+		if (w.QaNoted != null)
+		{
+			T.Save(T.Shot(w.QaNoted), "note");
+		}
+		T.Check("and it goes on there", w.QaEngine!.Position.TotalSeconds is > 299.0 and < 306.0, w.QaEngine.Position + (w.QaNoted != null ? ", and says so" : ", and says nothing"));
+		w.QaEngine.Seek(TimeSpan.FromSeconds(770.0));
+		T.Until(() => !w.QaEngine.Seeking);
+		w.Close();
+		T.Check("one that was heard to the end begins anew", w.QaPlaces.Length == 0, w.QaPlaces);
+	}
+
+	private static void Fulls()
+	{
+		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1600, 900);
+		try
+		{
+			File.WriteAllText(Path.ChangeExtension(_film, ".srt"), "1\n00:00:02,000 --> 00:00:03,000\nA line that is said in full screen\n");
+			PlayWindow w = Opened(new[] { _film });
+			PlayEngine e = w.QaEngine!;
+			w.QaPress(Key.Space);
+			T.Until(() => !e.Plays);
+			e.Seek(TimeSpan.FromSeconds(2.5));
+			T.Until(() => w.QaSaid.Length > 0);
+			(double W, double H) was = (w.ActualWidth, w.ActualHeight);
+			w.QaPress(Key.F);
+			T.Rest(250);
+			nint h = new WindowInteropHelper(w).Handle;
+			BitmapSource? b = Real(w);
+			T.Check("full screen: the film and nothing else", w.QaFull && PhotosFull.Has(h) && b is { PixelWidth: 1600, PixelHeight: 900 } && Second(w) == 2 && At(b, 0.01, 0.01) == At(b, 0.99, 0.99) && (At(b, 0.01, 0.01) & 0xFF) > 150u, $"{b?.PixelWidth} x {b?.PixelHeight}, corners {At(b, 0.01, 0.01):X8} {At(b, 0.99, 0.99):X8}");
+			T.Check("with its bar above it", w.QaOver is { IsVisible: true, Topmost: true, IsActive: false });
+			if (b != null)
+			{
+				T.Save(b, "full");
+			}
+			if (w.QaOver != null)
+			{
+				T.Save(T.Shot(w.QaOver), "full-bar");
+			}
+			if (w.QaWords != null)
+			{
+				T.Save(T.Shot(w.QaWords), "full-words");
+			}
+			T.Until(() => w.QaOver is { IsVisible: false }, 4000);
+			T.Check("the bar goes after a while", w.QaOver is { IsVisible: false });
+			SmallApp.Restyle();
+			T.Rest(200);
+			T.Check("another look in full screen", w.QaFull && Second(w) == 2, Second(w).ToString());
+			w.QaPress(Key.Escape);
+			T.Rest(250);
+			T.Check("and back", !w.QaFull && !w.Topmost && !PhotosFull.Has(h) && Math.Abs(w.ActualWidth - was.W) < 1.0 && Math.Abs(w.ActualHeight - was.H) < 1.0 && Second(w) == 2, $"{w.ActualWidth:0} x {w.ActualHeight:0}, second {Second(w)}");
+			w.Small();
+			T.Rest(200);
+			T.Check("a small window on top", w.Topmost && Math.Abs(w.ActualWidth - 400.0) < 1.0 && Second(w) == 2, $"{w.ActualWidth:0} x {w.ActualHeight:0}");
+			if (Real(w) is BitmapSource s)
+			{
+				T.Save(s, "small");
+			}
+			w.QaPress(Key.Escape);
+			T.Rest(100);
+			T.Check("and large again", !w.Topmost && Math.Abs(w.ActualWidth - was.W) < 1.0);
+			w.Full();
+			w.Close();
+			T.Check("closed while it fills the screen", !PhotosFull.Has(h));
+		}
+		finally
+		{
+			PhotosFull.QaScreen = null;
+			File.Delete(Path.ChangeExtension(_film, ".srt"));
+		}
+	}
+
+	// Files of other makers, when somebody put some there (PLAY_EXTRA: a folder; their sound has to be silence as well).
+	private static void Extra()
+	{
+		if (Environment.GetEnvironmentVariable("PLAY_EXTRA") is not { Length: > 0 } dir || !Directory.Exists(dir))
+		{
+			return;
+		}
+		foreach (string f in Directory.GetFiles(dir).Where(PlayFacts.Known))
+		{
+			PlayWindow w = Opened(new[] { f });
+			PlayEngine? e = w.QaEngine;
+			T.Until(() => w.QaNoted != null || w.QaSaid.Length > 0, 1200);
+			T.Note($"     {Path.GetFileName(f)}: {(w.QaTrouble.Length > 0 ? w.QaTrouble : $"{e!.W} x {e.H}, {e.Duration.TotalSeconds:0.0} s, sound: {string.Join(", ", e.Sounds.Select(t => t.Name))}; subtitles: {string.Join(", ", e.Texts.Select(t => t.Name))}; lacks: {e.Lacks}")}; said: {w.QaSaid}");
+			if (e is { Ready: true } && e.Texts.Count > 1)
+			{
+				w.TextOf(e.Texts[1].Index);
+				T.Until(() => w.QaSaid.Contains("English"), 1500);
+				T.Check("the other subtitles of the film", w.QaSaid == "One in English", w.QaSaid);
+				e.Sound = 1;
+				T.Rest(200);
+				T.Check("the other sound of the film", e.Sound == 1 && e.Plays);
+			}
+			w.Close();
+		}
+	}
+
+	private static void Speed()
+	{
+		PlayWindow.Rehearse();
+		T.Note($"     made and laid out without being shown, second time: {Ms(PlayWindow.Rehearse):0} ms");
+		for (int i = 0; i < 4; i++)
+		{
+			string path = i % 2 == 0 ? _film : _mp3;
+			long t0 = Stopwatch.GetTimestamp();
+			PlayWindow w = new PlayWindow(new[] { path });
+			double made = Stopwatch.GetElapsedTime(t0).TotalMilliseconds, opened = 0.0;
+			w.QaCame = what => opened = opened == 0.0 && what == "opened" ? Stopwatch.GetElapsedTime(t0).TotalMilliseconds : opened;
+			(w.WindowStartupLocation, w.Left, w.Top, w.ShowActivated, w.ShowInTaskbar) = (WindowStartupLocation.Manual, -6000.0, -6000.0, false, false);
+			w.Show();
+			double shown = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+			T.Until(() => opened > 0.0, 8000);
+			if (path == _film)
+			{
+				T.Until(() => Second(w) >= 0, 3000);
+			}
+			double seen = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+			T.Check($"{(path == _film ? "a film" : "music")}, time {i / 2 + 1}", opened > 0.0 && opened < 2000.0, $"window made {made:0} ms, shown {shown:0} ms, opened {opened:0} ms" + (path == _film ? $", seen {seen:0} ms" : "") + $", closed in {Ms(w.Close):0} ms");
+		}
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
+		T.Rest(300);
+		// (the first few fill what Windows keeps for the next player; what counts is that it does not go on growing)
+		List<long> mb = new List<long>();
+		int times = int.TryParse(Environment.GetEnvironmentVariable("PLAY_TIMES"), out int asked) ? asked : 4;
+		for (int round = 0; round < 3; round++)
+		{
+			for (int i = 0; i < times; i++)
+			{
+				PlayWindow w = Opened(new[] { _film }, 800.0, 560.0);
+				w.Close();
+				T.Until(() => Free(_film), 2000);
+				T.Rest(40);
+			}
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+			T.Rest(400);
+			mb.Add(Process.GetCurrentProcess().PrivateMemorySize64 >> 20);
+		}
+		T.Check("opened and closed again and again: nothing stays", mb[2] < mb[1] + 12, $"after {times}, {2 * times} and {3 * times} films: {string.Join(", ", mb)} MB; {Process.GetCurrentProcess().HandleCount} handles");
+	}
+
+	private static void Shots()
+	{
+		string dir = Path.GetDirectoryName(_mp3)!;
+		foreach (string n in new[] { "02 A longer name that does not fit into the list at all.mp3", "03 Rain.mp3", "04 Late.mp3" })
+		{
+			File.Copy(_mp3, Path.Combine(dir, n), overwrite: true);
+		}
+		void Still(Window w)
+		{
+			PlayWindow p = (PlayWindow)w;
+			T.Until(() => p.QaEngine is { Ready: true } && p.QaFacts != null || p.QaTrouble.Length > 0, 8000);
+			p.QaEngine?.Pause();
+			if (p.QaEngine is { Ready: true })
+			{
+				p.Drag(0.4, still: false);
+			}
+			T.Until(() => p.QaEngine is null or { Plays: false, Seeking: false });
+			T.Rest(60);
+		}
+		T.Pictures((kind, glass) => new PlayWindow(new[] { _mp3 }, kind, glass), Still, 940.0, 620.0, "music");
+		AppsKept.Set("play.list", "1");
+		T.Pictures((kind, glass) => new PlayWindow(new[] { _film }, kind, glass), w =>
+		{
+			Still(w);
+			((PlayWindow)w).SetRate(1.5);
+			T.Rest(60);
+			if (((PlayWindow)w).Kind is StyleKind.Mac or StyleKind.Windows11 && Real(w) is BitmapSource b)
+			{
+				T.Save(b, "film-real-" + ((PlayWindow)w).Kind + (((PlayWindow)w).L.Dark ? "-dark" : "-light"));
+			}
+		}, 940.0, 620.0, "film");
+		T.Pictures((kind, glass) => new PlayWindow(new[] { _mp3 }, kind, glass), Still, 620.0, 420.0, "list");
+		AppsKept.Set("play.list", null);
+		T.Pictures((kind, glass) => new PlayWindow(Array.Empty<string>(), kind, glass), w => T.Rest(50), 620.0, 420.0, "empty");
+		string bad = Path.Combine(Here, "Holiday.mp4");
+		File.WriteAllText(bad, "no film at all");
+		T.Pictures((kind, glass) => new PlayWindow(new[] { bad }, kind, glass), w => T.Until(() => ((PlayWindow)w).QaTrouble.Length > 0, 8000), 400.0, 330.0, "trouble");
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct Box { public int Left, Top, Right, Bottom; }
+
+	[DllImport("user32.dll")]
+	private static extern bool GetClientRect(nint window, out Box at);
+
+	[DllImport("user32.dll")]
+	private static extern bool PrintWindow(nint window, nint dc, uint how);
+
+	[DllImport("user32.dll")]
+	private static extern nint GetDC(nint window);
+
+	[DllImport("user32.dll")]
+	private static extern int ReleaseDC(nint window, nint dc);
+
+	[DllImport("gdi32.dll")]
+	private static extern nint CreateCompatibleDC(nint dc);
+
+	[DllImport("gdi32.dll")]
+	private static extern nint CreateCompatibleBitmap(nint dc, int w, int h);
+
+	[DllImport("gdi32.dll")]
+	private static extern nint SelectObject(nint dc, nint what);
+
+	[DllImport("gdi32.dll")]
+	private static extern bool DeleteObject(nint what);
+
+	[DllImport("gdi32.dll")]
+	private static extern bool DeleteDC(nint dc);
+}

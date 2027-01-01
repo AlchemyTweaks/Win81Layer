@@ -200,7 +200,7 @@ internal sealed class FileSide : FrameworkElement
 				t.Draw(dc, pad + (_look.Mac ? 8.0 : 24.0), y + Math.Round((r.H - t.Height) / 2.0));
 				if (!_look.Mac)
 				{
-					OneLine star = new OneLine("\uE734", _look.Signs, 13.0, _look.Accent, dpi);
+					OneLine star = new OneLine("\uE734", _look.Signs, 13.0, _look.Sign, dpi);
 					star.Draw(dc, pad + 5.0, y + Math.Round((r.H - star.Height) / 2.0));
 				}
 				continue;
@@ -226,9 +226,23 @@ internal sealed class FileSide : FrameworkElement
 			Brush ink = on ? _look.SidePickedInk : _look.SideInk;
 			if (_look.Mac)
 			{
-				OneLine sign = SignOf(r.Sign, on, dpi);
-				sign.Draw(dc, Math.Round(x + (18.0 - sign.Width) / 2.0), Math.Round(middle - sign.Height / 2.0));
-				x += 25.0;
+				if (_look.SidePictures && r.Entry != null)
+				{
+					if (_pictures.Of(r.Entry, (int)Math.Round(18.0 * dpi)) is ImageSource own)
+					{
+						dc.DrawImage(own, new Rect(x, Math.Round(middle - 9.0), 18.0, 18.0));
+					}
+				}
+				else if (_look.SignPen != null)
+				{
+					FilesSigns.Draw(dc, r.Entry?.Role, new Point(Math.Round(x), Math.Round(middle - 9.0)), _look.Sign, _look.SignPen);
+				}
+				else
+				{
+					OneLine sign = SignOf(r.Sign, on, dpi);
+					sign.Draw(dc, Math.Round(x + (18.0 - sign.Width) / 2.0), Math.Round(middle - sign.Height / 2.0));
+				}
+				x += 26.0;
 			}
 			else
 			{
@@ -264,7 +278,7 @@ internal sealed class FileSide : FrameworkElement
 	{
 		if (!_signs.TryGetValue((c, on), out OneLine? l))
 		{
-			_signs[(c, on)] = l = new OneLine(c.ToString(), _look.Signs, 15.0, _look.Pal.HighContrast ? on ? _look.SidePickedInk : _look.SideInk : _look.Accent, dpi);
+			_signs[(c, on)] = l = new OneLine(c.ToString(), _look.Signs, 15.0, _look.Pal.HighContrast ? on ? _look.SidePickedInk : _look.SideInk : _look.Sign, dpi);
 		}
 		return l;
 	}
@@ -1480,7 +1494,7 @@ internal sealed class FileZoom : FrameworkElement
 		double w = ActualWidth, y = Math.Round(ActualHeight / 2.0), x = Math.Round(6.0 + (w - 12.0) * _at / (Sizes.Length - 1));
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, ActualHeight));
 		dc.DrawRoundedRectangle(_look.Pal.ScrollThumb, null, new Rect(4.0, y - 1.5, w - 8.0, 3.0), 1.5, 1.5);
-		dc.DrawRoundedRectangle(_look.Accent, null, new Rect(4.0, y - 1.5, x - 4.0, 3.0), 1.5, 1.5);
+		dc.DrawRoundedRectangle(_look.Sign, null, new Rect(4.0, y - 1.5, x - 4.0, 3.0), 1.5, 1.5);
 		if (_look.Kind is StyleKind.Windows81 or StyleKind.Windows7)
 		{
 			dc.DrawRectangle(_look.Ink, null, new Rect(x - 3.0, y - 6.0, 6.0, 12.0));

@@ -160,7 +160,7 @@ internal sealed class ModeCard : Window
 		if (PresentationSource.FromVisual(this)?.CompositionTarget is CompositionTarget target)
 		{
 			double sx = target.TransformToDevice.M11, sy = target.TransformToDevice.M22;
-			bool below = TaskbarWindow.WantsMenuBar(SettingsStore.FastSnapshot) || SettingsStore.FastSnapshot is { TaskbarEnabled: true, TaskbarPosition: "Top" };
+			bool below = TaskbarWindow.TwoBars(SettingsStore.FastSnapshot) || SettingsStore.FastSnapshot is { TaskbarEnabled: true, TaskbarPosition: "Top" };
 			Left = Math.Round((screen.Bounds.Left + screen.Bounds.Width / 2.0) / sx - ActualWidth / 2.0);
 			Top = below ? Math.Max(screen.WorkingArea.Top / sy, screen.Bounds.Top / sy + TaskbarWindow.MenuHeight) + 8.0 : screen.Bounds.Top / sy + 14.0;
 			_card.TakeGlass(new System.Drawing.Rectangle((int)Math.Round(Left * sx), (int)Math.Round(Top * sy), (int)Math.Round(_card.ActualWidth * sx), (int)Math.Round(_card.ActualHeight * sy)));

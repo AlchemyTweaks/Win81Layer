@@ -228,6 +228,18 @@ internal static partial class SeasonalDiagnostics
 			List<ServiceTable.Service> services = ServiceTable.Read();
 			n.Check("services", services.Count > 100 && services.Any(s => s.Name == "Dnscache" && s.State == 4 && s.Pid != 0u && s.Title.Length > 0 && s.Path.Contains("svchost")), services.Count + ", " + services.Count(s => s.State == 4) + " running, " + sw.ElapsedMilliseconds + " ms; starts: " + string.Join(", ", services.GroupBy(s => s.Start).Select(g => g.Key + " " + g.Count())));
 			List<UserSessions.Session> users = UserSessions.Read();
+			sw.Restart();
+			List<ServiceTable.Service> drivers = ServiceTable.Read(true);
+			double allDrivers = sw.Elapsed.TotalMilliseconds;
+			ServiceTable.Service? tcp = drivers.Find(d => d.Name.Equals("Tcpip", StringComparison.OrdinalIgnoreCase));
+			n.Check("drivers", drivers.Count > 150 && drivers.All(d => d.Driver) && tcp is { State: 4 } && tcp.OfWindows && tcp.File.EndsWith("tcpip.sys", StringComparison.OrdinalIgnoreCase) && File.Exists(tcp.File),
+				$"{drivers.Count} drivers, {drivers.Count(d => d.State == 4)} running, {drivers.Count(d => !d.OfWindows)} not of Windows, {drivers.Count(d => d.State == 4 && !File.Exists(d.File))} running without a file found; {allDrivers:0} ms");
+			n.Check("files of services", ServiceTable.FileOf("\"C:\\a b\\c.exe\" -k x", "s", false) == @"C:\a b\c.exe" && ServiceTable.FileOf(@"C:\a b\c.exe -k x", "s", false) == @"C:\a b\c.exe"
+				&& ServiceTable.FileOf("", "tdx", true).EndsWith(@"\System32\drivers\tdx.sys", StringComparison.OrdinalIgnoreCase) && ServiceTable.FileOf(@"\SystemRoot\System32\drivers\x.sys", "x", true).EndsWith(@":\Windows\System32\drivers\x.sys", StringComparison.OrdinalIgnoreCase)
+				&& ServiceTable.FileOf(@"\??\C:\x\y.sys", "y", true) == @"C:\x\y.sys");
+			n.Check("left alone", ServiceTable.Fixed(services.Find(s => s.Name == "RpcSs")!) != null && ServiceTable.Fixed(tcp!) != null && services.Count(s => ServiceTable.Fixed(s) == null) > 60, services.Count(s => ServiceTable.Fixed(s) == null) + " can be changed");
+			ServiceTable.Service byHand = services.First(s => ServiceTable.Fixed(s) == null && s.Start == "By hand");
+			n.Check("tests change nothing", ServiceTable.SetStart(byHand, ServiceTable.Starts.Off) != null && ServiceTable.Read().Find(s => s.Name == byHand.Name)!.Start == "By hand" && !ServiceTable.Before().ContainsKey(byHand.Name));
 			n.Check("users", users.Any(u => u.Id == UserSessions.Mine && u.User.Length > 0), string.Join(", ", users.Select(u => u.Id + " " + u.StateName)));
 
 			// the parts of the PC

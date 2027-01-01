@@ -561,9 +561,9 @@ public static class TaskbarWorkArea
 	{
 		try
 		{
-			if (!ScreenRoom.On(SettingsStore.Current))
+			if (!TaskbarWindow.AnyMakesRoom(SettingsStore.Current))
 			{
-				ScreenRoom.GiveBack();
+				ScreenRoom.GiveBack();   // (no bar asks any more which screens are taken)
 			}
 			EnumWindows(delegate(nint window, nint _)
 			{

@@ -83,6 +83,18 @@ internal static class FilesDiagnostics
 					Frames.LeaveOthers = args.Contains("old");
 					Stuck(args[at + 3], args.Contains("one"));
 					break;
+				case "parts":
+					Parts(args.Contains("card"));
+					break;
+				case "moves":
+					Moves();
+					break;
+				case "cards":
+					Cards(args[at + 3]);
+					break;
+				case "real":
+					Real(args[at + 3], args.Contains("card"), args.Contains("away"), args.Contains("shell"));
+					break;
 				case "speed":
 					Speed(at + 3 < args.Length ? args[at + 3] : null);
 					break;
@@ -653,6 +665,11 @@ internal static class FilesDiagnostics
 			// words
 			w.QaSearch.Text = "report";
 			Check(n + "search", Until(() => w.QaFinding && w.QaFoundDone) && w.QaList.Count == 4, $"{w.QaList.Count}: {Names(w)}");
+			// typed on: what was found for the old words does not stay under the new ones
+			w.QaSearch.Text = "report zz";
+			Check(n + "search-on", Until(() => w.QaList.Count == 0) && Until(() => w.QaFoundDone), $"{w.QaList.Count}: {Names(w)}");
+			w.QaSearch.Text = "report";
+			Until(() => w.QaFoundDone && w.QaList.Count == 4);
 			w.QaSearch.Text = "";
 			Check(n + "search-end", Until(() => !w.QaFinding && w.QaList.Count == 16));
 			// tabs
@@ -681,6 +698,25 @@ internal static class FilesDiagnostics
 					double next = w.QaColumnWidth(had), fits = w.QaColumnFits(had - 1), least = w.QaColumnWidth(had - 1, 10.0);
 					Check(n + "column-width", first == 226.0 && wide == 310.0 && last == 226.0 && next == 310.0 && FilesKept.Get("column width") == "120" && least == 120.0, $"{first} {wide} {last} {next} {least}");
 					Check(n + "column-fits", fits is > 130.0 and < 560.0, fits.ToString());
+					// more columns than fit: a bar below them moves the row
+					for (int i = 0; i <= had; i++)
+					{
+						w.QaColumnWidth(i, 520.0);
+					}
+					bool bar = Until(() => w.QaColumnsAt.Most > 0.0 && w.QaColumnsAt.Bar);
+					Rest(400);   // (the newest column has come into view)
+					w.QaColumnsBar(0.0);
+					bool begin = Until(() => w.QaColumnsAt.At == 0.0);
+					w.QaColumnsBy(200.0);
+					bool by = Until(() => Math.Abs(w.QaColumnsAt.At - Math.Min(200.0, w.QaColumnsAt.Most)) < 1.5);
+					w.QaColumnsBar(w.QaColumnsAt.Most);
+					bool end = Until(() => Math.Abs(w.QaColumnsAt.At - w.QaColumnsAt.Most) < 1.5);
+					string stood = w.QaColumnsAt.ToString();
+					Save(Shot(w, 1.0), Path.Combine(_out, n + "columns-bar.png"));
+					w.QaColumnsAll();
+					double each = Math.Max(120.0, w.QaColumnsRoom / w.QaColumns);
+					bool all = Until(() => Enumerable.Range(0, w.QaColumns).All(i => Math.Abs(w.QaColumnWidth(i) - each) < 1.0) && w.QaColumnsAt.Bar == w.QaColumnsAt.Most > 0.5);
+					Check(n + "columns-bar", bar && begin && by && end && all, $"{bar} {begin} {by} {end} {all}; {stood}, {w.QaColumnsAt}");
 					FilesKept.Set("column width", null);
 					w.Up();
 					Until(() => w.QaColumns == had);
@@ -705,6 +741,48 @@ internal static class FilesDiagnostics
 		Directory.Delete(gone, recursive: true);
 		Check("folder-gone", Until(() => g.Place == Path.Combine(root, "Drafts")), g.Place);
 		g.Close();
+		Rest(30);
+		Open_();
+	}
+
+	// A folder whose subfolder stands open, in the columns of one window and in another window, is renamed and deleted all the
+	// same, and what is made next belongs to the folder that is left.
+	private static void Open_()
+	{
+		string top = Path.Combine(Made("window-columns"), "Columns"), a = Path.Combine(top, "First"), b = Path.Combine(top, "Second");
+		Directory.CreateDirectory(Path.Combine(a, "Inner", "Deep"));
+		FilesWindow other = Show(Path.Combine(a, "Inner", "Deep"), StyleKind.Mac), w = Show(top, StyleKind.Mac);
+		w.QaManner = w.QaManner with { View = FileView.Columns };
+		Until(() => w.QaColumns >= 1 && w.QaList.Count == 1);
+		int had = w.QaColumns;
+		w.QaList.Pick("First", show: true);
+		Until(() => w.QaColumns == had + 1 && w.QaColumn(had).Count == 1);
+		w.QaColumn(had).Pick("Inner", show: true);
+		Until(() => w.QaColumns == had + 2);
+		Rest(400);   // (every folder is watched now)
+		string? trouble = FileShell.TryRename(a, "Second");
+		bool renamed = trouble == null && Directory.Exists(b) && !Directory.Exists(a);
+		bool left = Until(() => w.QaColumns == had && w.Place == top);
+		Check("columns-rename-open", renamed && left, $"{trouble ?? "renamed"}; {w.QaColumns} of {had}, {w.Place}");
+		Until(() => w.QaColumn(had - 1).Data.All.Any(e => e.Name == "Second"));
+		w.QaColumn(had - 1).Pick("Second", show: true);
+		Until(() => w.QaColumns == had + 1 && w.QaColumn(had).Count == 1);
+		w.QaColumn(had).Pick("Inner", show: true);
+		Until(() => w.QaColumns == had + 2);
+		Rest(400);
+		Exception? no = null;
+		FileWatch.Without(new[] { b }, delegate
+		{
+			try { Directory.Move(b, Path.Combine(Path.GetDirectoryName(top)!, "Away")); } catch (Exception ex) { no = ex; }
+		});
+		left = Until(() => w.QaColumns == had && w.Place == top);
+		Check("columns-gone", no == null && left, $"{no?.Message ?? "moved"}; {w.QaColumns} of {had}, {w.Place}");
+		Directory.CreateDirectory(Path.Combine(top, "Third"));
+		Check("columns-still-watched", Until(() => w.QaColumn(had - 1).Data.All.Any(e => e.Name == "Third")), "");
+		(int rc, bool _) = FileShell.Bring(new[] { Path.Combine(top, "Third") }, a, move: false);
+		Check("nothing-into-a-folder-that-is-gone", rc != 0 && !Directory.Exists(a) && !File.Exists(a) && FileShell.NewFolder(a, "New folder") == null, rc.ToString());
+		w.Close();
+		other.Close();
 		Rest(30);
 	}
 
@@ -780,7 +858,8 @@ internal static class FilesDiagnostics
 
 	// ----- pictures
 
-	private static BitmapSource Shot(FilesWindow w, double scale)
+	// bare: without anything behind it, for a look at the glass over pictures of other things.
+	private static BitmapSource Shot(FilesWindow w, double scale, bool bare = false)
 	{
 		w.UpdateLayout();
 		RenderTargetBitmap r = new RenderTargetBitmap((int)(w.ActualWidth * scale), (int)(w.ActualHeight * scale), 96.0 * scale, 96.0 * scale, PixelFormats.Pbgra32);
@@ -801,7 +880,10 @@ internal static class FilesDiagnostics
 				d.DrawRectangle(b, null, all);
 			}
 		}
-		r.Render(v);
+		if (!bare)
+		{
+			r.Render(v);
+		}
 		r.Render((Visual)w.Content);
 		r.Freeze();
 		return r;
@@ -824,6 +906,13 @@ internal static class FilesDiagnostics
 				w.QaList.Pick("Contract signed.pdf", show: true);
 				Rest(450);
 				Save(Shot(w, 1.0), Path.Combine(_out, n + "list.png"));
+				w.QaList.Pick("Budget.xlsx", show: true);
+				w.QaList.Pick("Forest.png", show: true, add: true);
+				w.QaList.Pick("Contract signed.pdf", show: true, add: true);
+				w.QaList.Pick("setup.exe", show: true, add: true);
+				Rest(300);
+				Save(Shot(w, 1.0), Path.Combine(_out, n + "several.png"));
+				w.QaList.Pick("Sunset.png", show: true);
 				w.QaManner = w.QaManner with { View = FileView.Icons, Icon = 96 };
 				w.QaList.Pick("Sunset.png", show: true);
 				if (kind != StyleKind.Windows7)
@@ -842,6 +931,10 @@ internal static class FilesDiagnostics
 				Check(n + "pictures-upright", w.QaList.Data.All.Where(e => e.Ext == ".png").All(e => e.Picture is BitmapSource p && Row(p, 4) > Row(p, p.PixelHeight - 5) + 20.0));
 				Rest(120);
 				Save(Shot(w, 1.0), Path.Combine(_out, n + "icons.png"));
+				if (kind == StyleKind.Mac)
+				{
+					Save(Shot(w, 1.0, bare: true), Path.Combine(_out, n + "bare.png"));
+				}
 				if (dark)
 				{
 					if (kind != StyleKind.Windows7)
@@ -1290,6 +1383,525 @@ internal static class FilesDiagnostics
 					return $"{Environment.NewLine}         {l.Ms:0} ms at {l.From:0}: {inside.Length} pieces of work, {inside.Sum(x => x.Ms):0} ms: " + string.Join(", ", inside.GroupBy(x => x.Name).OrderByDescending(g => g.Sum(x => x.Ms)).Take(4).Select(g => $"{g.Key} {g.Count()}x {g.Sum(x => x.Ms):0} ms"));
 				}));
 		}
+	}
+
+	// ----- movement as the screen gets it. A window outside every screen is not drawn at all, so this one stands on the screen where
+	// a window stands, but kept from being shown: Windows calls that cloaked. Nothing of it is seen and the mouse does not meet it.
+
+	[System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+	internal static extern int DwmSetWindowAttribute(nint window, int what, ref int value, int size);
+
+	// Looks at a window all the time from another thread: is there a moment in which it shows nothing, or something else?
+	private sealed class Flashes
+	{
+		private readonly Thread _looks;
+
+		private volatile bool _on = true;
+
+		private readonly Dictionary<int, int> _colours = new Dictionary<int, int>();
+
+		private int _changes, _times, _last = -1;
+
+		internal Flashes(nint window)
+		{
+			_looks = new Thread(() =>
+			{
+				using System.Drawing.Bitmap b = new System.Drawing.Bitmap(1600, 920);
+				using System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b);
+				while (_on)
+				{
+					nint dc = g.GetHdc();
+					PrintWindow(window, dc, 2);
+					g.ReleaseHdc(dc);
+					int c = b.GetPixel(900, 700).ToArgb();   // (the page, where there is no file)
+					_times++;
+					_changes += _last != -1 && c != _last ? 1 : 0;
+					_last = c;
+					_colours[c] = _colours.GetValueOrDefault(c) + 1;
+				}
+			}) { IsBackground = true };
+			_looks.Start();
+		}
+
+		internal string Told()
+		{
+			_on = false;
+			_looks.Join(500);
+			return $"while it changed over: looked {_times} times, {_changes} changes, colours {string.Join(", ", _colours.Select(c => c.Key.ToString("X8") + " x" + c.Value))}";
+		}
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern bool PrintWindow(nint window, nint dc, uint how);
+	}
+
+	internal sealed class Pace
+	{
+		private readonly List<double> _gaps = new List<double>();
+
+		private readonly Dictionary<int, double> _threads = Threads();
+
+		private readonly long _from = Stopwatch.GetTimestamp();
+
+		private long _last;
+
+		private bool _on = true, _moved;
+
+		private readonly double _dwm = Dwm();
+
+		internal readonly List<string> Late = new List<string>();   // when, and how long
+
+		internal Pace() => Frames.Run(Next);
+
+		private bool Next(double dt)
+		{
+			long now = Stopwatch.GetTimestamp();
+			bool moved = _moved;
+			_moved = Frames.QaMoving > 1;
+			if (_last != 0L && moved && _moved)   // (when nothing changes WPF asks for a picture only now and then)
+			{
+				_gaps.Add(Stopwatch.GetElapsedTime(_last, now).TotalMilliseconds);
+				if (_gaps[^1] > 10.0)
+				{
+					Late.Add($"{Stopwatch.GetElapsedTime(_from, now).TotalMilliseconds:0}:{_gaps[^1]:0}");
+				}
+			}
+			_last = now;
+			return _on;
+		}
+
+		private static double Dwm() => Process.GetProcessesByName("dwm").Sum(p => p.TotalProcessorTime.TotalMilliseconds);
+
+		private static Dictionary<int, double> Threads()
+		{
+			using Process p = Process.GetCurrentProcess();
+			Dictionary<int, double> all = new Dictionary<int, double>();
+			foreach (ProcessThread t in p.Threads)
+			{
+				try { all[t.Id] = t.TotalProcessorTime.TotalMilliseconds; } catch (Exception) { }
+			}
+			return all;
+		}
+
+		[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+		private static extern int GetCurrentThreadId();
+
+		internal string Told()
+		{
+			_on = false;
+			Frames.Stop(Next);
+			double ms = Stopwatch.GetElapsedTime(_from).TotalMilliseconds;
+			int me = GetCurrentThreadId();
+			var used = Threads().Select(t => (t.Key, Ms: t.Value - _threads.GetValueOrDefault(t.Key))).OrderByDescending(t => t.Ms).ToArray();
+			double ui = used.FirstOrDefault(t => t.Key == me).Ms, draws = used.Where(t => t.Key != me).Select(t => t.Ms).FirstOrDefault(), dwm = Dwm() - _dwm;
+			double[] g = _gaps.OrderBy(x => x).ToArray();
+			int n = Math.Max(1, g.Length);
+			ms = g.Sum();
+			return g.Length == 0 ? "nothing moved" : $"{n / ms * 1000.0:0} pictures a second over {ms:0} ms, between two {g[n / 2]:0.0} ms, 95% {g[n * 95 / 100]:0.0}, at most {g[^1]:0.0}, over 10 ms {g.Count(x => x > 10.0)}; a picture costs window {ui / n:0.0} + drawing {draws / n:0.0} ms, dwm {dwm / n:0.0}";
+		}
+	}
+
+	private sealed class Part : FrameworkElement
+	{
+		internal Action<DrawingContext, double>? Draw;
+
+		internal double At;
+
+		protected override void OnRender(DrawingContext dc) => Draw?.Invoke(dc, At);
+	}
+
+	// What each kind of thing costs to draw for every picture, in a window of the usual size.
+	private static void Parts(bool card)
+	{
+		if (card)
+		{
+			System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.Default;
+		}
+		FilesLook look = new FilesLook(StyleKind.Mac, true);
+		const double W = 1180.0, H = 780.0;
+		System.Windows.Media.Imaging.BitmapSource Noise(int w, int h)
+		{
+			byte[] b = new byte[w * h * 4];
+			new Random(3).NextBytes(b);
+			for (int i = 3; i < b.Length; i += 4) { b[i] = 255; }
+			System.Windows.Media.Imaging.BitmapSource made = System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96.0, 96.0, PixelFormats.Pbgra32, null, b, w * 4);
+			made.Freeze();
+			return made;
+		}
+		System.Windows.Media.Imaging.BitmapSource icon = Noise(64, 64), large = Noise(96, 96);
+		Brush page = look.Page;
+		OneLine[] names = Enumerable.Range(0, 60).Select(i => new OneLine("Photograph " + i + ".jpg", look.Face, 12.5, look.Ink, 1.0, 90.0)).ToArray();
+		void Icons(DrawingContext dc, double y, ImageSource of) { for (int i = 0; i < 60; i++) { dc.DrawImage(of, new Rect(20.0 + i % 12 * 96.0, y + i / 12 * 150.0, 64.0, 64.0)); } }
+		void Names(DrawingContext dc, double y) { for (int i = 0; i < 60; i++) { names[i].Draw(dc, 12.0 + i % 12 * 96.0, y + 72.0 + i / 12 * 150.0); } }
+		void Test(string name, Action<DrawingContext, double> draw, bool ground = true, bool cache = false, double step = 7.0, bool glass = true)
+		{
+			Part part = new Part { Draw = draw, Width = W, Height = H, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(260.0, 92.0, 0.0, 0.0) };
+			Grid all = new Grid { ClipToBounds = true };
+			if (ground) { all.Children.Add(new Border { Background = page }); }
+			TranslateTransform move = new TranslateTransform();
+			if (cache)
+			{
+				part.RenderTransform = move;
+				part.CacheMode = new BitmapCache { SnapsToDevicePixels = true };
+			}
+			all.Children.Add(part);
+			Window w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.Manual, Left = 160.0, Top = 60.0, Width = 1598.0, Height = 917.0, ShowActivated = false, ShowInTaskbar = false, UseLayoutRounding = true, Content = all, Background = glass ? Brushes.Transparent : Brushes.Black };
+			System.Windows.Shell.WindowChrome.SetWindowChrome(w, new System.Windows.Shell.WindowChrome { CaptionHeight = 30.0, GlassFrameThickness = glass ? new Thickness(-1.0) : new Thickness(0.0, 0.0, 0.0, 1.0), CornerRadius = default, UseAeroCaptionButtons = false });
+			w.SourceInitialized += delegate
+			{
+				nint h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+				int on = 1;
+				if (DwmSetWindowAttribute(h, 13, ref on, sizeof(int)) != 0) { throw new InvalidOperationException("not cloaked"); }
+				if (glass) { WindowGlass.Put(h, true); }
+			};
+			w.Show();
+			Rest(350);
+			int n = 0;
+			bool going = true;
+			Frames.Run(_ =>
+			{
+				n++;
+				part.At = n % 40 * step / 2.0;
+				if (cache) { move.Y = part.At; } else { part.InvalidateVisual(); }
+				return going;
+			});
+			Pace p = new Pace();
+			Rest(900);
+			Lines.Add($"     {name,-34}{p.Told()}");
+			going = false;
+			w.Close();
+			Rest(60);
+		}
+		Lines.Add("     drawn by the " + (card ? "graphics card" : "processor"));
+		Test("an empty area", (dc, y) => dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, W, H)), ground: false);
+		Test("the page under it", (dc, y) => dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, W, H)));
+		Test("the page, a window without glass", (dc, y) => dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, W, H)), glass: false);
+		Test("60 pictures, whole pixels", (dc, y) => Icons(dc, Math.Round(y), icon));
+		Test("60 pictures, between pixels", (dc, y) => Icons(dc, y + 0.4, icon));
+		Test("60 pictures, made smaller", (dc, y) => Icons(dc, Math.Round(y), large));
+		Test("60 names, whole pixels", (dc, y) => Names(dc, Math.Round(y)));
+		Test("60 names, between pixels", (dc, y) => Names(dc, y + 0.4));
+		Test("60 round rectangles", (dc, y) => { for (int i = 0; i < 60; i++) { dc.DrawRoundedRectangle(look.Stripe, null, new Rect(20.0 + i % 12 * 96.0, Math.Round(y) + i / 12 * 150.0, 84.0, 110.0), 8.0, 8.0); } });
+		Test("pictures and names", (dc, y) => { Icons(dc, Math.Round(y), icon); Names(dc, Math.Round(y)); });
+		System.Windows.Media.Imaging.RenderTargetBitmap one = new System.Windows.Media.Imaging.RenderTargetBitmap((int)W, (int)H, 96.0, 96.0, PixelFormats.Pbgra32);
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen()) { Icons(dc, 0.0, icon); Names(dc, 0.0); }
+		one.Render(v);
+		one.Freeze();
+		Test("the same as one picture", (dc, y) => dc.DrawImage(one, new Rect(0.0, Math.Round(y), W, H)));
+		Test("the same, kept by WPF and moved", (dc, y) => { Icons(dc, 0.0, icon); Names(dc, 0.0); }, cache: true, step: 8.0);
+		Check("measured", true);
+	}
+
+	// Files that move: to other places when one is taken away, comes, or the order or their size changes; out of a folder and back.
+	private static void Moves()
+	{
+		void Say(string s)
+		{
+			Lines.Add("     " + s);
+			File.WriteAllLines(Path.Combine(_out, "files.txt"), Lines);
+		}
+		App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });
+		string root = Made("Projects");
+		FilesKept.Set("view", new FileManner(FileView.Icons, 64, FileSort.Name, false, FileGroup.None).Text);
+		FilesKept.Set("details", "0");
+		FilesWindow w = new FilesWindow(root, null, Stopwatch.GetTimestamp(), StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 160.0, Top = 60.0, Width = 1100.0, Height = 700.0, ShowActivated = false, ShowInTaskbar = false };
+		w.SourceInitialized += delegate { int on = 1; DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(w).Handle, 13, ref on, sizeof(int)); };
+		w.Show();
+		Painted(w);
+		Until(() => RenderDevice.QaOnCard(w), 3000);
+		Until(() => Seen(w), 8000);
+		Rest(400);
+		FileList l = w.QaList;
+		string For(string what, Func<bool> begun)
+		{
+			Pace p = new Pace();
+			bool there = Until(begun, 3000);
+			int most = l.QaInAir;
+			Until(() => l.QaRests, 3000);
+			string told = p.Told();
+			Say(what.PadRight(16) + told);
+			Check(what, there && l.QaRests, $"{most} on their way");
+			Fresh(what);
+			return told;
+		}
+		// What is seen is what a list drawn from nothing would show.
+		void Fresh(string what)
+		{
+			w.UpdateLayout();
+			byte[] seen = Dots(Shot(w, 1.0));
+			l.Again();
+			w.UpdateLayout();
+			byte[] anew = Dots(Shot(w, 1.0));
+			int other = 0;
+			for (int i = 0; i < seen.Length; i += 4)
+			{
+				other += Math.Abs(seen[i] - anew[i]) + Math.Abs(seen[i + 1] - anew[i + 1]) + Math.Abs(seen[i + 2] - anew[i + 2]) > 6 ? 1 : 0;
+			}
+			Check(what + "-nothing-old", other == 0, $"{other} other pixels");
+		}
+		static byte[] Dots(BitmapSource b)
+		{
+			byte[] d = new byte[b.PixelWidth * b.PixelHeight * 4];
+			b.CopyPixels(d, b.PixelWidth * 4, 0);
+			return d;
+		}
+		FileEntry gone = l.Data.All.First(e => !e.Folder), last = l.Data.All.Last();
+		string away = gone.Path;
+		File.Delete(away);
+		w.QaReload();
+		Until(() => l.QaInAir > 0, 3000);
+		List<(string Key, Rect From, Rect To, int Way, Rect Now)> air = l.QaAir().ToList();
+		Check("one-goes", air.Count(a => a.Way < 0) == 1 && air.Count(a => a.Way == 0 && a.From != a.To) > 0 && !l.Data.All.Any(e => e.Path == away), $"{air.Count} in the air, {air.Count(a => a.Way < 0)} going");
+		l.QaFlight(0.45);
+		w.UpdateLayout();
+		Save(Shot(w, 1.0), Path.Combine(_out, "goes.png"));
+		w.QaManner = w.QaManner with { Down = true };
+		For("other-order", () => l.QaInAir > 0);
+		w.QaManner = w.QaManner with { Icon = 96 };
+		Check("larger-from-where-they-were", l.QaAir().Any(a => a.Way == 0 && Math.Abs(a.From.Height - a.To.Height) > 10.0), $"{l.QaInAir} in the air");
+		l.QaFlight(0.4);
+		w.UpdateLayout();
+		Save(Shot(w, 1.0), Path.Combine(_out, "larger.png"));
+		w.QaManner = w.QaManner with { Icon = 64, Down = false };
+		For("smaller-again", () => l.QaInAir > 0);
+		File.WriteAllText(away, "again");
+		w.QaReload();
+		For("one-comes", () => l.QaInAir > 0 && l.Data.All.Any(e => e.Path == away));
+		double wide = w.Width;
+		w.Width = wide - 230.0;
+		w.UpdateLayout();
+		For("narrower", () => l.QaInAir > 0);
+		w.Width = wide;
+		w.UpdateLayout();
+		For("wide-again", () => l.QaInAir > 0);
+		w.QaManner = w.QaManner with { View = FileView.Details };
+		Rest(400);
+		Fresh("as-rows");
+		w.Width = wide - 120.0;
+		w.UpdateLayout();
+		Rest(200);
+		Fresh("rows-narrower");
+		w.Width = wide;
+		w.QaManner = w.QaManner with { View = FileView.Icons };
+		Rest(400);
+		Fresh("as-icons");
+		int folder = Array.FindIndex(l.Data.All, e => e.Folder);
+		l.QaPress(folder);
+		Rest(120);
+		Check("gives-way", l.QaSizeOf(folder) is > 0.84 and < 0.96, l.QaSizeOf(folder).ToString("0.000"));
+		Save(Shot(w, 1.0), Path.Combine(_out, "pressed.png"));
+		l.QaPress(-1);
+		Check("comes-back", Until(() => l.QaRests, 2000) && l.QaSizeOf(folder) == 1.0);
+		l.QaOpen(folder);
+		For("into-a-folder", () => l.Data.Place != root && !l.QaRests);
+		w.QaBack();
+		For("and-back", () => l.Data.Place == root && !l.QaRests);
+		w.Close();
+		Rest(200);
+	}
+
+	// What a menu and a second window cost while a window is on the graphics card. (Told to draw with the processor meanwhile, the
+	// process takes that window off the card at its next picture.)
+	private static void Cards(string photos)
+	{
+		void Say(string s)
+		{
+			Lines.Add("     " + s);
+			File.WriteAllLines(Path.Combine(_out, "files.txt"), Lines);
+		}
+		App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });
+		string few = Made("few");
+		FilesKept.Set("view", new FileManner(FileView.Icons, 64, FileSort.Name, false, FileGroup.None).Text);
+		FilesKept.Set("details", "0");
+		FilesWindow Open(double top)
+		{
+			FilesWindow w = new FilesWindow(few, null, Stopwatch.GetTimestamp(), StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 160.0, Top = top, Width = 1598.0, Height = 917.0, ShowActivated = false, ShowInTaskbar = false };
+			w.SourceInitialized += delegate { int on = 1; DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(w).Handle, 13, ref on, sizeof(int)); };
+			w.Show();
+			Painted(w);
+			return w;
+		}
+		FilesWindow w = Open(60.0);
+		Until(() => RenderDevice.QaOnCard(w), 3000);
+		Rest(500);
+		w.Go(photos);
+		Until(() => Seen(w), 20000);
+		Rest(300);
+		void Scroll(string what) => Say(what + During(700, i => w.QaList.QaBody.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, i % 30 < 15 ? -120 : 120) { RoutedEvent = UIElement.MouseWheelEvent })));
+		void Menu(string what)
+		{
+			List<double> took = new List<double>();
+			for (int i = 0; i < 4; i++)
+			{
+				System.Windows.Controls.StackPanel rows = new System.Windows.Controls.StackPanel { Background = Brushes.DimGray, Width = 260.0 };
+				for (int r = 0; r < 16; r++)
+				{
+					rows.Children.Add(new System.Windows.Controls.TextBlock { Text = "One of the rows " + r, Margin = new Thickness(12.0, 5.0, 12.0, 5.0) });
+				}
+				System.Windows.Controls.Primitives.Popup p = new System.Windows.Controls.Primitives.Popup { AllowsTransparency = true, StaysOpen = true, Child = rows, PlacementTarget = w, Placement = System.Windows.Controls.Primitives.PlacementMode.Center };
+				p.Opened += delegate
+				{
+					if (PresentationSource.FromVisual(rows) is System.Windows.Interop.HwndSource source)
+					{
+						int on = 1;
+						DwmSetWindowAttribute(source.Handle, 13, ref on, sizeof(int));
+						RenderDevice.Small(source.CompositionTarget);
+					}
+				};
+				long t = Stopwatch.GetTimestamp();
+				p.IsOpen = true;
+				Painted(w);
+				took.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+				Rest(60);
+				p.IsOpen = false;
+				Rest(60);
+			}
+			Say(what + string.Join(", ", took.Select(t => t.ToString("0"))) + " ms");
+		}
+		void Second(string what)
+		{
+			long t = Stopwatch.GetTimestamp();
+			FilesWindow other = Open(80.0);
+			Say(what + $"{Stopwatch.GetElapsedTime(t).TotalMilliseconds:0} ms");
+			Rest(700);
+			other.Close();
+			Rest(300);
+		}
+		Menu("menus:                    ");
+		Scroll("scrolling:                ");
+		Second("a second window:          ");
+		w.QaList.To(0.0, false);
+		Rest(300);
+		Scroll("scrolling after it:       ");
+		w.Close();
+		Rest(200);
+		Check("measured", true);
+	}
+
+	private static void Real(string photos, bool card, bool away, bool shell)
+	{
+		void Say(string s)
+		{
+			Lines.Add("     " + s);
+			File.WriteAllLines(Path.Combine(_out, "files.txt"), Lines);   // (what there is, should it not come to the end)
+		}
+		if (card)
+		{
+			System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.Default;
+		}
+		if (shell)
+		{
+			App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });
+			RenderDevice.KeepSeconds = 3.0;
+			_ = AfterWindow.GiveBack(test: true);
+			Rest(1500);
+			Rest(300);
+			Say($"card there: tier {RenderCapability.Tier >> 16}; before any window {AfterWindow.Private() / 1048576} MB, {Process.GetCurrentProcess().HandleCount} handles");
+		}
+		string few = Made("few");
+		Say($"drawn by the {(shell ? "card once it is open" : card ? "graphics card" : "processor")}, window {(away ? "outside the screen" : "on the screen, cloaked")}, glass {WindowGlass.On}");
+		foreach ((double ww, double wh) in new[] { (1598.0, 917.0) })
+		{
+			FilesKept.Set("view", new FileManner(FileView.Icons, 64, FileSort.Name, false, FileGroup.None).Text);
+			FilesKept.Set("details", "1");
+			long t0 = Stopwatch.GetTimestamp();
+			FilesWindow w = new FilesWindow(few, null, t0, StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = away ? -6000.0 : 160.0, Top = 60.0, Width = ww, Height = wh, ShowActivated = false, ShowInTaskbar = false };
+			w.SourceInitialized += delegate
+			{
+				int on = 1;
+				int r = DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(w).Handle, 13, ref on, sizeof(int));
+				if (r != 0) { throw new InvalidOperationException("not cloaked: " + r); }
+			};
+			w.Show();
+			Painted(w);
+			Say($"{ww:0}x{wh:0}: open in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
+			if (shell)
+			{
+				Flashes seen = new Flashes(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+				Until(() => RenderDevice.QaOnCard(w), 3000);
+				long t1 = Stopwatch.GetTimestamp();
+				double open = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+				Painted(w);
+				Say($"on the card {open:0} ms after it was asked for, its first picture there took {Stopwatch.GetElapsedTime(t1).TotalMilliseconds:0} ms");
+				Rest(300);
+				Say(seen.Told());
+			}
+			Rest(700);
+			Say("nothing moves:      " + During(700, _ => { }));
+			w.Go(photos);
+			Until(() => Seen(w), 20000);
+			Rest(300);
+			FileList list = w.QaList;
+			void Wheel(int by) => list.QaBody.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, by) { RoutedEvent = UIElement.MouseWheelEvent });
+			int left = 0;
+			Say("wheel, icons:       " + During(1800, i => Wheel(i % 30 < 15 ? -120 : 120)));
+			Until(() => Seen(w), 20000);
+			w.QaManner = new FileManner(FileView.Details, 64, FileSort.Name, false, FileGroup.None);
+			Rest(400);
+			Say("wheel, rows:        " + During(1800, i => Wheel(i % 30 < 15 ? -120 : 120)));
+			w.QaManner = new FileManner(FileView.Icons, 64, FileSort.Name, false, FileGroup.None);
+			Until(() => Seen(w), 20000);
+			Rest(300);
+			Say("going down, keys:   " + During(1500, i => { if (i % 2 == 0) { list.QaKey(Key.Down); } }));
+			Say("details, shut/open: " + During(1500, i => { if (i % 8 == 0) { w.QaDetailsSwitch(); } }));
+			w.QaNewTab(few);
+			Rest(500);
+			Say("tab to tab:         " + During(1500, i => { if (i % 5 == 0) { w.QaToTab(left ^= 1); } }));
+			w.QaToTab(0);
+			Rest(300);
+			int wide = 0;
+			long until = Environment.TickCount64 + 1500L;   // (nothing of less priority than the drawing gets its turn meanwhile)
+			Frames.Run(_ => { w.Width = ww - 300.0 + 3.0 * Math.Abs(wide++ % 200 - 100); return Environment.TickCount64 < until; });
+			Say("size by the edge:   " + During(1500, _ => { }));
+			Rest(100);
+			w.Width = ww;
+			Rest(200);
+			Say($"memory with the window open: {AfterWindow.Private() / 1048576} MB, {Process.GetCurrentProcess().HandleCount} handles");
+			w.Close();
+			Rest(1200);
+			Say($"after it: {AfterWindow.Private() / 1048576} MB");
+			if (shell)
+			{
+				for (int i = 0; i < 3; i++)
+				{
+					t0 = Stopwatch.GetTimestamp();
+					FilesWindow again = new FilesWindow(few, null, t0, StyleKind.Mac, true) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 160.0, Top = 60.0, Width = ww, Height = wh, ShowActivated = false, ShowInTaskbar = false };
+					again.SourceInitialized += delegate { int on = 1; DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(again).Handle, 13, ref on, sizeof(int)); };
+					again.Show();
+					Painted(again);
+					double drawn = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+					bool held = RenderDevice.Held;
+					Until(() => RenderDevice.QaOnCard(again), 3000);
+					long t1 = Stopwatch.GetTimestamp();
+					Painted(again);
+					Say($"opened again: {drawn:0} ms, then on the card ({(held ? "ready" : "asleep")}): {Stopwatch.GetElapsedTime(t1).TotalMilliseconds:0} ms");
+					Rest(500);
+					again.Close();
+					Rest(i == 1 ? 5500 : 300);   // (the card has gone back before the last one)
+				}
+				Window other = new Window { Width = 40.0, Height = 40.0, Left = -4000.0, Top = -4000.0, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+				other.Show();   // (the shell always has a bar that is shown; the device goes with its pictures)
+				Rest(5000);
+				_ = AfterWindow.GiveBack(test: true);
+			Rest(1500);
+				Rest(300);
+				Say($"the card given back: {AfterWindow.Private() / 1048576} MB, {Process.GetCurrentProcess().HandleCount} handles");
+				other.Close();
+			}
+		}
+		Check("measured", true);
+	}
+
+	private static string During(int ms, Action<int> act)
+	{
+		Pace p = new Pace();
+		long t = Stopwatch.GetTimestamp();
+		for (int i = 0; Stopwatch.GetElapsedTime(t).TotalMilliseconds < ms; i++)
+		{
+			act(i);
+			Rest(50);
+		}
+		return p.Told();
 	}
 
 	[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]

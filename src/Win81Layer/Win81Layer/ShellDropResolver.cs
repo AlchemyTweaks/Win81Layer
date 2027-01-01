@@ -129,6 +129,8 @@ internal static class ShellDropResolver
 	// AppsFolder app (a Store app dragged to the desktop). Resolved through the shell's link target item to the app's
 	// AppUserModelID, the same pin shape as a drop of that app. Null for shortcuts to files, folders, web pages and
 	// anything else that is not an app.
+	internal static string QaWhy = "";
+
 	internal static PinnedApp ResolveShortcutApp(string lnkPath)
 	{
 		object linkObj = null;
@@ -150,6 +152,7 @@ internal static class ShellDropResolver
 			link.BindToHandler(IntPtr.Zero, ref bhid, ref iidTarget, out targetPtr);
 			if (targetPtr == IntPtr.Zero)
 			{
+				QaWhy = "no target";
 				return null;
 			}
 			targetObj = Marshal.GetObjectForIUnknown(targetPtr);
@@ -160,6 +163,7 @@ internal static class ShellDropResolver
 			string aumid = GetString(target, PKEY_AppUserModel_ID);
 			if (string.IsNullOrWhiteSpace(aumid))
 			{
+				QaWhy = "no name of an app: " + Name(target, SIGDN_NORMALDISPLAY);
 				return null;
 			}
 			string name = Name(target, SIGDN_NORMALDISPLAY);
@@ -172,6 +176,7 @@ internal static class ShellDropResolver
 		}
 		catch (Exception ex)
 		{
+			QaWhy = ex.Message + " 0x" + ex.HResult.ToString("X8");
 			Logger.Log("ShellDropResolver.ResolveShortcutApp: " + ex.Message);
 			return null;
 		}

@@ -18,12 +18,14 @@ using System.Windows.Media.Animation;
 namespace Win81Layer;
 
 // What a bar carries. One bar with everything on each screen, or (AppSettings.MenuBar) two: a slim line at the top with
-// Start, the name of the app in front, the tray and the clock, and a dock with the apps on the taskbar's own edge.
+// Start, the name of the app in front, the tray and the clock, and a dock with the apps on the taskbar's own edge. Or
+// (BarsJoined) one island in the middle of an edge, with Start, the apps, the tray and the clock on it.
 public enum BarRole
 {
 	Whole,
 	Menu,
-	Dock
+	Dock,
+	One
 }
 
 public partial class TaskbarWindow
@@ -34,13 +36,24 @@ public partial class TaskbarWindow
 
 	internal const double MenuHeight = 28.0;
 
-	// Clear space above the dock's island, for the icons that grow out of it (DIP). It lets the mouse through.
-	private double Headroom => _role == BarRole.Dock && HasIslands ? 10.0 : 0.0;
+	// With the looks of a dock: larger icons that stand over a dot, hop, and go dark when pressed.
+	private bool LikeDock => _role is BarRole.Dock or BarRole.One;
+
+	private bool OnSide => _position is "Left" or "Right";
+
+	internal const double Head = 10.0;
+
+	// Clear space above the dock's island, for the icons that grow out of it (DIP). It lets the mouse through. (At the top
+	// edge and at the sides they grow inside their own places.)
+	private double Headroom => LikeDock && HasIslands && !OnSide && _position != "Top" ? Head : 0.0;
+
+	// The side of an app's place on the bar.
+	private const double Place = 48.0;
 
 	// This bar's window, across its edge (DIP).
-	public double HeightPx => _role == BarRole.Menu ? MenuHeight : TaskbarMetrics.BarHeight + Headroom;
+	public double HeightPx => _role == BarRole.Menu ? MenuHeight : _role == BarRole.One && OnSide ? Math.Max(Place, TaskbarMetrics.BarHeight) : TaskbarMetrics.BarHeight + Headroom;
 
-	private double BarIcon => _role == BarRole.Dock ? TaskbarMetrics.IconSize + 4.0 : TaskbarMetrics.IconSize;
+	private double BarIcon => LikeDock ? TaskbarMetrics.IconSize + 4.0 : TaskbarMetrics.IconSize;
 
 	private double StartGlyphDip => _role == BarRole.Menu ? 16.0 : TaskbarMetrics.StartGlyphSize;
 
@@ -67,7 +80,14 @@ public partial class TaskbarWindow
 		}
 	}
 
+	// The bars of the macOS style, as two or as one.
 	internal static bool WantsMenuBar(AppSettings s) => s.MenuBar && s.TaskbarEnabled;
+
+	internal static bool Joined(AppSettings s) => WantsMenuBar(s) && s.BarsJoined && Look.Premium;
+
+	internal static bool TwoBars(AppSettings s) => WantsMenuBar(s) && !Joined(s);
+
+	internal static BarRole[] RolesFor(AppSettings s) => Joined(s) ? new[] { BarRole.One } : WantsMenuBar(s) ? new[] { BarRole.Menu, BarRole.Dock } : new[] { BarRole.Whole };
 
 	// The edge a bar of this role lies on: the menu bar always at the top, the dock on the taskbar's edge but never there.
 	private string EdgeFor(AppSettings s) => _role switch
@@ -78,9 +98,9 @@ public partial class TaskbarWindow
 	};
 
 	// Where Start opens from: the edge of the bar with the Start button on it, and whether the panel stands in the middle.
-	internal static (string Edge, bool Centered) StartPlace(AppSettings s) => WantsMenuBar(s)
+	internal static (string Edge, bool Centered) StartPlace(AppSettings s) => TwoBars(s)
 		? ("Top", false)
-		: (string.IsNullOrEmpty(s.TaskbarPosition) ? "Bottom" : s.TaskbarPosition, string.Equals(s.TaskbarAlignment, "Center", StringComparison.OrdinalIgnoreCase));
+		: (string.IsNullOrEmpty(s.TaskbarPosition) ? "Bottom" : s.TaskbarPosition, Joined(s) || string.Equals(s.TaskbarAlignment, "Center", StringComparison.OrdinalIgnoreCase));
 
 	// The parts this role does not have, once, before the first layout.
 	private void SetUpRole()
@@ -89,6 +109,14 @@ public partial class TaskbarWindow
 		{
 			TrayRoot.Visibility = Visibility.Collapsed;
 			StartButton.Visibility = Visibility.Collapsed;
+		}
+		else if (_role == BarRole.One)
+		{
+			ShowDesktop.Visibility = Visibility.Collapsed;
+			ClockDate.FontFamily = ClockTime.FontFamily = MenuFont;
+			ClockTime.FontWeight = FontWeights.SemiBold;
+			LeftCluster.Children.Add(_split);
+			TrayRoot.Children.Insert(0, _splitTray);
 		}
 		else if (_role == BarRole.Menu)
 		{
@@ -115,7 +143,23 @@ public partial class TaskbarWindow
 		}
 	}
 
+	// The hair lines on the one bar: between Start and the apps, and between these and the tray.
+	private readonly Border _split = new Border { IsHitTestVisible = false }, _splitTray = new Border { IsHitTestVisible = false };
+
 	private static readonly FontFamily MenuFont = new FontFamily("Segoe UI Variable Text, Segoe UI");
+
+	// A bar at the side has no room for "2:00 AM" in one line: what says morning or afternoon goes below the time.
+	private void TellTime(DateTime now)
+	{
+		string time = ClockFormat.Short(now), date = now.ToString(ClockDateFormat);
+		int gap = _orientedVertical == true ? time.IndexOf(' ') : -1;
+		if (gap > 0)
+		{
+			(time, date) = (time[..gap], time[(gap + 1)..] + "\n" + date);
+		}
+		ClockDate.TextAlignment = gap > 0 ? TextAlignment.Center : TextAlignment.Left;
+		(ClockTime.Text, ClockDate.Text) = (time, date);
+	}
 
 	private string ClockDateFormat => _orientedVertical == true ? "d/M" : _role == BarRole.Menu ? "ddd d MMM" : "ddd, d MMM";
 
@@ -123,7 +167,7 @@ public partial class TaskbarWindow
 	private void ApplyRoleButtons()
 	{
 		AppSettings s = SettingsStore.Load();
-		if (_role != BarRole.Whole && s.SearchPlace == "Dock" != (_role == BarRole.Dock))
+		if (_role is BarRole.Menu or BarRole.Dock && s.SearchPlace == "Dock" != (_role == BarRole.Dock))
 		{
 			SearchBtn.Visibility = Visibility.Collapsed;
 		}
@@ -145,15 +189,15 @@ public partial class TaskbarWindow
 	// same line, growing from its foot under the mouse and going dark when pressed. The search can be a small field instead.
 	private void ShapeSigns(bool field)
 	{
-		string shape = field ? "field" : _role == BarRole.Dock && HasIslands ? "dock" : "plain";
+		bool dock = LikeDock && HasIslands, side = dock && OnSide;
+		string shape = field ? "field " + TaskbarMetrics.BarHeight + ShellStyle.Now : side ? "dock at the side" : dock ? "dock" : "plain";
 		if (_signs == shape)
 		{
 			return;
 		}
 		_signs = shape;
-		bool dock = _role == BarRole.Dock && HasIslands;
-		ShapeSign(TaskViewBtn, "\uE7C4", dock);
-		ShapeSign(SearchBtn, "\uE721", dock);
+		ShapeSign(TaskViewBtn, "\uE7C4", dock, side);
+		ShapeSign(SearchBtn, "\uE721", dock, side);
 		if (_role == BarRole.Menu)
 		{
 			SearchBtn.Width = 32.0;
@@ -165,6 +209,7 @@ public partial class TaskbarWindow
 			StackPanel both = new StackPanel { Orientation = Orientation.Horizontal };
 			both.Children.Add(sign);
 			both.Children.Add(word);
+			(double high, double apart, double round) = FieldSize();
 			Style lit = new Style(typeof(Border));
 			lit.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("TB.Lift1")));
 			foreach ((DependencyProperty when, string how) in new[] { (IsMouseOverProperty, "TB.Lift2"), (System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, "TB.Lift3") })
@@ -173,15 +218,35 @@ public partial class TaskbarWindow
 				at.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(how)));
 				lit.Triggers.Add(at);
 			}
-			SearchBtn.Content = new Border { Child = both, Style = lit, Width = 132.0, Height = 32.0, CornerRadius = new CornerRadius(Look.Premium ? 16.0 : 0.0), Padding = new Thickness(12.0, 0.0, 12.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
-			SearchBtn.Width = 148.0;
-			SearchBtn.SetResourceReference(PaddingProperty, "TB.TileLift");
+			SearchBtn.Content = new Border { Child = both, Style = lit, Width = 132.0, Height = high, CornerRadius = new CornerRadius(round), Padding = new Thickness(11.0, 0.0, 11.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+			// the first thing on a dock stands as far from its end as from its top and its foot, and from the first icon as the icons from each other
+			SearchBtn.Width = 132.0;
+			SearchBtn.Margin = _role == BarRole.Dock && dock ? new Thickness(apart - 6.0, 0.0, (Place - TaskbarMetrics.IconSize) * 0.5, 0.0) : new Thickness(8.0, 0.0, 8.0, 0.0);
+			SearchBtn.SetResourceReference(PaddingProperty, "TB.FieldLift");
 			SearchBtn.Resources["TB.GlyphHover"] = SearchBtn.Resources["TB.GlyphPressed"] = Brushes.Transparent;
 		}
 	}
 
-	private static void ShapeSign(Button b, string sign, bool dock)
+	// How tall the search field is on this bar, its distance from the island around it, and its corners: a pill in Windows 11, in
+	// the others corners that run alongside the island's.
+	private (double High, double Apart, double Round) FieldSize()
 	{
+		double bar = TaskbarMetrics.BarHeight;
+		if (!Look.Premium)
+		{
+			return (Math.Min(32.0, bar - 8.0), 0.0, 0.0);
+		}
+		double apart = bar >= 50.0 ? 8.0 : bar >= 44.0 ? 7.0 : 5.0, high = bar - 2.0 * (bar >= 50.0 ? 4.0 : 3.0) - 2.0 * apart;
+		return (high, apart, ShellStyle.Now == StyleKind.Windows11 ? high * 0.5 : AppIsland.CornerRadius.TopLeft > apart ? AppIsland.CornerRadius.TopLeft - apart : high * 0.5);
+	}
+
+	// QA: the field itself, in the bar.
+	internal Rect QaField() => SearchBtn.Content is Border b && _signs.StartsWith("field") ? b.TransformToAncestor((FrameworkElement)base.Content).TransformBounds(new Rect(b.RenderSize)) : default;
+
+	private static void ShapeSign(Button b, string sign, bool dock, bool side)
+	{
+		b.ClearValue(MarginProperty);
+		b.Height = side ? Place : double.NaN;
 		b.Resources.Clear();
 		if (Look.Premium)
 		{
@@ -200,11 +265,11 @@ public partial class TaskbarWindow
 		box.RenderTransformOrigin = new Point(0.5, 0.78);   // (the foot of the sign itself, which is smaller than its place)
 		box.RenderTransform = new ScaleTransform(1.0, 1.0);
 		b.Content = box;
-		b.Width = 48.0;
+		b.Width = Place;
 		b.SetResourceReference(PaddingProperty, "TB.TileLift");
 	}
 
-	private bool IsDockSign(DependencyObject? place) => _signs == "dock" && (ReferenceEquals(place, SearchBtn) || ReferenceEquals(place, TaskViewBtn));
+	private bool IsDockSign(DependencyObject? place) => _signs is "dock" or "dock at the side" && (ReferenceEquals(place, SearchBtn) || ReferenceEquals(place, TaskViewBtn));
 
 	// ----- the menu bar: the app in front
 
@@ -303,7 +368,7 @@ public partial class TaskbarWindow
 		m.Items.Add(TaskbarContextMenu.Sep());
 		m.Items.Add(TaskbarContextMenu.Leaf("System Settings\u2026", 0xE713, delegate { (Application.Current as App)?.OpenPcSettings("home"); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
-		m.Items.Add(TaskbarContextMenu.Leaf("Bar and dock settings\u2026", 0xE90F, delegate { TaskbarContextMenu.OpenTaskbarProperties?.Invoke(); }));
+		m.Items.Add(TaskbarContextMenu.Leaf(Joined(SettingsStore.FastSnapshot) ? "Bar settings\u2026" : "Bar and dock settings\u2026", 0xE90F, delegate { TaskbarContextMenu.OpenTaskbarProperties?.Invoke(); }));
 		m.Items.Add(TaskbarContextMenu.Sub("Focus and modes", 0xE7B3, ModeMenu.Items().ToArray()));
 		m.Items.Add(TaskbarContextMenu.Sep());
 		m.Items.Add(TaskbarContextMenu.Leaf("Sleep", 0xE708, PowerActions.Sleep));
@@ -316,14 +381,14 @@ public partial class TaskbarWindow
 
 	private bool OpenLogoMenu()
 	{
-		if (_role != BarRole.Menu || !StartButton.IsMouseOver)
+		if (_role is not (BarRole.Menu or BarRole.One) || !StartButton.IsMouseOver)
 		{
 			return false;
 		}
 		ContextMenu m = LogoMenu();
 		m.PlacementTarget = StartButton;
-		m.Placement = PlacementMode.Bottom;
-		m.VerticalOffset = 4.0;
+		m.Placement = _role == BarRole.Menu ? PlacementMode.Bottom : FlyoutMode();
+		(m.HorizontalOffset, m.VerticalOffset) = m.Placement switch { PlacementMode.Bottom => (0.0, 4.0), PlacementMode.Right => (4.0, 0.0), PlacementMode.Left => (-4.0, 0.0), _ => (0.0, Headroom - 4.0) };
 		OpenTrackedMenu(m);
 		return true;
 	}
@@ -439,7 +504,7 @@ public partial class TaskbarWindow
 
 	private bool Hop(FrameworkElement button, Func<bool> there)
 	{
-		if (_role != BarRole.Dock || _orientedVertical == true || !Motion.AllowPress || !SettingsStore.FastSnapshot.DockHop
+		if (!LikeDock || _orientedVertical == true || !Motion.AllowPress || !SettingsStore.FastSnapshot.DockHop
 			|| FindIcon(button) is not { } icon || VisualTreeHelper.GetParent(icon) is not FrameworkElement place)
 		{
 			return false;
@@ -451,7 +516,7 @@ public partial class TaskbarWindow
 		// the icon under the mouse is a large one and has no room above it: it takes its own size for the time
 		if (ReferenceEquals(_swollen.Icon, icon))
 		{
-			Grow(icon, 1.0, now: false);
+			Grow(icon, 1.0, now: false, _position);
 		}
 		double high = Math.Min(20.0, Math.Max(8.0, (button.ActualHeight - icon.ActualHeight) / 2.0 + Headroom - 2.0));
 		TranslateTransform move = new TranslateTransform();
@@ -531,7 +596,7 @@ public partial class TaskbarWindow
 
 	private bool Magnifies => Look.Premium && HasIslands && _role != BarRole.Menu && SettingsStore.Current.TaskbarMagnify;
 
-	private double SwellMost => _role == BarRole.Dock ? 0.55 : 0.28;
+	private double SwellMost => Headroom > 0.0 ? 0.55 : 0.28;
 
 	// How large the icon under the mouse gets. It stays inside its own place on the bar, and it is the only one that grows:
 	// the icon that stands out is the one a click opens, and none lies over the next one.
@@ -546,7 +611,7 @@ public partial class TaskbarWindow
 			Swell(null);
 			Dim(null);
 		};
-		if (_role == BarRole.Dock)
+		if (LikeDock)
 		{
 			RootLayout.PreviewMouseLeftButtonDown += (_, _) => Dim(_swollen.Icon);
 			RootLayout.PreviewMouseLeftButtonUp += (_, _) => Dim(null);
@@ -594,20 +659,21 @@ public partial class TaskbarWindow
 		}
 		if (_swollen.Icon != null)
 		{
-			Grow(_swollen.Icon, 1.0, now);
+			Grow(_swollen.Icon, 1.0, now, _position);
 		}
 		_swollen = (place, place == null ? null : place is Button { Content: Border box } ? box : FindIcon(place));
 		if (_swollen.Icon != null)
 		{
-			Grow(_swollen.Icon, SwellFor(_swollen.Icon.ActualWidth, place!.ActualWidth, SwellMost), now);
+			Grow(_swollen.Icon, SwellFor(_swollen.Icon.ActualWidth, OnSide ? place!.ActualHeight : place!.ActualWidth, SwellMost), now, _position);
 		}
 	}
 
-	private static void Grow(FrameworkElement icon, double to, bool now)
+	private static void Grow(FrameworkElement icon, double to, bool now, string edge)
 	{
+		// (away from the dots, which lie towards the edge of the screen, and at the top under the icon)
+		icon.RenderTransformOrigin = edge switch { "Left" => new Point(0.0, 0.5), "Right" => new Point(1.0, 0.5), _ => new Point(0.5, 1.0) };
 		if (icon.RenderTransform is not ScaleTransform { IsFrozen: false } scale)
 		{
-			icon.RenderTransformOrigin = new Point(0.5, 1.0);
 			icon.RenderTransform = scale = new ScaleTransform(1.0, 1.0);
 		}
 		if (now)

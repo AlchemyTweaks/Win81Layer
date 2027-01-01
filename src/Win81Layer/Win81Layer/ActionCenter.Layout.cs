@@ -140,7 +140,7 @@ public sealed partial class ActionCenter
 		case "Top":
 		{
 			int anchor = hasBar ? bar.Bottom : workPx.Top;
-			x = workPx.Right - e - w;
+			x = End(workPx.Right - e, bar.Right) - w;
 			y = anchor + g;
 			maxH = workPx.Bottom - e - (anchor + g);
 			toward = new System.Windows.Vector(0.0, -1.0);
@@ -150,7 +150,7 @@ public sealed partial class ActionCenter
 		{
 			int anchor = hasBar ? bar.Right : workPx.Left;
 			x = anchor + g;
-			y = workPx.Bottom - e - h;
+			y = End(workPx.Bottom - e, bar.Bottom) - h;
 			maxH = workPx.Height - 2 * e;
 			toward = new System.Windows.Vector(-1.0, 0.0);
 			break;
@@ -159,7 +159,7 @@ public sealed partial class ActionCenter
 		{
 			int anchor = hasBar ? bar.Left : workPx.Right;
 			x = anchor - g - w;
-			y = workPx.Bottom - e - h;
+			y = End(workPx.Bottom - e, bar.Bottom) - h;
 			maxH = workPx.Height - 2 * e;
 			toward = new System.Windows.Vector(1.0, 0.0);
 			break;
@@ -167,13 +167,15 @@ public sealed partial class ActionCenter
 		default:
 		{
 			int anchor = hasBar ? bar.Top : workPx.Bottom;
-			x = workPx.Right - e - w;
+			x = End(workPx.Right - e, bar.Right) - w;
 			y = anchor - g - h;
 			maxH = anchor - g - (workPx.Top + e);
 			toward = new System.Windows.Vector(0.0, 1.0);
 			break;
 		}
 		}
+		// a bar that ends before the edge of the screen has the panel over its own end
+		int End(int screen, int own) => hasBar ? Math.Min(screen, own) : screen;
 		Rectangle mon = monitorPx is { IsEmpty: false } ? monitorPx.Value : (hasBar ? Rectangle.Union(workPx, bar) : workPx);
 		x = ClampInto(x, mon.Left + e, mon.Right - e - w);
 		y = ClampInto(y, mon.Top + e, mon.Bottom - e - h);

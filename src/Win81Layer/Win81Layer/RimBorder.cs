@@ -120,6 +120,15 @@ public class RimBorder : Border
 		}
 	}
 
+	// After its window was put above all others, or back among them.
+	internal void ShadowFollows()
+	{
+		if (_shadow is { Shown: true } && PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource source)
+		{
+			_shadow.Follow(source.Handle);
+		}
+	}
+
 	private void Lift(System.Drawing.Rectangle? place)
 	{
 		if (!PanelShadow.On)
@@ -157,7 +166,7 @@ public class RimBorder : Border
 				Point at = Resting(m);
 				place = new System.Drawing.Rectangle((int)Math.Round(at.X), (int)Math.Round(at.Y), (int)Math.Round(ActualWidth * m.M11), (int)Math.Round(ActualHeight * m.M22));
 			}
-			(_shadow ??= new PanelShadow()).Show(source.Handle, place.Value, m.M11);
+			(_shadow ??= new PanelShadow()).Show(source.Handle, place.Value, m.M11, CornerRadius.TopLeft);
 		});
 	}
 

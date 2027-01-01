@@ -60,7 +60,7 @@ public sealed class TaskbarManager
 			_displayHooked = true;
 		}
 		PointerSize.ScreensChanged();
-		Logger.Log($"Taskbar activated on {allScreens.Length} monitor(s){(_menuBar ? " with a menu bar" : "")}");
+		Logger.Log($"Taskbar activated on {allScreens.Length} monitor(s){(_roles.Length > 1 ? " with a menu bar" : _roles[0] == BarRole.One ? " as one island" : "")}");
 		BootTimeline.Mark("Activate exit");
 	}
 
@@ -72,12 +72,11 @@ public sealed class TaskbarManager
 
 	private void CreateBars(IEnumerable<Screen> screens)
 	{
-		_menuBar = TaskbarWindow.WantsMenuBar(SettingsStore.Load());
+		_roles = TaskbarWindow.RolesFor(SettingsStore.Load());
 		// the menu bar first: it is the one with Start and the tray, and the dock's work area counts its strip
-		BarRole[] roles = _menuBar ? new[] { BarRole.Menu, BarRole.Dock } : new[] { BarRole.Whole };
 		foreach (Screen screen in InBarOrder(screens))
 		{
-			foreach (BarRole role in roles)
+			foreach (BarRole role in _roles)
 			{
 				TaskbarWindow bar = new TaskbarWindow(role);
 				bar.StartRequested += delegate { StartRequested?.Invoke(); };
@@ -90,14 +89,14 @@ public sealed class TaskbarManager
 		Volatile.Write(ref _wheelRouteBars, _bars.ToArray());
 	}
 
-	private bool _menuBar;
+	private BarRole[] _roles = { BarRole.Whole };
 
-	// One bar or two (AppSettings.MenuBar) was changed: the bars are made again when they are not what is asked for.
+	// One bar or two (AppSettings.MenuBar, BarsJoined) was changed: the bars are made again when they are not what is asked for.
 	internal void SyncRoles()
 	{
-		if (_active && !_rebuilding && _menuBar != TaskbarWindow.WantsMenuBar(SettingsStore.Load()))
+		if (_active && !_rebuilding && !_roles.SequenceEqual(TaskbarWindow.RolesFor(SettingsStore.Load())))
 		{
-			RebuildForDisplays("Menu bar " + (_menuBar ? "off" : "on"));
+			RebuildForDisplays("Bars: " + string.Join(" and ", TaskbarWindow.RolesFor(SettingsStore.Load())));
 		}
 	}
 
@@ -371,7 +370,7 @@ public sealed class TaskbarManager
 			if (screen != null && string.Equals(b.ScreenDeviceName, screen.DeviceName, StringComparison.OrdinalIgnoreCase))
 			{
 				edge = b.BarEdge;
-				barPx = b.TryGetBarRect(out System.Drawing.Rectangle px) ? px : null;
+				barPx = b.TryGetBodyRect(out System.Drawing.Rectangle px) ? px : null;
 				return true;
 			}
 		}

@@ -368,7 +368,8 @@ internal static partial class SeasonalDiagnostics
 		SavePng(signPicture, Path.Combine(outDir, "logos.png"));
 		SettingsStore.DiagnosticsOverride!.StartLogo = "..\\..\\secret.svg";
 		StartLogo.Apply();
-		Check("start-logo", drawn.Contains("Windows=own32") && drawn.Contains("App grid=drawn32") && drawn.Contains("Leaf=drawn32") && drawn.Contains("Broken=own32") && StartLogo.IsOwn, string.Join(", ", drawn));
+		string own = Look.Premium && ShellStyle.Now == StyleKind.Windows11 ? "drawn" : "own";   // (Windows 11's flat squares are drawn)
+		Check("start-logo", drawn.Contains("Windows=" + own + "32") && drawn.Contains("App grid=drawn32") && drawn.Contains("Leaf=drawn32") && drawn.Contains("Broken=" + own + "32") && StartLogo.IsOwn == (own == "own"), string.Join(", ", drawn));
 		SettingsStore.DiagnosticsOverride!.StartLogo = "";
 		StartLogo.Apply();
 		Mods.TestFolder = null;

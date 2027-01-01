@@ -30,7 +30,7 @@ internal static class ShellStyle
 			}
 			try
 			{
-				return Of(SettingsStore.FastSnapshot);
+				return Of(SettingsStore.Peek());
 			}
 			catch
 			{
@@ -112,9 +112,12 @@ internal static class ShellStyle
 			return k == StyleKind.Windows81 || (s.Replace81AppIcons && IconSets.Active(s) == null);
 		case "appearance.frameaccent":
 			return flat || s.FrameAccentSeparate;
+		case "taskbar.joined":
 		case "taskbar.makeroom":
 		case "taskbar.menubarstays":
 		case "frames.buttons":
+		case "frames.buttonsize":
+		case "files.signs":
 			return dock;
 		case "taskbar.combine":
 			return !dock || s.TaskbarCombine != "Always";
@@ -145,7 +148,16 @@ internal static class ShellStyle
 // the right or at the left as the user likes, signs at the right in Windows 11, the flat ones with the red cross of Windows 8.1, the glass ones of Windows 7.
 internal sealed class WindowButtons : StackPanel
 {
-	internal const double MacRoom = 70.0;   // what the lights take at their side
+	// A light, and the place where a click counts as one on it: from light to light, and most of the bar's height.
+	internal static (double Light, double Wide, double High) Size(string? s) => s switch { "Small" => (12.0, 20.0, 28.0), "Large" => (18.0, 30.0, 36.0), _ => (14.0, 24.0, 32.0) };
+
+	private static (double Light, double Wide, double High) Chosen => Size(SettingsStore.FastSnapshot.MacButtonSize);
+
+	internal static double LightSize => Chosen.Light;
+
+	internal static double MacRoom => 20.0 + 2.5 * Chosen.Wide;   // what the lights take at their side
+
+	private (double Light, double Wide, double High) _size;
 
 	private readonly Window _w;
 
@@ -163,14 +175,20 @@ internal sealed class WindowButtons : StackPanel
 
 	internal bool AtLeft => _kind == StyleKind.Mac && _left;
 
-	// The lights stand at this distance from the top and from their own edge of the window.
-	internal void Stand(double edge, double top) => Margin = _left ? new Thickness(edge, top, 0.0, 0.0) : new Thickness(0.0, top, edge, 0.0);
+	// The lights stand at this distance from the top and from their own edge of the window: counted for the small ones, the others
+	// keep the same middle.
+	internal void Stand(double edge, double top)
+	{
+		(edge, top) = (edge + 10.0 - _size.Wide / 2.0, top + 10.0 - _size.High / 2.0);
+		Margin = _left ? new Thickness(edge, top, 0.0, 0.0) : new Thickness(0.0, top, edge, 0.0);
+	}
 
-	// The other side was chosen: the open windows follow at once.
+	// The other side or another size was chosen: the open windows follow at once.
 	internal static void SideChanged()
 	{
 		FilesWindow.Restyle();
 		ActivityWindow.Restyle();
+		SmallApp.Restyle();
 		PcSettingsWindow.Redress();
 		Win81Window.RefreshAllAccents();
 	}
@@ -195,15 +213,15 @@ internal sealed class WindowButtons : StackPanel
 	{
 		(Dark, Ink) = (dark, ink);
 		bool left = SettingsStore.FastSnapshot.MacButtons == "Left";
-		if (_kind != kind || _left != left)
+		if (_kind != kind || _left != left || _size != Chosen)
 		{
-			(_kind, _left) = (kind, left);
+			(_kind, _left, _size) = (kind, left, Chosen);
 			Children.Clear();
 			foreach (Key k in AtLeft ? new[] { _close, _min, _max } : new[] { _min, _max, _close })
 			{
 				(k.Width, k.Height) = kind switch
 				{
-					StyleKind.Mac => (20.0, 20.0),
+					StyleKind.Mac => (_size.Wide, _size.High),
 					StyleKind.Windows11 => (46.0, 32.0),
 					StyleKind.Windows81 => (k == _close ? 45.0 : 28.0, 21.0),
 					_ => (k == _close ? 48.0 : k == _min ? 29.0 : 27.0, 19.0)
@@ -214,11 +232,14 @@ internal sealed class WindowButtons : StackPanel
 			VerticalAlignment = VerticalAlignment.Top;
 			Margin = kind switch
 			{
-				StyleKind.Mac => left ? new Thickness(10.0, 10.0, 0.0, 0.0) : new Thickness(0.0, 10.0, 10.0, 0.0),
 				StyleKind.Windows81 => new Thickness(0.0, 0.0, 6.0, 0.0),
 				StyleKind.Windows7 => new Thickness(0.0, 0.0, 7.0, 0.0),
 				_ => default
 			};
+			if (kind == StyleKind.Mac)
+			{
+				Stand(10.0, 10.0);
+			}
 		}
 		Follow();
 	}
@@ -319,26 +340,28 @@ internal sealed class WindowButtons : StackPanel
 				c = Color.FromRgb((byte)(c.R * 0.78), (byte)(c.G * 0.78), (byte)(c.B * 0.78));
 			}
 			Point m = new Point(w / 2.0, h / 2.0);
-			dc.DrawEllipse(Solid(c), new Pen(Solid(Color.FromArgb(0x2E, 0, 0, 0)), 0.5), m, 6.0, 6.0);
+			double r = _all._size.Light / 2.0 + (IsMouseOver ? 0.75 : 0.0), k = _all._size.Light / 12.0;   // (the one that a click would press is a little larger)
+			dc.DrawEllipse(Solid(c), new Pen(Solid(Color.FromArgb(0x2E, 0, 0, 0)), 0.5), m, r, r);
 			if (!near)
 			{
 				return;
 			}
 			Brush ink = Solid(Color.FromArgb(0x99, 0, 0, 0));
-			Pen p = new Pen(ink, 1.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+			Pen p = new Pen(ink, 1.2 * k) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
 			if (_what == 'x')
 			{
-				dc.DrawLine(p, new Point(m.X - 2.4, m.Y - 2.4), new Point(m.X + 2.4, m.Y + 2.4));
-				dc.DrawLine(p, new Point(m.X + 2.4, m.Y - 2.4), new Point(m.X - 2.4, m.Y + 2.4));
+				double q = 2.4 * k;
+				dc.DrawLine(p, new Point(m.X - q, m.Y - q), new Point(m.X + q, m.Y + q));
+				dc.DrawLine(p, new Point(m.X + q, m.Y - q), new Point(m.X - q, m.Y + q));
 			}
 			else if (_what == '-')
 			{
-				dc.DrawLine(p, new Point(m.X - 3.2, m.Y), new Point(m.X + 3.2, m.Y));
+				dc.DrawLine(p, new Point(m.X - 3.2 * k, m.Y), new Point(m.X + 3.2 * k, m.Y));
 			}
 			else
 			{
 				// two small corners, away from each other or, when the window is large, towards each other
-				double a = _all.Big ? 0.5 : 3.0, b = _all.Big ? 3.6 : -1.4;
+				double a = (_all.Big ? 0.5 : 3.0) * k, b = (_all.Big ? 3.6 : -1.4) * k;
 				StreamGeometry g = new StreamGeometry();
 				using (StreamGeometryContext c2 = g.Open())
 				{

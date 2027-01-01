@@ -336,9 +336,21 @@ internal sealed class FileDetails : FrameworkElement
 		}
 	}
 
+	private ImageSource? _shows;
+
+	// A picture has come for something in the window: is it for what is told here?
+	internal void Came()
+	{
+		if (_one != null && (_one.Picture == null || !ReferenceEquals(_one.Picture, _shows)))
+		{
+			InvalidateVisual();
+		}
+	}
+
 	protected override void OnRender(DrawingContext dc)
 	{
 		double w = ActualWidth, h = ActualHeight, dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+		_shows = _one?.Picture;
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, h));
 		_lines.Clear();
 		if (w < 40.0 || h < 20.0)

@@ -182,6 +182,7 @@ public static class ShellTheme
 		("Metro81.ControlFillBorder","#808080", "#6A6A6A"),
 		("Metro81.ToggleTrack",      "#B0B0B0", "#5A5A5A"),
 		("Metro81.ToggleThumb",      "#000000", "#F2F2F2"),
+		("Metro81.ToggleThumbOn",    "#000000", "#F2F2F2"),
 		// the round switch of the Mac manner
 		("Metro81.SwitchOff",        "#CFCFD4", "#5A5A5E"),
 		("Metro81.SwitchKnob",       "#FFFFFF", "#FFFFFF"),
@@ -251,6 +252,10 @@ public static class ShellTheme
 		// the menu border: 2 in light (the authentic 8.1 Content Menu), 1 in dark (Dark rest writes its own 1)
 		target["Metro81.MenuBorderThickness"] = dark ? MenuBorderDark : MenuBorderLight;
 		target["Metro81.SliderKnob"] = !dark && Look.Premium && !SystemParameters.HighContrast ? Brushes.White : Brushes.Transparent;
+		if (!dark && Look.Premium && !SystemParameters.HighContrast)
+		{
+			target["Metro81.ToggleThumbOn"] = Brushes.White;
+		}
 	}
 
 	private static readonly object MenuBorderLight = new Thickness(2.0);

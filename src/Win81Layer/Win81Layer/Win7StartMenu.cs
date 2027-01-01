@@ -531,7 +531,7 @@ public sealed partial class Win7StartMenu : Window
         {
             _placedEdge = edge;
             bool centered = TaskbarWindow.StartPlace(fs).Centered;
-            (x, y) = PremiumPlace(work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
+            (x, y) = PremiumPlace(TaskbarWindow.Joined(fs) && btn is { } sign ? Beside(work, sign, edge, scale) : work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
         }
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
         if (!string.Equals(System.Windows.Forms.Screen.FromHandle(hwnd).DeviceName, scr.DeviceName, StringComparison.OrdinalIgnoreCase))

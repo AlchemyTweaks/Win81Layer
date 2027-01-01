@@ -139,7 +139,7 @@ internal static class FileShell
 	{
 		ShellLaunch.Run(delegate
 		{
-			if (FileBrowser.TryOpenFolder(path))
+			if (FileBrowser.TryOpenFolder(path) || OwnWindows.TryControlPanel(path) || OwnApps.TryFile(path))
 			{
 				return;
 			}
@@ -486,7 +486,8 @@ internal static class FileShell
 			pFrom = string.Join('\0', paths) + "\0\0",
 			fFlags = forever ? (ushort)0 : (ushort)(FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | (QaQuiet ? FOF_QUIET : 0))
 		};
-		int rc = SHFileOperation(ref op);
+		int rc = 0;
+		FileWatch.Without(paths, () => rc = SHFileOperation(ref op));
 		Logger.Log($"recycle: {paths.Count} item(s) in {watch.ElapsedMilliseconds} ms, rc={rc}{(op.fAnyOperationsAborted ? ", cancelled" : "")}");
 		if (!forever)
 		{
@@ -512,7 +513,8 @@ internal static class FileShell
 			pTo = string.Join('\0', System.Linq.Enumerable.Select(each, e => e.To)) + "\0\0",
 			fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | 0x1 | (QaQuiet ? FOF_QUIET : 0))   // FOF_MULTIDESTFILES
 		};
-		int rc = SHFileOperation(ref op);
+		int rc = 0;
+		FileWatch.Without(System.Linq.Enumerable.Select(each, e => e.From), () => rc = SHFileOperation(ref op));
 		Logger.Log($"move back: {each.Length} item(s), rc={rc}");
 	}
 
@@ -523,6 +525,13 @@ internal static class FileShell
 		if (move && (samePlace || Stay(from)))
 		{
 			return (0, false);
+		}
+		if (!Directory.Exists(destDir))
+		{
+			// (Windows would take the path for the new name of the file)
+			Logger.Log("bring: the folder is not there: " + destDir);
+			Tell(move ? "Move" : "Copy", "The folder \u201C" + Path.GetFileName(destDir.TrimEnd('\\')) + "\u201D is not there any more, so nothing was " + (move ? "moved." : "copied."));
+			return (3, false);
 		}
 		(string From, string To)[] plan = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(from, f => (f, Path.Combine(destDir, Path.GetFileName(f.TrimEnd('\\'))))));
 		bool[] free = Array.ConvertAll(plan, p => !FileUndo.There(p.To));
@@ -540,7 +549,8 @@ internal static class FileShell
 			// Pasting next to the original makes "name - Copy"; without this flag Windows refuses.
 			fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (samePlace ? FOF_RENAMEONCOLLISION : 0) | (QaQuiet ? FOF_QUIET : 0))
 		};
-		int rc = SHFileOperation(ref op);
+		int rc = 0;
+		FileWatch.Without(move ? from : Array.Empty<string>(), () => rc = SHFileOperation(ref op));
 		// For Ctrl+Z: what came to a place that was free, and is there now
 		if (samePlace && before != null)
 		{
@@ -676,7 +686,7 @@ internal static class FileShell
 			}
 			if (folder)
 			{
-				Directory.Move(path, dest);
+				FileWatch.Without(new[] { path }, () => Directory.Move(path, dest));
 			}
 			else
 			{
@@ -848,7 +858,7 @@ internal static class FileShell
 	}
 
 	// Said, not only logged: a paste that does nothing without a word looks like a lost file. The tests listen instead.
-	internal static Action<string, string> Tell = (title, text) => MessageBox.Show(text, title, MessageBoxButton.OK, MessageBoxImage.Information);
+	internal static Action<string, string> Tell = (title, text) => AskWindow.Tell(title, text);
 
 	// What the last paste did (the log line; the tests read it).
 	internal static volatile string LastPaste = "";
@@ -1051,6 +1061,11 @@ internal static class FileShell
 			if (name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 			{
 				Logger.Log("new folder rejected (bad name): " + name);
+				return null;
+			}
+			if (!Directory.Exists(parentDir))
+			{
+				Logger.Log("new folder: the place is not there: " + parentDir);   // (it would be made anew with it)
 				return null;
 			}
 			string dest = Path.Combine(parentDir, name);

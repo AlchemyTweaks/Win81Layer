@@ -1,4 +1,4 @@
-# Alchemy Shell
+# Alchemy Launcher
 
 A light desktop shell for Windows 11 in one program: a menu bar and a dock or a
 taskbar, Start, search, widgets, an action center and a full task manager. It is
@@ -8,9 +8,9 @@ Windows 8.1, Windows 7 or Windows' own style, with one click and back.
 It runs as a normal user program on top of the current desktop. It does not
 replace Windows' files and does not modify the operating system.
 
-Built with C# and WPF on .NET 10. The program file is still called
-`Win81Layer.exe` and its settings folder `%LOCALAPPDATA%\Win81Layer`: the names
-from its first version, kept so that updates find what is there.
+Built with C# and WPF on .NET 10. The program is `AlchemyLauncher.exe`. A build also
+holds it as `Win81Layer.exe`, its first name, so that older shortcuts and updates find
+it, and the settings folder keeps the name `%LOCALAPPDATA%\Win81Layer`.
 
 ## Screenshots
 
@@ -38,7 +38,14 @@ The app UI only. These are synthetic renders with sample data, not real content.
   recording of what a program does with files, the registry and the network
 - Action center with quick toggles, sound outputs with an icon for each kind of
   device, and two one-click sound profiles for speakers with their own controls
-- Search for apps, settings, a calculator and place cards
+- Search for apps, settings, a calculator and place cards, and a Run window of its own
+  (Win+R) in the same look
+- Small programs that open at once: notes, calculator, photos, a media player, a
+  registry editor and a policy editor that can take every change back
+- A file window of its own with tabs, columns and previews, in the look you chose
+- Settings that show a small picture of what each choice changes
+- Twelve desktop pictures that are worked out for the size of the screen. Nothing is
+  set until you choose one, and your own picture can be put back
 - Widgets on the desktop: clock, calendar, weather, music, system, notes and more
 - Desktop and file menus that open at once, act on every selected icon, work with
   7-Zip, and can still open the full Windows menu (or hold Shift)
@@ -59,6 +66,10 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - How long the PC took to start and where the time went, compared with the starts before
 - Watched over by a native program of about 1 MB that starts the shell again if it
   crashes or hangs
+- A rescue page (Ctrl+Alt+Shift+R) for a screen that shows nothing useful: it restarts
+  the picture, goes to a safe resolution, starts the shell again, gives the desktop
+  back to Windows or starts Windows' recovery. It reads its choices aloud and works
+  with the number keys alone. It opens by itself when every screen stays black
 - Reversible by design. It changes per user settings and its own files only.
 
 ## Requirements
@@ -73,7 +84,7 @@ dotnet build src/Win81Layer/Win81Layer.csproj -c Release
 ```
 
 The sign-in cover is optional and builds on its own with the Visual C++ tools.
-Put the resulting `Win81Boot.exe` next to `Win81Layer.exe`. The shell works
+Put the resulting `Win81Boot.exe` next to `AlchemyLauncher.exe`. The shell works
 without it.
 
 ```
@@ -93,7 +104,8 @@ powershell -ExecutionPolicy Bypass -File src/Win81Watch/build.ps1
 dotnet run --project src/Win81Layer/Win81Layer.csproj -c Release
 ```
 
-You can also run the built `Win81Layer.exe` from the build output folder.
+A plain build gives `Win81Layer.exe` in its output folder, which you can also run. `dotnet publish`
+adds `AlchemyLauncher.exe`.
 
 To close the shell overlay and return to the normal desktop, press
 `Ctrl + Alt + Shift + Backspace`.
@@ -111,7 +123,7 @@ checks that the files are whole, writes down what Windows has now, and starts th
 the shell does not come up well within 90 seconds, everything goes back by itself. Run it again
 with a newer folder to update; a version that does not come up well makes room for the one before.
 
-`Uninstall.cmd`, or "Alchemy Shell" under Installed apps in Windows' settings, ends the shell,
+`Uninstall.cmd`, or "Alchemy Launcher" under Installed apps in Windows' settings, ends the shell,
 lets it put back what it changed (icons, sounds, pointers, colours, the free area of the screens),
 takes away its tasks and files, and compares Windows with what was written down. What still differs
 and is not the shell's is listed and left alone.
@@ -164,7 +176,7 @@ drive-system, drive-usb, drive-optical and drive-network. Any other picture stan
 program of that name (chrome.png, spotify.png). What a set does not have keeps its original
 icon. With a set for the Mac (its name starts with Mac or Apple), "Same shape for all programs"
 puts every other program's own logo on the same rounded shape, on the taskbar and in Start.
-With a set there, the desktop's right-click menu has "Icons" too. `Win81Layer.exe --icon-set <name>` does the same
+With a set there, the desktop's right-click menu has "Icons" too. `AlchemyLauncher.exe --icon-set <name>` does the same
 from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
 the whole PC, so with a set these change for every account on it. That needs the shell
 to run as administrator; without it plain folders keep their icon.
@@ -179,7 +191,7 @@ hidden desktop.ini, which goes away again with the switch or with "Original" (`-
 your own: a folder with .wav files in `mods\sounds`. Names it knows are beep, information,
 warning, error, notification, message, mail, permission, empty-bin, battery-low and the like;
 "Open folder" shows the place. Your own sound scheme is never written over.
-`Win81Layer.exe --sound-set <name>` does it from a command, with "original" and "81" for the
+`AlchemyLauncher.exe --sound-set <name>` does it from a command, with "original" and "81" for the
 other two.
 
 Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on

@@ -848,7 +848,7 @@ public sealed partial class PcSettingsWindow
 
 	private static readonly HashSet<string> UiJournalPages = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
-		"appearance", "appearance/pointers", "appearance/frames", "appearance/colors", "appearance/rest", "taskbar", "start", "launcher", "launcher/experiments", "launcher/diagnostics"
+		"appearance", "appearance/pointers", "appearance/frames", "appearance/colors", "appearance/rest", "taskbar", "start", "launcher", "launcher/experiments", "launcher/diagnostics", "launcher/safety"
 	};
 
 	// A launcher row (toggle, choice, segments) records its change with the labels it shows; Undo sets the control back

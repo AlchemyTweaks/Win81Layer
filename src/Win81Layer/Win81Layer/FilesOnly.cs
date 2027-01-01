@@ -129,7 +129,7 @@ internal static class FilesOnly
 			}
 			using (RegistryKey own = classes.CreateSubKey("CLSID\\" + id))
 			{
-				Set(own, "", "Alchemy Shell, open a folder");
+				Set(own, "", Brand.Name + ", open a folder");
 			}
 			foreach (string place in Places)
 			{
@@ -142,7 +142,7 @@ internal static class FilesOnly
 				}
 				using (RegistryKey verb = classes.CreateSubKey(place + "\\shell\\" + Verb))
 				{
-					Set(verb, "", "Open in Alchemy Shell");
+					Set(verb, "", "Open in " + Brand.Name);
 					Set(verb, "Icon", "\"" + exe + "\",0");
 					Set(verb, "MultiSelectModel", "Player");
 				}

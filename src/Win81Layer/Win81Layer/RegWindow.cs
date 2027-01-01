@@ -1,0 +1,745 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Win81Layer;
+
+// The registry: keys at the left, the values of the open one at the right, and below them, when it is wanted, the value that is being
+// changed, what a search has found, the list of changes, or what is different. The registry is never read on the thread of the window.
+internal sealed partial class RegWindow : SmallApp
+{
+	private enum V { Name, Type, Data }
+
+	private enum F { Name, Where }
+
+	internal static void Open(string? path = null)
+	{
+		RegWindow? w = All<RegWindow>().FirstOrDefault(x => x.IsVisible);
+		if (w == null)
+		{
+			w = new RegWindow(path);
+			w.Present();
+			return;
+		}
+		w.Front();
+		if (path != null)
+		{
+			w.Visit(path);
+		}
+	}
+
+	private static readonly RegVal Unset = new RegVal("", uint.MaxValue, Array.Empty<byte>());   // the default value of a key that has none
+
+	private readonly RegTree _tree;
+
+	private readonly ListSource<RegVal> _values;
+
+	private readonly ListSource<string> _places;
+
+	private RegSheet _keys = null!, _favs = null!, _list = null!;
+
+	private TextBox _address = null!;
+
+	private FrameworkElement _addressField = null!;
+
+	private TextBlock _count = null!, _written = null!, _warn = null!, _warnSign = null!;
+
+	private string _path = "", _nothing = "";
+
+	private readonly List<string> _back = new List<string>(), _forward = new List<string>();
+
+	private CancellationTokenSource _stop = new CancellationTokenSource();
+
+	private RegWatch? _watch;
+
+	private (int Subs, int Values, DateTime Written) _info;
+
+	private readonly Dictionary<string, long> _fresh = new Dictionary<string, long>();
+
+	private (string? Undo, string? Redo) _next;
+
+	internal RegWindow(string? path = null, StyleKind? kind = null, bool? glass = null) : base("reg", "Registry", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe"), 1080.0, 700.0, 720.0, 460.0, kind: kind, glass: glass)
+	{
+		_tree = new RegTree(Dispatcher);
+		_values = new ListSource<RegVal>(Cell, v => v.Name)
+		{
+			Pictures = v => RegArt.Tile(L, v == Unset || RegText.IsText(v.Type)),
+			Tones = (v, c) => v == Unset || c == (int)V.Type ? SheetTone.Quiet : SheetTone.Ink,
+			Tints = v => _fresh.ContainsKey(v.Name) ? 1 : 0
+		};
+		_places = new ListSource<string>((p, c) => c == (int)F.Name ? RegKeys.NameOf(p) : RegKeys.Short(p).Split('\\')[0], p => p);
+		_places.Set((Kept("favourites") ?? string.Join(Between, Usual)).Split(Between, StringSplitOptions.RemoveEmptyEntries).ToList());
+		_places.Pictures = _ => RegArt.Folder(L);
+		_places.Tones = (_, c) => c == (int)F.Where ? SheetTone.Quiet : SheetTone.Ink;
+		AllowDrop = true;
+		Dress();
+		Journal.Changed += Happened;
+		Off(() => Journal.Next, n => { _next = n; Marks(); });
+		if (path != null)
+		{
+			Visit(path);
+		}
+		else
+		{
+			Go(Kept("at") ?? "HKEY_CURRENT_USER");
+		}
+	}
+
+	private static RegJournal Journal => RegJournal.Now;
+
+	private const char Between = '\u001F';   // (no key has this in its name)
+
+	private static readonly string[] Usual =
+	{
+		@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+		@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies", @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services"
+	};
+
+	// Work that may wait for the disk or for the registry, and what comes of it back in the window.
+	private void Off<T>(Func<T> work, Action<T> then) => Task.Run(work).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
+	{
+		if (IsOver)
+		{
+			return;
+		}
+		if (t.Exception?.GetBaseException() is Exception ex)
+		{
+			Logger.Log("Reg: " + ex);
+			Say("That did not work: " + ex.Message, 7.0);
+		}
+		else
+		{
+			then(t.Result);
+		}
+	}), TaskScheduler.Default);
+
+	private string Cell(RegVal v, int c) => (V)c switch
+	{
+		V.Name => RegText.NameOf(v.Name),
+		V.Type => v == Unset ? "REG_SZ" : RegText.TypeName(v.Type),
+		_ => v == Unset ? "(not set)" : RegText.Show(v)
+	};
+
+	// ----- the parts
+
+	protected override void Fill()
+	{
+		_tree.Folder = RegArt.Folder(L);
+		_keys = new RegSheet(L, _tree, new[] { new SheetColumn(V.Name, "Key", 200.0, stretch: true) }, "Keys", heads: false, side: true) { Tree = true, Drawn = _tree.Seen, Menu = KeyMenu, Copied = () => CopyText(_path) };
+		_keys.Branched = r => _tree.Toggle(_tree.At(r));
+		_keys.Opened = _keys.Branched;
+		_keys.Chosen = delegate
+		{
+			if (_keys.Focused is RegTree.Node n && n.Path != _path)
+			{
+				Go(n.Path);
+			}
+		};
+		_tree.Changed = _keys.Refresh;
+		_favs = new RegSheet(L, _places, new[] { new SheetColumn(F.Name, "Name", 120.0, stretch: true), new SheetColumn(F.Where, "Where", 62.0, right: true) }, "Favourites", heads: false, side: true) { Menu = FavouriteMenu };
+		_favs.Chosen = delegate
+		{
+			if (_favs.Focused is string p && p != _path)
+			{
+				Visit(p);
+			}
+		};
+		Grid side = new Grid();
+		for (int i = 0; i < 4; i++)
+		{
+			side.RowDefinitions.Add(new RowDefinition { Height = i == 3 ? new GridLength(1.0, GridUnitType.Star) : GridLength.Auto });
+		}
+		UIElement[] parts = { SideHead("Favourites"), _favs, SideHead("Keys"), _keys };
+		for (int i = 0; i < 4; i++)
+		{
+			Grid.SetRow(parts[i], i);
+			side.Children.Add(parts[i]);
+		}
+		FavouritesFit();
+		Side(side, 270.0, 180.0, 620.0);
+
+		_list = new RegSheet(L, _values, new[] { new SheetColumn(V.Name, "Name", 240.0), new SheetColumn(V.Type, "Type", 140.0), new SheetColumn(V.Data, "Data", 200.0, stretch: true) }, "Values")
+		{
+			Sorted = Arrange, Menu = ValueMenu, Opened = delegate { EditValue(); }, Copied = () => CopyText(_list.Lines())
+		};
+		if (Kept("columns") is string had)
+		{
+			_list.Layout = had;
+		}
+		_list.Changed = () => Keep("columns", _list.Layout);
+		_list.Nothing = _nothing;
+
+		Lead.Children.Add(Group(Act(0xE72B, "", "Back (Alt+Left)", () => Step(_back, _forward), () => _back.Count > 0), Act(0xE72A, "", "Forward (Alt+Right)", () => Step(_forward, _back), () => _forward.Count > 0), Act(0xE74A, "", "Up (Alt+Up)", GoUp, () => _path.Contains('\\'))));
+		(Grid field, _address) = Field("Address of a key", double.NaN, lens: false);
+		(field.Margin, _addressField) = (new Thickness(Mac ? 6.0 : 8.0, 0.0, Mac ? 6.0 : 8.0, 0.0), field);
+		_address.Text = Spelled;
+		Middle.Children.Add(field);
+		AddressWorks();
+		Tools.Children.Add(Group(ActMenu(0xE710, "", "New", () => Menu(NewItems())), Act(0xE7A7, "", "Undo (Ctrl+Z)", () => Undo(back: true), () => _next.Undo != null), Act(0xE7A6, "", "Redo (Ctrl+Y)", () => Undo(back: false), () => _next.Redo != null)));
+		Tools.Children.Add(Group(Act(0xE721, "", "Search (Ctrl+F)", () => Toggle("search"), on: () => _page == "search"), Act(0xE81C, "", "Changes", () => Toggle("changes"), on: () => _page == "changes"), ActMenu(0xE712, "", "More", MoreMenu)));
+
+		_count = Text("", 12.0, L.Ink2);
+		_written = Text("", 12.0, L.Ink2);
+		_warn = Text("", 12.0, L.Ink);
+		_warnSign = new TextBlock { Text = "\uE7BA", FontFamily = PcSettingsWindow.Glyphs, FontSize = 12.0, Foreground = Amber, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18.0, 0.0, 7.0, 0.0) };
+		DockPanel.SetDock(_written, Dock.Right);
+		DockPanel.SetDock(_count, Dock.Left);
+		DockPanel.SetDock(_warnSign, Dock.Left);
+		_written.Margin = new Thickness(16.0, 0.0, 0.0, 0.0);
+		foreach (UIElement e in new UIElement[] { _written, _count, _warnSign, _warn })
+		{
+			Foot.Children.Add(e);
+		}
+		Panes();
+		Tell();
+		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate
+		{
+			if (!IsOver)
+			{
+				_keys.Select(_tree.Find(_path), show: true, tell: false);
+			}
+		});
+	}
+
+	private Brush Amber => new SolidColorBrush(L.Dark ? Color.FromRgb(0xF0, 0xB2, 0x4A) : Color.FromRgb(0xB8, 0x6A, 0x00));
+
+	private UIElement SideHead(string word)
+	{
+		TextBlock t = Text(word, Mac ? 11.0 : 12.0, L.SideInk2, strong: Mac);
+		t.Margin = new Thickness(Mac ? 15.0 : Kind == StyleKind.Windows11 ? 14.0 : 11.0, word == "Keys" ? 10.0 : Mac ? 0.0 : 8.0, 8.0, 4.0);
+		return t;
+	}
+
+	private void FavouritesFit()
+	{
+		_favs.Height = Math.Min(6, Math.Max(1, _places.Count)) * RegSheet.RowH + 4.0;
+		_favs.Nothing = "";
+		_favs.Refresh();
+	}
+
+	private void Tell()
+	{
+		_count.Text = _nothing.Length > 0 ? "" : RegText.Many(_info.Values, "value", "values") + "  ·  " + RegText.Many(_info.Subs, "key", "keys");
+		_written.Text = _info.Written == default ? "" : "Written " + _info.Written.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+		string? warning = RegKeys.Warning(_path);
+		_warn.Text = warning ?? "";
+		_warnSign.Visibility = warning != null ? Visibility.Visible : Visibility.Collapsed;
+	}
+
+	// ----- where we are
+
+	internal string At => _path;
+
+	private string Spelled => _path;
+
+	// A key in any spelling, or a key and a value, as somebody types it. What is not there leads to the nearest key above it.
+	internal void Visit(string text)
+	{
+		if (RegKeys.Parse(text) is not (string path, var value))
+		{
+			Say("This is not the address of a key: " + (text.Length > 120 ? text.Substring(0, 120) + "…" : text));
+			return;
+		}
+		if (path.Length == 0)
+		{
+			path = "HKEY_LOCAL_MACHINE";
+		}
+		Off(() =>
+		{
+			string p = path;
+			while (p.Contains('\\') && !RegKeys.Exists(p))
+			{
+				p = RegKeys.ParentOf(p);
+			}
+			string rest = p.Length < path.Length ? path.Substring(p.Length + 1) : value ?? "";
+			bool isValue = rest.Length > 0 && (RegKeys.Value(p, rest, out _) != null || rest is "(Default)" or "@");
+			return (p, isValue ? rest is "(Default)" or "@" ? "" : rest : null, missing: p.Length < path.Length && !isValue);
+		}, r =>
+		{
+			Go(r.p, r.Item2);
+			if (r.missing)
+			{
+				Say("There is no key " + RegKeys.Short(path) + ". This is the nearest one above it.", 6.0);
+			}
+		});
+	}
+
+	internal void Go(string path, string? value = null, bool remember = true)
+	{
+		if (path != _path)
+		{
+			if (remember && _path.Length > 0)
+			{
+				_back.Add(_path);
+				_forward.Clear();
+			}
+			_path = path;
+			_fresh.Clear();
+			Keep("at", path);
+			_values.Set(new List<RegVal>());
+			_list.Nothing = _nothing = "";
+			_list.Top();
+		}
+		_address.Text = Spelled;
+		HideHints();
+		_want = value;
+		Load(again: false);
+		_favs.Select(_places.Rows.Contains(path) ? path : null, show: false, tell: false);
+		if ((_keys.Focused as RegTree.Node)?.Path != path || _keys.Source.IndexOf(_keys.Focused!) < 0)
+		{
+			_tree.Reach(path, n =>
+			{
+				if (_path == path && !IsOver)
+				{
+					_keys.Select(n, show: false, tell: false);
+					_keys.Show(n == null ? -1 : _tree.IndexOf(n), middle: true);
+				}
+			});
+		}
+		Marks();
+	}
+
+	private string? _want;   // the value to be marked when they are there
+
+	private void Step(List<string> from, List<string> to)
+	{
+		if (from.Count > 0)
+		{
+			to.Add(_path);
+			string p = from[^1];
+			from.RemoveAt(from.Count - 1);
+			Go(p, remember: false);
+		}
+	}
+
+	private void GoUp()
+	{
+		if (_path.Contains('\\'))
+		{
+			Go(RegKeys.ParentOf(_path));
+		}
+	}
+
+	private void Load(bool again)
+	{
+		_stop.Cancel();
+		CancellationTokenSource stop = _stop = new CancellationTokenSource();
+		string path = _path;
+		if (!again)
+		{
+			_watch?.Dispose();
+			_watch = null;
+		}
+		Off(() =>
+		{
+			RegWatch? watch = again ? null : RegWatch.Of(path, Rang);   // (first, so that nothing is missed between)
+			List<RegVal> all = RegKeys.Values(path, out int error, stop.Token);
+			return (watch, all, error, info: RegKeys.Info(path));
+		}, r =>
+		{
+			if (stop.IsCancellationRequested || path != _path)
+			{
+				r.watch?.Dispose();
+				return;
+			}
+			_watch = r.watch ?? _watch;
+			if (r.error is RegKeys.Gone or RegKeys.DeletedKey && path.Contains('\\'))
+			{
+				_path = "";
+				Go(RegKeys.ParentOf(path), remember: false);
+				return;
+			}
+			_nothing = r.error == 0 ? "" : "Windows does not let you read this key with your rights.";
+			_info = (r.info.Subs, r.all.Count, r.info.Written);
+			Shown(r.all, again);
+		});
+	}
+
+	private DispatcherTimer? _fade;
+
+	private void Shown(List<RegVal> all, bool again)
+	{
+		if (again)
+		{
+			// what has just changed is marked for a moment
+			foreach (RegVal v in all)
+			{
+				if (_values.One(v.Name) is not RegVal old || old == Unset || !old.Same(v))
+				{
+					_fresh[v.Name] = Environment.TickCount64;
+				}
+			}
+			if (_fresh.Count > 0)
+			{
+				_fade ??= new DispatcherTimer(TimeSpan.FromSeconds(4.0), DispatcherPriority.Background, delegate
+				{
+					_fade!.Stop();
+					_fresh.Clear();
+					_list.Refresh();
+				}, Dispatcher);
+				_fade.Stop();
+				_fade.Start();
+			}
+		}
+		if (_nothing.Length == 0 && !all.Exists(v => v.Name.Length == 0))
+		{
+			all.Add(Unset);
+		}
+		_list.Nothing = _nothing;
+		_values.Set(all);
+		Arrange();
+		if (_want != null && _values.IndexOf(_want) >= 0)
+		{
+			_list.Select(_values.Key(_values.IndexOf(_want)), show: true);
+			_want = null;
+		}
+		Tell();
+	}
+
+	// The default value first, the others as the head of the list says.
+	private void Arrange()
+	{
+		IEnumerable<RegVal> q = (V)_list.Sort switch
+		{
+			V.Type => _values.Rows.OrderBy(v => RegText.TypeName(v.Type), StringComparer.Ordinal).ThenBy(v => v.Name, Logical.It),
+			V.Data => _values.Rows.OrderBy(v => RegText.Show(v, 80), Logical.It),
+			_ => _values.Rows.OrderBy(v => v.Name, Logical.It)
+		};
+		q = _list.Up ? q : q.Reverse();
+		_values.Set(q.OrderBy(v => v.Name.Length == 0 ? 0 : 1).ToList());
+		_list.Forget();
+		_list.Refresh();
+	}
+
+	private sealed class Logical : IComparer<string>
+	{
+		internal static readonly Logical It = new Logical();
+
+		public int Compare(string? a, string? b) => RegKeys.Order(a ?? "", b ?? "");
+	}
+
+	private int _rung;
+
+	// Windows says that something in the open key has changed. Programs that write all the time are looked at a few times a second.
+	private void Rang()
+	{
+		if (Interlocked.Exchange(ref _rung, 1) == 0)
+		{
+			Task.Delay(140).ContinueWith(delegate
+			{
+				_rung = 0;
+				Dispatcher.BeginInvoke((Action)delegate
+				{
+					if (!IsOver)
+					{
+						Load(again: true);
+						_tree.Again(_path);
+					}
+				});
+			});
+		}
+	}
+
+	// Something was changed here, in this window or another one, or undone.
+	private void Happened(RegJournal.Change c) => Dispatcher.BeginInvoke((Action)delegate
+	{
+		if (IsOver)
+		{
+			return;
+		}
+		string? to = null;
+		foreach (RegStep s in c.Steps.Where(s => s.Act != RegAct.Value))
+		{
+			(string from, string now) = s.Act == RegAct.Rename ? c.Done ? (s.Path, s.NewPath) : (s.NewPath, s.Path) : ("", "");
+			// (the same key stands below HKEY_CLASSES_ROOT too, and may be looked at there)
+			foreach (Func<string, string?> seen in new Func<string, string?>[] { p => p, RegKeys.Merged })
+			{
+				if (seen(s.Path) is not string path)
+				{
+					continue;
+				}
+				_tree.Again(RegKeys.ParentOf(path), () => _keys.Select(_tree.Find(_path), show: false, tell: false));
+				to = from.Length > 0 && seen(from) is string was && seen(now) is string it && RegKeys.Below(_path, was) ? it + _path.Substring(was.Length) : to;
+			}
+		}
+		if (to != null)
+		{
+			_path = "";
+			Go(to, remember: false);
+		}
+		else
+		{
+			Load(again: true);
+		}
+		Off(() => Journal.Next, n => { _next = n; Marks(); });
+		ChangesAgain();
+	});
+
+	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Registry, _path);
+
+	private void Undo(bool back, bool anyway = false) => Off(() => back ? Journal.Undo(anyway) : Journal.Redo(anyway), a => Answered(a, back ? "Undone: " : "Done again: ", () => Undo(back, anyway: true)));
+
+	private void Answered(RegJournal.Answer a, string word, Action anyway)
+	{
+		if (a.Error != null)
+		{
+			Say(Sentence(a.Error), 8.0);
+		}
+		else if (a.Conflict != null)
+		{
+			Ask("Something else has changed this since (" + a.Conflict + "). Put the earlier state there anyway? What is there now can be put back again.", ("Put it there", anyway));
+		}
+		else if (a.Done != null)
+		{
+			Say(word + a.Done.What);
+		}
+	}
+
+	private static string Sentence(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s.Substring(1);
+
+	// Every change goes this way: written down first, done afterwards, told when it did not work.
+	private void Do(string what, Func<IEnumerable<RegStep>> steps, Action? then = null) => Off(() => Journal.Do(what, steps()), e =>
+	{
+		if (e != null)
+		{
+			Say("Nothing was changed. " + Sentence(e), 8.0);
+		}
+		else
+		{
+			then?.Invoke();
+		}
+	});
+
+	// ----- the address and what it offers
+
+	private Border _hints = null!;
+
+	private RegSheet _hintList = null!;
+
+	private ListSource<string> _hintRows = null!;
+
+	private CancellationTokenSource _hintStop = new CancellationTokenSource();
+
+	private bool _typing;
+
+	private void AddressWorks()
+	{
+		_hintRows = new ListSource<string>((s, _) => s, s => s) { Pictures = _ => RegArt.Folder(L) };
+		_hintList = new RegSheet(L, _hintRows, new[] { new SheetColumn(V.Name, "Key", 200.0, stretch: true) }, "Keys to choose from", heads: false);
+		_hints = new Border { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Background = L.Dark ? new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B)) : Brushes.White, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Mac ? 10.0 : Kind == StyleKind.Windows11 ? 7.0 : 0.0), Padding = new Thickness(0.0, 4.0, 0.0, 4.0), Child = _hintList, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18.0, ShadowDepth = 4.0, Opacity = 0.28, Direction = 270.0 } };
+		Panel.SetZIndex(_hints, 40);
+		_hintList.Chosen = delegate
+		{
+			if (_hintList.Focused is string s && _hintList.HasKeys)
+			{
+				Take(s);
+			}
+		};
+		_address.GotKeyboardFocus += delegate { Dispatcher.BeginInvoke((Action)_address.SelectAll); };
+		_address.LostKeyboardFocus += delegate
+		{
+			if (!_hintList.IsKeyboardFocusWithin && !_hintList.IsMouseOver)
+			{
+				HideHints();
+			}
+		};
+		_address.TextChanged += delegate
+		{
+			if (_address.IsKeyboardFocused && !_typing)
+			{
+				Offer(_address.Text);
+			}
+		};
+		_address.PreviewKeyDown += delegate(object _, KeyEventArgs e)
+		{
+			if (e.Key == Key.Enter)
+			{
+				e.Handled = true;
+				string text = _hints.IsVisible && _hintList.Focused is string s ? Whole(s) : _address.Text;
+				HideHints();
+				Visit(text);
+				_list.Keys.Focus();
+			}
+			else if (e.Key is Key.Down or Key.Up && _hints.IsVisible && _hintRows.Count > 0)
+			{
+				e.Handled = true;
+				int at = _hintList.Focused == null ? -1 : _hintRows.IndexOf(_hintList.Focused);
+				_hintList.Select(_hintRows.Key(Math.Clamp(at + (e.Key == Key.Down ? 1 : -1), 0, _hintRows.Count - 1)), show: true, tell: false);
+			}
+			else if (e.Key == Key.Tab && _hints.IsVisible && _hintRows.Count > 0 && Keyboard.Modifiers == ModifierKeys.None)
+			{
+				e.Handled = true;
+				Take(_hintList.Focused as string ?? _hintRows.Rows[0]);
+			}
+		};
+	}
+
+	private string Whole(string name) => _address.Text.LastIndexOf('\\') is int cut && cut >= 0 ? _address.Text.Substring(0, cut + 1) + name : name;
+
+	// The name is written into the field and the keys below it are offered next.
+	private void Take(string name)
+	{
+		_typing = true;
+		_address.Text = Whole(name) + "\\";
+		_address.CaretIndex = _address.Text.Length;
+		_typing = false;
+		_address.Focus();
+		Offer(_address.Text);
+	}
+
+	// The keys that go on from what has been typed: first those that begin so, then those that have it somewhere.
+	internal static List<string> Next(string typed, CancellationToken stop = default)
+	{
+		int cut = typed.LastIndexOf('\\');
+		string begun = cut < 0 ? typed : typed.Substring(cut + 1);
+		string? above = cut < 0 ? "" : RegKeys.Parse(typed.Substring(0, cut))?.Path;
+		if (above == null)
+		{
+			return new List<string>();
+		}
+		List<string> names = above.Length == 0 ? RegKeys.Roots.ToList() : RegKeys.Names(above, out _, stop);
+		if (above.Length == 0)
+		{
+			string root = begun;
+			return names.Where(n => n.Contains(root, StringComparison.OrdinalIgnoreCase) || RegKeys.Short(n).StartsWith(root, StringComparison.OrdinalIgnoreCase)).ToList();
+		}
+		return names.Where(n => n.StartsWith(begun, StringComparison.OrdinalIgnoreCase)).Concat(names.Where(n => begun.Length > 0 && n.Length > begun.Length && !n.StartsWith(begun, StringComparison.OrdinalIgnoreCase) && n.Contains(begun, StringComparison.OrdinalIgnoreCase))).Take(500).ToList();
+	}
+
+	internal void Offer(string typed)
+	{
+		_hintStop.Cancel();
+		CancellationTokenSource stop = _hintStop = new CancellationTokenSource();
+		Off(() => Next(typed, stop.Token), names =>
+		{
+			if (stop.IsCancellationRequested)
+			{
+				return;
+			}
+			if (names.Count == 0)
+			{
+				HideHints();
+				return;
+			}
+			_hintRows.Set(names);
+			_hintList.Select(null, show: false, tell: false);
+			double x = _addressField.TranslatePoint(new Point(0.0, 0.0), Host).X, from = Math.Max(8.0, x);
+			_hints.Margin = new Thickness(from, 2.0, 0.0, 0.0);
+			_hints.Width = Math.Max(240.0, Math.Min(_addressField.ActualWidth + Math.Min(0.0, x - 8.0), Host.ActualWidth - from - 8.0));
+			_hints.Height = Math.Min(10, names.Count) * RegSheet.RowH + 14.0;
+			_hints.Visibility = Visibility.Visible;
+			_hintList.Top();
+			_hintList.Refresh();
+		});
+	}
+
+	private void HideHints()
+	{
+		_hintStop.Cancel();
+		_hints.Visibility = Visibility.Collapsed;
+	}
+
+	// ----- keys
+
+	protected override bool Pressed(Key key, bool ctrl, bool shift, bool alt)
+	{
+		bool typing = Keyboard.FocusedElement is TextBoxBase || _hex != null && _hex.IsKeyboardFocusWithin;
+		switch (key)
+		{
+		case Key.F5: Load(again: false); _tree.Again(_path); return true;
+		case Key.F3: NextHit(shift ? -1 : 1); return true;
+		case Key.F when ctrl: Show("search"); return true;
+		case Key.L when ctrl: case Key.D when alt: case Key.F4 when !alt: _address.Focus(); return true;
+		case Key.Left when alt: Step(_back, _forward); Marks(); return true;
+		case Key.Right when alt: Step(_forward, _back); Marks(); return true;
+		case Key.Up when alt: GoUp(); return true;
+		case Key.S when ctrl && _page == "edit": Save(); return true;
+		case Key.Escape when _hints.IsVisible: HideHints(); return true;
+		case Key.Escape when _address.IsKeyboardFocused: _address.Text = Spelled; _list.Keys.Focus(); return true;
+		case Key.Escape when _list.QaEdit is { IsKeyboardFocused: true } || _keys.QaEdit is { IsKeyboardFocused: true }: return false;
+		case Key.Escape when _page.Length > 0: Show(""); _list.Keys.Focus(); return true;
+		}
+		if (typing)
+		{
+			return false;
+		}
+		switch (key)
+		{
+		case Key.Z when ctrl && !shift: Undo(back: true); return true;
+		case Key.Y when ctrl: case Key.Z when ctrl && shift: Undo(back: false); return true;
+		case Key.Delete: if (_keys.HasKeys) { DeleteKey(); } else if (_list.HasKeys) { DeleteValues(); } return true;
+		case Key.F2: if (_keys.HasKeys) { RenameKey(); } else if (_list.HasKeys) { RenameValue(); } return true;
+		case Key.C when ctrl && shift: CopyText(_path); return true;
+		case Key.D when ctrl: Favourite(_path); return true;
+		case Key.E when ctrl: ExportKey(); return true;
+		case Key.Back: GoUp(); return true;
+		}
+		return false;
+	}
+
+	protected override void BackToWork() => _list.Keys.Focus();
+
+	protected override void OnPreviewDragOver(DragEventArgs e)
+	{
+		base.OnPreviewDragOver(e);
+		if (Dropped(e) != null)
+		{
+			(e.Effects, e.Handled) = (DragDropEffects.Copy, true);
+		}
+	}
+
+	protected override void OnPreviewDrop(DragEventArgs e)
+	{
+		base.OnPreviewDrop(e);
+		if (Dropped(e) is string file)
+		{
+			e.Handled = true;
+			ShowImport(file);
+		}
+	}
+
+	private static string? Dropped(DragEventArgs e) => e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } f && f[0].EndsWith(".reg", StringComparison.OrdinalIgnoreCase) ? f[0] : null;
+
+	protected override void Over()
+	{
+		Journal.Changed -= Happened;
+		_stop.Cancel();
+		_hintStop.Cancel();
+		_watch?.Dispose();
+		_watch = null;
+		_fade?.Stop();
+		_search?.Stop();
+		_pulse?.Stop();
+	}
+
+	internal string? QaCopied;
+
+	private void CopyText(string text)
+	{
+		if (AppsKept.Qa)
+		{
+			QaCopied = text;
+			return;
+		}
+		try
+		{
+			Clipboard.SetDataObject(text, true);
+		}
+		catch (Exception ex)
+		{
+			Say("Another program holds the clipboard: " + ex.Message);
+		}
+	}
+}

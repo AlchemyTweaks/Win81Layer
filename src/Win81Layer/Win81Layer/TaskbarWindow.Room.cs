@@ -55,7 +55,7 @@ public partial class TaskbarWindow
 			GetClassName(window, cls, cls.Capacity);
 			string kind = cls.ToString();   // (the last one: Windows' keyboard, emoji and clipboard panels stand in a window as large as the screen)
 			bool passes = NeverFullscreenClass(kind) || kind == "Windows.UI.Core.CoreWindow" || IsClickThrough(GetWindowLong(window, -20));
-			list.Add(new Seen(place, TrayReader.ProcessIdOf(window) == _ownPid || ((_roomGiven || _noStrip) && ScreenRoom.IsMaximized(window)), passes));
+			list.Add(new Seen(place, (TrayReader.ProcessIdOf(window) == _ownPid && !PhotosFull.Has(window)) || ((_roomGiven || _noStrip) && ScreenRoom.IsMaximized(window)), passes));
 			return passes;   // the first one that counts is enough
 		}, IntPtr.Zero);
 		return list;
@@ -85,8 +85,12 @@ public partial class TaskbarWindow
 
 	internal static bool MakesRoom(BarRole role, AppSettings s) => role != BarRole.Whole && ScreenRoom.On(s) && !(role == BarRole.Menu && s.MenuBarStays) && !Floats(role, s);
 
-	// Windows go under this bar, which stays where it is: only as islands, with nothing between and around them.
-	internal static bool Floats(BarRole role, AppSettings s) => s.DockFloats && role != BarRole.Menu && Look.Premium && s.TaskbarPosition is not ("Left" or "Right");
+	// Whether any bar asks which screens a window has taken. (One that always hides goes by its own rule.)
+	internal static bool AnyMakesRoom(AppSettings s) => RolesFor(s).Any(r => MakesRoom(r, s) && (r == BarRole.Menu || !s.TaskbarAutoHide));
+
+	// Windows go under this bar, which stays where it is: only as islands, with nothing between and around them. (The one bar
+	// would lie on the titles of windows at the top, and on their scroll bars at a side: there it keeps its strip.)
+	internal static bool Floats(BarRole role, AppSettings s) => s.DockFloats && role != BarRole.Menu && Look.Premium && s.TaskbarPosition is not ("Left" or "Right") && !(role == BarRole.One && s.TaskbarPosition == "Top");
 
 	// Whether it keeps a strip of the screen free for itself. One that floats or always hides takes no room from any window.
 	internal static bool KeepsStrip(BarRole role, AppSettings s) => role == BarRole.Menu || !(s.TaskbarAutoHide || Floats(role, s));
@@ -115,7 +119,7 @@ public partial class TaskbarWindow
 		_makesRoom = MakesRoom(_role, s) || _autoHide;
 		if (_role != BarRole.Dock)
 		{
-			HotCorners.WatchEdges(_roomGiven || s.TaskbarAutoHide ? _role == BarRole.Whole ? s.TaskbarPosition : EdgeOfDock(s) : null);
+			HotCorners.WatchEdges(_roomGiven || s.TaskbarAutoHide ? _role is BarRole.Whole or BarRole.One ? s.TaskbarPosition : EdgeOfDock(s) : null);
 		}
 	}
 
@@ -184,7 +188,7 @@ public partial class TaskbarWindow
 		{
 			// first of all, before anything is looked up: somebody waits for it
 			bool pressed = System.Windows.Forms.Control.MouseButtons != System.Windows.Forms.MouseButtons.None;
-			long rest = RestFor(_role, fromRight, pressed);
+			long rest = RestFor(_role == BarRole.One && _position == "Top" ? BarRole.Menu : _role, fromRight, pressed);
 			_edgeSince = !at ? 0L : rest == long.MaxValue ? rest : _edgeSince == 0L ? now : _edgeSince;   // (a press there means the window: not before the mouse has left)
 			left = _edgeSince is > 0L and < long.MaxValue ? _edgeSince + rest - now : long.MaxValue;
 			if (left <= 0L)
@@ -313,6 +317,9 @@ public partial class TaskbarWindow
 				CommitPhysicalRect(hidden: true);
 			}
 		};
+		DependencyProperty across = side ? TranslateTransform.YProperty : TranslateTransform.XProperty;
+		t.BeginAnimation(across, null);
+		t.SetValue(across, 0.0);   // (left from an edge it had before)
 		t.BeginAnimation(along, a);
 		return true;
 	}

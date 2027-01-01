@@ -140,7 +140,7 @@ public static class IconResolver
 	public static ImageSource LetterTile(string? name, Color accent, int px = 128)
 	{
 		string letter = FirstGrapheme(name);
-		string key = letter + "|" + accent.ToString();
+		string key = ShellStyle.Now + "|" + px;
 		if (_tileCache.TryGetValue(key, out ImageSource cached))
 		{
 			return cached;
@@ -158,17 +158,13 @@ public static class IconResolver
 		return rtb;
 	}
 
-	// Shared draw used both by LetterTile and by surfaces (e.g. AppListItem) that render into a DrawingContext.
+	// Shared draw used both by LetterTile and by surfaces (e.g. AppListItem) that render into a DrawingContext: the plain picture
+	// of a program, in the shape the style gives its icons. (It was a letter on a coloured square once; nobody took that for an
+	// icon.)
 	public static void DrawLetter(DrawingContext dc, Rect rect, string? name, Color accent)
 	{
-		string letter = FirstGrapheme(name);
-		dc.DrawRoundedRectangle(new SolidColorBrush(accent), null, rect, 2.0, 2.0);
-		Typeface tf = new Typeface(new FontFamily("Segoe UI Semilight, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-		FormattedText ft = new FormattedText(letter, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, rect.Height * 0.52, Brushes.White, 1.0)
-		{
-			TextAlignment = TextAlignment.Center
-		};
-		double y = rect.Y + (rect.Height - ft.Height) / 2.0;
-		dc.DrawText(ft, new System.Windows.Point(rect.X + rect.Width / 2.0, y));
+		dc.PushTransform(new MatrixTransform(rect.Width / 64.0, 0.0, 0.0, rect.Height / 64.0, rect.X, rect.Y));
+		AppArt.Draw(dc, "app", ShellStyle.Now);
+		dc.Pop();
 	}
 }

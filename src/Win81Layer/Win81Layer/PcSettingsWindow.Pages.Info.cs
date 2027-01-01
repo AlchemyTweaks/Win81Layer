@@ -478,7 +478,7 @@ public sealed partial class PcSettingsWindow
 		SystemSearchIndex? index = SystemSearchIndex.Current;
 		if (index == null)
 		{
-			pg.Header("Control Panel");
+			pg.Header("Control Panel items");
 			pg.Add(InfoRow("tools.controlpanel", "…", "Reading the Control Panel items"));
 		}
 		else
@@ -486,42 +486,49 @@ public sealed partial class PcSettingsWindow
 			List<SystemHit> cpl = index.Hits.Where((SystemHit h) => h.Kind == SystemHitKind.ControlPanelItem).GroupBy((SystemHit h) => h.Name, StringComparer.CurrentCultureIgnoreCase).Select((IGrouping<string, SystemHit> g) => g.First()).OrderBy((SystemHit h) => h.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 			List<SystemHit> tools = index.Hits.Where((SystemHit h) => h.Kind == SystemHitKind.Tool).GroupBy((SystemHit h) => h.Name, StringComparer.CurrentCultureIgnoreCase).Select((IGrouping<string, SystemHit> g) => g.First()).OrderBy((SystemHit h) => h.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 			pg.Header("Control Panel items");
-			bool first = true;
-			foreach (SystemHit h in cpl)
-			{
-				pg.Add(ToolRow(h, first ? "tools.controlpanel" : null));
-				first = false;
-			}
+			ToolTable(pg, cpl, "tools.controlpanel");
 			pg.Header("Administrative tools");
-			first = true;
-			foreach (SystemHit h in tools)
-			{
-				pg.Add(ToolRow(h, first ? "tools.admin" : null));
-				first = false;
-			}
+			ToolTable(pg, tools, "tools.admin");
 		}
 		pg.Header("Performance tools");
 		PerfTools(pg);
+		pg.Header("Control Panel");
+		pg.Add(ToggleRow("tools.own", SettingsStore.FastSnapshot.OwnControlPanel, delegate(bool v) { HubSettings.Update(x => x.OwnControlPanel = v); }, secondary: "From the desktop, Start, search and Run"));
+		pg.Add(ButtonRow("tools.windows", "Open", delegate { SettingsLink.Command("control.exe"); }, "The same items in a window of File Explorer"));
 		return pg.Done();
 	}
 
-	// A 32 DIP row with the entry's own icon (loaded through the Windows 7 Start menu's shared icon cache).
+	// Two beside each other, in the order of the alphabet, as Windows' own window shows them.
+	private void ToolTable(Pg pg, List<SystemHit> hits, string id)
+	{
+		for (int i = 0; i < hits.Count; i += 2)
+		{
+			Grid pair = new Grid();
+			pair.ColumnDefinitions.Add(new ColumnDefinition());
+			pair.ColumnDefinitions.Add(new ColumnDefinition());
+			pair.Children.Add(ToolRow(hits[i], i == 0 ? id : null));
+			if (i + 1 < hits.Count)
+			{
+				FrameworkElement right = ToolRow(hits[i + 1], null);
+				Grid.SetColumn(right, 1);
+				pair.Children.Add(right);
+			}
+			pg.Add(pair);
+		}
+	}
+
+	// An entry with its own icon (loaded through the Windows 7 Start menu's shared icon cache).
 	private FrameworkElement ToolRow(SystemHit h, string? id)
 	{
-		Grid g = new Grid { Height = 32.0 };
-		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36.0) });
-		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
-		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Image img = new Image { Width = 16.0, Height = 16.0, Margin = new Thickness(12.0, 0.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Left };
+		Grid g = new Grid { Height = 40.0 };
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46.0) });
+		g.ColumnDefinitions.Add(new ColumnDefinition());
+		Image img = new Image { Width = 24.0, Height = 24.0, Margin = new Thickness(12.0, 0.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Left };
 		g.Children.Add(img);
 		TextBlock name = Label(h.Name);
+		name.Margin = new Thickness(name.Margin.Left, name.Margin.Top, 8.0, name.Margin.Bottom);
 		Grid.SetColumn(name, 1);
 		g.Children.Add(name);
-		TextBlock glyph = TrailingGlyph("");
-		glyph.Margin = new Thickness(0.0, 0.0, 14.0, 0.0);
-		glyph.VerticalAlignment = VerticalAlignment.Center;
-		Grid.SetColumn(glyph, 2);
-		g.Children.Add(glyph);
 		Button b = new Button
 		{
 			Template = _pal.RowTemplate,
@@ -548,21 +555,21 @@ public sealed partial class PcSettingsWindow
 		{
 			return;
 		}
-		int px = DevicePixels(16.0);
+		int px = DevicePixels(24.0);
 		try
 		{
-			if (W7Icons.TryGet(path, 16, px, out W7Icons.Entry e) && e.Img != null)
+			if (W7Icons.TryGet(path, 24, px, out W7Icons.Entry e) && e.Img != null)
 			{
 				img.Source = e.Img;
 				return;
 			}
-			W7Icons.Request(path, 16, px, name);
-			if (W7Icons.TryGet(path, 16, px, out e) && e.Img != null)
+			W7Icons.Request(path, 24, px, name);
+			if (W7Icons.TryGet(path, 24, px, out e) && e.Img != null)
 			{
 				img.Source = e.Img;
 				return;
 			}
-			_toolIcons.Add((W7Icons.Key(path, 16, px), img, path, name));
+			_toolIcons.Add((W7Icons.Key(path, 24, px), img, path, name));
 			if (!_toolIconsSubscribed)
 			{
 				_toolIconsSubscribed = true;
@@ -728,7 +735,7 @@ public sealed partial class PcSettingsWindow
 		{
 			bool hasWinget = !string.IsNullOrEmpty(wingetId);
 			string msg = "\"" + title + "\" is not installed.\n\n" + (hasWinget ? "Install it now with winget? It runs in a window you can see; winget asks you there to accept the package's terms.\n\n" + WingetCommand(wingetId) : "Open the download page?");
-			if (MessageBox.Show(this, msg, "Install " + title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+			if (!AskWindow.Ask("Install " + title, msg, hasWinget ? "Install" : "Open the page", owner: this))
 			{
 				return;
 			}

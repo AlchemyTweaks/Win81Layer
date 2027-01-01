@@ -119,6 +119,7 @@ internal sealed class LivePage : ActivityPage
 			new SheetColumn(C.Answer, "Answer", 112.0), new SheetColumn(C.Detail, "Details", 116.0), new SheetColumn(C.Took, "Took", 70.0, true, first: false), new SheetColumn(C.Thread, "Thread", 66.0, true, false)
 		}, "Live events") { InOrder = true };
 		Keep(_sheet, "live");
+		_sheet.Margin = Edge;
 		_sheet.Menu = Menu;
 		SetRow(_sheet, 1);
 		Children.Add(_sheet);
@@ -539,6 +540,7 @@ internal sealed class FindPage : ActivityPage
 		Keep(_sheet, "find");
 		_sheet.Sorted = Fill;
 		_sheet.Opened = delegate { if (_rows.One(_sheet.Focused) is Row r) { W.ShowProcess(r.Pid); } };
+		_sheet.Margin = Edge;
 		_sheet.Menu = Menu;
 		SetRow(_sheet, 1);
 		Children.Add(_sheet);

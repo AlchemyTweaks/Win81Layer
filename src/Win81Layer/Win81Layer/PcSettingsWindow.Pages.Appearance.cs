@@ -58,6 +58,7 @@ public sealed partial class PcSettingsWindow
 			pg.Add(CustomRow(null, AccentSwatches(frames: true)));
 		}
 		pg.Header("Pictures");
+		pg.Add(DrillRow("appearance.pictures", null, delegate { Navigate("appearance/pictures", null, push: true); }, "A gallery made for your screen"));
 		pg.Add(LinkRow("appearance.background", "Picture, solid colour or slideshow (Windows)"));
 		pg.Add(PictureFitRow());
 		pg.Add(Win81WallpaperRow(s));
@@ -191,6 +192,7 @@ public sealed partial class PcSettingsWindow
 				SettingsStore.Update(delegate(AppSettings x) { x.WindowGlassWhen = v; });
 				WindowGlass.Follow();
 				FilesWindow.Restyle();
+				SmallApp.Restyle();
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);
 			}, "Files, Activity, Quick Look and this window. The graphics card makes it, and only when something behind it changes. It rests by itself on battery and while a game runs.", width: 200.0));
 		}
@@ -363,9 +365,25 @@ public sealed partial class PcSettingsWindow
 	// A look as a small picture of it, its name underneath and a frame around the one that is on.
 	private Button LookTile(string id, string label, string tip, bool selected)
 	{
+		Button tile = PictureTile(new LookPicture(id, _pal.AccentColor), label, tip, selected);
+		tile.Click += delegate { ApplySeason(id); };
+		return tile;
+	}
+
+	// A whole style as a small screen, with its name below.
+	private Button StyleTile(ShellProfileDescriptor p, bool selected, Action click)
+	{
+		Button tile = PictureTile(new SceneView(Scene.OfStyle(p.Id, SettingsStore.FastSnapshot), 124.0, _pal.ToggleOnColor, Look.Premium ? 7.0 : 0.0), p.Name, p.Summary, selected);
+		tile.Margin = new Thickness(0.0, 0.0, 12.0, 12.0);
+		tile.Click += delegate { click(); };
+		return tile;
+	}
+
+	private Button PictureTile(FrameworkElement picture, string label, string tip, bool selected)
+	{
 		Border frame = new Border
 		{
-			Child = new LookPicture(id, _pal.AccentColor),
+			Child = picture,
 			CornerRadius = Look.Premium ? new CornerRadius(10.0) : default,
 			// constant thickness, so choosing one never moves its picture
 			BorderThickness = new Thickness(2.0),
@@ -395,7 +413,6 @@ public sealed partial class PcSettingsWindow
 		tile.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "Metro81.Focus");
 		AutomationProperties.SetName(tile, label);
 		AutomationProperties.SetItemStatus(tile, selected ? "on" : "");
-		tile.Click += delegate { ApplySeason(id); };
 		return tile;
 	}
 
@@ -1267,6 +1284,12 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.MacButtons = i == 1 ? "Left" : "Right"; });
 			WindowButtons.SideChanged();
 		}, "The three round buttons of the launcher's own windows."));
+		string[] sizes = { "Small", "Medium", "Large" };
+		pg.Add(SegmentedRow("frames.buttonsize", sizes, Math.Max(0, Array.IndexOf(sizes, s.MacButtonSize)), delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.MacButtonSize = sizes[i]; });
+			WindowButtons.SideChanged();
+		}, "Small is what a Mac has. The larger ones, and the room around them, are easier to hit."));
 		pg.Add(ToggleRow("frames.transparency", s.DeskCompTransparency, delegate(bool v)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.DeskCompTransparency = v; });

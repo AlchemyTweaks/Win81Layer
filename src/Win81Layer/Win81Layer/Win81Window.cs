@@ -491,8 +491,9 @@ public partial class Win81Window : Window, IComponentConnector
 		ApplyAccent();
 		if (_buttons is { Kind: StyleKind.Mac } && _pal != null && ShellStyle.Mac)
 		{
-			_buttons.Dress(StyleKind.Mac, _pal.Dark, _pal.Ink);   // (the side of the three lights)
+			_buttons.Dress(StyleKind.Mac, _pal.Dark, _pal.Ink);   // (the side and the size of the three lights)
 			_buttons.Stand(10.0, 9.0);
+			TitleText.Margin = new Thickness(WindowButtons.MacRoom + 10.0, 0.0, WindowButtons.MacRoom + 10.0, 0.0);
 		}
 	}
 
@@ -901,7 +902,7 @@ public partial class Win81Window : Window, IComponentConnector
 		}
 		Win81Window w = new Win81Window
 		{
-			Title = "Alchemy Shell"
+			Title = Brand.Name
 		};
 		StackPanel panel = new StackPanel
 		{
@@ -909,7 +910,7 @@ public partial class Win81Window : Window, IComponentConnector
 		};
 		panel.Children.Add(new TextBlock
 		{
-			Text = "Alchemy Shell",
+			Text = Brand.Name,
 			FontFamily = new FontFamily("Segoe UI Light"),
 			FontSize = 34.0,
 			Foreground = Brushes.White

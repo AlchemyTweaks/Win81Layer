@@ -45,11 +45,13 @@ internal static class ScreenRoom
 
 	internal static bool On(AppSettings s) => s.BarsMakeRoom && TaskbarWindow.WantsMenuBar(s);
 
+	private static bool MenuStays => SettingsStore.FastSnapshot is AppSettings { MenuBarStays: true } s && TaskbarWindow.TwoBars(s);
+
 	// What a maximized window gets of a screen: all of it, or all below a menu bar that stays.
-	internal static Rectangle RoomOf(System.Windows.Forms.Screen screen) => Under(screen.Bounds, SettingsStore.FastSnapshot.MenuBarStays ? TaskbarWorkArea.TopOf(screen) : 0);
+	internal static Rectangle RoomOf(System.Windows.Forms.Screen screen) => Under(screen.Bounds, MenuStays ? TaskbarWorkArea.TopOf(screen) : 0);
 
 	// The strip at the top of a screen that belongs to the menu bar now.
-	private static int StripOf(Rectangle bounds) => SettingsStore.FastSnapshot.MenuBarStays && System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds) is { } screen ? TaskbarWorkArea.TopOf(screen) : Strips.GetValueOrDefault(bounds);
+	private static int StripOf(Rectangle bounds) => MenuStays && System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == bounds) is { } screen ? TaskbarWorkArea.TopOf(screen) : Strips.GetValueOrDefault(bounds);
 
 	// Whether a maximized window is on this screen, wherever it lies among the others. One look answers for all screens.
 	internal static bool IsTaken(Rectangle screen, bool fresh)

@@ -23,6 +23,9 @@ internal abstract class ActivityPage : Grid
 
 	protected readonly HubPalette Pal;
 
+	// A table or list: its rows end where the tiles and cards do, its scroll bar stands in the room beside them.
+	internal static readonly Thickness Edge = new Thickness(4.0, 0.0, -8.0, 0.0);
+
 	protected string Wanted = "";   // what the search field says
 
 	protected ActivityPage(ActivityWindow w)
@@ -34,6 +37,9 @@ internal abstract class ActivityPage : Grid
 	internal virtual void Enter() { }
 
 	internal virtual void Leave() { }
+
+	// Simple became advanced, or the other way round.
+	internal virtual void DepthChanged() { }
 
 	internal virtual void Tick() { }
 
@@ -170,7 +176,7 @@ internal abstract class ActivityPage : Grid
 
 	protected DockPanel Tools()
 	{
-		DockPanel d = new DockPanel { Height = 40.0, Margin = new Thickness(4.0, 0.0, 8.0, 4.0), LastChildFill = false };
+		DockPanel d = new DockPanel { Height = 40.0, Margin = new Thickness(4.0, 0.0, 4.0, 4.0), LastChildFill = false };
 		RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		RowDefinitions.Add(new RowDefinition());
 		Children.Add(d);
@@ -333,6 +339,7 @@ internal sealed class ConnectionsPage : ActivityPage
 		Keep(_sheet, "connections");
 		_sheet.Sorted = delegate { _sheet.Release(); Fill(); };
 		_sheet.Menu = Menu;
+		_sheet.Margin = Edge;
 		_sheet.Opened = delegate { if (Chosen() is Row r) { W.ShowProcess(r.L.Pid); } };
 		SetRow(_sheet, 1);
 		Children.Add(_sheet);
@@ -409,13 +416,19 @@ internal sealed class ConnectionsPage : ActivityPage
 
 internal sealed class ServicesPage : ActivityPage
 {
-	private enum C { Name, Title, State, Pid, Start, Group, About, Path }
+	private enum C { Name, Title, State, Pid, Start, Group, About, Path, Company }
 
 	private readonly ListSource<ServiceTable.Service> _rows;
 
 	private readonly Sheet _sheet;
 
-	private readonly Button _start, _stop, _again;
+	private readonly Button _start, _stop, _again, _how;
+
+	private readonly ToggleButton _mine;
+
+	private bool _drivers, _onlyMine;
+
+	private Dictionary<string, ServiceTable.Starts> _before = new Dictionary<string, ServiceTable.Starts>();
 
 	private List<ServiceTable.Service> _all = new List<ServiceTable.Service>();
 
@@ -424,28 +437,42 @@ internal sealed class ServicesPage : ActivityPage
 	internal ServicesPage(ActivityWindow w) : base(w)
 	{
 		DockPanel d = Tools();
-		_start = Word(d, "Start", () => Do(true, false));
-		_stop = Word(d, "Stop", () => Do(false, false));
-		_again = Word(d, "Restart", () => Do(false, true));
+		WordSwitch which = new WordSwitch(Pal, "Services", "Drivers", on: false, "Drivers", delegate(bool on)
+		{
+			_drivers = on;
+			_all = new List<ServiceTable.Service>();
+			_sheet!.Select(null, false);
+			Fill();
+			Fresh();
+		}) { Width = 168.0, Margin = new Thickness(0.0, 0.0, 10.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+		DockPanel.SetDock(which, Dock.Left);
+		d.Children.Add(which);
+		_start = Tool(d, 0xE768, "Start", () => Do(true, false));
+		_stop = Tool(d, 0xE71A, "Stop", () => Do(false, false));
+		_again = Tool(d, 0xE72C, "Restart", () => Do(false, true));
+		_how = Word(d, "How it starts", HowMenu);
 		Chip(d, "Not of Windows", false, on => { _onlyOthers = on; Fill(); });
-		Word(d, "Windows' own list", () => TaskbarContextMenu.Launch("services.msc"), right: true);
+		_mine = Chip(d, "Changed here", false, on => { _onlyMine = on; Fill(); });
+		_mine.Visibility = Visibility.Collapsed;   // (until there is one)
+		Tool(d, 0xE8A7, "Windows' own list", () => TaskbarContextMenu.Launch("services.msc"), right: true);
 		_rows = new ListSource<ServiceTable.Service>(Cell, s => s.Name) { Tones = (s, c) => c == (int)C.State ? (s.State == 4 ? SheetTone.Good : SheetTone.Quiet) : c is (int)C.Title or (int)C.Name && s.State == 4 ? SheetTone.Ink : SheetTone.Quiet };
 		_sheet = new Sheet(Pal, _rows, new[]
 		{
 			new SheetColumn(C.Title, "Service", 236.0), new SheetColumn(C.Name, "Short name", 130.0), new SheetColumn(C.State, "State", 76.0), new SheetColumn(C.Pid, "ID", 56.0, true), new SheetColumn(C.Start, "Starts", 110.0),
-			new SheetColumn(C.About, "What it does", 200.0, stretch: true), new SheetColumn(C.Group, "Group", 160.0, first: false), new SheetColumn(C.Path, "Command", 300.0, first: false)
+			new SheetColumn(C.About, "What it does", 200.0, stretch: true), new SheetColumn(C.Group, "Group", 160.0, first: false), new SheetColumn(C.Path, "Command", 300.0, first: false), new SheetColumn(C.Company, "Made by", 160.0, first: false)
 		}, "Services") { Sort = (int)C.Title, Up = true };
 		Keep(_sheet, "services");
 		_sheet.Sorted = delegate { _sheet.Release(); Fill(); };
 		_sheet.Chosen = Mark;
 		_sheet.Menu = Menu;
+		_sheet.Margin = Edge;
 		_sheet.Opened = delegate { if (Chosen()?.Pid is uint p and > 0u) { W.ShowProcess(p); } };
 		SetRow(_sheet, 1);
 		Children.Add(_sheet);
 		Mark();
 	}
 
-	private static string Cell(ServiceTable.Service s, int c) => (C)c switch { C.Name => s.Name, C.Title => s.Title, C.State => s.StateName, C.Pid => s.Pid == 0u ? "" : s.Pid.ToString(), C.Start => s.Start, C.Group => s.Group, C.About => s.About, _ => s.Path };
+	private static string Cell(ServiceTable.Service s, int c) => (C)c switch { C.Name => s.Name, C.Title => s.Title, C.State => s.StateName, C.Pid => s.Pid == 0u ? "" : s.Pid.ToString(), C.Start => s.Start, C.Group => s.Group, C.Company => s.Company, C.About => s.About, _ => s.Path };
 
 	private ServiceTable.Service? Chosen() => _rows.One(_sheet.Focused);
 
@@ -458,8 +485,30 @@ internal sealed class ServicesPage : ActivityPage
 		Tick();
 	}
 
-	internal override void Tick() => Ask(ServiceTable.Read, delegate(List<ServiceTable.Service> l)
+	internal override void Tick()
 	{
+		bool drivers = _drivers;
+		Ask(() => ServiceTable.Read(drivers), l => Take(l, drivers));
+	}
+
+	private void Take(List<ServiceTable.Service> l, bool drivers)
+	{
+		if (drivers != _drivers)
+		{
+			Tick();   // (the other ones were asked for in the meantime)
+			return;
+		}
+		Dictionary<string, ServiceTable.Starts> before = ServiceTable.Before();
+		if (before.Count != _before.Count)
+		{
+			_before = before;
+			_mine.Visibility = before.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+			if (before.Count == 0 && _onlyMine)
+			{
+				_mine.IsChecked = _onlyMine = false;
+				Fill();
+			}
+		}
 		if (_all.SequenceEqual(l))
 		{
 			return;   // as almost always: nothing to sort and draw again
@@ -468,18 +517,20 @@ internal sealed class ServicesPage : ActivityPage
 		Fill();
 		Mark();
 		W.TellFoot();
-	});
+	}
 
 	protected override void Searched() => Fill();
-
-	private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
 	private void Fill()
 	{
 		IEnumerable<ServiceTable.Service> q = _all;
 		if (_onlyOthers)
 		{
-			q = q.Where(s => s.Path.Length > 0 && !s.Path.TrimStart('"').StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase));
+			q = q.Where(s => !s.OfWindows);
+		}
+		if (_onlyMine)
+		{
+			q = q.Where(s => _before.ContainsKey(s.Name));
 		}
 		if (Wanted.Length > 0)
 		{
@@ -496,6 +547,91 @@ internal sealed class ServicesPage : ActivityPage
 		ServiceTable.Service? s = Chosen();
 		_start.IsEnabled = s is { State: 1 } && s.Start != "Off";
 		_stop.IsEnabled = _again.IsEnabled = s is { State: 4 } && (s.Accepts & 1) != 0;
+		_how.IsEnabled = s != null;
+	}
+
+	// The ways it can start, with the one it has marked; what it was before it was changed here is always one click away.
+	private void HowMenu()
+	{
+		if (Chosen() is not ServiceTable.Service s)
+		{
+			return;
+		}
+		ContextMenu m = MenuOf();
+		m.PlacementTarget = _how;
+		m.Placement = PlacementMode.Bottom;
+		How(s, m.Items);
+		m.IsOpen = true;
+	}
+
+	private void How(ServiceTable.Service s, ItemCollection into)
+	{
+		if (ServiceTable.Fixed(s) is string why)
+		{
+			into.Add(TaskbarContextMenu.Leaf(why, delegate { }, false));
+			return;
+		}
+		for (int i = 0; i < ServiceTable.StartWords.Length; i++)
+		{
+			ServiceTable.Starts to = (ServiceTable.Starts)i;
+			if (s.Driver && to == ServiceTable.Starts.Later)
+			{
+				continue;
+			}
+			into.Add(Checked(ServiceTable.StartWords[i], s.Start == ServiceTable.StartWords[i], () => Change(s, to)));
+		}
+		if (_before.TryGetValue(s.Name, out ServiceTable.Starts was))
+		{
+			into.Add(TaskbarContextMenu.Sep());
+			into.Add(TaskbarContextMenu.Leaf("Put back: " + ServiceTable.StartWords[(int)was], 0xE7A7, () => Change(s, was)));
+		}
+	}
+
+	private void Change(ServiceTable.Service s, ServiceTable.Starts to)
+	{
+		void Now()
+		{
+			Task.Run(delegate
+			{
+				string? wrong = ServiceTable.SetStart(s, to);
+				W.Dispatcher.BeginInvoke((Action)delegate
+				{
+					if (Refused(wrong))
+					{
+						return;
+					}
+					W.Say(wrong ?? s.Title + ": " + (to == ServiceTable.Starts.Off ? "off from the next start of Windows on, or once it is stopped." : "starts " + ServiceTable.StartWords[(int)to].ToLowerInvariant() + "."));
+					Fresh();
+				});
+			});
+		}
+		bool back = _before.TryGetValue(s.Name, out ServiceTable.Starts was) && was == to;
+		bool same = s.Start == ServiceTable.StartWords[(int)to];   // (as the list shows it: then it is asked for again, without a question)
+		if (!back && !same && (s.OfWindows || s.Driver) && to is ServiceTable.Starts.Off or ServiceTable.Starts.ByHand)
+		{
+			W.Confirm(s.Title + (s.Driver ? " is a driver. The device it belongs to may stop working." : " is part of Windows. Something you use may need it.") + " You can put it back here at any time.", to == ServiceTable.Starts.Off ? "Turn it off" : "By hand", Now);
+		}
+		else
+		{
+			Now();
+		}
+	}
+
+	// Where Windows asks before it gives administrator rights, the launcher does not have them: the window can be opened with them.
+	private bool Refused(string? wrong)
+	{
+		if (wrong == null || !ToolRun.CanRise || wrong != new System.ComponentModel.Win32Exception(5).Message)
+		{
+			return false;
+		}
+		W.Confirm("Windows lets only administrators change this. Open the window again as administrator?", "As administrator", delegate
+		{
+			if (ToolRun.Rise(ToolRun.Services))
+			{
+				W.Close();
+			}
+		});
+		return true;
 	}
 
 	// Stopping a service of Windows can take something away the user needs: it is asked first.
@@ -510,7 +646,7 @@ internal sealed class ServicesPage : ActivityPage
 			W.Say((start ? "Starting " : again ? "Restarting " : "Stopping ") + s.Title + "…");
 			Task.Run(async delegate
 			{
-				string? wrong = SettingsStore.ReadOnlyDiagnostics ? "tests change nothing" : ServiceTable.Do(s.Name, start);
+				string? wrong = ToolRun.Testing ? "tests change nothing" : ServiceTable.Do(s.Name, start);
 				bool open = !again;
 				for (int i = 0; !open && wrong == null; i++)
 				{
@@ -520,7 +656,7 @@ internal sealed class ServicesPage : ActivityPage
 						break;
 					}
 					await Task.Delay(150);
-					if (ServiceTable.Read().Find(x => x.Name == s.Name)?.State == 1)
+					if (ServiceTable.Read(s.Driver).Find(x => x.Name == s.Name)?.State == 1)
 					{
 						wrong = ServiceTable.Do(s.Name, true);
 						open = true;
@@ -529,14 +665,18 @@ internal sealed class ServicesPage : ActivityPage
 				Logger.Log($"Activity: service {s.Name}: {(start ? "start" : again ? "restart" : "stop")}: {wrong ?? "done"}");
 				await W.Dispatcher.BeginInvoke((Action)delegate
 				{
+					if (Refused(wrong))
+					{
+						return;
+					}
 					W.Say(wrong ?? s.Title + (start ? " was started." : again ? " was restarted." : " was stopped."));
 					Tick();
 				});
 			});
 		}
-		if (!start && (s.Path.Length == 0 || s.Path.TrimStart('"').StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase)))
+		if (!start && (s.Driver || s.OfWindows))
 		{
-			W.Confirm(s.Title + (s.Path.Length == 0 ? " may be" : " is") + " part of Windows. Something you use may need it.", again ? "Restart it" : "Stop it", Now);
+			W.Confirm(s.Title + (s.Driver ? " is a driver. The device it belongs to stops working until it is started again." : (s.Path.Length == 0 ? " may be" : " is") + " part of Windows. Something you use may need it."), again ? "Restart it" : "Stop it", Now);
 		}
 		else
 		{
@@ -555,12 +695,21 @@ internal sealed class ServicesPage : ActivityPage
 		m.Items.Add(TaskbarContextMenu.Leaf("Stop", () => Do(false, false), _stop.IsEnabled));
 		m.Items.Add(TaskbarContextMenu.Leaf("Restart", () => Do(false, true), _again.IsEnabled));
 		m.Items.Add(TaskbarContextMenu.Sep());
+		MenuItem how = new MenuItem { Header = "How it starts" };
+		How(s, how.Items);
+		m.Items.Add(how);
+		m.Items.Add(TaskbarContextMenu.Sep());
 		m.Items.Add(TaskbarContextMenu.Leaf("Go to the process", () => W.ShowProcess(s.Pid), s.Pid != 0u));
+		MenuItem place = TaskbarContextMenu.Leaf("Open file location", 0xE838, delegate { ShellLaunch.Run(delegate { FileShell.RevealInExplorer(s.File); }); });
+		place.IsEnabled = s.File.Length > 0;
+		m.Items.Add(place);
+		m.Items.Add(TaskbarContextMenu.Leaf("Open its registry key", delegate { RegWindow.Open(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + s.Name); }));
+		m.Items.Add(TaskbarContextMenu.Leaf("Search online", delegate { ActivityWindow.SearchOnline(s.Title + " " + System.IO.Path.GetFileName(s.File)); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Copy the line", _sheet.Copy));
 		return m;
 	}
 
-	internal override string Foot => _all.Count + " services  ·  " + _all.Count(s => s.State == 4) + " running";
+	internal override string Foot => _all.Count + (_drivers ? " drivers  ·  " : " services  ·  ") + _all.Count(s => s.State == 4) + " running" + (_before.Count > 0 ? "  ·  " + _before.Count + (_before.Count == 1 ? " starts" : " start") + " differently since you changed it here" : "");
 }
 
 // ---- who is signed in
@@ -592,6 +741,7 @@ internal sealed class UsersPage : ActivityPage
 			new SheetColumn(C.Name, "User", 240.0, stretch: true), new SheetColumn(C.State, "State", 130.0), new SheetColumn(C.Session, "Session", 80.0, true), new SheetColumn(C.Processes, "Processes", 90.0, true), new SheetColumn(C.Cpu, "Processor", 90.0, true), new SheetColumn(C.Memory, "Memory", 90.0, true)
 		}, "Users") { Up = true };
 		_sheet.Menu = Menu;
+		_sheet.Margin = Edge;
 		Children.Add(_sheet);
 	}
 

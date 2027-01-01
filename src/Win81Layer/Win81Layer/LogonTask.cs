@@ -23,7 +23,7 @@ public static class LogonTask
 		string dir = Path.GetFileName(here).ToLowerInvariant() is "launcher-x64" or "launcher-arm64"
 			? here
 			: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Win81Layer", "Launcher-x64");
-		return Path.Combine(dir, "Win81Layer.exe");
+		return ProgramFile.In(dir);
 	}
 
 	public static bool IsEnabled()

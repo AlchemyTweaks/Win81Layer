@@ -693,7 +693,7 @@ internal static class WorkModes
 
 		internal virtual void Warm(int kelvin) => EveningLight.Mode(kelvin);
 
-		internal virtual void Awake(bool on) => SetThreadExecutionState(on ? 0x80000003u : 0x80000000u);
+		internal virtual void Awake(bool on) => StayOn.Ask(typeof(WorkModes), on);
 
 		internal virtual void Quiet(bool on, Action<string?> before)
 		{
@@ -720,7 +720,6 @@ internal static class WorkModes
 
 		internal virtual void Say(Word w, int ms) => ModeCard.Say(w, ms);
 
-		[DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint flags);
 	}
 }
 

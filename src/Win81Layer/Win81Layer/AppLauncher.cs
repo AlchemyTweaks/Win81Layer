@@ -228,7 +228,7 @@ public static class AppLauncher
 			}
 			// Folders and the File Explorer pin open in the launcher's own windows when those are on. What they cannot show
 			// (shell arguments of Windows) falls through untouched to the native explorer.exe path below.
-			if (FileBrowser.TryHandleExplorerLaunch(launchPath, args, asAdmin) || OwnWindows.TryTaskManager(launchPath, args, asAdmin))
+			if (FileBrowser.TryHandleExplorerLaunch(launchPath, args, asAdmin) || OwnWindows.TryOwn(launchPath, args, asAdmin))
 			{
 				return true;
 			}

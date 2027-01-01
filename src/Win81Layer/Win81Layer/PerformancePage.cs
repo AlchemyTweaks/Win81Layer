@@ -39,11 +39,11 @@ internal sealed class PerformancePage : ActivityPage
 
 	private readonly StackPanel _left = new StackPanel();
 
-	private readonly Grid _right = new Grid { Margin = new Thickness(18.0, 0.0, 10.0, 0.0) };
+	private readonly Grid _right = new Grid { Margin = new Thickness(12.0, 0.0, 4.0, 0.0) };
 
 	private readonly TextBlock _title, _model;
 
-	private readonly UniformGrid _curves = new UniformGrid();
+	private readonly UniformGrid _curves = new UniformGrid { Margin = new Thickness(-4.0, 0.0, -4.0, 0.0) };
 
 	private readonly WrapPanel _big = new WrapPanel { Margin = new Thickness(0.0, 10.0, 0.0, 0.0) };
 
@@ -74,11 +74,12 @@ internal sealed class PerformancePage : ActivityPage
 		DockPanel.SetDock(_title, Dock.Left);
 		head.Children.Add(_title);
 		_each = W.Chip("Each processor", ActivityWindow.Kept("each") == "1", delegate(bool on) { ActivityWindow.Keep("each", on ? "1" : null); _built = ""; Draw(); });
+		_each.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
 		DockPanel.SetDock(_each, Dock.Right);
 		head.Children.Add(_each);
 		_model = W.Text("", 13.0, Pal.Ink2);
 		_model.HorizontalAlignment = HorizontalAlignment.Right;
-		_model.Margin = new Thickness(16.0, 0.0, 8.0, 0.0);
+		_model.Margin = new Thickness(16.0, 0.0, 0.0, 0.0);
 		head.Children.Add(_model);
 		_right.Children.Add(head);
 		SetRow(_curves, 1);
@@ -261,7 +262,7 @@ internal sealed class PerformancePage : ActivityPage
 		{
 			Curve c = new Curve { Id = id, Scale = scale, Line = W.Curve(top) };
 			c.Line.Lines = Pal.Separator;
-			Grid g = new Grid { Margin = new Thickness(0.0, 0.0, 8.0, 6.0) };
+			Grid g = new Grid { Margin = new Thickness(4.0, 0.0, 4.0, 6.0) };
 			g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(18.0) });
 			g.RowDefinitions.Add(new RowDefinition());
 			c.Name = W.Text(name, 11.5, Pal.Ink2);
@@ -269,7 +270,7 @@ internal sealed class PerformancePage : ActivityPage
 			c.Top = W.Text(scale == null ? right : "", 11.5, Pal.Ink2);
 			c.Top.HorizontalAlignment = HorizontalAlignment.Right;
 			g.Children.Add(c.Top);
-			Border b = new Border { Background = Pal.Card, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.SmallRadius, Child = c.Line, ClipToBounds = true };
+			Border b = new Border { Background = Pal.Sheet, BorderBrush = Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Look.SmallRadius, Child = c.Line, ClipToBounds = true };
 			SetRow(b, 1);
 			g.Children.Add(b);
 			_curves.Children.Add(g);

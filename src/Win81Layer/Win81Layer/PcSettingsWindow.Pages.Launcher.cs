@@ -143,6 +143,11 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.SecondaryMonitorSoftwareRender = on; });
 		}, "Draw the taskbar and its menus on secondary monitors without the graphics card, saving about 50-100 MB of memory. Turn off if anything on a second monitor looks wrong.", secondary: "Applies after the launcher restarts"));
 		pg.Add(LighterRenderingRow(s));
+		pg.Add(ToggleRow("launcher.windowscard", s.WindowsOnCard, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.WindowsOnCard = on; });
+			RenderDevice.See();
+		}, "Files, settings and the task manager use the graphics card while they are open, so scrolling and movements keep up with a fast screen. The memory it takes comes back about half a minute after the last one is closed, and at once when a game starts.", secondary: "Uses the graphics card while a window is open"));
 		pg.Header("PC settings window");
 		pg.Add(ToggleRow("launcher.fullscreen", s.PcSettingsFullScreen, delegate(bool on)
 		{
@@ -153,6 +158,7 @@ public sealed partial class PcSettingsWindow
 			HubSettings.Update(delegate(AppSettings x) { x.AllSettingsOpensHub = on; });
 		}, "All settings at the bottom of the Action Center opens this window; Shift+click opens Windows Settings. Off: it always opens Windows Settings.", secondary: "Shift+click opens Windows Settings"));
 		pg.Header("Recovery");
+		pg.Add(DrillRow("launcher.safety", null, delegate { Navigate("launcher/safety", null, push: true); }, "A way out of a black screen, restore points"));
 		pg.Add(ToggleRow("launcher.autorecover", s.AutoRecoverShell, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.AutoRecoverShell = on; });
@@ -238,13 +244,13 @@ public sealed partial class PcSettingsWindow
 		void Say(string text) => about.Text = text;
 		foreach (ShellProfileDescriptor p in offered)
 		{
-			Button tile = ModeTile(p.Summary, (char)p.Glyph, p == on, delegate
+			Button tile = StyleTile(p, p == on, delegate
 			{
 				if (p != on)
 				{
 					ChangeStyle(p, original: false, Say);
 				}
-			}, p.Name);
+			});
 			tile.MouseEnter += delegate { if (!_styleChanging) { Say(p.Summary); } };
 			tiles.Children.Add(tile);
 		}
@@ -340,7 +346,7 @@ public sealed partial class PcSettingsWindow
 			if (dlg.ShowDialog(this) == true)
 			{
 				bool ok = LauncherProfile.Export(dlg.FileName, out string? err);
-				MessageBox.Show(this, ok ? "Profile exported." : ("Export failed:\n" + err), "Export profile", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+				AskWindow.Tell("Export profile", ok ? "Profile exported." : "Export failed:\n" + err, this);
 			}
 		}
 		catch (Exception ex)
@@ -363,13 +369,12 @@ public sealed partial class PcSettingsWindow
 			{
 				return;
 			}
-			MessageBoxResult confirm = MessageBox.Show(this, "Import this profile?\n\nYour current layout and settings will be backed up, then replaced. Changes apply after the launcher restarts.", "Import profile", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-			if (confirm != MessageBoxResult.OK)
+			if (!AskWindow.Ask("Import profile", "Your current layout and settings are backed up first and then replaced. The changes apply after the launcher restarts.", "Import", owner: this))
 			{
 				return;
 			}
 			bool ok = LauncherProfile.Import(dlg.FileName, out string? err);
-			MessageBox.Show(this, ok ? "Profile imported. Restart the launcher to apply." : ("Import rejected — your current setup was kept:\n" + err), "Import profile", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+			AskWindow.Tell("Import profile", ok ? "Profile imported. Restart the launcher to apply it." : "This file was not taken; your setup stays as it was:\n" + err, this);
 		}
 		catch (Exception ex)
 		{
@@ -484,12 +489,19 @@ public sealed partial class PcSettingsWindow
 			SettingsStore.Update(delegate(AppSettings x) { x.MenuBar = on; });
 			HostApp?.ApplyMenuBar();
 		}, "Two bars instead of one, as on a Mac: a slim line at the top with Start, the name of the app in front, the icons and the clock, and a dock below with your apps. The choices on this page then go for the dock.", secondary: "Start and the clock at the top, the apps below"));
+		if (Look.Premium)
+		{
+			pg.Add(ToggleRow("taskbar.joined", s.BarsJoined, TaskbarWindow.Join, "The menu bar and the dock become one island: Start and search, your apps, then the icons and the clock. It lies in the middle of the edge you choose under Taskbar position.", secondary: "Start, apps, icons and clock together, on the edge you choose"));
+		}
 		pg.Add(ToggleRow("taskbar.makeroom", s.BarsMakeRoom, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.BarsMakeRoom = on; });
 			TaskbarWindow.RaiseAutoHideChanged();
 		}, "With the menu bar and the dock. They come back when the mouse rests on the top or the bottom edge of the screen, when Start opens, and when no window is maximized any more.", secondary: "The menu bar and the dock step aside for them"));
-		pg.Add(ToggleRow("taskbar.menubarstays", s.MenuBarStays, TaskbarWindow.KeepMenuBar, "Maximized windows begin below the menu bar, and only the dock steps aside for them. A video or a game in fullscreen still gets the whole screen.", secondary: "Only a fullscreen window covers it"));
+		if (!TaskbarWindow.Joined(s))
+		{
+			pg.Add(ToggleRow("taskbar.menubarstays", s.MenuBarStays, TaskbarWindow.KeepMenuBar, "Maximized windows begin below the menu bar, and only the dock steps aside for them. A video or a game in fullscreen still gets the whole screen.", secondary: "Only a fullscreen window covers it"));
+		}
 		if (Look.Premium)
 		{
 			pg.Add(ToggleRow("taskbar.magnify", s.TaskbarMagnify, delegate(bool on)
@@ -577,7 +589,7 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarLayoutChanged();
 		}, "Show the same taskbar buttons on every monitor (off: each monitor shows its own)."));
 		pg.Header("Buttons");
-		bool twoBars = TaskbarWindow.WantsMenuBar(s);
+		bool twoBars = TaskbarWindow.TwoBars(s);
 		string[] searchOpts = twoBars ? new[] { "Hidden", "On the menu bar", "On the dock", "On the dock, as a field" } : new[] { "Hidden", "A sign", "A field" };
 		int searchAt = !s.ShowSearch ? 0 : !twoBars ? (s.SearchShape == "Field" ? 2 : 1) : s.SearchPlace != "Dock" ? 1 : s.SearchShape == "Field" ? 3 : 2;
 		pg.Add(ChoiceRow("taskbar.searchbtn", searchOpts, searchAt, delegate(int i)

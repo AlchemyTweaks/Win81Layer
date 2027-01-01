@@ -88,6 +88,9 @@ internal sealed partial class FilesWindow : Window
 
 	private double _lastRead;
 
+	// What is to be chosen once a minimized window is there again.
+	private string? _latePick;
+
 	private FileReader.Listing? _found;   // what the search shows; null: the folder itself
 
 	private nint _handle;
@@ -428,6 +431,7 @@ internal sealed partial class FilesWindow : Window
 	private void OnHandle(object? sender, EventArgs e)
 	{
 		_handle = new WindowInteropHelper(this).Handle;
+		RenderDevice.Follow(this);
 		Look.RoundWindow(_handle);
 		WindowGlass.Moves(_handle);
 		if (_look.Glass)
@@ -450,6 +454,11 @@ internal sealed partial class FilesWindow : Window
 			{
 				Reload();
 			}
+		}
+		else if (what == 0x20E && _columnRoom != null)   // the wheel pushed sideways, or two fingers on a touchpad
+		{
+			handled = true;
+			ColumnsBy((short)((w >> 16) & 0xFFFF));
 		}
 		else if (what == 0x319)   // the keys of a mouse or keyboard for back and forward
 		{
@@ -568,6 +577,10 @@ internal sealed partial class FilesWindow : Window
 		}
 		w.Show();
 		w.WindowState = state;
+		if (active)
+		{
+			w.Activate();   // (showing it is not enough while the old one still has the front)
+		}
 		Close();
 	}
 
@@ -598,12 +611,12 @@ internal sealed partial class FilesWindow : Window
 	// Pictures that came: whatever shows files draws itself again, once for many.
 	private void Pictured(bool small)
 	{
-		_list.Again();
+		_list.Marked();
 		foreach (FileList l in _columns)
 		{
-			l.Again();
+			l.Marked();
 		}
-		_details.InvalidateVisual();
+		_details.Came();
 		if (small)   // (those of rows, of the side and of the way)
 		{
 			_side.InvalidateVisual();
@@ -634,7 +647,7 @@ internal sealed partial class FilesWindow : Window
 	internal void Go(string place, string? pick = null, bool remember = true, double offset = 0.0)
 	{
 		bool same = string.Equals(place, _tab.Place, StringComparison.OrdinalIgnoreCase);
-		if (same && !Finding)
+		if (same && !Finding && _find is not { IsEnabled: true })   // (words that were typed a moment ago are not looked for any more)
 		{
 			Reload(pick);
 			return;
@@ -738,7 +751,7 @@ internal sealed partial class FilesWindow : Window
 	{
 		if (Finding)
 		{
-			Find();
+			Find(quiet: true);
 			return;
 		}
 		Read(true, 0.0, pick);
@@ -749,9 +762,15 @@ internal sealed partial class FilesWindow : Window
 		if (WindowState == WindowState.Minimized && again)
 		{
 			_late = true;
+			_latePick = pick ?? _latePick;
 			return;
 		}
 		_late = false;
+		if (again)
+		{
+			pick ??= _latePick;
+		}
+		_latePick = null;
 		_reading?.Cancel();
 		CancellationTokenSource stop = _reading = new CancellationTokenSource();
 		string place = _tab.Place;
@@ -857,7 +876,39 @@ internal sealed partial class FilesWindow : Window
 			return;
 		}
 		_watch?.Dispose();
-		_watch = FilePlace.IsMade(place) ? null : new FileWatch(place, Dispatcher, () => Math.Max(200.0, _lastRead * 5.0), delegate { Reload(); });
+		_watch = FilePlace.IsMade(place) ? null : new FileWatch(place, Dispatcher, () => Math.Max(200.0, Math.Max(_lastRead, Finding ? _foundMs : 0.0) * 5.0), delegate
+		{
+			if (Finding && !_foundDone)
+			{
+				_findAgain = true;   // (a search that is under way goes on to its end, and is made once more then)
+				return;
+			}
+			Reload();
+		});
+	}
+
+	// The search that was made last: its words, how long it took, and whether the folder has changed while it was made.
+	private string? _findText;
+
+	private double _foundMs;
+
+	private bool _findAgain;
+
+	private void Searched(long began)
+	{
+		_foundMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+		if (_findAgain)
+		{
+			_findAgain = false;
+			Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)async delegate
+			{
+				await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(_foundMs * 5.0, 1000.0, 15000.0)));
+				if (!_over && Finding && _foundDone)
+				{
+					Find(quiet: true);
+				}
+			});
+		}
 	}
 
 	// The list gets the manner of the folder: columns, sizes, the order.
@@ -929,7 +980,7 @@ internal sealed partial class FilesWindow : Window
 		}
 		else
 		{
-			bool other = _list.View != m.View || _list.IconPx != m.Icon;
+			bool other = _list.View != m.View || _list.IconPx != m.Icon && !_list.Glides;
 			Dress(_list, _tab.Place);
 			if (other)
 			{
@@ -1239,7 +1290,8 @@ internal sealed partial class FilesWindow : Window
 		_find.Start();
 	}
 
-	private void Find()
+	// quiet: because something in the folder has changed, not because somebody asked.
+	private void Find(bool quiet = false)
 	{
 		string text = _search.Text.Trim(), place = _tab.Place;
 		if (text.Length == 0 || _over)
@@ -1248,16 +1300,19 @@ internal sealed partial class FilesWindow : Window
 		}
 		_finding?.Cancel();
 		CancellationTokenSource stop = _finding = new CancellationTokenSource();
-		bool begins = !Finding;
-		if (begins)
+		bool begins = !Finding, other = !begins && text != _findText, repeat = quiet && !begins && !other && _foundDone && _found?.Place == place;   // (the same again: what is shown stays until all of it is there)
+		long began = Stopwatch.GetTimestamp();
+		(_findText, _findAgain) = (text, false);
+		_foundDone = false;
+		if (begins || other)
 		{
-			_foundBy = null;
-			// at once: the names of this very folder
+			_foundBy = begins ? null : _foundBy;
+			// at once: the names of this very folder, or what fits among those found so far
 			FileWish wish = FileWish.Of(text);
 			string[] words = wish.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 			FileEntry[] here = _list.Data.Place == place && !wish.Nothing ? _list.Data.All.Where(e => wish.Is(e) && Array.TrueForAll(words, w => e.Name.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToArray() : Array.Empty<FileEntry>();
-			(_foundAll, _foundDone) = (here.Length, false);
-			Found(here, false);
+			_foundAll = here.Length;
+			Found(here, other);
 		}
 		if (place == FilePlace.Bin)
 		{
@@ -1281,10 +1336,14 @@ internal sealed partial class FilesWindow : Window
 					FileEntry[] a = list.ToArray();
 					Dispatcher.BeginInvoke((Action)delegate
 					{
-						if (!stop.IsCancellationRequested && !_over)
+						if (!stop.IsCancellationRequested && !_over && (done || !repeat))
 						{
 							(_foundAll, _foundDone) = (count, done);
 							Found(a, true);
+							if (done)
+							{
+								Searched(began);
+							}
 						}
 					});
 				});
@@ -1292,6 +1351,14 @@ internal sealed partial class FilesWindow : Window
 			catch (Exception ex)
 			{
 				Logger.Log("Files: search: " + ex.Message);
+				Dispatcher.BeginInvoke((Action)delegate
+				{
+					if (!stop.IsCancellationRequested && !_over && Finding)
+					{
+						_foundDone = true;
+						ShowFound(true);
+					}
+				});
 			}
 		});
 	}
@@ -1349,6 +1416,8 @@ internal sealed partial class FilesWindow : Window
 
 	internal int QaColumns => _columns.Count;
 
+	internal FileList QaColumn(int i) => _columns[i];
+
 	internal FileManner QaManner { get => _manner; set => Manner(value); }
 
 	internal bool QaFinding => Finding;
@@ -1360,6 +1429,10 @@ internal sealed partial class FilesWindow : Window
 	internal void QaNewTab(string place) => NewTab(place);
 
 	internal void QaCloseTab(int i) => CloseTab(i);
+
+	internal void QaReload() => Reload();
+
+	internal void QaBack() => Back();
 
 	internal void QaToTab(int i) => ToTab(_tabs[i]);
 
@@ -1402,9 +1475,61 @@ internal sealed class FileWatch : IDisposable
 	internal FileWatch(string place, Dispatcher ui, Func<double> pause, Action tell)
 	{
 		(Place, _ui, _pause, _tell) = (place, ui, pause, tell);
+		lock (Alive)
+		{
+			Alive.Add(this);
+		}
+		Begin(first: true);
+	}
+
+	private static readonly HashSet<FileWatch> Alive = new HashSet<FileWatch>();
+
+	// A folder can only be renamed, moved or deleted while nobody holds one inside it open, and a watched folder is held open:
+	// for as long as the work takes, those of all windows that lie below these folders are let go.
+	internal static void Without(IEnumerable<string> folders, Action work)
+	{
+		string[] over = folders.Select(f => f.TrimEnd('\\') + "\\").ToArray();
+		FileWatch[] below;
+		lock (Alive)
+		{
+			below = Alive.Where(w => Array.Exists(over, f => w.Place.Length > f.Length && w.Place.StartsWith(f, StringComparison.OrdinalIgnoreCase))).ToArray();
+		}
+		foreach (FileWatch w in below)
+		{
+			lock (w)
+			{
+				w._watcher?.Dispose();
+				w._watcher = null;
+				w._held = true;
+			}
+		}
+		try
+		{
+			work();
+		}
+		finally
+		{
+			foreach (FileWatch w in below)
+			{
+				w._held = false;
+				w.Begin(first: false);
+			}
+		}
+	}
+
+	private volatile bool _held;
+
+	private void Begin(bool first)
+	{
 		// (a far drive may take its time to answer)
 		Task.Run(delegate
 		{
+			string place = Place;
+			if (!first && !Directory.Exists(place))
+			{
+				Later();   // (it went with the folder it was in)
+				return;
+			}
 			try
 			{
 				FileSystemWatcher w = new FileSystemWatcher(place) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes, InternalBufferSize = 16384 };
@@ -1415,14 +1540,18 @@ internal sealed class FileWatch : IDisposable
 				w.Error += delegate { Later(); };
 				lock (this)
 				{
-					if (_over)
+					if (_over || _held || _watcher != null)
 					{
 						w.Dispose();
 						return;
 					}
 					_watcher = w;
+					w.EnableRaisingEvents = true;
 				}
-				w.EnableRaisingEvents = true;
+				if (!first)
+				{
+					Later();   // (what came meanwhile)
+				}
 			}
 			catch (Exception ex)
 			{
@@ -1455,11 +1584,30 @@ internal sealed class FileWatch : IDisposable
 
 	public void Dispose()
 	{
-		lock (this)
+		_over = true;
+		if (Monitor.TryEnter(this))
 		{
-			_over = true;
-			_watcher?.Dispose();
-			_watcher = null;
+			try { LetGo(); }
+			finally { Monitor.Exit(this); }
+			return;
+		}
+		// (it is just being opened, and a far drive may take its time for that: the window does not wait)
+		Task.Run(delegate
+		{
+			lock (this)
+			{
+				LetGo();
+			}
+		});
+	}
+
+	private void LetGo()
+	{
+		_watcher?.Dispose();
+		_watcher = null;
+		lock (Alive)
+		{
+			Alive.Remove(this);
 		}
 	}
 }

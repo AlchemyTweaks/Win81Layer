@@ -71,7 +71,8 @@ public static class SettingsStore
 		return Peek().SeasonalActive ?? "";
 	}
 
-	private static AppSettings Peek()
+	// To be read only, never changed: what the input hooks and paint paths ask with every key and every picture.
+	internal static AppSettings Peek()
 	{
 		AppSettings? s = ReadOnlyDiagnostics ? DiagnosticsOverride : null;
 		s ??= System.Threading.Volatile.Read(ref _cache);

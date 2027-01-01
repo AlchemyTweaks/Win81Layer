@@ -48,6 +48,8 @@ internal static class PutAllBack
 		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });
 		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
+		Step("rescue shortcut", () => { bool had = File.Exists(Rescue.ShortcutPath); Rescue.KeepShortcut(false); return had ? "gone" : "never made"; });
+		Step("desktop picture", () => OwnArt.CanPutBack ? OwnArt.PutBack() is { Length: > 0 } no ? throw new InvalidOperationException(no) : "your own" : "never changed");
 		Step("free area of the screens", () => { TaskbarWorkArea.Restore(); return ""; });
 		Step("Windows' taskbar", () => { AppBar.ShowNativeTaskbar(); return ""; });
 		Step("Windows' memory savers", () =>

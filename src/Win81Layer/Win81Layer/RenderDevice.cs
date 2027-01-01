@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -15,6 +16,12 @@ namespace Win81Layer;
 // With the Windows 7 Start menu that is rare, and the device goes back at hide. A user whose Start is Metro Start keeps it
 // for the session: each open would otherwise pay for a cold device (about 80 ms, seconds on a busy machine).
 //
+// Our own large windows (files, settings, the task manager) use it too while they are open: in software a picture of the file list
+// takes 16 to 23 ms on a full HD screen, on the device 2 to 5, and a screen of 144 Hz wants one every 7. Their first picture still
+// comes from the processor, so a window opens as soon as before, and it changes over once it stands there. Menus, hints and the bars
+// stay in software. The device goes back as soon as the last window has closed (without a window it is gone anyway, and the next
+// one would wait for a new one: 155 to 214 ms to open instead of 75), and some time after the last one was minimized.
+//
 // What WPF does here, measured: a render target takes the process mode only when its own mode is written with a different
 // value, hence the two writes. A device has no release call; it goes away at a composition pass after its last user is gone,
 // two passes in practice. A hidden window does not render, so another visible window is invalidated for those passes.
@@ -24,9 +31,145 @@ internal static class RenderDevice
 
 	private const int PassIntervalMs = 150;
 
-	private static bool _held;
+	internal static double KeepSeconds = 25.0;   // (a minimized window may come back at once)
+
+	private static bool _held, _start;
 
 	private static int _passes;
+
+	private sealed class Follower
+	{
+		internal Window W = null!;
+		internal bool Drawn, OnCard, Uses;
+	}
+
+	private static readonly List<Follower> Followers = new List<Follower>();
+
+	private static DispatcherTimer? _keep;
+
+	private static bool Wanted => SettingsStore.FastSnapshot.WindowsOnCard && !Slipstream.Resting && HasCard;
+
+	private static bool? _hasCard;
+
+	// (one that Windows itself imitates would be no faster than we are)
+	private static bool HasCard => _hasCard ??= RenderCapability.Tier >> 16 >= 2;
+
+	// A window of ours, from the moment it has its handle.
+	internal static void Follow(Window w)
+	{
+		if (!App.ProcessSoftwareRendering)
+		{
+			return;
+		}
+		Follower f = new Follower { W = w };
+		Followers.Add(f);
+		if (RenderOptions.ProcessRenderMode == RenderMode.Default && PresentationSource.FromVisual(w) is HwndSource { CompositionTarget: not null } source)
+		{
+			source.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;   // (a first picture on the device takes 200 ms and more)
+		}
+		w.ContentRendered += delegate
+		{
+			// (after what else the first picture has set going)
+			w.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			{
+				f.Drawn = true;
+				See();
+			});
+		};
+		w.IsVisibleChanged += delegate { See(); };
+		w.StateChanged += delegate { See(); };
+		w.Closed += delegate
+		{
+			Followers.Remove(f);
+			f.Uses = false;
+			See();
+		};
+	}
+
+	// Who needs the device now. Also asked when a game begins or ends and when the setting changes.
+	internal static void See()
+	{
+		if (!App.ProcessSoftwareRendering)
+		{
+			return;
+		}
+		try
+		{
+			bool wanted = Wanted, any = false;
+			foreach (Follower f in Followers.ToArray())
+			{
+				f.Uses = wanted && f.Drawn && f.W.IsVisible && f.W.WindowState != WindowState.Minimized;
+				any |= f.Uses;
+				if (f.Uses && !f.OnCard)
+				{
+					Hold();
+					ChangeOver(f.W);
+					f.OnCard = true;
+				}
+			}
+			if (any)
+			{
+				_keep?.Stop();
+				_release?.Stop();
+			}
+			else if (_held && !_start)
+			{
+				if (!wanted || !Followers.Exists(f => f.OnCard))
+				{
+					_keep?.Stop();
+					GiveBack();
+					return;
+				}
+				if (_keep == null)
+				{
+					_keep = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(KeepSeconds) };
+					_keep.Tick += delegate
+					{
+						_keep!.Stop();
+						if (_held && !_start && !Followers.Exists(f => f.Uses))
+						{
+							GiveBack();
+						}
+					};
+				}
+				_keep.Stop();
+				_keep.Start();
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[render] windows on the device: " + ex.Message);
+		}
+	}
+
+	private static void Hold()
+	{
+		_release?.Stop();
+		_held = true;
+		RenderOptions.ProcessRenderMode = RenderMode.Default;
+	}
+
+	internal static bool OnCard(Window w) => App.ProcessSoftwareRendering ? QaOnCard(w) : HasCard;
+
+	internal static bool QaOnCard(Window w) => Followers.Exists(f => ReferenceEquals(f.W, w) && f.OnCard);
+
+	private static void ChangeOver(Window w)
+	{
+		if (PresentationSource.FromVisual(w) is HwndSource { CompositionTarget: not null } source)
+		{
+			source.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
+			source.CompositionTarget.RenderMode = RenderMode.Default;
+		}
+	}
+
+	// A menu or a hint made while the device is up: small, soon gone, and see-through ones are slower there.
+	internal static void Small(HwndTarget target)
+	{
+		if (App.ProcessSoftwareRendering && RenderOptions.ProcessRenderMode == RenderMode.Default && target.RenderMode != RenderMode.SoftwareOnly)
+		{
+			target.RenderMode = RenderMode.SoftwareOnly;
+		}
+	}
 
 	private static uint _handlesAtHide;
 
@@ -44,18 +187,14 @@ internal static class RenderDevice
 		}
 		try
 		{
-			_release?.Stop();
-			if (_held)
+			if (_start)
 			{
 				return;
 			}
-			_held = true;
-			RenderOptions.ProcessRenderMode = RenderMode.Default;
-			if (PresentationSource.FromVisual(surface) is HwndSource { CompositionTarget: not null } source)
-			{
-				source.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
-				source.CompositionTarget.RenderMode = RenderMode.Default;
-			}
+			_start = true;
+			_keep?.Stop();
+			Hold();
+			ChangeOver(surface);
 			Logger.Log("[render] Metro Start on the Direct3D device");
 		}
 		catch (Exception ex)
@@ -67,13 +206,26 @@ internal static class RenderDevice
 	// UI thread, once the surface is hidden.
 	internal static void SurfaceHidden()
 	{
-		if (!_held || !SettingsStore.FastSnapshot.Win7StartMenuEnabled)
+		if (!_start || !SettingsStore.FastSnapshot.Win7StartMenuEnabled)
 		{
 			return;
 		}
+		_start = false;
+		if (!Followers.Exists(f => f.Uses))
+		{
+			GiveBack();
+		}
+	}
+
+	private static void GiveBack()
+	{
 		try
 		{
 			_held = false;
+			foreach (Follower f in Followers)
+			{
+				f.OnCard = false;
+			}
 			RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 			// The surface, and whatever was created while the device was up (a menu, a pane, a flyout). A target asked for
 			// software stays as it is; a target already in software does not notice these writes.

@@ -132,7 +132,7 @@
                     </Image.Source>
                   </Image>
                 </Grid>
-                <StackPanel Name="Ind" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="{DynamicResource TB.IndMargin}" Visibility="Collapsed" IsHitTestVisible="False">
+                <StackPanel Name="Ind" Orientation="{DynamicResource TB.IndO}" HorizontalAlignment="{DynamicResource TB.IndH}" VerticalAlignment="{DynamicResource TB.IndV}" Margin="{DynamicResource TB.IndMargin}" Visibility="Collapsed" IsHitTestVisible="False">
                   <Border Name="Seg1" Height="{DynamicResource TB.IndHeight}" Width="{DynamicResource TB.IndIdle}" CornerRadius="{DynamicResource TB.IndRadius}" Background="{DynamicResource TB.AccentDim}" />
                   <Border Name="Seg2" Height="{DynamicResource TB.IndHeight}" Width="0" CornerRadius="{DynamicResource TB.IndRadius}" Background="{DynamicResource TB.AccentDim}" />
                 </StackPanel>
@@ -148,7 +148,7 @@
                 <DataTrigger Value="True" Binding="{Binding MultiInstance}">
                   <Setter TargetName="Seg1" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndMulti}" />
                   <Setter TargetName="Seg2" Property="FrameworkElement.Width" Value="{DynamicResource TB.IndMulti}" />
-                  <Setter TargetName="Seg2" Property="FrameworkElement.Margin" Value="3,0,0,0" />
+                  <Setter TargetName="Seg2" Property="FrameworkElement.Margin" Value="{DynamicResource TB.IndGap}" />
                 </DataTrigger>
                 <DataTrigger Value="True" Binding="{Binding IsForeground}">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.BtnActive}" />
@@ -189,7 +189,7 @@
                     </Image>
                     <TextBlock Foreground="{DynamicResource TB.GlyphInk}" FontFamily="Segoe UI" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Title}" Visibility="{Binding ShowLabel, Converter={StaticResource B2V}}" />
                   </StackPanel>
-                  <Border Name="Ul" Height="{DynamicResource TB.IndHeight}" Background="{DynamicResource TB.AccentDim}" VerticalAlignment="Bottom" CornerRadius="{DynamicResource TB.IndRadius}" HorizontalAlignment="{DynamicResource TB.UlAlign}" Width="{DynamicResource TB.UlIdle}" Margin="{DynamicResource TB.UlMargin}" />
+                  <Border Name="Ul" Height="{DynamicResource TB.IndHeight}" Background="{DynamicResource TB.AccentDim}" VerticalAlignment="{DynamicResource TB.IndV}" CornerRadius="{DynamicResource TB.IndRadius}" HorizontalAlignment="{DynamicResource TB.UlAlign}" Width="{DynamicResource TB.UlIdle}" Margin="{DynamicResource TB.UlMargin}" />
                 </Grid>
               </Grid>
               <ControlTemplate.Triggers>
@@ -668,7 +668,7 @@
       </Button>
       <!-- the menu bar only: the app in front (TaskbarWindow.Mac.cs) -->
       <Button Name="FrontApp" Style="{StaticResource TrayGlyph}" Visibility="Collapsed" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Padding="9,0" MaxWidth="360" Foreground="{DynamicResource TB.Ink}" PreviewMouseLeftButtonUp="OnFrontApp" MouseRightButtonUp="OnFrontApp" />
-      <Button Name="SearchBtn" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Search" Width="44" Click="OnSearchClick" />
+      <Button Name="SearchBtn" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Search" Width="44" Click="OnSearchClick" MouseEnter="OnSearchEnter" />
       <Button Name="TaskViewBtn" ToolTipOpening="OnNameOpening" ToolTipService.InitialShowDelay="250" Style="{StaticResource TrayGlyph}" Content="" ToolTip="Task view" Width="44" Click="OnTaskViewClick" />
     </StackPanel>
     <ItemsControl Name="PinnedHost" Grid.Column="3" ClipToBounds="True" ItemTemplate="{StaticResource PinnedButtonTemplate}">
@@ -690,7 +690,7 @@
           </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
       </ItemsControl>
-      <Button Name="TaskOverflowButton" Grid.Column="1" Width="40" Style="{StaticResource TrayGlyph}" Content="&#xE70D;" ToolTip="More open apps" Visibility="Collapsed" Click="OnTaskOverflow" />
+      <Button Name="TaskOverflowButton" Grid.Column="1" Width="40" Style="{StaticResource TrayGlyph}" Content="&#xE70D;" Padding="{DynamicResource TB.TileLift}" ToolTip="More open apps" Visibility="Collapsed" Click="OnTaskOverflow" />
       <Popup Name="TaskOverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=TaskOverflowButton}" Opened="OnBarPopupOpened">
         <local:RimBorder Glass="True" Background="{DynamicResource TB.FlyoutBg}" BorderBrush="{DynamicResource TB.PopupEdge}" BorderThickness="1" CornerRadius="{x:Static local:Look.MenuRadius}" Padding="6" MinWidth="188" MaxWidth="268" UseLayoutRounding="True">
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="464">
@@ -720,7 +720,7 @@
                ToolTip="Type a path, app name, or URL and press Enter" KeyUp="OnAddressBoxKeyUp" />
       <ItemsControl Name="ToolbarHost" VerticalAlignment="Stretch">
         <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+          <ItemsPanelTemplate><StackPanel Orientation="{DynamicResource TB.Way}" /></ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
@@ -730,9 +730,9 @@
                 <ControlTemplate TargetType="Button">
                   <Grid Background="Transparent" VerticalAlignment="Stretch">
                     <Border Name="bd" Background="Transparent" Margin="{DynamicResource TB.GlyphMargin}" CornerRadius="{DynamicResource TB.GlyphRadius}" />
-                    <StackPanel Orientation="Horizontal" Margin="{DynamicResource TB.ToolbarPadding}" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
-                      <TextBlock Text="&#187;" Foreground="{DynamicResource TB.InkSoft}" FontFamily="Segoe UI" FontSize="12" FontWeight="Bold" Margin="5,0,0,0" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Margin="{DynamicResource TB.ToolbarPadding}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                      <TextBlock Text="{Binding Name}" Visibility="{DynamicResource TB.Words}" Foreground="{DynamicResource TB.Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" />
+                      <TextBlock Text="&#187;" Foreground="{DynamicResource TB.InkSoft}" FontFamily="Segoe UI" FontSize="12" FontWeight="Bold" Margin="{DynamicResource TB.WordGap}" VerticalAlignment="Center" />
                     </StackPanel>
                   </Grid>
                   <ControlTemplate.Triggers>
@@ -750,10 +750,10 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <StackPanel Name="TrayPanel" Orientation="Horizontal">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,8,0" Visibility="{Binding PerfVisible, Converter={StaticResource B2V}}">
+        <StackPanel Orientation="{DynamicResource TB.Way}" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="6,0,8,0" Visibility="{Binding PerfVisible, Converter={StaticResource B2V}}">
           <TextBlock Foreground="{DynamicResource TB.WDD}" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding CpuText}" />
           <TextBlock Foreground="{DynamicResource TB.WDD}" FontFamily="Segoe UI" FontSize="11" Margin="0,0,10,0" VerticalAlignment="Center" Text="{Binding RamText}" />
-          <TextBlock Foreground="{DynamicResource TB.WAA}" FontFamily="Segoe UI" FontSize="11" VerticalAlignment="Center" Text="{Binding NetText}" />
+          <TextBlock Foreground="{DynamicResource TB.WAA}" FontFamily="Segoe UI" FontSize="11" VerticalAlignment="Center" Text="{Binding NetText}" Visibility="{DynamicResource TB.Words}" />
         </StackPanel>
         <Button Name="OverflowChevron" Style="{StaticResource TrayIcon}" Content="" ToolTip="Hidden icons. Drag one onto the taskbar to keep it there, or right-click to choose." Visibility="Collapsed" AllowDrop="True" Click="OnOverflowChevron" MouseRightButtonUp="OnOverflowChevronRightClick" DragOver="OnTrayDragOver" Drop="OnTrayHideDrop" />
         <Popup Name="OverflowPopup" StaysOpen="True" AllowsTransparency="True" Placement="Top" PopupAnimation="None" PlacementTarget="{Binding ElementName=OverflowChevron}" Opened="OnBarPopupOpened">
@@ -770,7 +770,7 @@
         <ItemsControl Name="TrayAppHost" VerticalAlignment="Stretch" ItemTemplate="{StaticResource TrayIconTemplate}" AllowDrop="True" Background="#00FFFFFF" DragOver="OnTrayDragOver" Drop="OnTrayStripDrop">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <StackPanel Orientation="Horizontal" />
+              <StackPanel Orientation="{DynamicResource TB.Way}" />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
         </ItemsControl>

@@ -81,6 +81,15 @@ internal static partial class SeasonalDiagnostics
 	// A bright, busy desktop: a landscape, and a white window full of text over it.
 	private static BitmapSource Scene(bool window)
 	{
+		if (Environment.GetEnvironmentVariable("WIN81LAYER_SCENE") is { Length: > 0 } own && File.Exists(own))   // (a desktop of one's own)
+		{
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext d = v.RenderOpen())
+			{
+				d.DrawImage(LoadPng(own), new Rect(0.0, 0.0, 1920.0, 1080.0));
+			}
+			return Render(v, 1920, 1080);
+		}
 		DrawingVisual dv = new DrawingVisual();
 		using (DrawingContext dc = dv.RenderOpen())
 		{
@@ -137,12 +146,13 @@ internal static partial class SeasonalDiagnostics
 		System.Collections.Generic.List<double> cost = new System.Collections.Generic.List<double>();
 		try
 		{
-			foreach (string kind in new[] { GlassBack.GlassId, GlassBack.ClearId })
+			foreach ((string kind, string mac) in new[] { (GlassBack.GlassId, ""), (GlassBack.ClearId, ""), (GlassBack.GlassId, "mac-"), (GlassBack.ClearId, "mac-") })
 			{
+				ShellStyle.ForTest = mac.Length > 0 ? StyleKind.Mac : null;
 				s.TaskbarBody = s.PanelGlass = kind;
 				GlassBack.Reload();
 				bar.QaDropGlass();
-				string tag = kind.ToLowerInvariant() + "-";
+				string tag = mac + kind.ToLowerInvariant() + "-";
 				BitmapSource strip = bar.QaRedraw(1920.0, out _);
 				menu.QaTakeGlass();
 				BitmapSource start = menu.QaLook("main");
@@ -171,6 +181,7 @@ internal static partial class SeasonalDiagnostics
 		}
 		finally
 		{
+			ShellStyle.ForTest = null;
 			(s.TaskbarBody, s.PanelGlass) = (body, panels);
 			GlassBack.QaScreen = null;
 			GlassBack.Reload();
@@ -235,6 +246,10 @@ internal static partial class SeasonalDiagnostics
 		if (moreIcons.Contains("daylight"))
 		{
 			return RunDaylight(outDir);
+		}
+		if (moreIcons.Contains("one"))
+		{
+			return RunOne(outDir);
 		}
 		if (moreIcons.Contains("straight"))
 		{
@@ -383,6 +398,8 @@ internal static partial class SeasonalDiagnostics
 			Rule("bar-options", optionsOk, options);
 			(bool glassOk, string glass) = GlassBack.Qa();
 			Rule("glass-keeps-text-readable", glassOk, glass);
+			(bool shadeOk, string shade) = PanelShadow.QaCheck();
+			Rule("shadow-stays-behind-its-panel", shadeOk, shade);
 			(bool realOk, string real) = GlassBack.QaReal();
 			Rule("glass-from-the-real-screen", realOk, real);
 			(bool seenOk, string seenNote) = LookGlass(bar, menu, outDir);

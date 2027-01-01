@@ -351,7 +351,7 @@ internal static class DarkRestPalette
 
 	// ----- the Metro controls: one table for the application scope (every window) and for the PC Settings window. The
 	// accent-role keys (focus border, links, slider fill, MenuAccent) carry the accent family instead of the Start accent.
-	private static readonly (string Key, string Hex)[] ControlTokens = new (string, string)[56]
+	private static readonly (string Key, string Hex)[] ControlTokens = new (string, string)[57]
 	{
 		("Metro81.Surface", "#FF141414"),
 		("Metro81.Ink", "#FFE3DCD3"),
@@ -370,6 +370,7 @@ internal static class DarkRestPalette
 		("Metro81.ControlFillBorder", "#FF6E6E6E"),
 		("Metro81.ToggleTrack", "#FF0A0A0A"),
 		("Metro81.ToggleThumb", "#FFE3DCD3"),
+		("Metro81.ToggleThumbOn", "#FFE3DCD3"),
 		("Metro81.SwitchOff", "#FF4A4744"),
 		("Metro81.SwitchKnob", "#FFF1EAE1"),
 		("Metro81.SliderThumbFill", "#FFE3DCD3"),

@@ -91,6 +91,7 @@ internal sealed class QuickLookWindow : Window
 		SourceInitialized += delegate
 		{
 			nint h = new WindowInteropHelper(this).Handle;
+			RenderDevice.Follow(this);
 			Look.RoundWindow(h);
 			WindowGlass.Moves(h);
 			SetWindowLongPtrW(h, -20, GetWindowLongPtrW(h, -20) | 0x08000000 | 0x80);   // (never active, not among the windows)
@@ -112,7 +113,7 @@ internal sealed class QuickLookWindow : Window
 	internal static FrameworkElement CloseDot(Action close)
 	{
 		System.Windows.Shapes.Path cross = new System.Windows.Shapes.Path { Data = Geometry.Parse("M3.8,3.8 L8.2,8.2 M8.2,3.8 L3.8,8.2"), Stroke = new SolidColorBrush(Color.FromArgb(0xB0, 0x4D, 0x00, 0x00)), StrokeThickness = 1.2, Opacity = 0.0 };
-		Grid dot = new Grid { Width = 12.0, Height = 12.0 };
+		Grid dot = new Grid { Width = 12.0, Height = 12.0, LayoutTransform = new ScaleTransform(WindowButtons.LightSize / 12.0, WindowButtons.LightSize / 12.0) };
 		dot.Children.Add(new System.Windows.Shapes.Ellipse { Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x5F, 0x57)) });
 		dot.Children.Add(cross);
 		Border hit = new Border { Width = 36.0, Height = 36.0, Background = Brushes.Transparent, Child = dot, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6.0, 0.0, 0.0, 0.0), ToolTip = "Close" };
@@ -305,6 +306,10 @@ internal sealed class QuickLookWindow : Window
 		QuickLook.Close();
 		Task.Run(delegate
 		{
+			if (OwnApps.TryFile(path))
+			{
+				return;
+			}
 			try
 			{
 				Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });

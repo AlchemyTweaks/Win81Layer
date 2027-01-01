@@ -56,12 +56,13 @@ internal static class StartLogo
 	// The user chose another one, or a profile brought its own: everything that shows it follows at once.
 	internal static void Apply()
 	{
-		if (_shown == Chosen)
+		string? had = _shown;
+		ImageSource? shape = _shape;
+		Shape();
+		if (had == _shown && (shape == null) == (_shape == null))
 		{
 			return;
 		}
-		_shown = null;
-		_shape = null;
 		foreach (WeakReference<ImageBrush> w in Brushes.ToArray())
 		{
 			if (w.TryGetTarget(out ImageBrush? b))
@@ -131,7 +132,23 @@ internal static class StartLogo
 		return b;
 	}
 
-	// The launcher's own icon beside the clock.
+	// The launcher's own icon beside the clock: the sign of the Start button in the colour of the theme, as bright as it takes to be
+	// seen on the bar.
+	internal static System.Drawing.Color TrayInk()
+	{
+		if (!Look.Premium)
+		{
+			return TrayMetro.Accent();
+		}
+		Color c = HubPalette.Compute().ToggleOnColor;
+		Color ground = ShellTheme.IsDark ? Color.FromRgb(0x24, 0x24, 0x27) : Color.FromRgb(0xF2, 0xF2, 0xF4), to = ShellTheme.IsDark ? Colors.White : Colors.Black;
+		for (int i = 0; i < 12 && Win7Palette.Contrast(c, ground) < 4.0; i++)
+		{
+			c = Color.FromRgb((byte)(c.R + (to.R - c.R) * 0.12), (byte)(c.G + (to.G - c.G) * 0.12), (byte)(c.B + (to.B - c.B) * 0.12));
+		}
+		return System.Drawing.Color.FromArgb(c.R, c.G, c.B);
+	}
+
 	internal static System.Drawing.Icon TrayIcon(int px, System.Drawing.Color ink)
 	{
 		if (IsOwn)
@@ -149,15 +166,16 @@ internal static class StartLogo
 	private static ImageSource? Shape()
 	{
 		string id = Chosen;
-		if (_shown == id)
+		bool flat = Look.Premium && ShellStyle.Now == StyleKind.Windows11, eleven = id == Own && flat;
+		if (_shown == (eleven ? Squares : id))
 		{
 			return _shape;
 		}
 		_shape = null;
-		_shown = id;
+		_shown = eleven ? Squares : id;
 		try
 		{
-			_shape = id switch
+			_shape = (eleven ? Squares : id) switch
 			{
 				Own => null,
 				Squares => Boxed(FourSquares(), 0.0),
@@ -168,6 +186,10 @@ internal static class StartLogo
 		catch (Exception ex)
 		{
 			Logger.Log("Start logo '" + id + "': " + ex.Message);
+		}
+		if (_shape == null && flat)
+		{
+			_shape = Boxed(FourSquares(), 0.0);   // (a picture that cannot be read: the sign of this style)
 		}
 		return _shape;
 	}

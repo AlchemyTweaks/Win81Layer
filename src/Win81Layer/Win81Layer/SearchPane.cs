@@ -1748,8 +1748,7 @@ public sealed class SearchPane : Window
 			HidePane();
 			if (c.Confirm)
 			{
-				System.Windows.MessageBoxResult r = System.Windows.MessageBox.Show("Are you sure you want to " + c.Name.ToLowerInvariant() + "?", c.Name, System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning);
-				if (r != System.Windows.MessageBoxResult.OK)
+				if (!AskWindow.Ask(c.Name, "Are you sure you want to " + c.Name.ToLowerInvariant() + "?", c.Name))
 				{
 					return;
 				}
@@ -1789,10 +1788,7 @@ public sealed class SearchPane : Window
 		{
 			// Dark rest: the icon sits straight on the black pane, so a dark monochrome glyph is lifted.
 			Converter = EntryIconConverter.Instance,
-			ConverterParameter = DarkRest.Visuals,
-			// Show the app's letter tile until (or unless) its real icon resolves, never an empty slot (in Dark rest on a
-			// toned-down plate, like the Start tiles).
-			TargetNullValue = IconResolver.LetterTile(a.Name, DarkRest.Visuals ? DarkRestPalette.MuteTile(IconResolver.AccentFor(a.Name)) : IconResolver.AccentFor(a.Name))
+			ConverterParameter = DarkRest.Visuals
 		};
 		icon.Bindings.Add(new System.Windows.Data.Binding("Icon") { Source = a });
 		img.SetBinding(System.Windows.Controls.Image.SourceProperty, icon);
@@ -1895,7 +1891,7 @@ public sealed class SearchPane : Window
 				string exe = isExe ? path : "";
 				if (exe.Length > 0 && AppUninstall.TryFind(exe, out string dn, out string ucmd))
 				{
-					if (System.Windows.MessageBox.Show("Uninstall " + dn + "?\n\nThis launches its uninstaller.", "Uninstall", System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.OK)
+					if (AskWindow.Ask("Uninstall", "Uninstall " + dn + "? Its own uninstaller opens.", "Uninstall"))
 					{
 						AppUninstall.Run(ucmd);
 					}

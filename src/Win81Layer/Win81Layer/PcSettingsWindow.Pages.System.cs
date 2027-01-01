@@ -302,7 +302,7 @@ public sealed partial class PcSettingsWindow
 		}
 		pg.Header("More");
 		pg.Add(LinkRow("home.windows"));
-		pg.Add(LinkRow("home.controlpanel"));
+		pg.Add(ButtonRow("home.controlpanel", "Open", delegate { Navigate("tools", null, push: true); }));
 		return pg.Done();
 	}
 

@@ -852,7 +852,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		try
 		{
-			bool left = pos == "Left" || _role == BarRole.Menu;   // the clock ends the menu bar, as on a Mac
+			bool left = pos == "Left" || _role is BarRole.Menu or BarRole.One;   // the clock ends the bar, as on a Mac
 			int desired;
 			if (left)
 			{
@@ -2192,10 +2192,21 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// Before the first frame: a hardware bar here would create monitor 2's own Direct3D device for the session.
 			UseSoftwareRender(HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle()));
 		}
-		Show();
-		BootTimeline.Mark("bar after Show");
-		PlaceOnScreen();
-		BootTimeline.Mark("bar after PlaceOnScreen");
+		// Windows opens a new window where it likes, and WPF draws it there at once: a white box in the middle of the screen
+		// for a moment, at every start and whenever the bars are made again for another monitor. So it is not seen before it stands.
+		nint unseen = new WindowInteropHelper(this).EnsureHandle();
+		Look.Cloak(unseen, true);
+		try
+		{
+			Show();
+			BootTimeline.Mark("bar after Show");
+			PlaceOnScreen();
+			BootTimeline.Mark("bar after PlaceOnScreen");
+		}
+		finally
+		{
+			Look.Cloak(unseen, false);
+		}
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(ReapplyAll), (DispatcherPriority)6, Array.Empty<object>());
 		// One short settle pass covers the appbar/work-area race. Settings and pins are already backed by durable,
 		// process-wide caches, so the former 6/20/60/130/190-second cold-boot reapply cascade only invalidated layout.
@@ -2579,8 +2590,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void UpdateClockText()
 	{
 		DateTime now = DateTime.Now;
-		ClockTime.Text = ClockFormat.Short(now);
-		ClockDate.Text = now.ToString(ClockDateFormat);
+		TellTime(now);
 	}
 
 	private void FastTick()
@@ -2990,8 +3000,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void OnPositionChanged()
 	{
 		TracePositionDiagnostics($"{_screen.DeviceName} handler begin");
+		SetHiddenState(hide: false);   // (at its old edge: at the new one it may never hide, and then nobody would call it back)
 		ReadHiding();
 		PlaceOnScreen();
+		RoomTick(fresh: true);
 		TracePositionDiagnostics($"{_screen.DeviceName} placement completed");
 		if (_isPrimary)
 		{
@@ -3091,7 +3103,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			sy = 1.0;
 		}
+		string was = _position;
 		_position = _positionDiagnosticsOverride ?? EdgeFor(SettingsStore.Load());
+		if (_role == BarRole.One && was != _position)
+		{
+			// (its shape goes by the edge, not only by the direction)
+			ApplyBarShape();
+			ApplyBarSurface();
+		}
 		bool vertical = IsVertical;
 		double thickDiu = HeightPx;
 		int thickPx = (int)Math.Round(HeightPx * (vertical ? sx : sy));
@@ -3175,7 +3194,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			switch (_position)
 			{
 			case "Top":
-				y -= _role == BarRole.Menu ? height : height - sliver;   // tabs and close buttons are up there: nothing of it stays
+				y -= _role is BarRole.Menu or BarRole.One ? height : height - sliver;   // tabs and close buttons are up there: nothing of it stays
 				break;
 			case "Left":
 				x -= width - sliver;
@@ -3271,6 +3290,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			NetPopup.HorizontalOffset = 0.0;
 			NetPopup.VerticalOffset = 0.0;
 		}
+	}
+
+	// "One bar for everything" was changed, on the settings page or in a bar's own menu.
+	internal static void Join(bool on)
+	{
+		SettingsStore.Update(delegate(AppSettings x) { x.BarsJoined = on; });
+		(System.Windows.Application.Current as App)?.ApplyMenuBar();
 	}
 
 	// "Always show this bar" was changed, on the settings page or in the bar's own menu.
@@ -3451,10 +3477,23 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					Height = h
 				});
 			}
+			if (_role == BarRole.One)
+			{
+				// in the middle of the edge, one after the other (ReflowAppStrip sets how far down it begins)
+				RootLayout.RowDefinitions[2].Height = Auto;
+				RootLayout.RowDefinitions.Insert(0, new RowDefinition { Height = new GridLength(0.0) });
+				foreach (UIElement body in new UIElement[] { AppIsland, DockHit })
+				{
+					Grid.SetColumn(body, 0);
+					Grid.SetColumnSpan(body, 1);
+					Grid.SetRow(body, 1);
+					Grid.SetRowSpan(body, 4);
+				}
+			}
 			for (int j = 0; j < sections.Length; j++)
 			{
 				Grid.SetColumn(sections[j], 0);
-				Grid.SetRow(sections[j], j);
+				Grid.SetRow(sections[j], _role == BarRole.One ? j + 1 : j);
 			}
 			LeftCluster.Orientation = Vert;
 			PinnedHost.ItemsPanel = StackTemplate(typeof(StackPanel), Vert);
@@ -3487,6 +3526,16 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					Width = w
 				});
 			}
+			if (_role == BarRole.One)
+			{
+				foreach (UIElement body in new UIElement[] { AppIsland, DockHit })
+				{
+					Grid.SetRow(body, 0);
+					Grid.SetRowSpan(body, 1);
+					Grid.SetColumn(body, 2);
+					Grid.SetColumnSpan(body, 5);
+				}
+			}
 			int[] cols = new int[4] { 2, 3, 4, 6 };
 			for (int l = 0; l < sections.Length; l++)
 			{
@@ -3508,8 +3557,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ApplyAlignment();
 		}
 		DateTime now = DateTime.Now;
-		ClockTime.Text = ClockFormat.Short(now);
-		ClockDate.Text = now.ToString(ClockDateFormat);
+		TellTime(now);
 		ReflowAppStrip();
 	}
 
@@ -3552,7 +3600,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				ColumnDefinitionCollection cols = RootLayout.ColumnDefinitions;
 				if (cols.Count >= 7)
 				{
-					bool center = _role == BarRole.Dock || SettingsStore.Current.TaskbarAlignment == "Center";
+					bool center = LikeDock || SettingsStore.Current.TaskbarAlignment == "Center";
 					GridLength star = new GridLength(1.0, GridUnitType.Star);
 					GridLength zero = new GridLength(0.0);
 					// Centering uses a dynamic left offset (cols[0], computed in ReflowAppStrip with the FRESH tray width)
@@ -3562,7 +3610,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					// the island ends where the apps end, so the apps' column never takes the free space there
 					bool hug = center || HasIslands;
 					cols[4].Width = (hug ? GridLength.Auto : star);
-					cols[5].Width = (hug ? star : zero);
+					cols[5].Width = (hug && _role != BarRole.One ? star : zero);
 					UpdateCenterBalance();
 				}
 			}
@@ -3641,7 +3689,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		try
 		{
 			bool vertical = _orientedVertical == true;
-			double root = vertical ? RootLayout.ActualHeight : RootLayout.ActualWidth;
+			// (what the bar was given: once more stands on it than fits, a grid calls itself as large as all of that)
+			Rect given = LayoutInformation.GetLayoutSlot(RootLayout);
+			double root = Math.Min(vertical ? given.Height : given.Width, vertical ? RootLayout.ActualHeight : RootLayout.ActualWidth);
 			if (root < 1.0)
 			{
 				SyncCollection(_visiblePinItems, _pinItems);
@@ -3661,7 +3711,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// tray like the Toolbars — starved the bar and pushed pins into the overflow flyout. Instead we keep the full
 			// budget and center the cluster with a dynamic left offset (UpdateCenterBalance), shifting it left when it
 			// grows — the Windows 10/11 behaviour — so icons only overflow when they genuinely can't fit.
-			double budget = Math.Max(0.0, root - leading - tray - IslandGap - (vertical ? 0.0 : BarSideInset));
+			double budget = Math.Max(0.0, root - leading - tray - (_role == BarRole.One ? 2.0 * (BarSideInset + 6.0) : IslandGap + (vertical ? 0.0 : BarSideInset)));
+			if (_role == BarRole.One)
+			{
+				_split.Visibility = _pinItems.Count + _tasks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+			}
 
 			TaskbarLayoutPlan plan = TaskbarLayoutPlanner.Compute(_pinItems.Count, _tasks.Count, budget);
 			int visiblePins = plan.VisiblePins;
@@ -3669,7 +3723,20 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			// Centering offset (cols[0]): computed here where `tray` is freshly measured. Screen-center the cluster, but
 			// clamp so its right edge never crosses into the tray — shifting it left instead (Windows 10/11 behaviour),
 			// which guarantees the tray can never be pushed off the right edge.
-			if (!vertical && RootLayout.ColumnDefinitions.Count >= 7)
+			if (_role == BarRole.One)
+			{
+				double Along(FrameworkElement host) => vertical ? Math.Max(host.DesiredSize.Height, host.ActualHeight) : Math.Max(host.DesiredSize.Width, host.ActualWidth);
+				double start = Math.Max(BarSideInset + 6.0, Math.Round((root - leading - tray - Along(PinnedHost) - Along(TaskArea)) * 0.5));
+				if (vertical)
+				{
+					RootLayout.RowDefinitions[0].Height = new GridLength(start);
+				}
+				else if (RootLayout.ColumnDefinitions.Count >= 7)
+				{
+					RootLayout.ColumnDefinitions[0].Width = new GridLength(start);
+				}
+			}
+			else if (!vertical && RootLayout.ColumnDefinitions.Count >= 7)
 			{
 				if (_role == BarRole.Dock || (_role == BarRole.Whole && SettingsStore.Current.TaskbarAlignment == "Center"))
 				{
@@ -4908,7 +4975,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				try { name = new System.IO.DirectoryInfo(path).Name; if (string.IsNullOrEmpty(name)) { name = path; } } catch { name = path; }
 				_toolbars.Add(new ToolbarVm { Name = name, Path = path });
 			}
-			AddressBox.Visibility = (s.TaskbarAddressBar && _role != BarRole.Menu ? Visibility.Visible : Visibility.Collapsed);
+			AddressBox.Visibility = (s.TaskbarAddressBar && _role != BarRole.Menu && !OnSide ? Visibility.Visible : Visibility.Collapsed);
 			if (_isPrimary)
 			{
 				Logger.Log($"Toolbars rebuilt: {_toolbars.Count} folder toolbar(s), address={s.TaskbarAddressBar}");
@@ -5077,6 +5144,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		ShellLaunch.Run(delegate
 		{
+			if (OwnApps.TryFile(path))
+			{
+				return;
+			}
 			try
 			{
 				Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
@@ -5366,7 +5437,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					: (string.IsNullOrEmpty(info.ExecutablePath) ? null : System.IO.Path.GetFileNameWithoutExtension(info.ExecutablePath));
 				if (!string.IsNullOrEmpty(pn))
 				{
-					stable = pn;
+					stable = ProgramFile.Is(pn + ".exe") ? "Win81Layer" : pn;   // (the launcher's own place on the bar was saved under its first name)
 					_stableByKey[key] = stable;
 				}
 				else
@@ -7668,7 +7739,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			work = screen.WorkingArea;
 		}
-		System.Drawing.Rectangle? bar = TryGetBarRect(out System.Drawing.Rectangle barPx) ? barPx : null;
+		System.Drawing.Rectangle? bar = TryGetBodyRect(out System.Drawing.Rectangle barPx) ? barPx : null;
 		return (work, bar, screen.Bounds);
 	}
 
@@ -8721,8 +8792,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		RefreshAppIcons();
 		ApplyStartGlyph();
 		DateTime now = DateTime.Now;
-		ClockTime.Text = ClockFormat.Short(now);
-		ClockDate.Text = now.ToString(ClockDateFormat);
+		TellTime(now);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		root.Measure(new System.Windows.Size(2400.0, HeightPx));
 		root.Arrange(new Rect(0.0, 0.0, 2400.0, HeightPx));
@@ -8933,6 +9003,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_volumeDiagnosticsMode = true;
 		_qaOffscreenPlacement = true;
 		VolumeFlyoutRoot.Opacity = 0.0;
+		// a close of an earlier check may still be running out: it must not take this one along
+		_volumeAnimationToken++;
+		_volumeClosing = false;
 		try
 		{
 			VolumePopup.IsOpen = true;
@@ -9462,7 +9535,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 							long settle = QaWaitForVolumeScrollSettle();
 							bool reached = !SmoothScroll.IsVerticalActive(VolumeBodyScroll)
 								&& Math.Abs(VolumeBodyScroll.VerticalOffset - targetOffset) <= 1.0;
-							wheelTrace.Add($"{(source as FrameworkElement)?.Name ?? source.GetType().Name}: routed={routed} offset={VolumeBodyScroll.VerticalOffset:0.#}/{targetOffset:0.#} settle={settle}ms");
+							wheelTrace.Add($"{(source as FrameworkElement)?.Name ?? source.GetType().Name}: routed={routed} offset={VolumeBodyScroll.VerticalOffset:0.#}/{targetOffset:0.#} settle={settle}ms open={VolumePopup.IsOpen} seen={VolumeBodyScroll.IsVisible} room={VolumeBodyScroll.ScrollableHeight:0.#}");
 							return (routed, reached, settle);
 						}
 						var contentProbe = ProbeWheel(VolumeBodyPanel);
@@ -12016,6 +12089,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		DwmPeek.Unpeek();
 	}
 
+	// The mouse is on its way to it.
+	private void OnSearchEnter(object sender, System.Windows.Input.MouseEventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)QuickSearch.Ready);
+
 	private void OnSearchClick(object sender, RoutedEventArgs e)
 	{
 		if (_signs == "plain")
@@ -12068,7 +12144,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void OnActionCenter(object sender, RoutedEventArgs e)
 	{
 		PulsePress(sender as UIElement);
-		ActionCenter.Toggle(_screen, _position, TryGetBarRect(out System.Drawing.Rectangle bar) ? bar : null);
+		ActionCenter.Toggle(_screen, _position, TryGetBodyRect(out System.Drawing.Rectangle bar) ? bar : null);
 	}
 
 	// This bar's physical rect while it is on screen (an auto-hidden bar that has slid away has none), for anchoring the
@@ -12096,6 +12172,22 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 	}
 
+	// The same, but only the island of a bar that is all on one: its panels open over its end and not in the corner of the screen.
+	internal bool TryGetBodyRect(out System.Drawing.Rectangle px)
+	{
+		if (!TryGetBarRect(out px))
+		{
+			return false;
+		}
+		if (_role == BarRole.One && AppIsland.IsVisible && AppIsland.ActualWidth > 1.0 && RootLayout.IsAncestorOf(AppIsland))
+		{
+			Rect at = AppIsland.TransformToAncestor(RootLayout).TransformBounds(new Rect(AppIsland.RenderSize));
+			double k = DpiScale();
+			px = new System.Drawing.Rectangle(px.X + (int)Math.Round(at.X * k), px.Y + (int)Math.Round(at.Y * k), (int)Math.Round(at.Width * k), (int)Math.Round(at.Height * k));
+		}
+		return true;
+	}
+
 	// The edge this bar sits on ("Bottom", "Top", "Left", "Right").
 	internal string BarEdge => _position ?? "Bottom";
 
@@ -12109,9 +12201,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private bool IsFullscreenForeground()
 	{
-		if (_positionDiagnosticsActive && !_fullscreenDiagnosticsEnabled)
+		if ((_positionDiagnosticsActive || SettingsStore.ReadOnlyDiagnostics) && !_fullscreenDiagnosticsEnabled)
 		{
-			return false;
+			return false;   // (a test bar does not go away for the video somebody is watching)
 		}
 		System.Drawing.Rectangle m = _screen.Bounds;
 		// Use the actual foreground owner. Looking up the window at the monitor centre can select
@@ -12151,7 +12243,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return false;
 		}
-		if (TrayReader.ProcessIdOf(w) == _ownPid)
+		if (TrayReader.ProcessIdOf(w) == _ownPid && !PhotosFull.Has(w))   // (a picture or a film of the launcher over the whole screen)
 		{
 			return false;
 		}

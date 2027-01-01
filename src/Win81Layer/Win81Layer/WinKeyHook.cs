@@ -246,6 +246,8 @@ public sealed class WinKeyHook : IDisposable
 
 	private bool _swallowEUp;
 
+	private bool _swallowRKeyUp;
+
 	private bool _swallowTabUp;
 
 	private bool _swallowSUp;
@@ -318,6 +320,9 @@ public sealed class WinKeyHook : IDisposable
 
 	public event Action? WinETapped;
 
+	// Win+R, when the launcher has a Run window of its own; null leaves the keys to Windows.
+	internal volatile Action? RunKeys;
+
 	public event Action? WinTabTapped;
 
 	public event Action? WinSTapped;
@@ -329,6 +334,9 @@ public sealed class WinKeyHook : IDisposable
 	// Panic / escape hatch: Ctrl+Alt+Shift+Backspace. Deliberately obscure so it can never fire by accident — it
 	// cleanly exits the launcher and restores the native Windows shell (see App wiring -> ExitApp).
 	public event Action? PanicRestore;
+
+	// Ctrl+Alt+Shift+R: the rescue page.
+	public event Action? RescueAsked;
 
 	public event Action? WinSnapLeft;
 
@@ -586,7 +594,7 @@ public sealed class WinKeyHook : IDisposable
 					_comboConsumed = false;
 					_swallowCUp = false;
 					_swallowIUp = false;
-					_swallowEUp = false;
+					_swallowEUp = _swallowRKeyUp = false;
 					_swallowTabUp = false;
 					_swallowSUp = false;
 					_swallowZUp = false;
@@ -647,6 +655,15 @@ public sealed class WinKeyHook : IDisposable
 					Raise(PanicRestore);
 					return 1;
 				}
+				if (isDown && info.vkCode == 'R'
+					&& (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+					&& (GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+					&& (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0
+					&& (GetAsyncKeyState(VK_RMENU) & 0x8000) == 0)
+				{
+					Raise(RescueAsked);
+					return 1;
+				}
 				if (NoWinKey && info.vkCode is 91 or 92)
 				{
 					_winDown = false;
@@ -662,7 +679,7 @@ public sealed class WinKeyHook : IDisposable
 				{
 					return 1;
 				}
-				if (QuickLook.On && (isDown || isUp) && QuickLook.Key(info.vkCode, isDown, info.vkCode == 32 && (_winDown || OtherModifierHeld())))
+				if ((isDown || isUp) && QuickLook.On && QuickLook.Key(info.vkCode, isDown, info.vkCode == 32 && (_winDown || OtherModifierHeld())))
 				{
 					return 1;
 				}
@@ -673,14 +690,14 @@ public sealed class WinKeyHook : IDisposable
 					{
 						_winDown = true;
 						_otherKeyWhileWin = false;
-						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false))))));
+						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowRKeyUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false)))))));
 						_swallowAUp = false;
 						_swallowZUp = false;
 					}
 					else if (isUp && _winDown)
 					{
 						_winDown = false;
-						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false))))));
+						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowRKeyUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false)))))));
 						_swallowAUp = false;
 						bool bareTap = !_otherKeyWhileWin;
 						bool consumedCombo = _comboConsumed;
@@ -752,6 +769,16 @@ public sealed class WinKeyHook : IDisposable
 								Raise(WinETapped);
 							}
 							_swallowEUp = true;
+							return 1;
+						}
+						if (info.vkCode == 0x52 && RunKeys is Action run && !OtherModifierHeld())
+						{
+							if (!_swallowRKeyUp)
+							{
+								_comboConsumed = true;
+								Raise(run);
+							}
+							_swallowRKeyUp = true;
 							return 1;
 						}
 						if (info.vkCode == 9 && ShellStyle.Edges)   // (in the other styles it is Windows' own view of all windows)
@@ -879,6 +906,11 @@ public sealed class WinKeyHook : IDisposable
 						if (isUp && _swallowEUp && info.vkCode == VK_E)
 						{
 							_swallowEUp = false;
+							return 1;
+						}
+						if (isUp && _swallowRKeyUp && info.vkCode == 0x52)
+						{
+							_swallowRKeyUp = false;
 							return 1;
 						}
 						if (isUp && _swallowTabUp && info.vkCode == 9)

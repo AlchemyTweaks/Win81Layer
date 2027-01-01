@@ -164,18 +164,21 @@ internal sealed class PageColumn : StackPanel
 	private int _laid;
 
 	// Before the page is shown: this much of it is enough for now.
-	internal void Only(double room) => _room = room;
+	internal void Only(double room) => (_room, _steps) = (room, 0);
 
 	internal bool Whole => double.IsInfinity(_room);
 
-	// One more step; false when there is nothing left.
+	private int _steps;
+
+	// One more step; false when there is nothing left. A page that is no longer in a window is not laid out, so it would never be
+	// done: it gets all its room for the next time. No page needs more than 80 steps.
 	internal bool More(double step)
 	{
 		if (Whole)
 		{
 			return false;
 		}
-		_room = _laid >= InternalChildren.Count ? double.PositiveInfinity : _room + step;
+		_room = _laid >= InternalChildren.Count || ++_steps > 80 || PresentationSource.FromVisual(this) == null ? double.PositiveInfinity : _room + step;
 		InvalidateMeasure();
 		return !Whole;
 	}

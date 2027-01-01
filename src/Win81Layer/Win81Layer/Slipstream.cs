@@ -49,7 +49,7 @@ internal static class Slipstream
 		"powerpnt", "winword", "excel", "acrobat", "acrord32", "sumatrapdf", "notion", "code", "devenv", "windowsterminal", "conhost", "notepad", "claude", "photos", "photoviewer",
 		"resolve", "adobe premiere pro", "afterfx", "photoshop", "blender", "unity", "unity hub", "unrealeditor", "ue4editor", "godot", "krita", "aseprite", "fl64", "ableton live",
 		"wallpaper32", "wallpaper64", "wallpaperservice32", "webwallpaper32", "ui32", "steam", "steamwebhelper", "steamerrorreporter", "gameoverlayui", "gameoverlayui64", "epicgameslauncher", "epicwebhelper", "riotclientux", "riotclientservices", "riotclientuxrender", "battle.net", "eadesktop", "ealauncher", "galaxyclient", "upc", "uplay", "ubisoftconnect", "rockstargameslauncher", "launcher", "vrmonitor", "vrserver", "steamtours", "crashreportclient", "unitycrashhandler64", "lossless scaling", "losslessscaling",
-		"explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "lockapp", "logonui", "textinputhost", "applicationframehost", "systemsettings", "dwm", "taskmgr", "snippingtool", "screenclippinghost", "lightshot", "sharex", "win81layer", "win81boot"
+		"explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "lockapp", "logonui", "textinputhost", "applicationframehost", "systemsettings", "dwm", "taskmgr", "snippingtool", "screenclippinghost", "lightshot", "sharex", "win81layer", "alchemylauncher", "win81boot"
 	};
 
 	internal static bool IsGame(Seen s, ICollection<string> added, ICollection<string> not)
@@ -443,7 +443,11 @@ internal static class Slipstream
 			return;
 		}
 		_resting = on;
-		System.Windows.Application.Current?.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)WindowGlass.Follow);
+		System.Windows.Application.Current?.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)delegate
+		{
+			WindowGlass.Follow();
+			RenderDevice.See();   // (a game has the graphics card to itself)
+		});
 		if (_told < 40 && (on || why.Length > 0))
 		{
 			_told++;

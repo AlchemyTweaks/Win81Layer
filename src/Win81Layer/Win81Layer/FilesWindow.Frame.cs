@@ -323,7 +323,7 @@ internal sealed partial class FilesWindow
 	};
 
 	// An edge that can be dragged. Under the pointer it shows as a line; two clicks put it back to what fits.
-	private sealed class Grip : FrameworkElement
+	internal sealed class Grip : FrameworkElement
 	{
 		private readonly UIElement _frame;
 
@@ -434,7 +434,7 @@ internal sealed partial class FilesWindow
 	private Border Capsule(params UIElement[] parts) => new Border { Height = 32.0, CornerRadius = new CornerRadius(16.0), Background = _look.Glassy, BorderBrush = _look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(1.0), VerticalAlignment = VerticalAlignment.Center, Child = Row(parts) };
 
 	// The window's own colour everywhere but under the side, which has its own piece of glass.
-	private sealed class Ground : FrameworkElement
+	internal sealed class Ground : FrameworkElement
 	{
 		private readonly Brush _body;
 
@@ -448,34 +448,65 @@ internal sealed partial class FilesWindow
 		{
 			(_body, _side, _light, _rim) = (body, side, light, rim);
 			IsHitTestVisible = false;
+			foreach (DrawingVisual v in _pieces)
+			{
+				AddVisualChild(v);
+			}
 		}
+
+		// In pieces, and the largest one a plain rectangle: whatever moves on it (the files) draws it again with every picture, and
+		// the drawing leaves out the pieces it does not touch.
+		private readonly DrawingVisual[] _pieces = { new DrawingVisual(), new DrawingVisual(), new DrawingVisual(), new DrawingVisual(), new DrawingVisual(), new DrawingVisual(), new DrawingVisual() };
+
+		protected override int VisualChildrenCount => _pieces.Length;
+
+		protected override Visual GetVisualChild(int i) => _pieces[i];
 
 		protected override void OnRender(DrawingContext dc)
 		{
 			Rect all = new Rect(RenderSize);
-			double w = _side();
-			if (w < 30.0 || all.Height < 40.0)
+			double w = Math.Ceiling(_side());
+			bool pane = w >= 30.0 && all.Height >= 40.0;
+			Draw(0, d => d.DrawRectangle(_body, null, pane ? new Rect(w, 0.0, Math.Max(0.0, all.Width - w), all.Height) : all));
+			Draw(1, d =>
 			{
-				dc.DrawRectangle(_body, null, all);
-				Shine();
-				return;
-			}
-			CombinedGeometry g = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(all), new RectangleGeometry(new Rect(PaneEdge + 0.5, PaneEdge + 0.5, w - PaneEdge - 1.0, all.Height - 2.0 * PaneEdge - 1.0), PaneRound, PaneRound));
-			g.Freeze();
-			dc.DrawGeometry(_body, null, g);
-			Shine();
-
+				if (pane)
+				{
+					CombinedGeometry g = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0.0, 0.0, w, all.Height)), new RectangleGeometry(new Rect(PaneEdge + 0.5, PaneEdge + 0.5, Math.Max(0.0, w - PaneEdge - 1.0), all.Height - 2.0 * PaneEdge - 1.0), PaneRound, PaneRound));
+					g.Freeze();
+					d.DrawGeometry(_body, null, g);
+				}
+			});
 			// light from above on the bar, and along the upper edge of the sheet
-			void Shine()
+			Draw(2, d =>
 			{
 				if (_light != null)
 				{
-					dc.DrawRectangle(_light, null, new Rect(0.0, 0.0, all.Width, Math.Min(all.Height, LightTall)));
+					d.DrawRectangle(_light, null, new Rect(0.0, 0.0, all.Width, Math.Min(all.Height, LightTall)));
 				}
-				if (_rim != null && all.Width > 40.0 && Window.GetWindow(this)?.WindowState != WindowState.Maximized)
+			});
+			bool rim = _rim != null && all.Width > 40.0 && all.Height > 40.0 && Window.GetWindow(this)?.WindowState != WindowState.Maximized;
+			const double c = 9.0;
+			Rim(3, new Rect(0.0, 0.0, all.Width, c));
+			Rim(4, new Rect(0.0, Math.Max(0.0, all.Height - c), all.Width, c));
+			Rim(5, new Rect(0.0, c, 1.0, Math.Max(0.0, all.Height - 2.0 * c)));
+			Rim(6, new Rect(Math.Max(0.0, all.Width - 1.0), c, 1.0, Math.Max(0.0, all.Height - 2.0 * c)));
+
+			void Rim(int i, Rect part) => Draw(i, d =>
+			{
+				if (!rim)
 				{
-					dc.DrawRoundedRectangle(null, _rim, new Rect(0.5, 0.5, all.Width - 1.0, all.Height - 1.0), 7.5, 7.5);
+					return;
 				}
+				d.PushClip(new RectangleGeometry(part));
+				d.DrawRoundedRectangle(null, _rim, new Rect(0.5, 0.5, all.Width - 1.0, all.Height - 1.0), 7.5, 7.5);
+				d.Pop();
+			});
+
+			void Draw(int i, Action<DrawingContext> how)
+			{
+				using DrawingContext d = _pieces[i].RenderOpen();
+				how(d);
 			}
 		}
 	}

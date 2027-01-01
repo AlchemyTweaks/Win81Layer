@@ -127,6 +127,7 @@ internal sealed class ProcessesPage : ActivityPage
 			}
 			Fill();
 		};
+		_sheet.Margin = Edge;
 		_sheet.Menu = Menu;
 		_sheet.Branched = i => Branch(_source.Lines[i].P);
 		_sheet.Opened = delegate { if (_inside.IsChecked != true) { _inside.IsChecked = true; OpenPane(true); } };

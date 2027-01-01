@@ -9,9 +9,9 @@ using System.Windows.Threading;
 
 namespace Win81Layer;
 
-// Quick Search: one field in the middle of the screen that finds programs, settings and files while one types. Its window
-// is made when it is first opened. The lists of file names are open only while it is (and half a minute after, for the next
-// question), so it costs nothing the rest of the time.
+// Quick Search: one field in the middle of the screen that finds programs, settings and files while one types. Its window is
+// made ahead, when nobody is at the PC or the mouse comes over its sign (made on the click it took 0.3 s to appear), and
+// kept. The lists of file names are open only while it is (and half a minute after, for the next question).
 internal static class QuickSearch
 {
 	internal const string InWindow = "Window", InPane = "Pane";
@@ -55,12 +55,51 @@ internal static class QuickSearch
 	internal static void Open(string? text = null)
 	{
 		_letGo?.Stop();
-		_window ??= new QuickSearchWindow();
-		_window.Come(text, Environment.TickCount64 - _from.When < 700L ? _from.At : null);
+		long asked = System.Diagnostics.Stopwatch.GetTimestamp();
+		bool shown = _window is { IsVisible: true }, made = Fresh();
+		_window!.Come(text, Environment.TickCount64 - _from.When < 700L ? _from.At : null);
 		_from.When = long.MinValue / 2;
+		if (!shown)
+		{
+			int pictures = 0;
+			Frames.Run(_ =>
+			{
+				if (++pictures < 2)
+				{
+					return true;   // (the second one begins once the first is on the screen)
+				}
+				Logger.Log($"Quick Search: open in {System.Diagnostics.Stopwatch.GetElapsedTime(asked).TotalMilliseconds:0} ms{(made ? ", made for it" : "")}");
+				return false;
+			});
+		}
 		if (FilesOn)
 		{
 			Files();
+		}
+	}
+
+	// True when it had to be made.
+	private static bool Fresh()
+	{
+		if (_window is { IsVisible: false, Fits: false })
+		{
+			_window.Close();
+			_window = null;
+		}
+		if (_window != null)
+		{
+			return false;
+		}
+		_window = new QuickSearchWindow();
+		return true;
+	}
+
+	// Ahead of the click. Nothing of it is seen.
+	internal static void Ready()
+	{
+		if (Wanted(SettingsStore.FastSnapshot) && Fresh())
+		{
+			WindowUtil.Rehearse(_window!);
 		}
 	}
 
@@ -90,8 +129,11 @@ internal static class QuickSearch
 	{
 		FileNames? names = _names;
 		_names = null;
-		_window?.Close();
-		_window = null;
+		if (Lite.On)
+		{
+			_window?.Close();
+			_window = null;
+		}
 		if (names != null)
 		{
 			bool many = names.Many;

@@ -84,6 +84,8 @@ internal static class Frames
 
 	internal static bool Moves => _on;
 
+	internal static int QaMoving => Moving.Count;
+
 	internal static bool LeaveOthers;   // for the comparison in the tests
 
 	internal static void Stop(Func<double, bool> step) => Moving.Remove(step);

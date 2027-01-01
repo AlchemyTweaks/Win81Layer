@@ -531,7 +531,7 @@ internal sealed unsafe class PcMeter : IDisposable
 		return slots == 0 ? "" : used + " of " + slots + " slots" + (speed > 0 ? "  ·  " + (k + " " + speed + " MT/s").Trim() : "");
 	}
 
-	private static nint OpenDevice(string path) => CreateFile(path, 0u, 3u, 0, 3u, 0u, 0);
+	internal static nint OpenDevice(string path) => CreateFile(path, 0u, 3u, 0, 3u, 0u, 0);
 
 	private void FindDisks()
 	{
@@ -785,9 +785,9 @@ internal sealed unsafe class PcMeter : IDisposable
 	}
 
 	[DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)] private static extern nint CreateFile(string path, uint access, uint share, nint security, uint how, uint flags, nint template);
-	[DllImport("kernel32.dll")] private static extern bool DeviceIoControl(nint h, uint code, void* into, int intoSize, void* from, int fromSize, out int got, nint overlapped);
-	[DllImport("kernel32.dll")] private static extern bool CloseHandle(nint h);
-	[DllImport("kernel32.dll")] private static extern uint GetLogicalDrives();
+	[DllImport("kernel32.dll")] internal static extern bool DeviceIoControl(nint h, uint code, void* into, int intoSize, void* from, int fromSize, out int got, nint overlapped);
+	[DllImport("kernel32.dll")] internal static extern bool CloseHandle(nint h);
+	[DllImport("kernel32.dll")] internal static extern uint GetLogicalDrives();
 	[DllImport("kernel32.dll", EntryPoint = "GetDriveTypeW", CharSet = CharSet.Unicode)] private static extern uint GetDriveType(string root);
 	[DllImport("kernel32.dll")] private static extern bool GetLogicalProcessorInformationEx(int relation, byte* into, ref int size);
 	[DllImport("kernel32.dll")] private static extern bool IsProcessorFeaturePresent(uint feature);
@@ -890,19 +890,76 @@ internal static unsafe class NetTable
 	[DllImport("iphlpapi.dll")] private static extern uint SetTcpEntry(uint* row);
 }
 
-// The services of Windows and of the programs.
+// What goes to and comes from the disks themselves, all of them together. (What the programs read and write is another
+// number: much of it never reaches a disk.) Some 0.1 ms.
+internal sealed unsafe class DiskRate
+{
+	private uint _letters;
+
+	private readonly Dictionary<int, (long Bytes, long At)> _last = new Dictionary<int, (long, long)>();
+
+	private int[] _numbers = Array.Empty<int>();
+
+	// Bytes a second since the last time; 0 the first time.
+	internal double Read()
+	{
+		byte* o = stackalloc byte[88];
+		if (PcMeter.GetLogicalDrives() is uint letters && letters != _letters)
+		{
+			_letters = letters;
+			List<int> found = new List<int>();
+			for (int n = 0; n < 32; n++)
+			{
+				nint h = PcMeter.OpenDevice(@"\\.\PhysicalDrive" + n);
+				if (h != -1)
+				{
+					PcMeter.CloseHandle(h);
+					found.Add(n);
+				}
+			}
+			_numbers = found.ToArray();
+		}
+		double all = 0.0;
+		foreach (int n in _numbers)
+		{
+			nint h = PcMeter.OpenDevice(@"\\.\PhysicalDrive" + n);
+			if (h == -1)
+			{
+				_letters = 0u;   // look again next time
+				continue;
+			}
+			if (PcMeter.DeviceIoControl(h, 0x70020u, null, 0, o, 88, out int got, 0) && got >= 72)
+			{
+				long bytes = *(long*)o + *(long*)(o + 8), at = *(long*)(o + 56);
+				if (_last.TryGetValue(n, out (long Bytes, long At) was) && at > was.At && bytes >= was.Bytes)
+				{
+					all += (bytes - was.Bytes) * 1e7 / (at - was.At);
+				}
+				_last[n] = (bytes, at);
+			}
+			PcMeter.CloseHandle(h);
+		}
+		return all;
+	}
+}
+
+// The services of Windows and of the programs, and the drivers.
 internal static unsafe class ServiceTable
 {
-	internal sealed record Service(string Name, string Title, int State, uint Pid, string Start, string Group, string Path, string About, int Accepts)
+	internal sealed record Service(string Name, string Title, int State, uint Pid, string Start, string Group, string Path, string About, int Accepts, bool Driver = false, string Company = "", string File = "")
 	{
+		internal bool OfWindows => Driver || Company.Length > 0 ? Company.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) : File.Length == 0 || File.StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase);
+
 		internal string StateName => State switch { 1 => "Stopped", 2 => "Starting", 3 => "Stopping", 4 => "Running", 5 => "Continuing", 6 => "Pausing", 7 => "Paused", _ => "" };
 	}
+
+	private static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
 
 	// Name and process of the services that run.
 	internal static Dictionary<uint, List<string>> Hosted()
 	{
 		Dictionary<uint, List<string>> d = new Dictionary<uint, List<string>>();
-		foreach ((string name, string title, int state, uint pid, int accepts) in List(1u))
+		foreach ((string name, string title, int state, uint pid, int accepts) in List(1u, 0x30u))
 		{
 			if (pid != 0u)
 			{
@@ -912,7 +969,7 @@ internal static unsafe class ServiceTable
 		return d;
 	}
 
-	private static List<(string Name, string Title, int State, uint Pid, int Accepts)> List(uint which)
+	private static List<(string Name, string Title, int State, uint Pid, int Accepts)> List(uint which, uint kinds)
 	{
 		List<(string, string, int, uint, int)> all = new List<(string, string, int, uint, int)>();
 		nint scm = OpenSCManager(null, null, 4u);
@@ -925,7 +982,7 @@ internal static unsafe class ServiceTable
 		int resume = 0;
 		for (int round = 0; round < 8; round++)
 		{
-			bool done = EnumServicesStatusEx(scm, 0, 0x30u, which, b, size, out int need, out int count, ref resume, null);
+			bool done = EnumServicesStatusEx(scm, 0, kinds, which, b, size, out int need, out int count, ref resume, null);
 			for (int i = 0; i < count; i++)
 			{
 				byte* e = b + i * 56;
@@ -945,11 +1002,13 @@ internal static unsafe class ServiceTable
 
 	internal static void Forget() { lock (Known) { Known.Clear(); } }
 
-	internal static List<Service> Read()
+	internal static List<Service> Read() => Read(false);
+
+	internal static List<Service> Read(bool drivers)
 	{
 		List<Service> all = new List<Service>();
 		nint scm = 0;
-		foreach ((string name, string title, int state, uint pid, int accepts) in List(3u))
+		foreach ((string name, string title, int state, uint pid, int accepts) in List(3u, drivers ? 0xBu : 0x30u))
 		{
 			(string Start, string Group, string Path, string About) c;
 			bool had;
@@ -966,13 +1025,69 @@ internal static unsafe class ServiceTable
 					Known[name] = c;
 				}
 			}
-			all.Add(new Service(name, title, state, pid, c.Start, c.Group, c.Path, c.About, accepts));
+			string file = FileOf(c.Path, name, drivers), company = "", about = c.About;
+			if (drivers || file.Length > 0 && !file.StartsWith(WindowsDir, StringComparison.OrdinalIgnoreCase))
+			{
+				(company, string says) = MakerOf(file);
+				about = about.Length > 0 ? about : says;
+			}
+			all.Add(new Service(name, title.Length > 0 ? title : name, state, pid, c.Start, c.Group, c.Path, about, accepts, drivers, company, file));
 		}
 		if (scm != 0)
 		{
 			CloseServiceHandle(scm);
 		}
 		return all;
+	}
+
+	// "C:\x y\a.exe" -k b, \SystemRoot\System32\drivers\a.sys, System32\drivers\a.sys, \??\C:\a.sys, and nothing at all for a driver in the usual place
+	internal static string FileOf(string command, string name, bool driver)
+	{
+		string c = Environment.ExpandEnvironmentVariables(command).Trim();
+		if (c.Length == 0)
+		{
+			return driver ? WindowsDir + @"System32\drivers\" + name + ".sys" : "";
+		}
+		if (c.StartsWith('"'))
+		{
+			int end = c.IndexOf('"', 1);
+			c = end > 1 ? c.Substring(1, end - 1) : c.Trim('"');
+		}
+		else
+		{
+			int end = c.IndexOf(driver ? ".sys" : ".exe", StringComparison.OrdinalIgnoreCase);
+			c = end > 0 ? c.Substring(0, end + 4) : c;
+		}
+		c = c.StartsWith(@"\??\", StringComparison.Ordinal) ? c.Substring(4) : c.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase) ? WindowsDir + c.Substring(12) : c;
+		return c.StartsWith(@"System32\", StringComparison.OrdinalIgnoreCase) || c.StartsWith(@"SysWOW64\", StringComparison.OrdinalIgnoreCase) ? WindowsDir + c : c;
+	}
+
+	private static readonly Dictionary<string, (string, string)> Makers = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+
+	// Who made a file and what it says it is. Read once; the whole list of drivers takes about a tenth of a second.
+	private static (string Company, string Says) MakerOf(string file)
+	{
+		lock (Makers)
+		{
+			if (Makers.TryGetValue(file, out (string, string) had))
+			{
+				return had;
+			}
+		}
+		(string, string) r = ("", "");
+		try
+		{
+			System.Diagnostics.FileVersionInfo v = System.Diagnostics.FileVersionInfo.GetVersionInfo(file);
+			r = ((v.CompanyName ?? "").Trim(), (v.FileDescription ?? "").Trim());
+		}
+		catch
+		{
+		}
+		lock (Makers)
+		{
+			Makers[file] = r;
+		}
+		return r;
 	}
 
 	private static (string, string, string, string) Config(nint scm, string name)
@@ -1003,6 +1118,159 @@ internal static unsafe class ServiceTable
 		return (start, group, path, about);
 	}
 
+	// ---- how one starts
+
+	internal enum Starts { Automatic, Later, ByHand, Off }
+
+	internal static readonly string[] StartWords = { "Automatic", "Automatic (later)", "By hand", "Off" };
+
+	// Without these Windows does not start, does not sign in, or is not protected: their start is left alone.
+	private static readonly HashSet<string> Vital = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		"RpcSs", "RpcEptMapper", "DcomLaunch", "LSM", "SamSs", "Power", "PlugPlay", "BrokerInfrastructure", "SystemEventsBroker", "ProfSvc", "UserManager", "EventLog", "Schedule", "CoreMessagingRegistrar",
+		"gpsvc", "CryptSvc", "StateRepository", "AppXSvc", "KeyIso", "VaultSvc", "TrustedInstaller", "Winmgmt", "nsi", "Dhcp", "Dnscache", "NlaSvc", "netprofm", "AudioEndpointBuilder", "Audiosrv", "DeviceInstall",
+		"BFE", "mpssvc", "WinDefend", "WdNisSvc", "MDCoreSvc", "Sense", "wscsvc", "SecurityHealthService", "webthreatdefsvc", "SgrmBroker", "wuauserv", "UsoSvc", "WaaSMedicSvc"
+	};
+
+	private static readonly string[] Guards = { "Symantec", "Broadcom", "ESET", "Kaspersky", "Bitdefender", "Sophos", "McAfee", "Trend Micro", "Malwarebytes", "CrowdStrike", "SentinelOne", "Avast", "AVG", "F-Secure", "WithSecure", "Norton" };
+
+	// Null: it can be changed. Otherwise why it is left alone.
+	internal static string? Fixed(Service s) =>
+		s.Driver && s.Start == "With Windows" ? "It starts with Windows itself. Without it this PC may not start." :
+		Vital.Contains(s.Name) || Vital.Contains(s.Name.Split('_')[0]) ? "Windows needs it to start, to sign in or to stay protected." :
+		Guards.Any(g => s.Company.Contains(g, StringComparison.OrdinalIgnoreCase)) ? "It belongs to the protection of this PC. Its own program changes it." : null;
+
+	private static string Journal => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win81Layer", "services.txt");
+
+	internal static string? QaJournal;
+
+	// How each service changed here started before, by its name.
+	internal static Dictionary<string, Starts> Before()
+	{
+		try
+		{
+			return BeforeExactly();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Services: what was before: " + ex.Message);
+			return new Dictionary<string, Starts>(StringComparer.OrdinalIgnoreCase);
+		}
+	}
+
+	// The same, or an error: a list that could not be read must not be written over.
+	private static Dictionary<string, Starts> BeforeExactly()
+	{
+		Dictionary<string, Starts> d = new Dictionary<string, Starts>(StringComparer.OrdinalIgnoreCase);
+		foreach (string line in File.Exists(QaJournal ?? Journal) ? File.ReadAllLines(QaJournal ?? Journal) : Array.Empty<string>())
+		{
+			string[] p = line.Split('|');
+			if (p.Length >= 2 && Enum.TryParse(p[1], out Starts was))
+			{
+				d.TryAdd(p[0], was);
+			}
+		}
+		return d;
+	}
+
+	private static void Remember(Dictionary<string, Starts> d)
+	{
+		string file = QaJournal ?? Journal;
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		File.WriteAllLines(file + ".new", d.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => p.Key + "|" + p.Value));
+		File.Move(file + ".new", file, true);
+	}
+
+	// Somebody else has set it already: when it is as it was before the first change here, there is nothing to remember any more.
+	private static void Settled(string name, Starts now)
+	{
+		lock (Known)
+		{
+			Known.Remove(name);
+		}
+		try
+		{
+			Dictionary<string, Starts> before = BeforeExactly();
+			if (before.TryGetValue(name, out Starts first) && first == now && before.Remove(name))
+			{
+				Remember(before);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Services: " + name + ": " + ex.Message);
+		}
+	}
+
+	// Null: done. What it was before is written down first, so that it can always be put back.
+	internal static string? SetStart(Service s, Starts to)
+	{
+		// (as it starts now, not as the list shows it: another program may have changed it since)
+		nint scm = OpenSCManager(null, null, 1u);
+		string now = scm == 0 ? "" : Config(scm, s.Name).Item1;
+		if (scm != 0)
+		{
+			CloseServiceHandle(scm);
+		}
+		now = now.Length > 0 ? now : s.Start;
+		if (Array.IndexOf(StartWords, now) is int at && (at < 0 || at == (int)to))
+		{
+			if (at >= 0)
+			{
+				Settled(s.Name, to);
+			}
+			return at < 0 ? "Windows starts it in its own way." : null;
+		}
+		Dictionary<string, Starts> before;
+		try { before = BeforeExactly(); }
+		catch (Exception ex) { return "What was changed here before could not be read just now, so nothing was changed: " + ex.Message; }
+		bool back = before.TryGetValue(s.Name, out Starts first) && first == to;
+		bool added = !back && before.TryAdd(s.Name, (Starts)at);
+		if (added)
+		{
+			try { Remember(before); }
+			catch (Exception ex) { return "What it was could not be written down, so nothing was changed: " + ex.Message; }
+		}
+		string? wrong = Configure(s.Name, to);
+		lock (Known)
+		{
+			Known.Remove(s.Name);   // whoever reads it next sees what is there now
+		}
+		if (wrong == null ? back : added)
+		{
+			before.Remove(s.Name);   // as it was: nothing to remember
+			try { Remember(before); } catch { }
+		}
+		Logger.Log($"Services: {s.Name}: starts {now} -> {StartWords[(int)to]}: {wrong ?? "done"}");
+		return wrong;
+	}
+
+	private static string? Configure(string name, Starts to)
+	{
+		if (ToolRun.Testing && QaJournal == null)
+		{
+			return "tests change nothing";
+		}
+		nint scm = OpenSCManager(null, null, 1u), s = scm == 0 ? 0 : OpenService(scm, name, 3u);   // to ask and to change
+		int error = s == 0 ? Marshal.GetLastWin32Error() : 0;
+		if (s != 0)
+		{
+			int start = to switch { Starts.Automatic or Starts.Later => 2, Starts.ByHand => 3, _ => 4 };
+			error = ChangeServiceConfig(s, uint.MaxValue, (uint)start, uint.MaxValue, 0, 0, 0, 0, 0, 0, 0) ? 0 : Marshal.GetLastWin32Error();
+			if (error == 0 && start == 2)
+			{
+				int later = to == Starts.Later ? 1 : 0;
+				ChangeServiceConfig2(s, 3, &later);   // (a driver knows no later)
+			}
+			CloseServiceHandle(s);
+		}
+		if (scm != 0)
+		{
+			CloseServiceHandle(scm);
+		}
+		return error == 0 ? null : new System.ComponentModel.Win32Exception(error).Message;
+	}
+
 	// Null: done, or on its way. Otherwise what Windows said.
 	internal static string? Do(string name, bool start)
 	{
@@ -1027,6 +1295,8 @@ internal static unsafe class ServiceTable
 	[DllImport("advapi32.dll", EntryPoint = "EnumServicesStatusExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool EnumServicesStatusEx(nint scm, int level, uint type, uint state, byte* into, int size, out int need, out int count, ref int resume, string? group);
 	[DllImport("advapi32.dll", EntryPoint = "QueryServiceConfigW", SetLastError = true)] private static extern bool QueryServiceConfig(nint s, byte* into, int size, out int need);
 	[DllImport("advapi32.dll", EntryPoint = "QueryServiceConfig2W", SetLastError = true)] private static extern bool QueryServiceConfig2(nint s, int what, byte* into, int size, out int need);
+	[DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfigW", SetLastError = true)] private static extern bool ChangeServiceConfig(nint s, uint type, uint start, uint errors, nint path, nint group, nint tag, nint needs, nint account, nint word, nint title);
+	[DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", SetLastError = true)] private static extern bool ChangeServiceConfig2(nint s, int what, void* value);
 	[DllImport("advapi32.dll", EntryPoint = "StartServiceW", SetLastError = true)] private static extern bool StartService(nint s, int count, nint args);
 	[DllImport("advapi32.dll", SetLastError = true)] private static extern bool ControlService(nint s, uint what, byte* status);
 }

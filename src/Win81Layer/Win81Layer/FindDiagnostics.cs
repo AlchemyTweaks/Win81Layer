@@ -21,6 +21,10 @@ internal static class FindDiagnostics
 			SettingsStore.DiagnosticsOverride = new AppSettings { ShellLook = Look.PremiumId, MenuBar = true, TaskbarEnabled = true };
 			return BloomDiagnostics.Run(outDir);
 		}
+		if (more.Length > 0 && more[0] == "pace")
+		{
+			return Pace(outDir);
+		}
 		return more.Length > 1 && more[0] == "real" ? Real(outDir, more[1]) : Made(outDir) | Window(outDir);
 	}
 
@@ -181,7 +185,7 @@ internal static class FindDiagnostics
 			all.Render(v);
 			Save(all, name);
 		}
-		Check("window-button", w.QaCard.Width == w.QaCard.Height, $"{w.QaCard}");
+		Check("window-start", w.QaCard.Height == 58.0 && w.QaCard.Width is > 300.0 and < 500.0, $"{w.QaCard}");
 		Rest(80);
 		Film("opening", 150.0, 8, 40, 72, 104, 136, 168, 216, 264, 400);
 		Shot("empty");
@@ -190,6 +194,38 @@ internal static class FindDiagnostics
 		Rest(500);
 		Film("unfolding", 560.0, 24, 64, 104, 144, 200, 300);
 		Shot("word");
+		// Enter before the files have answered: the file with that name is opened, not a search of the web for it
+		Func<string, FileNames.Found?> quick = QuickSearch.QaFind;
+		QuickItem? opened = null;
+		w.QaOpened = i => opened = i;
+		QuickSearch.QaFind = q =>
+		{
+			System.Threading.Thread.Sleep(350);
+			return new FileNames.Found(new List<FileNames.Hit> { new FileNames.Hit(@"D:\Work\" + q + ".docx", q + ".docx", false, 900) }, 1, 350.0);
+		};
+		w.QaType("zzqx invoice");
+		Rest(150);
+		w.QaKey(System.Windows.Input.Key.Enter);
+		bool waited = opened == null;
+		Rest(500);
+		Check("window-enter-waits-for-files", waited && opened?.Path == @"D:\Work\zzqx invoice.docx", $"waited {waited}, opened {opened?.Title}");
+		opened = null;
+		w.QaType("wordpad");
+		Rest(150);
+		w.QaKey(System.Windows.Input.Key.Enter);
+		Check("window-enter-on-a-program-at-once", opened?.App != null, $"opened {opened?.Title}");
+		Rest(500);
+		w.QaOpened = null;
+		QuickSearch.QaFind = quick;
+		w.QaType("word");
+		Rest(300);
+		foreach ((string q, string want) in new[] { ("desktop pictures", "Desktop pictures"), ("dock", ""), ("sound", ""), ("bluetooth", ""), ("night light", ""), ("mouse speed", ""), ("wallpaper", ""), ("built-in programs", "Built-in programs"), ("\u03B5\u03B9\u03BA\u03CC\u03BD\u03B5\u03C2", "Desktop pictures"), ("display", ""), ("magnif", "") })
+		{
+			long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+			List<(SystemHit Hit, int Match)> got = QuickSearchWindow.Ranked(SystemSearchIndex.Current!, q, 0);
+			double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+			Check("settings: " + q, want.Length == 0 || got.Count > 0 && got[0].Hit.Name == want && got[0].Hit.Target.StartsWith(HubCatalog.Link, StringComparison.Ordinal), $"{ms:0.0} ms  " + string.Join(", ", got.Take(7).Select(g => (g.Hit.Target.StartsWith(HubCatalog.Link, StringComparison.Ordinal) ? "*" : "") + g.Hit.Name + " " + g.Match)));
+		}
 		IReadOnlyList<QuickItem> items = w.QaItems;
 		Check("window-order", items[0].Title == "Word" && items[0].App != null && items[1].Title == "WordPad" && items.Any(i => i.Path != null) && items[^1].Do != null, string.Join(", ", items.Take(8).Select(i => i.Title)));
 		int weak = items.ToList().FindIndex(i => i.Title == "Password Safe"), file = items.ToList().FindIndex(i => i.Path != null);
@@ -243,6 +279,13 @@ internal static class FindDiagnostics
 		Check("window-light", paint < 5.0, $"{paint:0.00} ms at most for a picture on the thread of the bars");
 		w.QaSettle();
 		Check("window-home", w.QaCard.Width == 640.0 && w.QaCard.Height == 58.0, $"{w.QaCard}");
+		// In the middle of the screen, from above as from the side; with its list it has gone up by half of what it grew
+		foreach (System.Drawing.Rectangle s in new[] { new System.Drawing.Rectangle(0, 0, 1920, 1080), new System.Drawing.Rectangle(1920, 0, 1920, 1080), new System.Drawing.Rectangle(-1366, 120, 1366, 768) })
+		{
+			(int X, int Y) at = w.QaHome(s);
+			(double x, double y) = w.QaMiddle(at);
+			Check("window-middle " + s.Width, Math.Abs(x - (s.X + s.Width / 2.0)) <= 1.0 && Math.Abs(y - (s.Y + s.Height / 2.0)) <= 1.0, $"{x:0.0},{y:0.0} of {s}");
+		}
 		QuickSearchWindow.QaStill = false;
 		Rest(30);
 		// how long a letter holds up the thread of the bars, and when its results are there
@@ -307,6 +350,73 @@ internal static class FindDiagnostics
 		System.Windows.Media.Imaging.CroppedBitmap c = new System.Windows.Media.Imaging.CroppedBitmap(_scene, new System.Windows.Int32Rect(x, y, Math.Min(at.Width, 760 - x), Math.Min(at.Height, 600 - y)));
 		c.Freeze();
 		return c;
+	}
+
+	// How it comes and goes on a real screen: the window is there but Windows does not show it (cloaked), for outside the screens
+	// WPF draws nothing and everything looks fast.
+	private static int Pace(string outDir)
+	{
+		List<string> lines = new List<string>();
+		App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });
+		SettingsStore.DiagnosticsOverride = new AppSettings { ShellLook = Look.PremiumId, MenuBar = true, TaskbarEnabled = true, MotionMode = "Fast" };
+		SystemSearchIndex.Ensure(synchronous: true);
+		QuickSearch.QaFind = q => new FileNames.Found(Enumerable.Range(1, 60).Select(i => new FileNames.Hit($@"D:\Work\Clients\Word {i}", $"Word {i}", true, 5)).ToList(), 60, 1.0);
+		QuickSearch.Apps = (_, _) => new List<AppEntry>();
+		System.Drawing.Rectangle screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+		QuickSearchWindow? w = null;
+		for (int round = 0; round < 3; round++)
+		{
+			long t0 = Stopwatch.GetTimestamp();
+			if (w == null)
+			{
+				w = new QuickSearchWindow { ShowActivated = false };
+				WindowUtil.Rehearse(w);
+				lines.Add($"made ready in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
+				Rest(300);
+				int on = 1;
+				FilesDiagnostics.DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(w).Handle, 13, ref on, sizeof(int));
+				t0 = Stopwatch.GetTimestamp();
+			}
+			(int X, int Y) = w.QaHome(screen);
+			w.QaEnter(X, Y, new System.Windows.Point(screen.Left + screen.Width / 2 + 300, screen.Bottom - 40));
+			double entered = Stopwatch.GetElapsedTime(t0).TotalMilliseconds, first = 0.0, there = 0.0;
+			FilesDiagnostics.Pace p = new FilesDiagnostics.Pace();
+			w.Show();
+			for (long to = Environment.TickCount64 + 1500L; Environment.TickCount64 < to && Frames.QaMoving > 1;)
+			{
+				Rest(1);
+				first = first == 0.0 ? Stopwatch.GetElapsedTime(t0).TotalMilliseconds : first;
+				there = there == 0.0 && w.QaThere ? Stopwatch.GetElapsedTime(t0).TotalMilliseconds : there;
+			}
+			lines.Add($"coming:    made in {entered:0} ms, first step {first:0} ms, there {there:0} ms, still {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms; {p.Told()}");
+			Rest(200);
+			p = new FilesDiagnostics.Pace();
+			t0 = Stopwatch.GetTimestamp();
+			w.QaType("word");
+			Rest(700);
+			lines.Add("unfolding: " + p.Told());
+			lines.Add("           late at " + string.Join(" ", p.Late) + " still moving: " + w.QaMoving);
+			p = new FilesDiagnostics.Pace();
+			t0 = Stopwatch.GetTimestamp();
+			w.Leave();
+			while (w.IsVisible && Stopwatch.GetElapsedTime(t0).TotalMilliseconds < 1500.0)
+			{
+				Rest(1);
+			}
+			lines.Add($"going:     gone after {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms; {p.Told()}");
+			Rest(200);
+		}
+		w!.Close();
+		File.WriteAllLines(Path.Combine(outDir, "pace.txt"), lines);
+		return 0;
+
+		static void Rest(int ms)
+		{
+			System.Windows.Threading.DispatcherFrame f = new System.Windows.Threading.DispatcherFrame();
+			System.Windows.Threading.DispatcherTimer t = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(ms), System.Windows.Threading.DispatcherPriority.Loaded, delegate { f.Continue = false; }, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+			System.Windows.Threading.Dispatcher.PushFrame(f);
+			t.Stop();
+		}
 	}
 
 	private static int Real(string outDir, string folder)

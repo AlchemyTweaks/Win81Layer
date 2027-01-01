@@ -28,7 +28,7 @@ internal sealed class SwitchPanel : Window
 	}
 
 	// On by itself with the menu bar (the macOS style); the choice in PC settings goes before that.
-	internal static bool On => SettingsStore.FastSnapshot is AppSettings s && (s.AppCards ?? TaskbarWindow.WantsMenuBar(s));
+	internal static bool On => SettingsStore.Peek() is AppSettings s && (s.AppCards ?? TaskbarWindow.WantsMenuBar(s));
 
 	// Whether it answers now: over a game Windows' own is left alone. A film over a whole screen is no reason to: Windows' own
 	// would come up instead, and on the other screen.

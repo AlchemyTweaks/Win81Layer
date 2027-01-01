@@ -73,6 +73,8 @@
   <!-- pack:// resources compiled into the assembly (icons, start bg, charm glyphs) -->
   <ItemGroup>
     <PackageReference Include="System.ServiceModel.Syndication" Version="10.0.11" />
+    <!-- the text engine of the notepad (MIT): loaded with the first note -->
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
   </ItemGroup>
   <ItemGroup>
     <!-- pcsettings_gear.png and start-bg.orig.png are not loaded by anything (the gear is drawn as a vector, the Start
@@ -112,4 +114,9 @@
     </Content>
   </ItemGroup>
 
+  <!-- The program under its own name, for Task Manager and the lists of Windows. The same file; the first name stays for what was registered with it. -->
+  <Target Name="NamedProgram" AfterTargets="Publish">
+    <Copy SourceFiles="$(PublishDir)Win81Layer.exe" DestinationFiles="$(PublishDir)AlchemyLauncher.exe" SkipUnchangedFiles="true" Condition="Exists('$(PublishDir)Win81Layer.exe')" />
+    <Copy SourceFiles="$(PublishDir)Win81Watch.exe" DestinationFiles="$(PublishDir)AlchemyGuard.exe" SkipUnchangedFiles="true" Condition="Exists('$(PublishDir)Win81Watch.exe')" />
+  </Target>
 </Project>

@@ -150,7 +150,7 @@ internal static class LastStart
 						case "services.exe" when r.Session == 0u:
 							services = Earlier(services, r.Started);
 							break;
-						case "sihost.exe" or "explorer.exe" or "win81layer.exe" when r.Session == mine:
+						case "sihost.exe" or "explorer.exe" or "win81layer.exe" or "alchemylauncher.exe" when r.Session == mine:
 							desktop = Earlier(desktop, r.Started);
 							break;
 					}

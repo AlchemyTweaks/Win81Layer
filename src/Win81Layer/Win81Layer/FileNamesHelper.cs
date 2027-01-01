@@ -134,7 +134,7 @@ internal static class FileNamesHelper
 	internal static async Task Ask(string folder, char[] letters, Action<char, long> each)
 	{
 		string? exe = Environment.ProcessPath;
-		if (letters.Length == 0 || exe == null || !Path.GetFileName(exe).Equals("Win81Layer.exe", StringComparison.OrdinalIgnoreCase) || Interlocked.Exchange(ref _busy, 1) != 0)
+		if (letters.Length == 0 || exe == null || !ProgramFile.Is(exe) || Interlocked.Exchange(ref _busy, 1) != 0)
 		{
 			return;
 		}

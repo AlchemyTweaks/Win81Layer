@@ -171,6 +171,10 @@ internal static class InteractiveProcessLauncher
 		return false;
 	}
 
+	internal static bool Elevated => _elevated ??= IsElevated();
+
+	private static bool? _elevated;
+
 	private static bool IsElevated()
 	{
 		try

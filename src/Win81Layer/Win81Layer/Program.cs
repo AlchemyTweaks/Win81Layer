@@ -12,26 +12,37 @@ internal static class Program
 	{
 		if (Array.IndexOf(args, Inspector.Switch) >= 0)
 		{
+			ToolRun.Mark();
 			Environment.ExitCode = Inspector.Run(args);   // the helper of the Activity window: it looks, answers and ends (first: what it looks for can be any word)
 			return;
 		}
 		if (args.Length > 0 && args[0] == FileNamesHelper.Switch)
 		{
+			ToolRun.Mark();
 			Environment.ExitCode = FileNamesHelper.Run(args);   // writes the lists of file names for Quick Search and ends
 			return;
 		}
 		if (args.Length > 0 && args[0] == MemorySavers.Switch)
 		{
+			ToolRun.Mark();
 			Environment.ExitCode = MemorySavers.Run(args);   // with administrator rights, on the user's own click, and ends
+			return;
+		}
+		if (args.Length > 0 && args[0] == Rescue.Switch)
+		{
+			ToolRun.Mark();
+			Environment.ExitCode = Rescue.Run(args);   // the page for a screen that shows nothing useful, and ends
 			return;
 		}
 		if (args.Length > 0 && args[0] == WindowsMenu.Switch)
 		{
+			ToolRun.Mark();
 			Environment.ExitCode = WindowsMenu.Run(args);   // Windows' own menu for files, for the windows of files, and ends
 			return;
 		}
 		if (args.Length > 0 && args[0].TrimStart('-', '/').Equals("Embedding", StringComparison.OrdinalIgnoreCase))
 		{
+			ToolRun.Mark();
 			Environment.ExitCode = FilesOnly.Stand();   // Windows asks for the command that opens folders and the launcher is not there
 			return;
 		}
@@ -62,6 +73,11 @@ internal static class Program
 			app.Run();
 			return;
 		}
+		if (ToolRun.Asked(args))
+		{
+			App.Main();   // one window with administrator rights, on the user's own click
+			return;
+		}
 		if (Array.Exists(args, a => Array.IndexOf(ReadOnlyTests, a) >= 0))
 		{
 			// The application's resources read the settings (the look) while they load, which is before App.OnStartup sets
@@ -81,7 +97,7 @@ internal static class Program
 		"--metrotiletest", "--flagtest", "--win7starttest", "--toasttest", "--looktest", "--seasonaltest",
 		"--traytest", "--pchubtest", "--pcsettingstest", "--cursortest", "--pinsynctest", "--perfprobe",
 		"--bootcovertest", "--exitforensicstest", "--widgettest", "--mactest", "--slipstreamtest", "--activitytest", "--speakerstest",
-		"--findtest", "--filestest", "--modestest"
+		"--findtest", "--filestest", "--modestest", "--appstest"
 	};
 
 	// --leansupervisortest takes the same route so it can prove it; App.OnStartup looks at it first and never supervises.

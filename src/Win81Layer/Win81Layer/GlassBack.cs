@@ -52,10 +52,16 @@ internal static class GlassBack
 	private static long _slowMs;
 
 	// How a material treats what is behind it. Step: how much smaller the copy is; Radius: of each of the three blur passes,
-	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least.
-	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true);
+	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least; Frost: the
+	// light the pane itself holds. A Mac's glass takes less colour of its own and more light: over a black desktop a pane that only
+	// tints is black too, and nobody sees that it is glass.
+	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true, double Frost = 0.0);
 
-	private static Material Of(string kind) => kind == ClearId ? new Material(4, 3, 0.22, 1.35, 3.7) : new Material(8, 3, 0.36, 1.7, 4.5);
+	private static Material Of(string kind) => Of(kind, ShellStyle.Mac && !DarkRest.Visuals);
+
+	private static Material Of(string kind, bool mac) => mac
+		? kind == ClearId ? new Material(4, 3, 0.08, 1.45, 3.7, Frost: 0.09) : new Material(8, 3, 0.16, 1.8, 4.5, Frost: 0.125)
+		: kind == ClearId ? new Material(4, 3, 0.22, 1.35, 3.7) : new Material(8, 3, 0.36, 1.7, 4.5);
 
 	// The body for a panel at this place of the screen (device pixels); null keeps the plain body.
 	internal static ImageSource? Behind(Rectangle at, Brush? body)
@@ -290,6 +296,12 @@ internal static class GlassBack
 			r = Mix(y + (r - y) * m.Colour, r0, m.Tint);
 			g = Mix(y + (g - y) * m.Colour, g0, m.Tint);
 			b = Mix(y + (b - y) * m.Colour, b0, m.Tint);
+			if (dark && m.Frost > 0.0)
+			{
+				r += (255.0 - r) * m.Frost;
+				g += (252.0 - g) * m.Frost;
+				b += (249.0 - b) * m.Frost;
+			}
 			double most = limit;
 			if (m.Shine)
 			{
@@ -634,9 +646,9 @@ internal static class GlassBack
 		(string Name, Color Body, bool Dark)[] bodies = { ("dark", DarkRestPalette.PopupColor, true), ("light", Color.FromRgb(0xFB, 0xF9, 0xF7), false) };
 		foreach ((string name, Color body, bool dark) in bodies)
 		{
-			foreach (string kind in new[] { GlassId, ClearId })
+			foreach ((string kind, bool mac) in new[] { (GlassId, false), (ClearId, false), (GlassId, true), (ClearId, true) })
 			{
-				Material m = Of(kind);
+				Material m = Of(kind, mac);
 				double worst = 99.0;
 				foreach (Color back in new[] { Colors.White, Colors.Black, Colors.Yellow, Colors.Blue, Color.FromRgb(0x80, 0x80, 0x80), Colors.Cyan })
 				{
@@ -656,7 +668,7 @@ internal static class GlassBack
 				}
 				bool good = worst >= Math.Min(m.Read, dark ? 99.0 : 4.4) - 0.1;
 				ok &= good;
-				notes.Add($"{name} {kind} soft text {worst:0.0}:1");
+				notes.Add($"{name} {kind}{(mac ? " Mac" : "")} soft text {worst:0.0}:1");
 			}
 		}
 		return (ok, string.Join(", ", notes));

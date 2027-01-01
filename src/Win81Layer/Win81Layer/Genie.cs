@@ -24,7 +24,7 @@ internal static class Genie
 
 	internal static How? QaHow;
 
-	internal static How Effect => QaHow ?? Of(SettingsStore.FastSnapshot);
+	internal static How Effect => QaHow ?? Of(SettingsStore.Peek());
 
 	internal static How Of(AppSettings s) => (s.MinimizeEffect ?? (TaskbarWindow.WantsMenuBar(s) ? "genie" : "scale")) switch
 	{
@@ -143,7 +143,7 @@ internal static class Genie
 
 	private static bool Begin(nint window, Rectangle icon, bool minimize)
 	{
-		if (_turn != null || IsIconic(window) || !IsWindowVisible(window) || IsHungAppWindow(window) || ShellProfileManager.StandsBack(SettingsStore.FastSnapshot)
+		if (_turn != null || IsIconic(window) || !IsWindowVisible(window) || IsHungAppWindow(window) || ShellProfileManager.StandsBack(SettingsStore.Peek())
 			|| !Allowed)
 		{
 			return false;

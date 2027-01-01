@@ -628,6 +628,7 @@ internal static partial class PcHubDiagnostics
 		LookChecks();
 		PerfChecks();
 		LifetimeChecks();
+		PictureChecks();
 		if (_stage2)
 		{
 			Stage2Checks();
@@ -1076,7 +1077,7 @@ internal static partial class PcHubDiagnostics
 		FrameworkElement? row = w.QaRowElement("taskbar.lock");
 		double h = row?.ActualHeight ?? -1;
 		_oneLine = h.ToString("0.#", CultureInfo.InvariantCulture);
-		return Math.Abs(h - PcSettingsWindow.RowH) < 0.5;
+		return Math.Abs(h - PcSettingsWindow.RowH2) < 0.5;   // (with a picture or a sign beside the words every row is as high)
 	}
 
 	private static IEnumerable<string> Pages()
@@ -1215,10 +1216,10 @@ internal static partial class PcHubDiagnostics
 		bool shownHere = pw.VisibleEntries().Contains("privacy") || !_index!.Hits.Any((SystemHit h) => h.Target.StartsWith("ms-settings:privacy", StringComparison.OrdinalIgnoreCase));
 		Check("policy-privacy", hidden && shownHere, $"hidden without privacy pages={hidden} shown on this PC={shownHere}");
 		pw.Close();
-		// sidebar on this PC: 22 entries (Recent changes and Touchpad hidden)
+		// sidebar on this PC: 24 entries (Recent changes and Touchpad hidden)
 		PcSettingsWindow sw = NewWindow();
 		List<string> entries = sw.VisibleEntries();
-		Check("sidebar-entries", entries.Count >= 22 && entries.Count <= 23 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
+		Check("sidebar-entries", entries.Count >= 23 && entries.Count <= 24 && !entries.Contains("touchpad") && !entries.Contains("recent"), entries.Count + ": " + string.Join(", ", entries));
 		sw.Close();
 	}
 
@@ -1340,6 +1341,138 @@ internal static partial class PcHubDiagnostics
 		Check("perf-first-frame", median <= 120.0, $"warm median {median:0.0} ms ({string.Join(", ", opens.Select((double v) => v.ToString("0", CultureInfo.InvariantCulture)))})");
 		PageBuildChecks();
 		LatePeerChecks();
+		OutsideChecks(early: false);
+		OutsideChecks(early: true);
+		OutsideChecks(early: false, late: true);
+		QuietChecks();
+	}
+
+	// An open window that nobody touches does nothing: as Start, the search and the menus open it, with another page asked for
+	// before the first was there, and on every page.
+	private static void QuietChecks()
+	{
+		(string Name, string Page, string? Row, string? Then)[] ways =
+		{
+			("page", "appearance/pictures", null, null),
+			("row", "appearance", "appearance.pictures", null),
+			("another", "home", null, "appearance/pictures"),
+			("another-long", "taskbar", null, "mouse")
+		};
+		foreach ((string name, string page, string? row, string? then) in ways)
+		{
+			PcSettingsWindow w = NewWindow();
+			try
+			{
+				w.Navigate(page, row, push: false);
+				w.FirstWhatIsSeen();
+				w.Show();
+				if (then != null)
+				{
+					w.Navigate(then, null, push: true);
+				}
+				(double n, string what) = QuietCount.During(2500, 700);
+				Check("quiet-" + name, n < 60.0, $"{n:0} a second: {what}");
+			}
+			catch (Exception ex)
+			{
+				Check("quiet-" + name, false, ex.Message);
+			}
+			finally
+			{
+				w.Close();
+			}
+		}
+		PcSettingsWindow all = NewWindow();
+		try
+		{
+			all.Show();
+			List<string> busy = new List<string>();
+			foreach (HubPage p in HubCatalog.Pages)
+			{
+				all.Navigate(p.Id, null, push: false);
+				(double n, string what) = QuietCount.During(350, 250);
+				if (n >= 60.0)
+				{
+					(n, what) = QuietCount.During(1500, 500);   // (some have more to read than others)
+					if (n >= 60.0)
+					{
+						busy.Add($"{p.Id} {n:0} ({what})");
+					}
+				}
+			}
+			Check("quiet-pages", busy.Count == 0, $"{HubCatalog.Pages.Count()} pages; busy: {string.Join("; ", busy)}");
+		}
+		catch (Exception ex)
+		{
+			Check("quiet-pages", false, ex.Message);
+		}
+		finally
+		{
+			all.Close();
+		}
+	}
+
+	// The same, asked the way another program asks: it finds the controls although it was the first to ask.
+	// early: something asked about the window before it was shown. late: nobody asked until it had been open for a while, and the
+	// first answer has everything.
+	private static void OutsideChecks(bool early, bool late = false)
+	{
+		PcSettingsWindow w = NewWindow();
+		try
+		{
+			w.OpenCategory("mouse");
+			if (early)
+			{
+				UIElementAutomationPeer.CreatePeerForElement(w)?.GetChildren();
+				DateTime until = DateTime.UtcNow.AddMilliseconds(700);
+				while (DateTime.UtcNow < until)
+				{
+					Pump();
+					Thread.Sleep(20);
+				}
+			}
+			w.Show();
+			Pump();
+			if (late)
+			{
+				DateTime until = DateTime.UtcNow.AddMilliseconds(900);
+				while (DateTime.UtcNow < until)
+				{
+					Pump();
+					Thread.Sleep(20);
+				}
+			}
+			nint h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+			System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+			string tries = "";
+			Task<int> t = Task.Run(delegate
+			{
+				int n = 0;
+				while (sw.ElapsedMilliseconds < 5000 && n < 10 && !(late && tries.Length > 0))
+				{
+					n = System.Windows.Automation.AutomationElement.FromHandle(h).FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.Button)).Count;
+					tries += sw.ElapsedMilliseconds + " ms: " + n + ", ";
+					Thread.Sleep(150);
+				}
+				return n;
+			});
+			DispatcherFrame frame = new DispatcherFrame();
+			DispatcherTimer end = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(12) };
+			end.Tick += delegate { frame.Continue = false; };
+			end.Start();
+			t.ContinueWith(_ => w.Dispatcher.BeginInvoke((Action)delegate { frame.Continue = false; }));
+			Dispatcher.PushFrame(frame);
+			end.Stop();
+			Check("seen-from-outside" + (early ? "-asked-early" : late ? "-asked-late" : ""), t.IsCompletedSuccessfully && t.Result >= 10, tries + (t.Exception?.GetBaseException().Message ?? ""));
+		}
+		catch (Exception ex)
+		{
+			Check("seen-from-outside" + (early ? "-asked-early" : late ? "-asked-late" : ""), false, ex.Message);
+		}
+		finally
+		{
+			w.Close();
+		}
 	}
 
 	// What other programs are told about the window: nothing yet while it opens, every control right after.
@@ -1472,6 +1605,107 @@ internal static partial class PcHubDiagnostics
 		return (f?.GetValue(null) as Delegate)?.GetInvocationList().Length ?? 0;
 	}
 
+	// Every picture beside a row: drawn for each choice, and another choice is another picture. All of them on two sheets to look at.
+	private static void PictureChecks()
+	{
+		Scene[] bases =
+		{
+			new Scene { Style = StyleKind.Mac, Dark = true, Menu = true, Size = 2, Search = "Sign" },
+			new Scene { Style = StyleKind.Windows11, Search = "Field", Views = true }
+		};
+		string[] names = { "mac-dark", "windows11-light" };
+		List<string> same = new List<string>(), unknown = PcSettingsWindow.QaPictureIds.Where(id => HubCatalog.Row(id) == null).ToList();
+		int drawn = 0;
+		double ms = 0.0;
+		for (int b = 0; b < bases.Length; b++)
+		{
+			List<(string Id, List<Scene> Scenes)> rows = new List<(string, List<Scene>)>();
+			foreach (string id in PcSettingsWindow.QaPictureIds)
+			{
+				List<Scene> made = new List<Scene>();
+				foreach (int i in id == "frames.blur" ? new[] { 0, 50, 100 } : Enumerable.Range(0, PcSettingsWindow.QaChoices(id)))
+				{
+					made.Add(PcSettingsWindow.QaScene(id, bases[b], i));
+				}
+				rows.Add((id, made));
+			}
+			const double w = 186.0, h = 114.0;
+			int across = 9, line = 0, at = 0;
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext dc = v.RenderOpen())
+			{
+				foreach ((string id, List<Scene> made) in rows)
+				{
+					if (at + made.Count > across)
+					{
+						(at, line) = (0, line + 1);
+					}
+					dc.DrawText(new FormattedText(id, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 11.0, Brushes.White, 1.0), new Point(at * (w + 8.0), line * (h + 24.0)));
+					foreach (Scene s in made)
+					{
+						dc.PushTransform(new TranslateTransform(at++ * (w + 8.0), line * (h + 24.0) + 16.0));
+						dc.PushClip(new RectangleGeometry(new Rect(0.0, 0.0, w, h), 6.0, 6.0));
+						SceneArt.Draw(dc, s, new Size(w, h), Color.FromRgb(0xA0, 0x6A, 0x4A));
+						dc.Pop();
+						dc.Pop();
+					}
+				}
+			}
+			RenderTargetBitmap sheet = new RenderTargetBitmap((int)(across * (w + 8.0)), (int)((line + 1) * (h + 24.0)), 96.0, 96.0, PixelFormats.Pbgra32);
+			sheet.Render(v);
+			PngBitmapEncoder png = new PngBitmapEncoder();
+			png.Frames.Add(BitmapFrame.Create(sheet));
+			using (FileStream to = File.Create(Path.Combine(_out, "pictures-" + names[b] + ".png")))
+			{
+				png.Save(to);
+			}
+			// as small as they are beside a row
+			foreach ((string id, List<Scene> made) in rows)
+			{
+				long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+				List<byte[]> seen = made.Select(s => Small(s)).ToList();
+				ms += System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+				drawn += seen.Count;
+				for (int i = 1; i < seen.Count; i++)
+				{
+					for (int j = 0; j < i; j++)
+					{
+						int other = 0;
+						for (int p = 0; p < seen[i].Length; p += 4)
+						{
+							if (Math.Abs(seen[i][p] - seen[j][p]) + Math.Abs(seen[i][p + 1] - seen[j][p + 1]) + Math.Abs(seen[i][p + 2] - seen[j][p + 2]) > 24)
+							{
+								other++;
+							}
+						}
+						// (what a style does not have: one bar has no menu bar that could stay, a dock has no words; and two choices that are the same here)
+						bool so = (b == 0 && id == "taskbar.alignment") || (b == 1 && id == "taskbar.menubarstays") || (j == 0 && (id == "files.style" || id == "files.view"));
+						if (other < 12 && !so)
+						{
+							same.Add($"{names[b]} {id} {j}={i} ({other} px)");
+						}
+					}
+				}
+			}
+		}
+		Check("pictures-rows", unknown.Count == 0, unknown.Count == 0 ? PcSettingsWindow.QaPictureIds.Count() + " rows" : "no such row: " + string.Join(", ", unknown));
+		Check("pictures-differ", same.Count == 0, same.Count == 0 ? $"{drawn} pictures, {ms / drawn:0.00} ms each" : string.Join("; ", same));
+	}
+
+	private static byte[] Small(Scene s)
+	{
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen())
+		{
+			SceneArt.Draw(dc, s, new Size(62.0, 38.0), Color.FromRgb(0xA0, 0x6A, 0x4A));
+		}
+		RenderTargetBitmap b = new RenderTargetBitmap(62, 38, 96.0, 96.0, PixelFormats.Pbgra32);
+		b.Render(v);
+		byte[] all = new byte[62 * 38 * 4];
+		b.CopyPixels(all, 62 * 4, 0);
+		return all;
+	}
+
 	private static void LifetimeChecks()
 	{
 		int theme0 = Subscribers(typeof(ShellTheme), "Changed");
@@ -1480,10 +1714,18 @@ internal static partial class PcHubDiagnostics
 		GC.Collect();
 		GC.WaitForPendingFinalizers();
 		GC.Collect();
-		long mem0 = GC.GetTotalMemory(forceFullCollection: true);
+		long mem0 = 0L;
 		bool anyTimerOn = false;
-		for (int round = 0; round < 3; round++)
+		for (int round = 0; round < 4; round++)
 		{
+			if (round == 2)
+			{
+				// (the first two fill what the program keeps on purpose; what grows after that is a leak)
+				Pump();
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				mem0 = GC.GetTotalMemory(forceFullCollection: true);
+			}
 			PcSettingsWindow w = NewWindow();
 			Show(w);
 			foreach (string page in new[] { "home", "appearance", "appearance/pointers", "appearance/frames", "launcher/diagnostics", "tools", "sound", "displays" })

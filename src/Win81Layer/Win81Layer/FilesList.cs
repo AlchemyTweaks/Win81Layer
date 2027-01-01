@@ -31,7 +31,7 @@ internal sealed class FileColumn
 
 // The files of a place. One element draws what is on the screen, so a folder of 100 000 costs what 40 rows cost; it scrolls on
 // a spring, chooses with the mouse, a frame or the keyboard, renames in place, and files can be dragged out of it and into it.
-internal sealed class FileList : Grid
+internal sealed partial class FileList : Grid
 {
 	internal readonly FilesLook Look;
 
@@ -96,6 +96,8 @@ internal sealed class FileList : Grid
 		internal double Y, Head, H;
 	}
 
+	private int _laid;   // what the list was last laid out for
+
 	private Band[] _bands = Array.Empty<Band>();
 
 	private readonly Dictionary<(string, int, int, Brush), OneLine> _lines = new Dictionary<(string, int, int, Brush), OneLine>();
@@ -121,7 +123,7 @@ internal sealed class FileList : Grid
 		Children.Add(_body);
 		Children.Add(_bar);
 		Children.Add(_over);
-		_bar.ValueChanged += delegate { if (!_setting) { Stop(); _top = _bar.Value; _slide.Jump(_top); _body.InvalidateVisual(); } };
+		_bar.ValueChanged += delegate { if (!_setting) { Stop(); _top = _bar.Value; _slide.Jump(_top); _body.Shift(); } };
 		_body.SizeChanged += delegate { Measure(); };
 	}
 
@@ -137,8 +139,11 @@ internal sealed class FileList : Grid
 			{
 				(_view, _head.Visibility) = (value, head);
 				Forget();
+				Land();
 			}
+			_quiet = true;
 			Measure();
+			_quiet = false;
 		}
 	}
 
@@ -151,14 +156,18 @@ internal sealed class FileList : Grid
 			{
 				// what is in the middle stays there while the pictures grow
 				int middle = _view == FileView.Icons ? At(new Point(_body.ActualWidth / 3.0, _body.ActualHeight / 2.0), true) : -1;
+				Dictionary<string, Was>? was = _view == FileView.Icons ? Places() : null;
 				_icon = value;
 				_names.Clear();
+				_quiet = true;
 				Measure();
+				_quiet = false;
 				if (middle >= 0)
 				{
 					Rect r = RectOf(middle);
 					To(r.Y + r.Height / 2.0 - _body.ActualHeight / 2.0, false);
 				}
+				Fly(was);
 			}
 		}
 	}
@@ -184,6 +193,7 @@ internal sealed class FileList : Grid
 	// Another list, or the same one read again: then what is chosen, seen and drawn stays.
 	internal void Show(FileReader.Listing data, bool again, double offset = 0.0, string? pick = null)
 	{
+		Dictionary<string, Was>? was = again && data.Place == Data.Place ? Places() : null;
 		if (again)
 		{
 			Dictionary<string, FileEntry> had = new Dictionary<string, FileEntry>(Count, StringComparer.OrdinalIgnoreCase);
@@ -240,9 +250,21 @@ internal sealed class FileList : Grid
 			_focus = _anchor = -1;
 			Data = data;
 		}
-		_hover = -1;
+		_hover = _popped = _held = -1;
+		_body.NoDrop();   // (a row's number means another one now)
+		_sizes.Clear();
+		_quiet = true;
 		Measure();
+		_quiet = false;
 		To(offset, false);
+		if (was != null)
+		{
+			Fly(was);
+		}
+		else
+		{
+			Land();
+		}
 		if (pick != null)
 		{
 			Pick(pick, show: true);
@@ -266,7 +288,7 @@ internal sealed class FileList : Grid
 				Bring(i, false);
 			}
 		}
-		Again();
+		Marked();
 		Chosen?.Invoke();
 	}
 
@@ -276,7 +298,7 @@ internal sealed class FileList : Grid
 		{
 			_picked.Add(KeyOf(e));
 		}
-		Again();
+		Marked();
 		Chosen?.Invoke();
 	}
 
@@ -290,7 +312,7 @@ internal sealed class FileList : Grid
 				_picked.Add(KeyOf(e));
 			}
 		}
-		Again();
+		Marked();
 		Chosen?.Invoke();
 	}
 
@@ -303,7 +325,7 @@ internal sealed class FileList : Grid
 				_picked.Add(KeyOf(e));
 			}
 		}
-		Again();
+		Marked();
 		Chosen?.Invoke();
 	}
 
@@ -312,12 +334,15 @@ internal sealed class FileList : Grid
 		if (_picked.Count > 0)
 		{
 			_picked.Clear();
-			Again();
+			Marked();
 			Chosen?.Invoke();
 		}
 	}
 
-	internal void Again() => _body.InvalidateVisual();
+	// Everything that is seen, drawn again; and only what looks different from when it was drawn.
+	internal void Again() => _body.All();
+
+	internal void Marked() => _body.InvalidateVisual();
 
 	// How wide a column of the view by columns has to be for its longest name. (Of thousands only the longest are measured.)
 	internal double Wants()
@@ -330,58 +355,12 @@ internal sealed class FileList : Grid
 		return wide + 2.0 * Pad + 12.0 + 18.0 + 34.0 + 4.0;
 	}
 
-	// ----- a folder that comes: from the side it lies on, and quickly. It can be used from the first picture on.
-
-	private readonly Spring _come = new Spring(0.0, 0.17, 1.0, 0.006);
-
-	private double _comeFrom;
-
-	private TranslateTransform? _move;
-
-	internal void Come(int from)
-	{
-		if (!Motion.Enabled || !IsVisible || Window.GetWindow(this)?.WindowState == WindowState.Minimized)
-		{
-			return;
-		}
-		_come.Jump(1.0);
-		_come.Target = 0.0;
-		_comeFrom = from * (Look.Kind == StyleKind.Mac ? 26.0 : 16.0);
-		_body.RenderTransform = _move ??= new TranslateTransform();
-		Coming();
-		Frames.Run(Comes);
-	}
-
-	private bool Comes(double dt)
-	{
-		bool more = _come.Step(dt) && IsVisible;
-		if (more)
-		{
-			Coming();
-		}
-		else
-		{
-			_come.Jump(0.0);
-			_body.RenderTransform = null;
-			_body.Opacity = 1.0;
-		}
-		return more;
-	}
-
-	private void Coming()
-	{
-		_move!.X = Math.Round(_come.Value * _comeFrom);   // (whole pixels: letters stay sharp on the way)
-		_body.Opacity = 1.0 - 0.6 * _come.Value;
-	}
-
-	internal bool QaRests => _come.Resting && _body.RenderTransform is null or MatrixTransform && _body.Opacity == 1.0;
-
 	internal void Forget()
 	{
 		_lines.Clear();
 		_names.Clear();
 		_head.InvalidateVisual();
-		_body.InvalidateVisual();
+		_body.All();
 	}
 
 	// Where a thing is on the screen, for a menu opened with the keyboard and for what grows out of it.
@@ -413,6 +392,8 @@ internal sealed class FileList : Grid
 			return;
 		}
 		_setting = true;
+		(int perRow, double cellH) = (_perRow, _cellH);
+		Dictionary<string, Was>? was = _quiet ? null : Places();
 		double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		if (dpi != _dpi)
 		{
@@ -468,8 +449,31 @@ internal sealed class FileList : Grid
 		{
 			PlaceEdit();
 		}
-		_body.InvalidateVisual();
+		HashCode laid = default;
+		laid.Add(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Data));
+		laid.Add((_view, Wide, _perRow, _cellW, _cellH, _icon));
+		foreach ((FileColumn c, double cx, double cw) in _shown)
+		{
+			laid.Add((c.Kind, cx, cw));
+		}
+		if (laid.ToHashCode() != _laid)
+		{
+			_laid = laid.ToHashCode();
+			_body.All();   // other files, or the same ones in other places
+		}
+		else
+		{
+			_body.InvalidateVisual();
+		}
 		_head.InvalidateVisual();
+		if (was != null && (perRow != _perRow || cellH != _cellH))
+		{
+			Fly(was);
+		}
+		else if (_air.Count > 0)
+		{
+			Aim();
+		}
 	}
 
 	// The columns there is room for: the name keeps 180, the least needed go first.
@@ -550,7 +554,7 @@ internal sealed class FileList : Grid
 
 	// ----- scrolling
 
-	private void To(double y, bool gently)
+	internal void To(double y, bool gently)
 	{
 		y = Math.Clamp(y, 0.0, Most);
 		if (gently && Motion.Enabled)
@@ -565,7 +569,7 @@ internal sealed class FileList : Grid
 		_setting = true;
 		_bar.Value = y;
 		_setting = false;
-		_body.InvalidateVisual();
+		_body.Shift();
 	}
 
 	private void Stop() => Frames.Stop(Step);
@@ -577,7 +581,7 @@ internal sealed class FileList : Grid
 		_setting = true;
 		_bar.Value = _top;
 		_setting = false;
-		_body.InvalidateVisual();
+		_body.Shift();
 		if (_edit != null)
 		{
 			PlaceEdit();
@@ -635,13 +639,17 @@ internal sealed class FileList : Grid
 		}
 		else
 		{
+			if (gently && !_picked.Contains(KeyOf(Data.All[i])))
+			{
+				Pop(i);
+			}
 			_picked.Clear();
 			_picked.Add(KeyOf(Data.All[i]));
 			_anchor = i;
 		}
 		_focus = i;
 		Bring(i, gently);
-		Again();
+		Marked();
 		Chosen?.Invoke();
 	}
 
@@ -656,7 +664,7 @@ internal sealed class FileList : Grid
 		{
 			_focus = i;
 			Bring(i);
-			Again();
+			Marked();
 			return;
 		}
 		Choose(i, range, false);
@@ -914,59 +922,84 @@ internal sealed class FileList : Grid
 		_ => e.Shown
 	};
 
-	private void Paint(DrawingContext dc)
+	// The files are drawn in pieces of a few rows, and scrolling only moves the pieces. One is drawn again when something in it looks
+	// different: Stamp says so without drawing.
+	private int PieceRows => Math.Max(1, (int)(240.0 / _cellH));
+
+	private bool Front => _body.IsKeyboardFocused || _edit != null;
+
+	private void PaintTitle(DrawingContext dc, in Band b)
 	{
-		double w = _body.ActualWidth, h = _body.ActualHeight;
-		bool front = _body.IsKeyboardFocused || _edit != null;
-		foreach (Band b in _bands)
+		double w = _body.ActualWidth;
+		OneLine t = Text(b.Title!, Look.Strong, Look.Kind == StyleKind.Windows7 ? 12.5 : 13.0, w - 80.0, Look.Kind is StyleKind.Windows81 or StyleKind.Windows7 && !Look.Pal.HighContrast ? Look.Pal.Link : Look.Ink);
+		const double y = 11.0;
+		t.Draw(dc, Pad + 8.0, y);
+		OneLine n = Text(Look.Kind == StyleKind.Mac ? b.Count.ToString() : "(" + b.Count + ")", Look.Face, 12.0, 0.0, Look.Ink2);
+		n.Draw(dc, Pad + 14.0 + t.Width, y + 1.0);
+		if (Look.Kind != StyleKind.Mac)
 		{
-			if (b.Y + b.Head + b.H < _top)
-			{
-				continue;
-			}
-			if (b.Y > _top + h)
+			double x = Pad + 24.0 + t.Width + n.Width;
+			dc.DrawRectangle(Look.Line, null, new Rect(x, y + 9.0, Math.Max(0.0, w - x - 16.0), 1.0));
+		}
+	}
+
+	private void PaintPiece(DrawingContext dc, in Band b, int piece, double from)
+	{
+		bool front = Front;
+		int each = PieceRows * _perRow;
+		for (int n = piece * each; n < Math.Min(b.Count, (piece + 1) * each); n++)
+		{
+			Rect r = RectOfIn(b, n);
+			r.Y -= from;
+			if (r.Width < 100.0 && _view != FileView.Icons)
 			{
 				break;
 			}
-			if (b.Title != null)
+			int i = b.From + n;
+			FileEntry e = Data.All[i];
+			bool on = _picked.Contains(KeyOf(e)), faint = Faint(e);
+			switch (_view)
 			{
-				OneLine t = Text(b.Title, Look.Strong, Look.Kind == StyleKind.Windows7 ? 12.5 : 13.0, w - 80.0, Look.Kind is StyleKind.Windows81 or StyleKind.Windows7 && !Look.Pal.HighContrast ? Look.Pal.Link : Look.Ink);
-				double y = Math.Round(b.Y - _top + 11.0);
-				t.Draw(dc, Pad + 8.0, y);
-				OneLine n = Text(Look.Kind == StyleKind.Mac ? b.Count.ToString() : "(" + b.Count + ")", Look.Face, 12.0, 0.0, Look.Ink2);
-				n.Draw(dc, Pad + 14.0 + t.Width, y + 1.0);
-				if (Look.Kind != StyleKind.Mac)
-				{
-					double x = Pad + 24.0 + t.Width + n.Width;
-					dc.DrawRectangle(Look.Line, null, new Rect(x, y + 9.0, Math.Max(0.0, w - x - 16.0), 1.0));
-				}
-			}
-			int first = Math.Max(0, (int)((_top - b.Y - b.Head) / _cellH)) * _perRow;
-			for (int n = first; n < b.Count; n++)
-			{
-				Rect r = RectOfIn(b, n);
-				r.Y -= _top;
-				if (r.Y > h || r.Width < 100.0 && _view != FileView.Icons)
-				{
-					break;
-				}
-				int i = b.From + n;
-				FileEntry e = Data.All[i];
-				bool on = _picked.Contains(KeyOf(e)), faint = e.Hidden || (Cut.Count > 0 && Cut.Contains(e.Path));
-				switch (_view)
-				{
-				case FileView.Icons:
-					PaintIcon(dc, e, r, on, front, faint, i);
-					break;
-				case FileView.Tiles:
-					PaintTile(dc, e, r, on, front, faint, i);
-					break;
-				default:
-					PaintRow(dc, e, r, on, front, faint, i, n);
-					break;
-				}
+			case FileView.Icons:
+				PaintIcon(dc, e, r, on, front, faint, i);
+				break;
+			case FileView.Tiles:
+				PaintTile(dc, e, r, on, front, faint, i);
+				break;
+			default:
+				PaintRow(dc, b, e, r, on, front, faint, i, n);
+				break;
 			}
 		}
+	}
+
+	private bool Faint(FileEntry e) => e.Hidden || (Cut.Count > 0 && Cut.Contains(e.Path));
+
+	private int StampOf(in Band b, int piece)
+	{
+		HashCode h = default;
+		bool front = Front, keys = _body.IsKeyboardFocused;
+		int each = PieceRows * _perRow;
+		if (_view is not (FileView.Icons or FileView.Tiles))
+		{
+			h.Add((Joins(b, piece * each - 1) ? 1 : 0) | (Joins(b, (piece + 1) * each) ? 2 : 0));   // (its first and last row join those of its neighbours)
+		}
+		for (int n = piece * each; n < Math.Min(b.Count, (piece + 1) * each); n++)
+		{
+			int i = b.From + n;
+			FileEntry e = Data.All[i];
+			bool on = _picked.Contains(KeyOf(e));
+			h.Add((on ? front ? 2 : 1 : 0) | (Faint(e) ? 4 : 0) | (_drop == i ? 8 : 0) | (i == _focus && keys ? 16 : 0) | (e.Waits ? 32 : 0) | (e.Thumb ? 64 : 0));
+			h.Add(_sizes.Count == 0 && i != _popped ? 0.0 : SizeOf(i) * 8.0 + PopOf(i));
+			h.Add(e.Picture == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(e.Picture));
+		}
+		return h.ToHashCode();
+	}
+
+	// What lies over the list and does not move with it.
+	private void PaintNote(DrawingContext dc)
+	{
+		double w = _body.ActualWidth, h = _body.ActualHeight;
 		if (Count == 0 && Data.Place.Length > 0)
 		{
 			OneLine t = Text(Data.Trouble ?? Empty, Look.Face, 14.0, Math.Max(60.0, w - 40.0), Look.Ink2);
@@ -982,13 +1015,49 @@ internal sealed class FileList : Grid
 
 	private (Brush Fill, Pen? Edge, Brush Ink, Brush Ink2) Dress(bool on, bool front) => on ? front ? (Look.Picked, Look.PickedEdge, Look.PickedInk, Look.PickedInk2) : (Look.PickedFar, Look.FarEdge, Look.Pal.HighContrast ? Look.PickedInk : Look.Ink, Look.Pal.HighContrast ? Look.PickedInk : Look.Ink2) : (Brushes.Transparent, null, Look.Ink, Look.Ink2);
 
-	private void Wash(DrawingContext dc, Rect r, bool on, bool front, int i)
+	// Chosen rows that follow each other are one piece in the macOS style: round only where it begins and ends.
+	private bool Joins(in Band b, int n) => Look.Mac && !Look.Pal.HighContrast && n >= 0 && n < b.Count && _picked.Count > 1 && _picked.Contains(KeyOf(Data.All[b.From + n]));
+
+	private static Geometry Joined(Rect r, double top, double foot)
+	{
+		StreamGeometry g = new StreamGeometry();
+		using (StreamGeometryContext c = g.Open())
+		{
+			c.BeginFigure(new Point(r.X, r.Y + top), true, true);
+			Corner(c, new Point(r.X + top, r.Y), top);
+			c.LineTo(new Point(r.Right - top, r.Y), false, false);
+			Corner(c, new Point(r.Right, r.Y + top), top);
+			c.LineTo(new Point(r.Right, r.Bottom - foot), false, false);
+			Corner(c, new Point(r.Right - foot, r.Bottom), foot);
+			c.LineTo(new Point(r.X + foot, r.Bottom), false, false);
+			Corner(c, new Point(r.X, r.Bottom - foot), foot);
+		}
+		g.Freeze();
+		return g;
+
+		static void Corner(StreamGeometryContext c, Point to, double round)
+		{
+			if (round > 0.0)
+			{
+				c.ArcTo(to, new Size(round, round), 0.0, false, SweepDirection.Clockwise, false, false);
+			}
+		}
+	}
+
+	private void Wash(DrawingContext dc, Rect r, bool on, bool front, int i, bool above = false, bool below = false)
 	{
 		Rect at = new Rect(r.X + 0.5, r.Y + 0.5, Math.Max(0.0, r.Width - 1.0), Math.Max(0.0, r.Height - 1.0));
 		if (on)
 		{
 			(Brush fill, Pen? edge, _, _) = Dress(on, front);
-			dc.DrawRoundedRectangle(fill, edge, edge == null ? r : at, Look.Round, Look.Round);
+			if (above || below)
+			{
+				dc.DrawGeometry(fill, null, Joined(r, above ? 0.0 : Look.Round, below ? 0.0 : Look.Round));
+			}
+			else
+			{
+				dc.DrawRoundedRectangle(fill, edge, edge == null ? r : at, Look.Round, Look.Round);
+			}
 		}
 		if (_drop == i)
 		{
@@ -1000,14 +1069,14 @@ internal sealed class FileList : Grid
 		}
 	}
 
-	private void PaintRow(DrawingContext dc, FileEntry e, Rect r, bool on, bool front, bool faint, int i, int n)
+	private void PaintRow(DrawingContext dc, in Band b, FileEntry e, Rect r, bool on, bool front, bool faint, int i, int n)
 	{
 		Rect row = new Rect(Pad, r.Y, Math.Max(0.0, Wide - 12.0 - 2.0 * Pad), r.Height);
-		if ((n & 1) == 1 && !Chevrons && Look.Mac)
+		if ((n & 1) == 1 && !on && !Chevrons && Look.Mac)
 		{
 			dc.DrawRoundedRectangle(Look.Stripe, null, row, Look.Round, Look.Round);
 		}
-		Wash(dc, Look.Kind == StyleKind.Windows11 ? new Rect(row.X, row.Y + 1.0, row.Width, Math.Max(0.0, row.Height - 2.0)) : row, on, front, i);
+		Wash(dc, Look.Kind == StyleKind.Windows11 ? new Rect(row.X, row.Y + 1.0, row.Width, Math.Max(0.0, row.Height - 2.0)) : row, on, front, i, on && Joins(b, n - 1), on && Joins(b, n + 1));
 		(_, _, Brush ink, Brush ink2) = Dress(on, front);
 		if (faint)
 		{
@@ -1054,14 +1123,15 @@ internal sealed class FileList : Grid
 		}
 		else if (on || _drop == i)
 		{
-			Rect around = new Rect(box.X - 5.0, box.Y - 5.0, box.Width + 10.0, box.Height + 10.0);
+			double small = (1.0 - PopOf(i)) * 0.12 * box.Width;
+			Rect around = new Rect(box.X - 5.0 + small, box.Y - 5.0 + small, Math.Max(0.0, box.Width + 10.0 - 2.0 * small), Math.Max(0.0, box.Height + 10.0 - 2.0 * small));
 			dc.DrawRoundedRectangle(_drop == i ? Look.Drop : Look.PickedFar, _drop == i ? Look.DropEdge : null, around, 8.0, 8.0);
 		}
 		if (faint)
 		{
 			dc.PushOpacity(0.5);
 		}
-		Picture(dc, e, box);
+		Sized(dc, e, box, i);
 		(_, _, Brush ink, _) = Dress(on, front);
 		double room = r.Width - 10.0;
 		(string, int, Brush) key = (e.Shown, (int)room, ink);
@@ -1102,7 +1172,7 @@ internal sealed class FileList : Grid
 		{
 			dc.PushOpacity(0.5);
 		}
-		Picture(dc, e, new Rect(r.X + 10.0, r.Y + 10.0, 48.0, 48.0));
+		Sized(dc, e, new Rect(r.X + 10.0, r.Y + 10.0, 48.0, 48.0), i);
 		double x = r.X + 68.0, room = r.Width - 80.0;
 		bool gauge = e.Full >= 0.0;
 		string note = e.Note ?? (e.Folder ? "" : QuickLookFile.Size(e.Size));
@@ -1130,10 +1200,26 @@ internal sealed class FileList : Grid
 	{
 		double round = look.Kind is StyleKind.Mac or StyleKind.Windows11 ? r.Height / 2.0 : 0.0;
 		bool edged = round == 0.0;
-		Brush fill = full > 0.9 ? look.Pal.Error : look.Accent;
+		Brush fill = full > 0.9 ? look.Pal.Error : look.Sign;
 		dc.DrawRoundedRectangle(look.SidePicked is SolidColorBrush && !edged ? look.Pal.ScrollThumb : look.Row, edged ? look.FarEdge ?? look.Hair : null, edged ? new Rect(r.X + 0.5, r.Y + 0.5, r.Width - 1.0, r.Height - 1.0) : r, round, round);
 		double w = Math.Max(full > 0.0 ? 2.0 * round : 0.0, (edged ? r.Width - 2.0 : r.Width) * Math.Clamp(full, 0.0, 1.0));
 		dc.DrawRoundedRectangle(fill, null, edged ? new Rect(r.X + 1.0, r.Y + 1.0, w, r.Height - 2.0) : new Rect(r.X, r.Y, w, r.Height), round, round);
+	}
+
+	// The picture of one that is pressed, or that something is held over.
+	private void Sized(DrawingContext dc, FileEntry e, Rect box, int i)
+	{
+		double k = SizeOf(i);
+		if (k == 1.0)
+		{
+			Picture(dc, e, box);
+			return;
+		}
+		dc.PushTransform(new ScaleTransform(k, k, box.X + box.Width / 2.0, box.Y + box.Height / 2.0));
+		dc.PushOpacity(k < 1.0 ? 1.0 - (1.0 - k) * 2.2 : 1.0);
+		Picture(dc, e, box);
+		dc.Pop();
+		dc.Pop();
 	}
 
 	private void Picture(DrawingContext dc, FileEntry e, Rect box)
@@ -1194,7 +1280,31 @@ internal sealed class FileList : Grid
 	{
 		private readonly FileList _l;
 
-		private readonly DrawingVisual _under = new DrawingVisual(), _rows = new DrawingVisual(), _frame = new DrawingVisual();
+		private readonly DrawingVisual _under = new DrawingVisual(), _note = new DrawingVisual(), _frame = new DrawingVisual();
+
+		private readonly ContainerVisual _sheet = new ContainerVisual();   // as long as the whole list; what is in view of it has its pieces
+
+		private readonly ContainerVisual _cards = new ContainerVisual(), _heads = new ContainerVisual(), _sky = new ContainerVisual();
+
+		// While files are on their way to other places they are drawn one by one, and the pieces stand aside.
+		internal void Up(bool up)
+		{
+			_sky.Children.Clear();
+			_sheet.Children.Remove(up ? _cards : _sky);
+			if (up)
+			{
+				foreach (Flyer f in _l._air)
+				{
+					_sky.Children.Add(f);
+				}
+			}
+			ContainerVisual now = up ? _sky : _cards;
+			if (!_sheet.Children.Contains(now))
+			{
+				_sheet.Children.Add(now);
+			}
+			InvalidateVisual();
+		}
 
 		private Point? _press;      // where the button went down
 
@@ -1217,8 +1327,11 @@ internal sealed class FileList : Grid
 			ClipToBounds = true;
 			FocusVisualStyle = null;
 			AllowDrop = true;
-			AddVisualChild(_under);
-			AddVisualChild(_rows);
+			_sheet.Children.Add(_under);
+			_sheet.Children.Add(_heads);
+			_sheet.Children.Add(_cards);
+			AddVisualChild(_sheet);
+			AddVisualChild(_note);
 			AddVisualChild(_frame);
 			ToolTip = "";
 			ToolTipService.SetInitialShowDelay(this, 900);
@@ -1236,7 +1349,7 @@ internal sealed class FileList : Grid
 
 		protected override int VisualChildrenCount => 3;
 
-		protected override Visual GetVisualChild(int i) => i switch { 0 => _under, 1 => _rows, _ => _frame };
+		protected override Visual GetVisualChild(int i) => i switch { 0 => _sheet, 1 => _note, _ => _frame };
 
 		protected override HitTestResult HitTestCore(PointHitTestParameters p) => new PointHitTestResult(this, p.HitPoint);
 
@@ -1258,16 +1371,139 @@ internal sealed class FileList : Grid
 		protected override void OnRender(DrawingContext dc)
 		{
 			dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, ActualWidth, ActualHeight));
-			_l.Pictures.Begin();
-			using (DrawingContext rows = _rows.RenderOpen())
-			{
-				_l.Paint(rows);
-			}
+			Place();
+			Fill(look: true);
 			Under();
+			using (DrawingContext note = _note.RenderOpen())
+			{
+				_l.PaintNote(note);
+			}
+			Soon();
+		}
+
+		private void Soon()
+		{
 			if (!_l._ahead && _l._view == FileView.Icons)
 			{
 				_l._ahead = true;
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)_l.Ahead);
+			}
+		}
+
+		private sealed class Piece : DrawingVisual
+		{
+			internal int Stamp;
+
+			internal double Y, Tall;
+
+			internal bool Old = true, Seen;
+		}
+
+		private readonly Dictionary<(int Band, int Piece), Piece> _pieces = new Dictionary<(int, int), Piece>();
+
+		internal void All()
+		{
+			foreach (Piece p in _pieces.Values)
+			{
+				p.Old = true;
+			}
+			InvalidateVisual();
+		}
+
+		// Only the place in the list is another one.
+		internal void Shift()
+		{
+			Place();
+			Fill(look: false);
+		}
+
+		internal void Place()
+		{
+			double k = _l._dpi;
+			_sheet.Offset = new Vector(0.0, -Math.Round((_l._top - _l._give.Value) * k) / k);   // (whole pixels: letters and pictures stay sharp)
+		}
+
+		private void Fill(bool look)
+		{
+			double top = _l._top, h = ActualHeight, tall = _l.PieceRows * _l._cellH;
+			bool begun = false;
+			foreach (Piece p in _pieces.Values)
+			{
+				p.Seen = false;
+			}
+			for (int i = 0; i < _l._bands.Length && tall > 0.0; i++)
+			{
+				Band b = _l._bands[i];
+				double y = b.Y + b.Head;
+				if (y + b.H < top)
+				{
+					continue;
+				}
+				if (b.Y > top + h)
+				{
+					break;
+				}
+				if (b.Title != null && y >= top)
+				{
+					One(i, -1, b.Y, b.Head);
+				}
+				int last = (int)Math.Ceiling(b.H / tall) - 1;
+				for (int n = Math.Max(0, (int)((top - y) / tall)); n <= last && y + n * tall <= top + h; n++)
+				{
+					One(i, n, y + n * tall, tall);
+				}
+			}
+			List<(int, int)>? gone = null;
+			foreach (KeyValuePair<(int, int), Piece> p in _pieces)
+			{
+				// (one that has just left the view may come back at once)
+				if (!p.Value.Seen && (p.Value.Old || p.Value.Y > top + 2.0 * h || p.Value.Y + p.Value.Tall < top - h))
+				{
+					(gone ??= new List<(int, int)>()).Add(p.Key);
+				}
+			}
+			if (begun)
+			{
+				Soon();
+			}
+			foreach ((int, int) k in gone ?? Enumerable.Empty<(int, int)>())
+			{
+				(k.Item2 < 0 ? _heads : _cards).Children.Remove(_pieces[k]);
+				_pieces.Remove(k);
+			}
+
+			void One(int band, int n, double at, double high)
+			{
+				if (!_pieces.TryGetValue((band, n), out Piece? p))
+				{
+					_pieces[(band, n)] = p = new Piece();
+					(n < 0 ? _heads : _cards).Children.Add(p);
+				}
+				p.Seen = true;
+				Band b = _l._bands[band];
+				if (!p.Old && (!look || n < 0 || p.Stamp == _l.StampOf(b, n)))
+				{
+					return;
+				}
+				if (!begun)
+				{
+					begun = true;
+					_l.Pictures.Begin();
+				}
+				double k = _l._dpi, from = Math.Round(at * k) / k;
+				(p.Old, p.Y, p.Tall, p.Offset) = (false, at, high, new Vector(0.0, from));
+				using (DrawingContext dc = p.RenderOpen())
+				{
+					if (n < 0)
+					{
+						_l.PaintTitle(dc, b);
+					}
+					else
+					{
+						_l.PaintPiece(dc, b, n, at);
+					}
+				}
+				p.Stamp = n < 0 ? 0 : _l.StampOf(b, n);   // (drawing it has found some of its pictures)
 			}
 		}
 
@@ -1280,7 +1516,6 @@ internal sealed class FileList : Grid
 				return;   // (a Mac's lists do not answer to the pointer alone)
 			}
 			Rect r = _l.RectOf(i);
-			r.Y -= _l._top;
 			FilesLook k = _l.Look;
 			r = _l._view switch
 			{
@@ -1317,19 +1552,30 @@ internal sealed class FileList : Grid
 		{
 			base.OnMouseLeave(e);
 			Hover(-1);
+			(_right, _rightOn) = (false, null);
 		}
 
 		protected override void OnMouseWheel(MouseWheelEventArgs e)
 		{
 			base.OnMouseWheel(e);
+			if (_l.Chevrons && Keyboard.Modifiers == ModifierKeys.Shift)
+			{
+				return;   // (a column: Shift and the wheel move the whole row)
+			}
 			e.Handled = true;
 			if (Keyboard.Modifiers == ModifierKeys.Control)
 			{
 				_l.Zoomed?.Invoke(e.Delta > 0 ? 1 : -1);
 				return;
 			}
+			_l.Land();
 			double step = _l._view is FileView.Icons or FileView.Tiles ? Math.Max(90.0, _l._cellH * 0.8) : Math.Max(3, SystemParameters.WheelScrollLines) * _l._cellH;
-			_l.To(_l._slide.Target - e.Delta / 120.0 * step, true);
+			double to = _l._slide.Target - e.Delta / 120.0 * step, past = to - Math.Clamp(to, 0.0, _l.Most);
+			if (past != 0.0 && Math.Abs(_l._top - Math.Clamp(to, 0.0, _l.Most)) < step)
+			{
+				_l.Give(past);
+			}
+			_l.To(to, true);
 			Hover(-1);
 		}
 
@@ -1360,12 +1606,18 @@ internal sealed class FileList : Grid
 			if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2 && i >= 0 && !shift && !ctrl)
 			{
 				_press = null;
+				_l.Press(-1);
+				_l.Hit(i);
 				_l.Opened?.Invoke(_l.Data.All[i], false);
 				return;
 			}
 			bool on = i >= 0 && _l._picked.Contains(KeyOf(_l.Data.All[i]));
 			_wasOnly = had && on && _l._picked.Count == 1 && e.ClickCount == 1;
 			(_press, _on, _late) = (p, i, false);
+			if (e.ChangedButton == MouseButton.Right)
+			{
+				(_right, _rightOn) = (true, i >= 0 ? _l.Data.All[i] : null);
+			}
 			if (i < 0)
 			{
 				if (!shift && !ctrl)
@@ -1391,6 +1643,7 @@ internal sealed class FileList : Grid
 			}
 			if (e.ChangedButton == MouseButton.Left)
 			{
+				_l.Press(i);
 				CaptureMouse();
 			}
 		}
@@ -1423,6 +1676,7 @@ internal sealed class FileList : Grid
 			}
 			_press = null;
 			_late = false;
+			(_right, _rightOn) = (false, null);   // (letting go belongs to the drag)
 			ReleaseMouseCapture();
 			Hover(-1);
 			FilesDrag.Begin(this, _l, right);
@@ -1442,7 +1696,7 @@ internal sealed class FileList : Grid
 				Rect seen = Rect.Intersect(r, new Rect(-2.0, -2.0, ActualWidth + 4.0, ActualHeight + 4.0));
 				if (!seen.IsEmpty)
 				{
-					dc.DrawRoundedRectangle(_l.Look.Drop, new Pen(_l.Look.Accent, 1.0), new Rect(Math.Round(seen.X) + 0.5, Math.Round(seen.Y) + 0.5, Math.Round(seen.Width), Math.Round(seen.Height)), _l.Look.Mac ? 2.0 : 0.0, _l.Look.Mac ? 2.0 : 0.0);
+					dc.DrawRoundedRectangle(_l.Look.Net, _l.Look.NetEdge, new Rect(Math.Round(seen.X) + 0.5, Math.Round(seen.Y) + 0.5, Math.Round(seen.Width), Math.Round(seen.Height)), _l.Look.Mac ? 2.0 : 0.0, _l.Look.Mac ? 2.0 : 0.0);
 				}
 			}
 			Rect all = new Rect(r.X, r.Y + _l._top, r.Width, r.Height);
@@ -1517,6 +1771,7 @@ internal sealed class FileList : Grid
 		{
 			base.OnLostMouseCapture(e);
 			EndFrame();
+			_l.Press(-1);
 			_press = null;
 		}
 
@@ -1561,9 +1816,28 @@ internal sealed class FileList : Grid
 			else if (e.ChangedButton == MouseButton.Right)
 			{
 				e.Handled = true;
-				_l.Menu?.Invoke(i >= 0 ? _l.Data.All[i] : null);
+				if (!_right)
+				{
+					// (the press went to a menu that was open, and closed it)
+					_rightOn = i >= 0 ? _l.Data.All[i] : null;
+					if (i < 0)
+					{
+						_l.PickNone();
+					}
+					else if (!_l._picked.Contains(KeyOf(_l.Data.All[i])))
+					{
+						_l.Choose(i, false, false);
+					}
+				}
+				FileEntry? on = _rightOn;   // (the one that was pressed and is marked, also when the list has moved under the pointer)
+				(_press, _on, _right, _rightOn) = (null, -1, false, null);
+				_l.Menu?.Invoke(on);
 			}
 		}
+
+		private bool _right;
+
+		private FileEntry? _rightOn;
 
 		private EventHandler? _slowly;
 
@@ -1621,6 +1895,8 @@ internal sealed class FileList : Grid
 			}
 			if (_l._drop != on || _l._dropHere != here)
 			{
+				_l.Size(_l._drop, 1.0);
+				_l.Size(on, 1.12);
 				(_l._drop, _l._dropHere) = (on, here);
 				InvalidateVisual();
 			}
@@ -1654,12 +1930,13 @@ internal sealed class FileList : Grid
 			}
 		}
 
-		private void NoDrop()
+		internal void NoDrop()
 		{
 			_spring?.Stop();
 			_springOn = -1;
 			if (_l._drop >= 0 || _l._dropHere)
 			{
+				_l.Size(_l._drop, 1.0);
 				(_l._drop, _l._dropHere) = (-1, false);
 				InvalidateVisual();
 			}
@@ -1674,6 +1951,7 @@ internal sealed class FileList : Grid
 		protected override void OnDrop(DragEventArgs e)
 		{
 			base.OnDrop(e);
+			OnDragOver(e);   // (the list may have changed since the mouse moved last)
 			string target = _l._drop >= 0 && _l._drop < _l.Count ? _l.Data.All[_l._drop].Path : _l.Data.Place;
 			string[] files = FilesDrag.PathsOf(e.Data);
 			DragDropEffects how = FilesDrag.Effect(e, files, target);

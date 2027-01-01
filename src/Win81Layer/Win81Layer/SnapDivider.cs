@@ -8,7 +8,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace Win81Layer;
@@ -63,45 +62,15 @@ internal sealed class SnapDivider : Window
 		base.Background = System.Windows.Media.Brushes.Transparent;
 		base.WindowStartupLocation = WindowStartupLocation.Manual;
 		base.Cursor = System.Windows.Input.Cursors.SizeWE;
-		System.Windows.Media.Color dAcc;
-		try
-		{
-			dAcc = StartAccent.Color();
-		}
-		catch
-		{
-			dAcc = System.Windows.Media.Color.FromRgb(77, 144, 254);
-		}
-		Border bar = new Border
-		{
-			// Win8.1 flat: near-opaque dark divider. Win7-Aero: translucent accent-tinted divider.
-			Background = (ShellSkin.GlassOn
-				? new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, dAcc.R, dAcc.G, dAcc.B))
-				: new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 32, 32, 32)))
-		};
-		StackPanel grip = new StackPanel
-		{
-			HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-			VerticalAlignment = VerticalAlignment.Center
-		};
-		for (int i = 0; i < 3; i++)
-		{
-			grip.Children.Add(new Ellipse
-			{
-				Width = 3.0,
-				Height = 3.0,
-				Margin = new Thickness(0.0, 2.0, 0.0, 2.0),
-				Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(204, byte.MaxValue, byte.MaxValue, byte.MaxValue))
-			});
-		}
-		bar.Child = grip;
-		base.Content = bar;
+		Content = _bar;
 		base.MouseLeftButtonDown += delegate(object _, MouseButtonEventArgs e)
 		{
 			_dragging = true;
 			CaptureMouse();
 			e.Handled = true;
 		};
+		MouseEnter += delegate { _bar.InvalidateVisual(); };
+		MouseLeave += delegate { _bar.InvalidateVisual(); };
 		base.MouseMove += OnDrag;
 		base.MouseLeftButtonUp += delegate
 		{
@@ -122,6 +91,38 @@ internal sealed class SnapDivider : Window
 		};
 	}
 
+	private readonly Bar _bar = new Bar();
+
+	// A dark gap with a grip in the middle, as the style has it: a pill that grows a little under the pointer, or the three points
+	// of Windows 8.1; glass in the colour of the theme in Windows 7.
+	internal sealed class Bar : FrameworkElement
+	{
+		protected override void OnRender(DrawingContext dc)
+		{
+			StyleKind kind = ShellStyle.Now;
+			double w = ActualWidth, h = ActualHeight;
+			System.Windows.Media.Color ground = System.Windows.Media.Color.FromArgb(0xF0, 0x14, 0x13, 0x12);
+			if (kind == StyleKind.Windows7)
+			{
+				System.Windows.Media.Color a = StartAccent.Color();
+				ground = System.Windows.Media.Color.FromArgb(0xB0, a.R, a.G, a.B);
+			}
+			dc.DrawRectangle(new SolidColorBrush(ground), null, new Rect(0.0, 0.0, w, h));
+			bool over = IsMouseOver;
+			SolidColorBrush grip = new SolidColorBrush(System.Windows.Media.Color.FromArgb(over ? (byte)0xFF : (byte)0xB4, 255, 255, 255));
+			if (kind is StyleKind.Mac or StyleKind.Windows11)
+			{
+				double high = over ? 56.0 : 40.0, wide = Math.Min(4.0, w);
+				dc.DrawRoundedRectangle(grip, null, new Rect((w - wide) / 2.0, (h - high) / 2.0, wide, high), wide / 2.0, wide / 2.0);
+				return;
+			}
+			for (int i = -1; i <= 1; i++)
+			{
+				dc.DrawEllipse(grip, null, new System.Windows.Point(w / 2.0, h / 2.0 + i * 7.0), 1.5, 1.5);
+			}
+		}
+	}
+
 	public void Attach(nint left, nint right, System.Drawing.Rectangle wa, double sx, double sy)
 	{
 		_left = left;
@@ -131,6 +132,7 @@ internal sealed class SnapDivider : Window
 		_sx = ((sx <= 0.0) ? 1.0 : sx);
 		_sy = ((sy <= 0.0) ? 1.0 : sy);
 		int boundary = wa.Left + wa.Width / 2;
+		_bar.InvalidateVisual();   // (the style may have changed)
 		PositionAt(boundary);
 		ShowWithFade();
 		_guard.Start();

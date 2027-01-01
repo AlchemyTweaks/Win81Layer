@@ -873,7 +873,7 @@ internal static class NativePinSyncDiagnostics
 		WriteLink(folderLink, fixture);
 		PinnedApp? viaFolder = ShellDropResolver.ResolveShortcutApp(folderLink);
 		Check("shell-store-app-shortcut-pins-as-app", made && viaApp != null && string.Equals(viaApp.Aumid, aumid, StringComparison.OrdinalIgnoreCase) && viaApp.LaunchPath == NativePinSync.AppsFolderPrefix + viaApp.Aumid && TaskbarPins.FromDroppedPath(appLink) == null,
-			$"made={made}; resolved={viaApp?.LaunchPath ?? "null"}");
+			$"made={made}; resolved={viaApp?.LaunchPath ?? "null " + ShellDropResolver.QaWhy}");
 		Check("shell-folder-shortcut-not-pinnable", viaFolder == null && TaskbarPins.FromDroppedPath(folderLink) == null);
 	}
 

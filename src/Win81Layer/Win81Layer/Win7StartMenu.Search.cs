@@ -755,9 +755,9 @@ public sealed partial class Win7StartMenu
         return row;
     }
 
-    private const string SettingsAppPath = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    internal const string SettingsAppPath = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
-    private const string SecurityAppPath = "shell:AppsFolder\\Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI";
+    internal const string SecurityAppPath = "shell:AppsFolder\\Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI";
 
     // Settings rows show the Settings app's icon, Windows Security rows that app's (the inventory's own entry when it has
     // one, so the row shares its cached icon); the others their own icon location or shell name.

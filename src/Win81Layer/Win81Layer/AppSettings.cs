@@ -97,6 +97,12 @@ public sealed class AppSettings
 
 	public bool AutoRecoverShell { get; set; } = true;
 
+	public bool RescueWatch { get; set; } = true;   // look for a black screen after the start, sleep and changes of screens
+
+	public bool RescueVoice { get; set; } = true;
+
+	public bool RescueKey { get; set; } = true;     // the shortcut whose key works without the launcher
+
 	public bool ForceRebootOnShellFailure { get; set; } = false;
 
 	public bool Win81Wallpaper { get; set; }
@@ -283,6 +289,12 @@ public sealed class AppSettings
 	// The three lights of our own windows in the macOS style: "Right" or "Left". The user's own choice, not a profile's.
 	public string MacButtons { get; set; } = "Right";
 
+	// How large the three lights are, and the room around each where a click still counts: Small (as on a Mac), Medium, Large.
+	public string MacButtonSize { get; set; } = "Medium";
+
+	// What stands before a place at the side of the files in the macOS style: "Signs", as in the Finder, or "Pictures", the icons themselves.
+	public string FilesSideSigns { get; set; } = "Signs";
+
 	// What it opens: "" goes with the look (Quick Search in the Premium look, the pane at the side in Classic), "Window", "Pane".
 	public string SearchStyle { get; set; } = "";
 
@@ -336,6 +348,9 @@ public sealed class AppSettings
 	// dock below (TaskbarWindow.Mac.cs). And whether the bar's icons grow under the mouse.
 	public bool MenuBar { get; set; }
 
+	// These two as one: everything on a single island in the middle of the edge that TaskbarPosition names.
+	public bool BarsJoined { get; set; }
+
 	// Space on a chosen file shows what is in it (QuickLook). Null: with the menu bar, not without it.
 	public bool? QuickLook { get; set; }
 
@@ -388,6 +403,27 @@ public sealed class AppSettings
 
 	// "Task Manager" in the menus and Ctrl+Shift+Esc open the launcher's own Activity window.
 	public bool OwnTaskManager { get; set; } = true;
+
+	// The launcher's own Run window for Win+R, the menus and search.
+	public bool OwnRun { get; set; } = true;
+
+	// ... and its own "About Windows" (the command winver).
+	public bool OwnAbout { get; set; } = true;
+
+	// The launcher's small programs (OwnApps): in place of the ones of Windows, never, or for every file they can show.
+	public OwnUse OwnNotes { get; set; } = OwnUse.Instead;
+
+	public OwnUse OwnPhotos { get; set; } = OwnUse.Instead;
+
+	public OwnUse OwnPlayer { get; set; } = OwnUse.Instead;
+
+	public bool OwnCalc { get; set; } = true;
+
+	// (the registry and the policies in place of regedit and gpedit.msc; they open from their page either way)
+	public bool OwnAdvanced { get; set; }
+
+	// "Control Panel" opens the page of it in PC settings, at once; Windows' own is one click away there.
+	public bool OwnControlPanel { get; set; } = true;
 
 	// What the Activity window keeps: its columns, the open page, its size. One "name=value" per line.
 	public string ActivityKept { get; set; } = "";
@@ -447,6 +483,10 @@ public sealed class AppSettings
 	// Taskbar surfaces (bar, preview, tooltips, menus) on non-primary monitors render in software, so the shell never
 	// creates a second Direct3D device (~48 MB private, ~20 MB pinned RAM, ~24 MB VRAM). False = hardware everywhere.
 	public bool SecondaryMonitorSoftwareRender { get; set; } = true;
+
+	// Files, settings and the task manager are drawn on the graphics card while they are open, whatever ProcessSoftwareRender says
+	// of the rest (RenderDevice).
+	public bool WindowsOnCard { get; set; } = true;
 
 	public List<string> TrayOrder { get; set; } = new List<string>();
 

@@ -522,6 +522,43 @@ internal static partial class SeasonalDiagnostics
 			n.Check("processor of a program", Math.Abs(Me().Cpu - real) < 0.02 && Math.Abs(app - real) < 0.03, $"Windows says {real * 100.0:0.0} %, Processes {Me().Cpu * 100.0:0.0} %, Programs {app * 100.0:0.0} %");
 			n.Check("processor of the PC", pc.Cpu >= real - 0.02 && Math.Abs(pc.Cpu - r.Cpu) < 0.06 && sum is > 0.8 and < 1.05, $"Performance {pc.Cpu * 100.0:0.0} %, Programs {r.Cpu * 100.0:0.0} %, all processes with idle {sum * 100.0:0.0} %");
 
+			// the same few seconds, as Windows' own counters have them
+			using (Pdh own2 = new Pdh())
+			using (ActivityModel other = new ActivityModel())
+			{
+				nint cpu = own2.Add(@"\Processor Information(_Total)\% Processor Time"), free = own2.Add(@"\Memory\Available Bytes"), disks = own2.Add(@"\PhysicalDisk(_Total)\Disk Bytes/sec"), count = own2.Add(@"\System\Processes"),
+					each = own2.Add(@"\Process(*)\Working Set - Private"), down = own2.Add(@"\Network Interface(*)\Bytes Received/sec");
+				bool over = false;
+				Thread work = new Thread((ThreadStart)delegate
+				{
+					byte[] some = new byte[4 << 20];
+					Random.Shared.NextBytes(some);
+					using FileStream f = new FileStream(file + "2", FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.WriteThrough | FileOptions.DeleteOnClose);
+					while (!Volatile.Read(ref over))
+					{
+						f.Position = 0;
+						f.Write(some);
+					}
+				}) { IsBackground = true };
+				work.Start();
+				Thread.Sleep(300);
+				own2.Collect();
+				other.Read();
+				Thread.Sleep(3000);
+				own2.Collect();
+				ActivityModel.Reading now = other.Read()!;
+				Volatile.Write(ref over, true);
+				work.Join();
+				double theirs = own2.Value(cpu) / 100.0, used = now.MemoryAll - own2.Value(free), disk = own2.Value(disks), sum2 = 0.0;
+				own2.All(each, delegate(ReadOnlySpan<char> who, double v) { if (!who.SequenceEqual("_Total") && !who.SequenceEqual("Idle")) { sum2 += v; } });
+				double ours = now.Apps.Sum(a => (double)a.Memory);
+				n.Check("as Windows: processor", Math.Abs(now.Cpu - theirs) < 0.03, $"{now.Cpu * 100.0:0.0} %, Windows {theirs * 100.0:0.0} %");
+				n.Check("as Windows: memory", Math.Abs(now.MemoryUsed - used) < now.MemoryAll * 0.01, $"{now.MemoryUsed / 1048576.0:0} MB in use, Windows {used / 1048576.0:0} MB");
+				n.Check("as Windows: memory of the programs", Math.Abs(ours - sum2) < sum2 * 0.03, $"{ours / 1048576.0:0} MB all together, Windows {sum2 / 1048576.0:0} MB");
+				n.Check("as Windows: disks", disk > 1048576.0 && Math.Abs(now.Io - disk) < disk * 0.1, $"{now.Io / 1048576.0:0.0} MB/s, Windows {disk / 1048576.0:0.0} MB/s");
+				n.Check("as Windows: processes", Math.Abs(now.Processes - own2.Value(count)) <= 4.0, $"{now.Processes}, Windows {own2.Value(count):0}");
+			}
+
 			// 256 MB
 			long before = Me().Row.Private;
 			byte[] much = GC.AllocateUninitializedArray<byte>(256 << 20, true);

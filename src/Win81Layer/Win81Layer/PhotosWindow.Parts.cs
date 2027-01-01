@@ -1,0 +1,600 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shell;
+using System.Windows.Threading;
+
+namespace Win81Layer;
+
+// What one sees around the picture.
+internal sealed partial class PhotosWindow
+{
+	private const double DetailsWide = 272.0;
+
+	private double StripHigh => PhotosStrip.High + (Mac ? 8.0 : 1.0);
+
+	private Grid? _view, _viewAt;       // the picture and what lies over it; where it is when the window is not full screen
+
+	private PhotosFlip? _back, _on;
+
+	private PhotosStrip? _strip;
+
+	private Border? _troubleCard, _noteCard;
+
+	private TextBlock? _troubleText;
+
+	private StackPanel? _detailRows;
+
+	private FilesButton? _percent;
+
+	private FilesButton? _save;
+
+	private string? _trouble;
+
+	protected override void Fill()
+	{
+		_strip?.Close();
+		_strip = null;
+		if (_crop != null)
+		{
+			EndCrop();
+		}
+		Loose(_stage);
+		_stage.PageDark = L.Dark || _full.On;
+		_stage.PlateLight = Solid(0xF4F4F2);
+		_stage.PlateDark = Solid(0x2B2A29);
+
+		// ----- the bar
+		FilesButton less = Act(0xE71F, "", "Smaller (Ctrl -)", () => _stage.By(0.8), () => _stage.Sheet != null);
+		FilesButton more = Act(0xE8A3, "", "Larger (Ctrl +)", () => _stage.By(1.25), () => _stage.Sheet != null);
+		_percent = Act(0, "100%", "Whole picture or its own size (Ctrl 0, Ctrl 1)", () => _stage.Toggle(new Point(_stage.ActualWidth / 2.0, _stage.ActualHeight / 2.0)), () => _stage.Sheet != null);
+		_percent.Width = 56.0;
+		FilesButton turn = Act(0xE7AD, "", "Turn to the right (R)\nTo the left: Shift + R", () => Rotate(1), () => _stage.Sheet != null);
+		FilesButton crop = Act(0xE7A8, "", "Crop and resize (C)", Crop, () => _stage.Sheet != null, () => _crop != null);
+		FilesButton delete = Act(0xE74D, "", "Delete (Del)", Delete, () => _at >= 0);
+		FilesButton info = Act(0xE946, "", "Details (I)", Details, null, () => _details);
+		FilesButton menu = ActMenu(0xE712, "", "More", More);
+		_save = Act(0xE74E, "Save", "Save the turned picture (Ctrl S)", Save, () => CanSave, () => CanSave);
+		_save.Visibility = Visibility.Collapsed;
+		_save.Margin = new Thickness(0.0, 0.0, Mac ? 6.0 : 8.0, 0.0);
+		UIElement zoom = Group(less, _percent, more), edit = Group(turn, crop, delete), rest = Group(info, menu);
+		Tools.Children.Add(_save);
+		if (Kind is StyleKind.Windows81 or StyleKind.Windows7)
+		{
+			FilesButton back = Act(0xE76B, "", "Previous (Left)", () => Go(-1), () => _all.Count > 1), on = Act(0xE76C, "", "Next (Right)", () => Go(1), () => _all.Count > 1);
+			Lead.Children.Add(back);
+			Lead.Children.Add(on);
+			Lead.Children.Add(Gap());
+			Lead.Children.Add(edit);
+			Tools.Children.Add(zoom);
+			Tools.Children.Add(Gap());
+			Tools.Children.Add(rest);
+		}
+		else
+		{
+			Tools.Children.Add(zoom);
+			if (!Mac)
+			{
+				Tools.Children.Add(Gap());
+			}
+			Tools.Children.Add(edit);
+			if (!Mac)
+			{
+				Tools.Children.Add(Gap());
+			}
+			Tools.Children.Add(rest);
+		}
+
+		// ----- the picture and what lies over it
+		_back = new PhotosFlip(L, 0xE76B, "Previous", () => Go(-1)) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20.0, 0.0, 0.0, 0.0) };
+		_on = new PhotosFlip(L, 0xE76C, "Next", () => Go(1)) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 20.0, 0.0) };
+		_view = new Grid { Background = Brushes.Transparent, ClipToBounds = true };
+		_view.Children.Add(_stage);
+		_view.Children.Add(_back);
+		_view.Children.Add(_on);
+		_view.Children.Add(_troubleCard = TroubleCard());
+		_view.Children.Add(_noteCard = new Border { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16.0), Padding = new Thickness(16.0, 7.0, 8.0, 7.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 12.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 }) });
+		_view.PreviewMouseMove += Over_;
+		_view.MouseLeave += delegate
+		{
+			_back?.See(false);
+			_on?.See(false);
+		};
+		_view.ContextMenuOpening += (_, e) => e.Handled = true;
+		_view.MouseRightButtonUp += (_, e) =>
+		{
+			e.Handled = true;
+			if (_crop == null)
+			{
+				ContextMenu m = More();
+				m.PlacementTarget = _view;
+				m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+				m.IsOpen = true;
+			}
+		};
+		_viewAt = new Grid();
+
+		Host.ColumnDefinitions.Add(new ColumnDefinition());
+		Host.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Host.RowDefinitions.Add(new RowDefinition());
+		Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		Host.Children.Add(_viewAt);
+		if (_strips)
+		{
+			PutStrip();
+		}
+		if (_details)
+		{
+			PutDetails();
+		}
+		if (!_full.On)
+		{
+			_viewAt.Children.Add(_view);
+		}
+		_dressed = true;
+		if (_trouble != null)
+		{
+			Trouble(_trouble);
+		}
+		Named();
+		Percent();
+		if (_stage.Sheet is PhotosSheet s)
+		{
+			_stage.Put(s, QuartersOf(s.Path), again: true);
+		}
+	}
+
+	private static SolidColorBrush Solid(int rgb)
+	{
+		SolidColorBrush b = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+		b.Freeze();
+		return b;
+	}
+
+	private UIElement Gap() => new Border { Width = 1.0, Height = 18.0, Background = L.Line, Margin = new Thickness(6.0, 0.0, 6.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+
+	// The frame around the program has just been made: the ground behind the picture is glass where the window has glass, and the
+	// same quiet colour as the bar where it has none. (A Mac's window is of glass already.)
+	protected override void OnContentChanged(object oldContent, object newContent)
+	{
+		base.OnContentChanged(oldContent, newContent);
+		if (newContent is not Grid all || _view == null)
+		{
+			return;
+		}
+		if (!Mac)
+		{
+			Brush ground = !L.Glass ? L.Kind == StyleKind.Windows7 ? L.Page : L.Bar : L.Kind == StyleKind.Windows11 ? L.Side : WindowGlass.Tint(L.Dark ? Color.FromRgb(0x24, 0x2C, 0x36) : Color.FromRgb(0xC4, 0xD8, 0xEE), L.Ink);
+			foreach (Border b in all.Children.OfType<Border>())
+			{
+				if (Grid.GetRow(b) == 2 && b.Child == null && ReferenceEquals(b.Background, L.Page))
+				{
+					b.Background = ground;
+				}
+			}
+		}
+		_full.Cover(_view);   // (only when it fills the screen just now)
+	}
+
+	private void Named()
+	{
+		string name = Path.GetFileName(_path);
+		Title = name.Length > 0 ? name : "Photos";
+		if (!_dressed)
+		{
+			return;
+		}
+		Heading.Inlines.Clear();
+		Heading.Inlines.Add(new Run(Title));
+		if (_all.Count > 1 && _at >= 0)
+		{
+			Heading.Inlines.Add(new Run("   " + (_at + 1).ToString("N0", CultureInfo.CurrentCulture) + " of " + _all.Count.ToString("N0", CultureInfo.CurrentCulture) + (_stage.Sheet is { Pages: > 1, Film: false } p && p.Path == _path ? ", page " + (p.Page + 1) + " of " + p.Pages : "")) { Foreground = L.Ink2, FontWeight = FontWeights.Normal, FontSize = 12.5 });
+		}
+	}
+
+	private void Percent()
+	{
+		_percent?.Shows(0, _stage.Sheet == null ? "" : Math.Round(_stage.Percent) is double p && p < 1.0 ? "<1%" : Math.Round(_stage.Percent).ToString("0", CultureInfo.CurrentCulture) + "%");
+		if (_save != null)
+		{
+			_save.Visibility = CanSave ? Visibility.Visible : Visibility.Collapsed;
+			_save.Named(_stage.Sheet?.Jpeg == false ? "Save a copy of the turned picture (Ctrl S)" : "Save the turned picture (Ctrl S)");
+		}
+	}
+
+	// The buttons at the sides come with the pointer.
+	private void Over_(object sender, MouseEventArgs e)
+	{
+		Point p = e.GetPosition(_view);
+		bool can = _all.Count > 1 && _crop == null && Mouse.LeftButton != MouseButtonState.Pressed;
+		_back!.See(can && p.X < EdgeWide);
+		_on!.See(can && p.X > _view!.ActualWidth - EdgeWide);
+		if (_full.On && p != _lastMove)
+		{
+			_view.ClearValue(CursorProperty);
+			Hides();
+		}
+		_lastMove = p;
+	}
+
+	private Point _lastMove;
+
+	internal void QaFlips()
+	{
+		_back!.BeginAnimation(OpacityProperty, null);
+		_on!.BeginAnimation(OpacityProperty, null);
+		_back.Opacity = _on.Opacity = 1.0;
+	}
+
+	// ----- a file that cannot be shown
+
+	private Border TroubleCard()
+	{
+		_troubleText = Text("", 13.0, L.Ink);
+		(_troubleText.TextWrapping, _troubleText.TextTrimming, _troubleText.TextAlignment, _troubleText.MaxWidth) = (TextWrapping.Wrap, TextTrimming.None, TextAlignment.Center, 380.0);
+		TextBlock sign = new TextBlock { Text = "\uEB9F", FontFamily = PcSettingsWindow.Glyphs, FontSize = 40.0, Foreground = L.Ink2, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 14.0) };
+		FilesButton other = Act(0xE7AC, "Open with another program", "Open with another program", OpenWith, () => _path.Length > 0);
+		(other.HorizontalAlignment, other.Margin, other.On) = (HorizontalAlignment.Center, new Thickness(0.0, 16.0, 0.0, 0.0), true);
+		StackPanel all = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+		all.Children.Add(sign);
+		all.Children.Add(_troubleText);
+		all.Children.Add(other);
+		return new Border { Child = all, Visibility = Visibility.Collapsed };
+	}
+
+	private void Trouble(string why)
+	{
+		_late?.Stop();
+		_trouble = why;
+		_stage.Clear();
+		if (_troubleCard != null)
+		{
+			_troubleText!.Text = why;
+			_troubleCard.Visibility = Visibility.Visible;
+			((_troubleCard.Child as StackPanel)!.Children[2]).Visibility = _path.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+			Percent();
+			Marks();
+			Facts();
+		}
+		if (_showWaits)
+		{
+			ShowNext();
+		}
+	}
+
+	private void OpenWith()
+	{
+		if (_path.Length > 0)
+		{
+			FileShell.OpenWith(_path);
+		}
+	}
+
+	// A word with something to take it back, which does not take the keyboard away.
+	private void Note(string text, string word, Action act)
+	{
+		if (_noteCard == null)
+		{
+			return;
+		}
+		DockPanel d = new DockPanel();
+		FilesButton b = new FilesButton(L, 0, word, word, delegate
+		{
+			_noteCard!.Visibility = Visibility.Collapsed;
+			act();
+		}) { On = true, Margin = new Thickness(14.0, 0.0, 0.0, 0.0) };
+		DockPanel.SetDock(b, Dock.Right);
+		d.Children.Add(b);
+		d.Children.Add(Text(text, 13.0, L.Ink));
+		_noteCard.MaxWidth = 520.0;
+		_noteCard.Child = d;
+		_noteCard.Visibility = Visibility.Visible;
+		_noteOff ??= Later(7000.0, delegate
+		{
+			_noteCard!.Visibility = Visibility.Collapsed;
+			_noteCard.Child = null;
+		});
+		_noteOff.Stop();
+		_noteOff.Start();
+	}
+
+	internal void QaNote(string text) => Note(text, "Undo", delegate { });
+
+	// ----- the strip and the details
+
+	private UIElement? _stripAt, _detailsAt;
+
+	private void PutStrip()
+	{
+		_strip = new PhotosStrip(L, GoTo);
+		_strip.Takes(_folder, _all.Select(s => (s.Name, s.Size, s.Changed)).ToList(), _at);
+		_stripAt = Mac ? Pane(_strip, new Thickness(8.0, 0.0, 8.0, 8.0)) : new Border { Child = _strip, BorderBrush = L.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
+		if (Mac)
+		{
+			(_strip.Height, _strip.Margin) = (PhotosStrip.High - 2.0, new Thickness(5.0, 0.0, 5.0, 0.0));   // (clear of the round corners)
+			Grid.SetColumnSpan(_stripAt, 2);
+		}
+		Grid.SetRow(_stripAt, 1);
+		Host.Children.Add(_stripAt);
+	}
+
+	internal void Strips()
+	{
+		_strips = !_strips;
+		Keep("strip", _strips ? "1" : null);
+		if (_strips)
+		{
+			PutStrip();
+		}
+		else if (_stripAt != null)
+		{
+			_strip?.Close();
+			Host.Children.Remove(_stripAt);
+			(_strip, _stripAt) = (null, null);
+		}
+		Marks();
+	}
+
+	private void PutDetails()
+	{
+		_detailRows = new StackPanel { Margin = new Thickness(16.0, 14.0, 16.0, 16.0) };
+		ScrollViewer view = new ScrollViewer { Content = _detailRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+		_detailsAt = Mac ? Pane(view, new Thickness(0.0, 0.0, 8.0, 8.0)) : new Border { Child = view, BorderBrush = L.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
+		((FrameworkElement)_detailsAt).Width = Mac ? DetailsWide - 8.0 : DetailsWide;
+		Grid.SetColumn(_detailsAt, 1);
+		Grid.SetRowSpan(_detailsAt, Mac ? 1 : 2);
+		Host.Children.Add(_detailsAt);
+		Facts();
+	}
+
+	internal void Details()
+	{
+		_details = !_details;
+		Keep("details", _details ? "1" : null);
+		if (_details)
+		{
+			PutDetails();
+		}
+		else if (_detailsAt != null)
+		{
+			Host.Children.Remove(_detailsAt);
+			(_detailsAt, _detailRows) = (null, null);
+		}
+		Marks();
+	}
+
+	private void Facts()
+	{
+		if (_detailRows == null)
+		{
+			return;
+		}
+		_facts.Cancel();
+		CancellationToken stop = (_facts = new CancellationTokenSource()).Token;
+		string path = _path;
+		(int w, int h) = _stage.Sheet?.Path == path ? (_stage.Sheet.W, _stage.Sheet.H) : (0, 0);
+		if (path.Length == 0)
+		{
+			_detailRows.Children.Clear();
+			return;
+		}
+		Task.Run(() => PhotosFacts.Read(path, w, h, stop), stop).ContinueWith(t => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+		{
+			if (IsOver || stop.IsCancellationRequested || _detailRows == null || !t.IsCompletedSuccessfully)
+			{
+				return;
+			}
+			_detailRows.Children.Clear();
+			foreach ((string name, string value) in t.Result)
+			{
+				TextBlock n = Text(name, 12.0, L.Ink2), v = Text(value, 13.0, L.Ink);
+				(v.TextWrapping, v.TextTrimming, v.Margin) = (TextWrapping.Wrap, TextTrimming.None, new Thickness(0.0, 1.0, 0.0, 12.0));
+				AutomationProperties.SetName(v, name + ": " + value);
+				_detailRows.Children.Add(n);
+				_detailRows.Children.Add(v);
+			}
+		}));
+	}
+
+	internal int QaFacts => _detailRows?.Children.Count ?? 0;
+
+	// ----- the menu
+
+	private ContextMenu More()
+	{
+		bool has = _path.Length > 0, sheet = _stage.Sheet != null;
+		List<object> rows = new List<object>();
+		void Add(string word, int sign, Action act, bool can = true)
+		{
+			MenuItem m = TaskbarContextMenu.Leaf(word, sign, act);
+			m.IsEnabled = can;
+			rows.Add(m);
+		}
+		Add("Copy picture", 0xE8C8, CopyPicture, sheet);
+		Add("Copy path", 0xE71B, CopyPath, has);
+		Add("Show in folder", 0xE838, () => FileShell.OpenLocation(_path), has);
+		Add("Open with\u2026", 0xE7AC, OpenWith, has);
+		rows.Add(TaskbarContextMenu.Sep());
+		if (_stage.Sheet?.Jpeg == true)
+		{
+			Add("Save", 0xE74E, Save, CanSave);
+		}
+		Add("Save a copy\u2026", 0xE792, () => SaveCopy(), sheet);
+		Add("Crop and resize", 0xE7A8, Crop, sheet);
+		Add("Turn to the left", 0xE7A7, () => Rotate(-1), sheet);
+		Add("Turn to the right", 0xE7A6, () => Rotate(1), sheet);
+		Add("Delete", 0xE74D, Delete, _at >= 0);
+		rows.Add(TaskbarContextMenu.Sep());
+		Add(_full.On ? "Leave full screen" : "Full screen", _full.On ? 0xE73F : 0xE740, Full, sheet);
+		Add(_show != null ? "End slide show" : "Slide show", 0xE786, Show_, _all.Count > 1);
+		if (!_full.On)
+		{
+			rows.Add(TaskbarContextMenu.Sep());
+			rows.Add(TaskbarContextMenu.Check("Pictures of the folder", _strips, delegate { Strips(); }));
+			rows.Add(TaskbarContextMenu.Check("Details", _details, delegate { Details(); }));
+		}
+		return Menu(rows.ToArray());
+	}
+
+	// ----- cutting out and another size
+
+	private PhotosCrop? _crop;
+
+	private Border? _cropBar;
+
+	private TextBox? _cropW, _cropH;
+
+	private bool _cropSets, _ownSize;
+
+	private static readonly (string Name, double Shape)[] Shapes = { ("Free", 0.0), ("As it is", -1.0), ("Square", 1.0), ("4 : 3", 4.0 / 3.0), ("3 : 2", 1.5), ("16 : 9", 16.0 / 9.0), ("3 : 4", 0.75), ("2 : 3", 2.0 / 3.0), ("9 : 16", 9.0 / 16.0) };
+
+	private Size SeenSize
+	{
+		get
+		{
+			PhotosSheet s = _stage.Sheet!;
+			return QuartersOf(s.Path) % 2 != 0 ? new Size(s.H, s.W) : new Size(s.W, s.H);
+		}
+	}
+
+	internal void Crop()
+	{
+		if (_crop != null)
+		{
+			EndCrop();
+			return;
+		}
+		if (_stage.Sheet == null || _full.On)
+		{
+			return;
+		}
+		_stage.Edge = new Thickness(24.0, 20.0, 24.0, 76.0);
+		_stage.Near(_stage.FitNow, atOnce: true);
+		_crop = new PhotosCrop(L, () => _stage.Lies, () => SeenSize);
+		_view!.Children.Insert(1, _crop);
+		FilesButton shape = null!;
+		shape = new FilesButton(L, 0xE7A8, "Free", "Shape", delegate
+		{
+			ContextMenu m = Menu(Shapes.Select(s => (object)TaskbarContextMenu.Choice(s.Name, s.Shape == 0.0 ? _crop?.Shape == 0.0 : false, delegate
+			{
+				if (_crop != null)
+				{
+					_ownSize = false;
+					_crop.Shapes(s.Shape < 0.0 ? SeenSize.Width / SeenSize.Height : s.Shape);
+					shape.Shows(0xE7A8, s.Name);
+				}
+			})).ToArray());
+			Below(m, shape);
+		}, menu: true);
+		(Grid wide, TextBox w) = Field("Width", 76.0, lens: false);
+		(Grid high, TextBox h) = Field("Height", 76.0, lens: false);
+		(_cropW, _cropH) = (w, h);
+		w.TextChanged += delegate { Sized(w, h, across: true); };
+		h.TextChanged += delegate { Sized(h, w, across: false); };
+		TextBlock by = Text("\u00d7", 13.0, L.Ink2), px = Text("px", 12.5, L.Ink2);
+		(by.Margin, px.Margin) = (new Thickness(6.0, 0.0, 6.0, 1.0), new Thickness(6.0, 0.0, 14.0, 1.0));
+		FilesButton save = new FilesButton(L, 0, "Save a copy", "Save a copy (Enter)", SaveCrop) { On = true, Margin = new Thickness(0.0, 0.0, 4.0, 0.0) }, no = new FilesButton(L, 0, "Cancel", "Cancel (Esc)", EndCrop);
+		shape.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
+		_cropBar = new Border { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 14.0), Padding = new Thickness(10.0, 7.0, 10.0, 7.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 14.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 }), Child = Row(shape, wide, by, high, px, save, no) };
+		_view.Children.Add(_cropBar);
+		_crop.Changed = delegate
+		{
+			if (!_ownSize)
+			{
+				Numbers();
+			}
+			else
+			{
+				Sized(_cropW!, _cropH!, across: true);
+			}
+		};
+		_ownSize = false;
+		Numbers();
+		_crop.Focus();
+		Marks();
+	}
+
+	// The size the piece has, until the user wants another.
+	private void Numbers()
+	{
+		Int32Rect p = _crop!.Pixels;
+		_cropSets = true;
+		(_cropW!.Text, _cropH!.Text) = (p.Width.ToString(CultureInfo.InvariantCulture), p.Height.ToString(CultureInfo.InvariantCulture));
+		_cropSets = false;
+	}
+
+	private void Sized(TextBox typed, TextBox other, bool across)
+	{
+		if (_cropSets || _crop == null)
+		{
+			return;
+		}
+		Int32Rect p = _crop.Pixels;
+		_ownSize = true;
+		if (int.TryParse(typed.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n > 0)
+		{
+			_cropSets = true;
+			other.Text = Math.Max(1, (int)Math.Round(across ? (double)n * p.Height / p.Width : (double)n * p.Width / p.Height)).ToString(CultureInfo.InvariantCulture);
+			_cropSets = false;
+		}
+	}
+
+	internal (Int32Rect? Part, int W, int H)? Cut()
+	{
+		if (_crop == null || !int.TryParse(_cropW!.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int w) || !int.TryParse(_cropH!.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int h) || w < 1 || h < 1 || w > 30000 || h > 30000 || (long)w * h > 200_000_000L)
+		{
+			return null;
+		}
+		Int32Rect p = _crop.Pixels;
+		Size all = SeenSize;
+		bool whole = p.X == 0 && p.Y == 0 && p.Width == (int)all.Width && p.Height == (int)all.Height;
+		int quarters = QuartersOf(_path);
+		Int32Rect lies = PhotosWic.Lies(p, (int)all.Width, (int)all.Height, PhotosKeep.Turned(1, quarters));
+		return (whole ? null : lies, w == p.Width && h == p.Height ? 0 : w, w == p.Width && h == p.Height ? 0 : h);
+	}
+
+	private void SaveCrop()
+	{
+		if (Cut() is not { } c)
+		{
+			Say("Give a width and a height of 1 to 30000 pixels.");
+			return;
+		}
+		SaveCopy(c.Part, c.W, c.H);
+	}
+
+	internal PhotosCrop? QaCrop => _crop;
+
+	internal (string, string) QaCropSize
+	{
+		get => (_cropW!.Text, _cropH!.Text);
+		set => _cropW!.Text = value.Item1;
+	}
+
+	private void EndCrop()
+	{
+		if (_crop == null)
+		{
+			return;
+		}
+		_view?.Children.Remove(_crop);
+		_view?.Children.Remove(_cropBar);
+		(_crop, _cropBar, _cropW, _cropH) = (null, null, null, null);
+		_stage.Edge = _full.On ? default : new Thickness(12.0);
+		_stage.Near(_stage.FitNow, atOnce: true);
+		_stage.Focus();
+		Marks();
+	}
+}

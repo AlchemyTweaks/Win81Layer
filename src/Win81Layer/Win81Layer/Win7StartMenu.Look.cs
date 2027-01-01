@@ -78,6 +78,8 @@ public sealed partial class Win7StartMenu
     // The transparent band around the panel: room for the short rise when it opens.
     private const double Band = 12.0;
 
+    internal static double QaBand => Band;
+
     private const double Side = 24.0;
 
     private const double Inner = 564.0;
@@ -405,6 +407,18 @@ public sealed partial class Win7StartMenu
 
     // Where the window goes, in physical pixels: the panel is a small gap away from the bar, in the middle when the bar's
     // buttons are, otherwise at the bar's start.
+    // The free area less the one bar of the macOS style, which may lie over it: Start opens beside that bar, not on it.
+    internal static System.Drawing.Rectangle Beside(System.Drawing.Rectangle work, System.Drawing.Rectangle sign, string edge, double s)
+    {
+        return edge switch
+        {
+            "Left" => System.Drawing.Rectangle.FromLTRB(Math.Max(work.Left, sign.Right), work.Top, work.Right, work.Bottom),
+            "Right" => System.Drawing.Rectangle.FromLTRB(work.Left, work.Top, Math.Min(work.Right, sign.Left), work.Bottom),
+            "Top" => System.Drawing.Rectangle.FromLTRB(work.Left, Math.Max(work.Top, sign.Bottom), work.Right, work.Bottom),
+            _ => System.Drawing.Rectangle.FromLTRB(work.Left, work.Top, work.Right, Math.Min(work.Bottom, sign.Top + (int)Math.Round(TaskbarWindow.Head * s)))
+        };
+    }
+
     internal static (int X, int Y) PremiumPlace(System.Drawing.Rectangle work, System.Drawing.Rectangle mon, string edge, bool centered, System.Drawing.Rectangle? button, double s, double wDip, double hDip)
     {
         static int R(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);

@@ -19,12 +19,12 @@ BEGIN
 		BLOCK "040904b0"
 		BEGIN
 			VALUE "CompanyName", "AlchemyTweaks"
-			VALUE "FileDescription", "Alchemy Shell guard"
+			VALUE "FileDescription", "Alchemy Launcher guard"
 			VALUE "FileVersion", "1.0.0.0"
 			VALUE "InternalName", "Win81Watch"
 			VALUE "LegalCopyright", "MIT License"
 			VALUE "OriginalFilename", "Win81Watch.exe"
-			VALUE "ProductName", "Alchemy Shell"
+			VALUE "ProductName", "Alchemy Launcher"
 			VALUE "ProductVersion", "1.0.0.0"
 		END
 	END

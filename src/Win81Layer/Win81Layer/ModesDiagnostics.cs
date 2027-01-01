@@ -258,7 +258,7 @@ internal static class ModesDiagnostics
 		using Process p = Process.GetCurrentProcess();
 		ProcessPriorityClass then = p.PriorityClass;
 		p.PriorityClass = ProcessPriorityClass.Normal;
-		Check("panel.the-way-works", done && then == ProcessPriorityClass.BelowNormal && name is string n && n.StartsWith("Win81Layer", StringComparison.OrdinalIgnoreCase), $"{name}, {then}; read {read:0} ms, order {order:0} ms");
+		Check("panel.the-way-works", done && then == ProcessPriorityClass.BelowNormal && name is string n && ProgramFile.Is(n + (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? "" : ".exe")), $"{name}, {then}; read {read:0} ms, order {order:0} ms");
 	}
 
 	private static void Evening()

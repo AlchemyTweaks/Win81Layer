@@ -122,7 +122,7 @@ internal static partial class SeasonalDiagnostics
 					bar.QaRenderNetworkFlyout(P($"{style}-{mode}-network"), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
 					// the windows of a program above its button (without their live pictures, which Windows itself draws)
 					ThumbnailPreview preview = new ThumbnailPreview();
-					Border panel = preview.QaFill(new List<(nint, ImageSource?, string)> { (0, white, "First window"), (0, black, "Second window") });
+					FrameworkElement panel = preview.QaFill(new List<(nint, ImageSource?, string)> { (0, white, "First window"), (0, black, "Second window") }, under: 0);
 					preview.Content = null;
 					Border on = new Border { Background = preview.Background is SolidColorBrush tint ? new SolidColorBrush(Color.FromRgb(tint.Color.R, tint.Color.G, tint.Color.B)) : preview.Background, Child = panel, UseLayoutRounding = true };
 					on.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -133,7 +133,7 @@ internal static partial class SeasonalDiagnostics
 					SavePng(shown, P($"{style}-{mode}-preview"));
 					byte[] dots = new byte[shown.PixelWidth * shown.PixelHeight * 4];
 					shown.CopyPixels(dots, shown.PixelWidth * 4, 0);
-					double title = Stands(dots, shown.PixelWidth, shown.PixelHeight, new Rect(30.0, 8.0, 90.0, 20.0));
+					double title = Stands(dots, shown.PixelWidth, shown.PixelHeight, new Rect(38.0, 10.0, 70.0, 20.0));
 					Check($"preview {style} {mode}", title >= 4.5, $"title {title:0.0}");
 					ActionCenter.QaMac = style == "mac";
 					List<AudioDevice> outputs = new List<AudioDevice> { new AudioDevice { Id = "a", Name = "Speakers (one)", IsDefault = true }, new AudioDevice { Id = "b", Name = "Headphones (two)" } };
@@ -249,12 +249,13 @@ internal static partial class SeasonalDiagnostics
 								continue;
 							}
 							Rect at = Of(lights, root);
-							double far = side == "Left" ? at.Left : root.ActualWidth - at.Right;
+							double around = (WindowButtons.Size(null).Wide - WindowButtons.LightSize) / 2.0, above = (WindowButtons.Size(null).High - WindowButtons.LightSize) / 2.0;   // (from the light to the edge of the place a click counts in)
+							double far = (side == "Left" ? at.Left : root.ActualWidth - at.Right) + around, high = at.Top + above;
 							string[] on = all.Where(e => e is System.Windows.Controls.Primitives.ButtonBase or TextBox or TextBlock && e.IsVisible && e.ActualWidth > 1.0 && !lights.IsAncestorOf(e) && !e.IsAncestorOf(lights))
 								.Where(e => { Rect r = Rect.Intersect(Of(e, root), at); return !r.IsEmpty && r.Width > 0.5 && r.Height > 0.5; }).Select(e => e.GetType().Name + " " + ((e as TextBlock)?.Text ?? System.Windows.Automation.AutomationProperties.GetName(e))).ToArray();
 							string[] order = lights.Children.OfType<Button>().Where(b => b.IsVisible).Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).ToArray();
 							bool closeOut = order.Length > 0 && (side == "Left" ? order[0] : order[^1]) == "Close";
-							check($"sides-{kind}-{side}-{wide:0}", far is >= 8.0 and <= 20.0 && at.Top is >= 6.0 and <= 20.0 && (kind != "files" || Math.Abs(far - at.Top) <= 2.0) && on.Length == 0 && closeOut, $"{far:0} from its edge, {at.Top:0} from the top{(on.Length > 0 ? ", over " + string.Join(", ", on) : "")}");
+							check($"sides-{kind}-{side}-{wide:0}", far is >= 8.0 and <= 26.0 && high is >= 6.0 and <= 26.0 && Math.Abs(far - high) <= 2.0 && on.Length == 0 && closeOut, $"{far:0} from its edge, {high:0} from the top{(on.Length > 0 ? ", over " + string.Join(", ", on) : "")}");
 							RenderTargetBitmap shot = new RenderTargetBitmap((int)root.ActualWidth, Math.Min(300, (int)root.ActualHeight), 96.0, 96.0, PixelFormats.Pbgra32);
 							DrawingVisual back = new DrawingVisual();
 							using (DrawingContext dc = back.RenderOpen())

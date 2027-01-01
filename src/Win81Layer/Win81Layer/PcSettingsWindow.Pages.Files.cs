@@ -62,6 +62,11 @@ public partial class PcSettingsWindow
 			FilesKept.Set("way", v ? "text" : null);
 			FilesWindow.Restyle();
 		}, secondary: "C:\\Users\\... instead of names with arrows. Either way one click copies it."));
+		Dim(SegmentedRow("files.signs", new[] { "Symbols", "Pictures" }, s.FilesSideSigns == "Pictures" ? 1 : 0, delegate(int i)
+		{
+			HubSettings.Update(x => x.FilesSideSigns = i == 1 ? "Pictures" : "Signs");
+			FilesWindow.Restyle();
+		}, "Symbols as in the Finder, or the small pictures of the folders and drives themselves."));
 		Dim(ButtonRow("files.open", "Open", delegate { FilesWindow.Open(null); }));
 
 		pg.Header("Folders");

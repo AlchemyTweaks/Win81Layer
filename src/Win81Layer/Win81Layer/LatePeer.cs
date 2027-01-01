@@ -19,12 +19,14 @@ internal sealed class LatePeer : WindowAutomationPeer
 
 	private bool _ready;
 
-	internal LatePeer(Window owner) : base(owner)
+	// open: for how long the window has been on the screen already. Who asks later than its opening gets everything at once.
+	internal LatePeer(Window owner, TimeSpan open) : base(owner)
 	{
-		_ready = ScreenReader();
+		_ready = open > Wait || ScreenReader();
 		if (!_ready)
 		{
-			DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, owner.Dispatcher) { Interval = Wait };
+			// (not at idle: while something moves or is worked out bit by bit, idle does not come)
+			DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input, owner.Dispatcher) { Interval = Wait };
 			timer.Tick += delegate
 			{
 				timer.Stop();
@@ -44,11 +46,14 @@ internal sealed class LatePeer : WindowAutomationPeer
 		{
 			return;
 		}
-		_ready = true;
 		if (!Owner.IsVisible)
 		{
+			// asked about before it was shown: what was told then ("nothing") would stay, so it waits for the window
+			Owner.IsVisibleChanged -= Shown;
+			Owner.IsVisibleChanged += Shown;
 			return;
 		}
+		_ready = true;
 		ResetChildrenCache();
 		InvalidatePeer();
 		// what got the focus while the window opened
@@ -61,6 +66,21 @@ internal sealed class LatePeer : WindowAutomationPeer
 					CreatePeerForElement(focused)?.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged);
 				}
 			});
+		}
+	}
+
+	private void Shown(object sender, DependencyPropertyChangedEventArgs e)
+	{
+		if (Owner.IsVisible)
+		{
+			Owner.IsVisibleChanged -= Shown;
+			DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input, Owner.Dispatcher) { Interval = Wait };
+			timer.Tick += delegate
+			{
+				timer.Stop();
+				Complete();
+			};
+			timer.Start();
 		}
 	}
 

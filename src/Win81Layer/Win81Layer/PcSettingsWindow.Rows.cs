@@ -327,10 +327,30 @@ internal sealed class HubPalette
 		p.RailScrollThumb = Frozen(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
 		p.RailScrollThumbHover = Frozen(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF));
 		p.Dress();
+		p.Air();
 		return p;
 	}
 
 	// What each manner changes in the colours above. In Dark rest the surfaces stay its own black ones.
+	// On a Mac's window of glass: cards one looks through as well, and soft letters light enough for whatever lies behind it.
+	private void Air()
+	{
+		Sheet = Card;
+		if (Kind != StyleKind.Mac || !WindowGlass.Airy)
+		{
+			return;
+		}
+		static Brush Thin(byte a, byte tone) => Frozen(Color.FromArgb(a, tone, tone, tone));
+		Ink2Color = Dark ? Hex("#C8C8C8") : Hex("#4A4A4A");
+		Ink2 = Frozen(Ink2Color);
+		Sheet = Dark ? Thin(0x12, 0xFF) : Thin(0x78, 0xFF);
+		Separator = Dark ? Thin(0x16, 0xFF) : Thin(0x12, 0x00);
+		RowHover = Dark ? Thin(0x10, 0xFF) : Thin(0x0A, 0x00);
+		Pressed = Dark ? Thin(0x1A, 0xFF) : Thin(0x14, 0x00);
+	}
+
+	internal Brush Sheet = Brushes.Transparent;   // what the rows of a page lie on
+
 	private void Dress()
 	{
 		Color ink = InkColor;
@@ -723,7 +743,7 @@ public sealed partial class PcSettingsWindow
 				Border b = new Border
 				{
 					Tag = CardMark,
-					Background = box ? P.Card : null,
+					Background = box ? P.Sheet : null,
 					BorderBrush = box ? P.CardBorder : null,
 					BorderThickness = new Thickness(box ? 1.0 : 0.0),
 					CornerRadius = box ? Look.CardRadius : default,
@@ -765,6 +785,7 @@ public sealed partial class PcSettingsWindow
 					IsHitTestVisible = false
 				});
 			}
+			_w.Illustrate(Id, row);
 			if (P.RowBoxes)
 			{
 				switch (row)

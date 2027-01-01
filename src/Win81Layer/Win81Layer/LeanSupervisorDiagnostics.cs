@@ -152,7 +152,7 @@ internal static class LeanSupervisorDiagnostics
 		}
 		string home = Path.Combine(dir, "guard");
 		Directory.CreateDirectory(home);
-		File.Copy(exe, Path.Combine(home, SmallGuard.FileName), overwrite: true);
+		File.Copy(exe, Path.Combine(home, SmallGuard.Named), overwrite: true);
 		string name = "t" + Environment.ProcessId;
 		using System.Diagnostics.Process? stand = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 25 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true });
 		if (stand == null)

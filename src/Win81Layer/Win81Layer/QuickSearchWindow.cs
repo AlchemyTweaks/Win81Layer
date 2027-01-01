@@ -91,15 +91,15 @@ internal sealed class QuickSearchWindow : Window
 
 	// ----- what moves
 
-	private readonly Spring _w = new Spring(Wide, 0.34, 0.80), _h = new Spring(FieldTall, 0.32, 0.86), _grow = new Spring(1.0, 0.26, 0.82, 0.002);
+	private readonly Spring _w = new Spring(Wide, 0.24, 0.84), _h = new Spring(FieldTall, 0.26, 0.90), _grow = new Spring(1.0, 0.22, 0.86, 0.002);
 
-	private readonly Spring _x = new Spring(0.0, 0.32, 0.92), _y = new Spring(0.0, 0.32, 0.92);
+	private readonly Spring _x = new Spring(0.0, 0.24, 0.92), _y = new Spring(0.0, 0.24, 0.92), _up = new Spring(0.0, 0.28, 0.94);
 
 	private readonly Spring _glowY = new Spring(0.0, 0.20, 0.86), _segX = new Spring(0.0, 0.28, 0.82), _segW = new Spring(0.0, 0.28, 0.82);
 
 	private readonly Spring _shake = new Spring(0.0, 0.15, 0.24), _slide = new Spring(0.0, 0.26, 0.90);
 
-	private double _seen = 1.0, _since = 10.0, _busyFor = -1.0, _look, _turn, _far;
+	private double _seen = 1.0, _since = 10.0, _busyFor = -1.0, _look, _turn;
 
 	private readonly ScaleTransform _scale = new ScaleTransform(1.0, 1.0, Side + Wide * 0.5, Head + FieldTall * 0.5);
 
@@ -115,6 +115,7 @@ internal sealed class QuickSearchWindow : Window
 
 	internal QuickSearchWindow()
 	{
+		_wears = Wears(_pal);
 		Title = "Quick Search";
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.NoResize;
@@ -265,6 +266,13 @@ internal sealed class QuickSearchWindow : Window
 
 	internal bool Leaving => _leaving;
 
+	// The colours it was made with: with others it is made anew.
+	internal bool Fits => _wears == Wears(HubPalette.Compute());
+
+	private readonly string _wears;
+
+	private static string Wears(HubPalette p) => $"{Look.Premium}{p.HighContrast}{p.Rest}{p.Dark}{p.PageColor}{p.InkColor}{p.Ink2Color}{p.ToggleOnColor}{p.SelectedBar}";
+
 	// from: the middle of what was clicked to open it (device pixels): it comes out of that.
 	internal void Come(string? text, Point? from = null)
 	{
@@ -275,7 +283,7 @@ internal sealed class QuickSearchWindow : Window
 			nint h = new WindowInteropHelper(this).EnsureHandle();
 			double s = MonitorDpi.ScaleFor(screen);
 			_k = s <= 0.0 ? 1.0 : s;
-			_home = (screen.Left + (int)((screen.Width - Width * _k) * 0.5), screen.Top + (int)(screen.Height * 0.2 - Head * _k));
+			_home = HomeOn(screen);
 			Enter(from);
 			SetWindowPos(h, IntPtr.Zero, _home.X + (int)(_x.Value * _k), _home.Y + (int)(_y.Value * _k), 0, 0, 0x0015);   // (its size stays)
 			Through(h, false);
@@ -286,6 +294,7 @@ internal sealed class QuickSearchWindow : Window
 			_leaving = false;
 			Through(new WindowInteropHelper(this).Handle, false);
 			_box.Text = "";
+			_up.Target = 0.0;
 			Aim(Wide, FieldTall, 1.0);
 		}
 		WindowUtil.ForceForeground(this);
@@ -299,7 +308,12 @@ internal sealed class QuickSearchWindow : Window
 		SystemSearchIndex.Ensure(synchronous: false, Dispatcher, delegate { if (IsVisible && !_leaving) { Refresh(); } });
 	}
 
-	// How it starts out: a round button where it was asked for.
+	// In the middle of the screen: the field while it is alone, and the whole pane once there are results (_up takes it there).
+	private const double Rise = (Full - FieldTall) * 0.5;
+
+	private (int X, int Y) HomeOn(System.Drawing.Rectangle screen) => (screen.Left + (int)((screen.Width - Width * _k) * 0.5), screen.Top + (int)Math.Round((screen.Height - FieldTall * _k) * 0.5 - Head * _k));
+
+	// How it starts out: narrower, a little smaller, and a step towards the sign that was clicked.
 	private void Enter(Point? from)
 	{
 		_leaving = false;
@@ -311,11 +325,10 @@ internal sealed class QuickSearchWindow : Window
 		_shake.Jump(0.0);
 		_slide.Jump(0.0);
 		_h.Jump(FieldTall);
-		_pane.GlassAt = new Rect(Side, Head, Wide, Full);
-		_pane.Glass = GlassBack.Behind(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round(Head * _k), (int)Math.Round(Wide * _k), (int)Math.Round(Full * _k)), _pal.Page);
+		_pane.Glass = GlassBack.Behind(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round((Head - Rise) * _k), (int)Math.Round(Wide * _k), (int)Math.Round((Full + Rise) * _k)), _pal.Page);
 		_x.Jump(0.0);
 		_y.Jump(0.0);
-		_far = 0.0;
+		_up.Jump(0.0);
 		if (!Motion.AllowScale)
 		{
 			_w.Jump(Wide);
@@ -324,19 +337,19 @@ internal sealed class QuickSearchWindow : Window
 		}
 		else
 		{
-			_w.Jump(FieldTall);
-			_grow.Jump(from == null ? 0.72 : 0.5);
+			_w.Jump(Wide * 0.62);
+			_w.Target = Wide;
+			_grow.Jump(0.92);
 			_grow.Target = 1.0;
 			_seen = 0.0;
 			if (from is Point p)
 			{
-				_x.Value = (p.X - _home.X) / _k - (Side + Wide * 0.5);
-				_y.Value = (p.Y - _home.Y) / _k - (Head + FieldTall * 0.5);
-				_far = Math.Sqrt(_x.Value * _x.Value + _y.Value * _y.Value);
-			}
-			if (_far < 40.0)
-			{
-				_w.Target = Wide;
+				Vector way = new Vector((p.X - _home.X) / _k - (Side + Wide * 0.5), (p.Y - _home.Y) / _k - (Head + FieldTall * 0.5));
+				if (way.Length > 1.0)
+				{
+					way *= Math.Min(1.0, 48.0 / way.Length);
+					(_x.Value, _y.Value) = (way.X, way.Y);
+				}
 			}
 		}
 		Paint();
@@ -415,14 +428,9 @@ internal sealed class QuickSearchWindow : Window
 		}
 		_seen = Math.Clamp(_seen + (_leaving ? -dt / 0.16 : dt / 0.07), 0.0, 1.0);
 		more |= _seen is > 0.0 and < 1.0;
-		more |= _x.Step(dt) | _y.Step(dt);
-		if (_far > 0.0 && !_leaving && Math.Sqrt(_x.Value * _x.Value + _y.Value * _y.Value) < _far * 0.62)
-		{
-			_far = 0.0;
-			_w.Target = Wide;   // on its way it begins to open
-		}
+		more |= _x.Step(dt) | _y.Step(dt) | _up.Step(dt);
 		more |= _w.Step(dt) | _h.Step(dt) | _grow.Step(dt) | _glowY.Step(dt) | _segX.Step(dt) | _segW.Step(dt) | _shake.Step(dt) | _slide.Step(dt);
-		if (_since < 1.0)
+		if (_since < 0.2)
 		{
 			_since += dt;
 			more = true;
@@ -450,8 +458,10 @@ internal sealed class QuickSearchWindow : Window
 	private void Paint()
 	{
 		double w = Math.Max(FieldTall * 0.6, _w.Value), h = Math.Max(FieldTall * 0.6, _h.Value), left = (Wide - w) * 0.5;
-		_pane.Draw(new Rect(Side + left, Head, w, h), _k);
-		bool settled = _w.Resting && _h.Resting && w == Wide;
+		int x = _home.X + (int)Math.Round(_x.Value * _k), y = _home.Y + (int)Math.Round((_y.Value + _up.Value) * _k);
+		_pane.GlassAt = new Rect(Side, Head - Rise - _up.Target, Wide, Full + Rise);   // (as it lies where the pane is going)
+		_pane.Draw(new Rect(Side + left, Head, w, h), _k, _grow.Value == 1.0);
+		bool settled = _w.Resting && w == Wide;
 		if (settled != (_inside.Clip == null))
 		{
 			_inside.Clip = settled ? null : _clip;
@@ -471,22 +481,23 @@ internal sealed class QuickSearchWindow : Window
 		_root.Opacity = _seen;
 		(_signAt.X, _signAt.Y) = (Math.Cos(_turn) * 2.4 * _look, Math.Sin(_turn) * 2.4 * _look);
 
-		double below = Math.Clamp((h - FieldTall) / 60.0, 0.0, 1.0);
+		double below = Math.Clamp((h - FieldTall - 24.0) / 16.0, 0.0, 1.0);
 		_strip.Opacity = below;
 		_strip.Visibility = _list.Visibility = below > 0.0 ? Visibility.Visible : Visibility.Hidden;
 		_segAt.X = _segX.Value;
 		_kindGlow.Width = Math.Max(4.0, _segW.Value);
 		_glowAt.Y = _glowY.Value;
 		_listAt.X = _slide.Value;
-		_list.Opacity = below * (1.0 - Math.Min(0.6, Math.Abs(_slide.Value) / 40.0));
+		double seen = below * (1.0 - Math.Min(0.6, Math.Abs(_slide.Value) / 40.0));   // (each row by itself: one veil over all of them costs far more)
 		for (int i = 0; i < Rows; i++)
 		{
-			double p = Math.Clamp((_since - i * 0.022) / 0.22, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p) * (1.0 - p);
-			_rows[i].Come(1.0 - rest, rest * 12.0);
+			// each comes as the pane reaches it
+			double p = Math.Clamp((h - FieldTall - StripTall - (i + 1) * RowTall + 14.0) / 22.0, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p);
+			_rows[i].Come((1.0 - rest) * seen, rest * 8.0);
 		}
-		_glow.Opacity = Math.Clamp(_since / 0.12, 0.0, 1.0);
+		_glow.Opacity = Math.Min(Math.Clamp(_since / 0.12, 0.0, 1.0), Math.Clamp((h - FieldTall - StripTall - _glowY.Value - 32.0) / 22.0, 0.0, 1.0));
+		_thumb.Opacity = Math.Abs(_h.Value - _h.Target) < 4.0 ? 1.0 : 0.0;
 
-		int x = _home.X + (int)Math.Round(_x.Value * _k), y = _home.Y + (int)Math.Round(_y.Value * _k);
 		if (IsVisible && (x != _atX || y != _atY))
 		{
 			SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
@@ -572,6 +583,11 @@ internal sealed class QuickSearchWindow : Window
 			_since = Motion.AllowScale ? 0.0 : 10.0;
 			_glowY.Jump(_glowY.Target);
 		}
+		_up.Target = rows < 0 ? 0.0 : -Rise;
+		if (!Motion.AllowScale)
+		{
+			_up.Jump(_up.Target);
+		}
 		Aim(Wide, tall, 1.0);
 	}
 
@@ -604,7 +620,7 @@ internal sealed class QuickSearchWindow : Window
 		bool? folders = kind == 2 ? false : kind == 3 ? true : null;
 		Task<FileNames.Found?> files = kind is 1 or 4 ? Task.FromResult<FileNames.Found?>(null) : Task.Run(() => QuickSearch.Find(text, folders, Most, stop.Token));
 		Task<List<(SystemHit Hit, int Match)>> settings = kind is 0 or 4 && SystemSearchIndex.Current is SystemSearchIndex index
-			? Task.Run(() => index.Rank(SearchQuery.Build(text, index.UiGreek)).OrderByDescending(h => h.Match + h.Hit.Prior).Take(kind == 4 ? 60 : 12).ToList())
+			? Task.Run(() => Ranked(index, text, kind))
 			: Task.FromResult(new List<(SystemHit, int)>());
 		// (both are there within a few ms: one picture with everything, not one after the other)
 		Task all = Task.WhenAll(files, settings);
@@ -615,7 +631,7 @@ internal sealed class QuickSearchWindow : Window
 		}
 		if (!all.IsCompleted)
 		{
-			Put();
+			Put(whole: false);
 			_busyFor = 0.0;
 			Move();
 			try { await all; } catch { }
@@ -625,16 +641,24 @@ internal sealed class QuickSearchWindow : Window
 			}
 		}
 		_busyFor = -1.0;
-		Put();
-		void Put()
+		Put(whole: true);
+		void Put(bool whole)
 		{
 			(List<QuickItem> first, List<QuickItem> last) = (new List<QuickItem>(before), new List<QuickItem>(after));
 			if (settings.IsCompletedSuccessfully)
 			{
 				Settings(settings.Result, kind, first, last);
 			}
-			Show(first, files.IsCompletedSuccessfully ? files.Result : null, last, text);
+			Show(first, files.IsCompletedSuccessfully ? files.Result : null, last, text, whole);
 		}
+	}
+
+	// Windows' own settings and the launcher's, the better name first and the launcher's first of two that fit as well.
+	internal static List<(SystemHit Hit, int Match)> Ranked(SystemSearchIndex index, string text, int kind)
+	{
+		SearchQuery query = SearchQuery.Build(text, index.UiGreek);
+		IEnumerable<(SystemHit Hit, int Match)> windows = index.Rank(query).OrderByDescending(h => h.Match + h.Hit.Prior).Take(kind == 4 ? 60 : 12);
+		return HubCatalog.Find(query, PcSettingsWindow.LastCaps, kind == 4 ? 30 : 3).Concat(windows).OrderByDescending(h => h.Match / 10).ToList();
 	}
 
 	// Those that fit well come before the files, the others after the first of them.
@@ -681,7 +705,7 @@ internal sealed class QuickSearchWindow : Window
 		return (before, after);
 	}
 
-	private static string Where(SystemHit h) => h.Group switch { SearchGroup.Programs => "Tool", SearchGroup.ControlPanel => "Control Panel", _ => "Settings" };
+	private static string Where(SystemHit h) => h.Target.StartsWith(HubCatalog.Link, StringComparison.Ordinal) ? HubCatalog.PageOf(h) : h.Group switch { SearchGroup.Programs => "Tool", SearchGroup.ControlPanel => "Control Panel", _ => "Settings" };
 
 	private static EntityCard? Answer(string text)
 	{
@@ -689,7 +713,9 @@ internal sealed class QuickSearchWindow : Window
 		catch { return null; }
 	}
 
-	private void Show(List<QuickItem> before, FileNames.Found? files, List<QuickItem> after, string text)
+	// whole: everything that was asked has answered. Until then Enter waits when only "search the web" and the like are there:
+	// the file with that name comes a moment later.
+	private void Show(List<QuickItem> before, FileNames.Found? files, List<QuickItem> after, string text, bool whole = true)
 	{
 		QuickItem? held = _moved && _at < _items.Count ? _items[_at] : null;
 		List<QuickItem> list = new List<QuickItem>(before);
@@ -718,8 +744,9 @@ internal sealed class QuickSearchWindow : Window
 		Draw();
 		Fold(Math.Clamp(list.Count, 1, Rows));
 		Foot();
-		_shown = text;
-		if (_wait is ModifierKeys with)
+		bool sure = whole || before.Count > 0 || held != null;
+		(_shown, _answered) = (sure ? text : "", text);
+		if (sure && _wait is ModifierKeys with)
 		{
 			_wait = null;
 			if (list.Count > 0)
@@ -728,6 +755,8 @@ internal sealed class QuickSearchWindow : Window
 			}
 		}
 	}
+
+	private string _answered = "";   // whose answers are there, whole or not
 
 	private string _shown = "", _rest = "", _restOf = "";
 
@@ -846,7 +875,7 @@ internal sealed class QuickSearchWindow : Window
 			case Key.PageDown: Go(_at + Rows - 1); break;
 			case Key.PageUp: Go(_at - Rows + 1); break;
 			case Key.Tab: NextKind(with == ModifierKeys.Shift ? -1 : 1); break;
-			case Key.Enter when _box.Text.Trim() is { Length: > 0 } typed && typed != _shown: _wait = with; break;
+			case Key.Enter when _box.Text.Trim() is { Length: > 0 } typed && typed != _shown && !(_moved && typed == _answered): _wait = with; break;
 			case Key.Enter when item != null: Open(item, with); break;
 			case Key.Enter:
 				_shake.Speed = Motion.AllowScale ? 460.0 : 0.0;   // no: a shake of the head
@@ -867,8 +896,15 @@ internal sealed class QuickSearchWindow : Window
 
 	private static string? FileOf(QuickItem i) => i.Path ?? (i.App?.LaunchPath is string p && System.IO.Path.IsPathRooted(p) ? p : null);
 
+	internal Action<QuickItem>? QaOpened;
+
 	private void Open(QuickItem i, ModifierKeys with)
 	{
+		if (QaOpened != null)
+		{
+			QaOpened(i);
+			return;
+		}
 		Leave(toOpen: i.Verb != "Copy");
 		try
 		{
@@ -884,6 +920,11 @@ internal sealed class QuickSearchWindow : Window
 			else if (i.App != null)
 			{
 				QuickSearch.Launch?.Invoke(i.App);
+			}
+			else if (i.Setting?.Target.StartsWith(HubCatalog.Link, StringComparison.Ordinal) == true)
+			{
+				PcSettingsWindow.SetPendingLink(i.Setting.Target);
+				(Application.Current as App)?.OpenPcSettings(null);
 			}
 			else if (i.Setting != null)
 			{
@@ -1029,6 +1070,14 @@ internal sealed class QuickSearchWindow : Window
 			}
 		}
 
+		private void Picture(QuickItem i, string path, string name) => _of._icons.Get(path, false, picture =>
+		{
+			if (ReferenceEquals(_item, i))
+			{
+				_icon.Source = DarkRest.Visuals && picture != null ? DarkRestIcons.Visible(picture) : picture;
+			}
+		}, name);
+
 		internal void Put(QuickItem? i)
 		{
 			Visibility = i == null ? Visibility.Collapsed : Visibility.Visible;
@@ -1049,7 +1098,12 @@ internal sealed class QuickSearchWindow : Window
 			AutomationProperties.SetName(this, i.Title + ", " + i.Detail);
 			if (i.App != null)
 			{
-				SearchPane.BindAppIcon(_icon, i.App);
+				Picture(i, i.App.LaunchPath, i.App.Name);
+			}
+			else if (i.Setting != null)
+			{
+				// what Windows gives a tool or a page of the Control Panel, and the Settings app's own for its pages
+				Picture(i, i.Setting.Icon ?? (i.Setting.Kind == SystemHitKind.Security ? Win7StartMenu.SecurityAppPath : Win7StartMenu.SettingsAppPath), i.Setting.Name);
 			}
 			else if (i.Path != null)
 			{
@@ -1071,13 +1125,13 @@ internal sealed class QuickSearchWindow : Window
 	// ----- icons: one for each kind of file, the own one of programs and links, and the small picture Windows already has of a
 	// picture. They are fetched one after the other on a thread of the pool and forgotten with the window.
 
-	private sealed class Icons
+	internal sealed class Icons
 	{
 		private readonly Dispatcher _ui;
 
 		private readonly Dictionary<string, ImageSource?> _had = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 
-		private readonly Stack<(string Key, string Path, bool Folder, Action<ImageSource?> To)> _asked = new Stack<(string, string, bool, Action<ImageSource?>)>();
+		private readonly Stack<(string Key, string Path, bool Folder, Action<ImageSource?> To, string? Name)> _asked = new Stack<(string, string, bool, Action<ImageSource?>, string?)>();
 
 		private bool _busy;
 
@@ -1096,23 +1150,24 @@ internal sealed class QuickSearchWindow : Window
 			_had.Clear();
 		}
 
-		internal void Get(string path, bool folder, Action<ImageSource?> to)
+		// name: of a program or a setting, whose path need not be a file.
+		internal void Get(string path, bool folder, Action<ImageSource?> to, string? name = null)
 		{
 			string ext = folder ? "<dir>" : System.IO.Path.GetExtension(path);
-			bool own = !folder && (Own.Contains(ext) || Pictured.Contains(ext));
+			bool own = name != null || !folder && (Own.Contains(ext) || Pictured.Contains(ext));
 			string key = own ? path : ext;
 			if (_had.TryGetValue(key, out ImageSource? had))
 			{
 				to(had);
 				return;
 			}
-			if (own && _had.TryGetValue(ext, out ImageSource? plain))
+			if (own && name == null && _had.TryGetValue(ext, out ImageSource? plain))
 			{
 				to(plain);
 			}
 			lock (_asked)
 			{
-				_asked.Push((key, path, folder, to));   // (what is asked for last is what is seen now)
+				_asked.Push((key, path, folder, to, name));   // (what is asked for last is what is seen now)
 				if (_busy)
 				{
 					return;
@@ -1126,7 +1181,7 @@ internal sealed class QuickSearchWindow : Window
 		{
 			while (true)
 			{
-				(string Key, string Path, bool Folder, Action<ImageSource?> To) a;
+				(string Key, string Path, bool Folder, Action<ImageSource?> To, string? Name) a;
 				lock (_asked)
 				{
 					if (!_asked.TryPop(out a))
@@ -1136,7 +1191,7 @@ internal sealed class QuickSearchWindow : Window
 					}
 				}
 				ImageSource? picture = null;
-				try { picture = Load(a.Path, a.Folder); }
+				try { picture = a.Name != null ? OfProgram(a.Path, a.Name) : Load(a.Path, a.Folder); }
 				catch (Exception ex) { Logger.Log("Quick Search icon: " + ex.Message); }
 				_ui.BeginInvoke(DispatcherPriority.Render, (Action)(() =>
 				{
@@ -1149,6 +1204,10 @@ internal sealed class QuickSearchWindow : Window
 				}));
 			}
 		}
+
+		// A set of the user's own first, then the program's, then the plain picture of a program.
+		private static ImageSource OfProgram(string path, string name) =>
+			AppIconOverrides.ForRow(path, name, 32) ?? AppInventory.LoadIcon(path, 32) ?? AppArt.Of("app", 32);
 
 		private static ImageSource? Load(string path, bool folder)
 		{
@@ -1222,6 +1281,16 @@ internal sealed class QuickSearchWindow : Window
 	}
 
 	internal bool QaStep(double seconds) => Step(seconds);
+
+	internal (int X, int Y) QaHome(System.Drawing.Rectangle screen) => HomeOn(screen);
+
+	internal bool QaThere => _seen >= 1.0 && Math.Abs(_w.Value - Wide) < 3.0 && Math.Abs(_x.Value) < 1.5 && Math.Abs(_y.Value) < 1.5;
+
+	internal double QaUp => _up.Value;
+
+	internal (double X, double Y) QaMiddle((int X, int Y) home) => (home.X + (Side + Wide * 0.5) * _k, home.Y + (Head + (_h.Target > FieldTall ? Full * 0.5 - Rise : FieldTall * 0.5)) * _k);
+
+	internal string QaMoving => string.Join(" ", new[] { ("w", _w), ("h", _h), ("grow", _grow), ("x", _x), ("y", _y), ("up", _up), ("glow", _glowY), ("seg", _segX), ("segw", _segW), ("slide", _slide) }.Where(s => !s.Item2.Resting).Select(s => s.Item1)) + (_busyFor >= 0.0 ? " busy" : "") + (_since < 1.0 ? " since" : "");
 
 	internal void QaSettle()
 	{

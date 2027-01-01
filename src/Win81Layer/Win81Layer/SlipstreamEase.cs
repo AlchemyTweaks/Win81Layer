@@ -80,7 +80,7 @@ internal static class SlipstreamEase
 		return list;
 	}
 
-	private static bool Shell(string name) => name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("win81layer.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase);
+	private static bool Shell(string name) => name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || ProgramFile.Is(name) || name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase);
 
 	// The folder of the whole game: the one below the store's folder, or the program's own.
 	internal static string HomeOf(string path)

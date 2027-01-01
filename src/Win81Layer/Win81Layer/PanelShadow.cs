@@ -34,8 +34,10 @@ internal sealed class PanelShadow
 
 	internal bool Shown => _window != 0 && !_going;
 
-	// UI thread. at: the panel on the screen, in device pixels; k: device pixels in a DIP.
-	internal void Show(nint panel, Rectangle at, double k)
+	private double _round;
+
+	// UI thread. at: the panel on the screen, in device pixels; k: device pixels in a DIP; round: its corners, in DIP.
+	internal void Show(nint panel, Rectangle at, double k, double round)
 	{
 		if (!On || panel == 0 || at.Width < 16 || at.Height < 16 || (Shown && at == _at))
 		{
@@ -57,6 +59,7 @@ internal sealed class PanelShadow
 				QaUp++;
 			}
 			_at = QaAt = at;
+			_round = round;
 			_going = false;
 			Draw(k);
 			SetWindowPos(_window, panel, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);   // right behind the panel, shown, not active
@@ -68,6 +71,18 @@ internal sealed class PanelShadow
 			End();
 		}
 	}
+
+	// The panel was put above all windows or back among them: its shadow goes along, right behind it.
+	internal void Follow(nint panel)
+	{
+		if (_window != 0 && panel != 0)
+		{
+			SetWindowPos(_window, (GetWindowLong(panel, -20) & 0x00000008) != 0 ? -1 : -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+			SetWindowPos(_window, panel, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+		}
+	}
+
+	internal nint QaWindow => _window;
 
 	internal void Hide()
 	{
@@ -146,23 +161,7 @@ internal sealed class PanelShadow
 				return;
 			}
 			old = SelectObject(mem, dib);
-			uint* p = (uint*)bits;
-			// what the panel itself covers stays empty, all but its corners
-			int round = (int)Math.Ceiling(17.0 * k), x0 = side + 1, x1 = side + _at.Width - 1, y0 = side - down, y1 = side + _at.Height - down;
-			for (int y = 0; y < h; y++, p += w)
-			{
-				float row = along[y] * 0.46f * 255.0f;
-				bool under = y > y0 && y < y1;
-				int cut = under && (y - y0 < round || y1 - y <= round) ? round : 0;
-				for (int x = 0; x < w; x++)
-				{
-					if (under && x == x0 + cut)
-					{
-						x = Math.Max(x, x1 - cut);
-					}
-					p[x] = (uint)(row * across[x] + 0.5f) << 24;
-				}
-			}
+			Fill((uint*)bits, w, h, side, down, _at.Width, _at.Height, (float)(_round * k), across, along);
 			GdiFlush();
 			Point to = new Point(_at.X - side, _at.Y - side + down), from = default;
 			Size size = new Size(w, h);
@@ -177,6 +176,85 @@ internal sealed class PanelShadow
 			ReleaseDC(0, screen);
 			LastMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
 		}
+	}
+
+	private static unsafe void Fill(uint* p, int w, int h, int side, int down, int wide, int tall, float r, float[] across, float[] along)
+	{
+		// What the panel itself covers stays empty, round corners included: a shadow that comes to lie over its panel must not show on it.
+		int round = (int)Math.Ceiling(r) + 1, x0 = side + 1, x1 = side + wide - 1, y0 = side - down, y1 = side + tall - down;
+		float midX = side + wide * 0.5f, midY = side - down + tall * 0.5f, flatX = wide * 0.5f - r, flatY = tall * 0.5f - r;
+		for (int y = 0; y < h; y++, p += w)
+		{
+			float row = along[y] * 0.46f * 255.0f;
+			bool under = y > y0 && y < y1;
+			int cut = under && (y - y0 < round || y1 - y <= round) ? round : 0;
+			for (int x = 0; x < w; x++)
+			{
+				if (under && x == x0 + cut)
+				{
+					x = Math.Max(x, x1 - cut);
+				}
+				float much = row * across[x];
+				if (cut > 0 && x >= side && x < side + wide)
+				{
+					// (how far this pixel is outside the panel's edge; the first one inside still has its shadow under it)
+					float qx = Math.Abs(x + 0.5f - midX) - flatX, qy = Math.Abs(y + 0.5f - midY) - flatY;
+					float away = MathF.Sqrt(MathF.Max(qx, 0f) * MathF.Max(qx, 0f) + MathF.Max(qy, 0f) * MathF.Max(qy, 0f)) + MathF.Min(MathF.Max(qx, qy), 0f) - r;
+					much *= Math.Clamp(away + 1.5f, 0f, 1f);
+				}
+				p[x] = (uint)(much + 0.5f) << 24;
+			}
+		}
+	}
+
+	// ----- QA: nothing of the shadow lies on its panel, corners included; it is there outside them; and it stays right behind a panel
+	// that is put above all windows and back.
+	internal static unsafe (bool Ok, string Note) QaCheck()
+	{
+		const int side = 36, down = 12, wide = 420, tall = 300;
+		int w = wide + 2 * side, h = tall + 2 * side, on = 0, off = 0;
+		foreach (float r in new[] { 0f, 8f, 14f, 22f, 33f })
+		{
+			uint[] made = new uint[w * h];
+			fixed (uint* p = made)
+			{
+				Fill(p, w, h, side, down, wide, tall, r, Edge(w, side, wide, 14.0), Edge(h, side, tall, 14.0));
+			}
+			for (int y = 0; y < tall; y++)
+			{
+				for (int x = 0; x < wide; x++)
+				{
+					double qx = Math.Max(0.0, Math.Abs(x + 0.5 - wide / 2.0) - wide / 2.0 + r), qy = Math.Max(0.0, Math.Abs(y + 0.5 - tall / 2.0) - tall / 2.0 + r);
+					double away = r == 0f ? -Math.Min(Math.Min(x, wide - 1 - x), Math.Min(y, tall - 1 - y)) - 0.5 : Math.Sqrt(qx * qx + qy * qy) - r;
+					uint much = made[(y + side - down) * w + x + side] >> 24;
+					on += qx > 0.0 && qy > 0.0 && away < -1.6 && much > 0 ? 1 : 0;      // inside a round corner
+					on += (qx == 0.0 || qy == 0.0) && x > 1 && x < wide - 2 && y > 1 && y < tall - 2 && much > 0 ? 1 : 0;
+					off += away > 1.0 && y > tall / 2 && much == 0 ? 1 : 0;              // outside the lower ones
+				}
+			}
+		}
+		(nint panel, bool was) = (CreateWindowEx(0x08000000 | 0x80 | 0x8, "Static", "", 0x80000000u, -6000, -6000, 200, 160, 0, 0, 0, 0), Qa);
+		PanelShadow s = new PanelShadow();
+		string order = "";
+		try
+		{
+			Qa = true;
+			SetWindowPos(panel, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040);
+			s.Show(panel, new Rectangle(-6000, -6000, 200, 160), 1.0, 14.0);
+			foreach (int band in new[] { -1, -2, -1, -2 })
+			{
+				SetWindowPos(panel, band, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+				s.Follow(panel);
+				order += GetWindow(panel, 2) == s._window && (GetWindowLong(s._window, -20) & 0x8) == (GetWindowLong(panel, -20) & 0x8) ? "+" : "-";
+			}
+		}
+		finally
+		{
+			s.End();
+			Qa = was;
+			DestroyWindow(panel);
+		}
+		return (on == 0 && off == 0 && order == "++++", $"{on} pixels of it on the panel, {off} missing outside its corners, right behind it {order}");
 	}
 
 	// How much of a box from `from`, `length` long, reaches each place once it is blurred this wide.
@@ -213,6 +291,7 @@ internal sealed class PanelShadow
 
 	[DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int more, string kind, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint module, nint data);
 	[DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
+	[DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint which);
 	[DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int which);
 	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
 	[DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(nint window, nint to, ref Point at, ref Size size, nint from, ref Point source, uint key, ref Blend blend, uint flags);

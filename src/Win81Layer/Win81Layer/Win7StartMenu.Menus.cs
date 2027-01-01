@@ -484,6 +484,7 @@ public sealed partial class Win7StartMenu
         _childMenuOpen = true;
         _childCommandRan = false;
         Topmost = false;
+        (_glassOuter as RimBorder)?.ShadowFollows();
         if (!_qa)
         {
             try
@@ -567,6 +568,7 @@ public sealed partial class Win7StartMenu
         _focusFirstOnOpen = false;
         _childClosedTick = Environment.TickCount;
         Topmost = true;
+        (_glassOuter as RimBorder)?.ShadowFollows();
         // The arrow and the item menu's row stop being lit, unless they are the selection or under the mouse.
         if (wasPower && !ReferenceEquals(_sel, _powerArrow) && !_powerArrow.IsMouseOver)
         {

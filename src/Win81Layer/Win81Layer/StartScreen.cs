@@ -3216,7 +3216,8 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		}
 		lock (s._deferredIconGate)
 		{
-			if (s._deferredTileIconApps == null || !s._deferredTileIconApps.Remove(entry) || !s._iconRequests.Add(entry))
+			bool waits = (s._deferredTileIconApps?.Remove(entry) ?? false) | (s._deferredIconApps?.Remove(entry) ?? false);
+			if (!waits || !s._iconRequests.Add(entry))
 			{
 				return;
 			}
@@ -5979,7 +5980,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			{
 				return;
 			}
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Func<MessageBoxResult>)(() => System.Windows.MessageBox.Show(this, "Couldn't launch:\n" + error, name)), Array.Empty<object>());
+			AskWindow.Tell(name, "It could not be opened:\n" + error);
 		});
 	}
 
@@ -6026,7 +6027,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			{
 				return;
 			}
-			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Func<MessageBoxResult>)(() => System.Windows.MessageBox.Show("Couldn't launch:\n" + error, name)), Array.Empty<object>());
+			AskWindow.Tell(name, "It could not be opened:\n" + error);
 		});
 	}
 

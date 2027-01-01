@@ -33,12 +33,12 @@ internal static unsafe class EarlyShell
 				CloseHandle(other);
 				return;   // another supervisor already looks after the shell
 			}
-			if (CountOthers("Win81Layer.exe", GetCurrentProcessId()) > 0 || File.GetLastWriteTimeUtc(UnhealthyStamp()) > DateTime.UtcNow.AddMinutes(-15.0))
+			if (CountOthers(ProgramFile.Name, GetCurrentProcessId()) > 0 || CountOthers(ProgramFile.First, GetCurrentProcessId()) > 0 || File.GetLastWriteTimeUtc(UnhealthyStamp()) > DateTime.UtcNow.AddMinutes(-15.0))
 			{
 				return;   // a shell is up, or a recent start failed: the loop decides, with safe mode if needed
 			}
 			BootTimeline.Mark("early checks done");
-			Launch(Environment.ProcessPath!, "--autostart --managed");
+			Launch(ProgramFile.Here, "--autostart --managed");
 		}
 		catch (Exception ex)
 		{
@@ -138,13 +138,25 @@ internal static unsafe class EarlyShell
 		Walk(name, pid =>
 		{
 			uint its = 0u;
-			if (pid != me && (ProcessIdToSessionId(pid, &its) == 0 || its == session))
+			if (pid != me && (ProcessIdToSessionId(pid, &its) == 0 || its == session) && !IsHelper(pid))
 			{
 				n++;
 			}
 			return false;
 		});
 		return n;
+	}
+
+	// As ToolRun.Is, without making the runtime load more: the rescue page, a helper or a window with its own rights is no shell.
+	private static bool IsHelper(uint pid)
+	{
+		nint sign = OpenMutexW(SYNCHRONIZE, 0, ToolRun.Sign + pid);
+		if (sign != 0)
+		{
+			CloseHandle(sign);
+			return true;
+		}
+		return Marshal.GetLastSystemError() == 5;   // (there, with more rights than this one)
 	}
 
 	private static nint ExplorerToken()

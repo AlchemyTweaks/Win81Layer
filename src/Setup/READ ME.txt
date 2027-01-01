@@ -1,4 +1,4 @@
-ALCHEMY SHELL
+ALCHEMY LAUNCHER
 
 Install.cmd     installs it for you, or updates it. Windows asks for administrator rights once.
 Uninstall.cmd   takes it away and puts Windows back as it was.
@@ -20,3 +20,5 @@ delete the folder by hand: only the uninstaller tells Windows that its own progr
 
 If the shell does not come up well on a PC, the installation takes itself back.
 In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.
+Ctrl+Alt+Shift+R opens the rescue page, also on a black screen: it reads its choices aloud, and the
+numbers 1 to 7 are enough.

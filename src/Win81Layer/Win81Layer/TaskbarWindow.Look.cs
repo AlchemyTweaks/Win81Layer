@@ -17,7 +17,7 @@ public partial class TaskbarWindow
 
 	private static double IslandGap => Look.Premium ? 22.0 : 8.0;
 
-	private bool HasIslands => Look.Premium && _role != BarRole.Menu && _position is not ("Left" or "Right");
+	private bool HasIslands => Look.Premium && _role != BarRole.Menu && (_role == BarRole.One || !OnSide);
 
 	private void ApplyBarShape()
 	{
@@ -25,12 +25,13 @@ public partial class TaskbarWindow
 		bool premium = Look.Premium;
 		bool islands = HasIslands;
 		double head = Headroom;
-		double bar = TaskbarMetrics.BarHeight;
+		bool one = _role == BarRole.One, side = one && OnSide;
+		double bar = side ? HeightPx : TaskbarMetrics.BarHeight;
 		// the same step twice: from the window's edge to the island, and from the island to a tile
 		double step = bar >= 50.0 ? 4.0 : 3.0;
 		double islandRadius = bar >= 50.0 ? 15.0 : bar >= 44.0 ? 13.0 : 11.0;
 		double inset = step * 2.0;
-		if (_role == BarRole.Dock)
+		if (LikeDock)
 		{
 			islandRadius += 4.0;
 		}
@@ -38,8 +39,9 @@ public partial class TaskbarWindow
 		r["TB.TileMargin"] = !premium ? default : islands ? new Thickness(2.0, inset + head, 2.0, inset) : new Thickness(step, 2.0, step, 2.0);
 		r["TB.TileRadius"] = premium ? new CornerRadius(islandRadius - step) : default;
 		// in a dock the icon stands a little higher, over its dot
-		r["TB.TileLift"] = _role == BarRole.Dock && islands ? new Thickness(0.0, head, 0.0, 4.0) : default(Thickness);
+		r["TB.TileLift"] = !LikeDock || !islands ? default(Thickness) : !side ? new Thickness(0.0, head, 0.0, 4.0) : _position == "Left" ? new Thickness(4.0, 0.0, 0.0, 0.0) : new Thickness(0.0, 0.0, 4.0, 0.0);
 		Thickness lift = (Thickness)r["TB.TileLift"];
+		r["TB.FieldLift"] = new Thickness(0.0, head, 0.0, 0.0);   // (a field has no dot under it: the middle of the island)
 		r["TB.TaskMargin"] = new Thickness(10.0, lift.Top, 10.0, lift.Bottom);
 		r["TB.IndHeight"] = 3.0;
 		r["TB.GlyphMargin"] = !premium ? default : islands ? new Thickness(1.0, inset + head, 1.0, inset) : new Thickness(step, 1.0, step, 1.0);
@@ -61,13 +63,30 @@ public partial class TaskbarWindow
 		r["TB.StartInset"] = premium ? default : new Thickness(1.0, 0.0, 1.0, 0.0);
 		r["TB.ShowDesktop"] = premium ? Brushes.Transparent : Fz(Color.FromArgb(0x11, 0xFF, 0xFF, 0xFF));
 		r["TB.PopupEdge"] = premium ? Daylight.On ? Daylight.Rim : Look.Rim : Fz(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-		if (_role == BarRole.Dock && premium)
+		// upright, there is room for signs but not for words
+		bool upright = OnSide && _role != BarRole.Menu;
+		r["TB.Way"] = upright ? Orientation.Vertical : Orientation.Horizontal;
+		r["TB.Words"] = upright ? Visibility.Collapsed : Visibility.Visible;
+		r["TB.WordGap"] = upright ? default : new Thickness(5.0, 0.0, 0.0, 0.0);
+		if (upright)
+		{
+			r["TB.ToolbarPadding"] = new Thickness(0.0, 8.0, 0.0, 9.0);
+		}
+		r["TB.IndH"] = HorizontalAlignment.Center;
+		r["TB.IndV"] = VerticalAlignment.Bottom;
+		r["TB.IndO"] = Orientation.Horizontal;
+		r["TB.IndGap"] = new Thickness(3.0, 0.0, 0.0, 0.0);
+		if (LikeDock && premium)
 		{
 			// a round dot under an open app, two when it has more windows
 			r["TB.IndIdle"] = r["TB.IndActive"] = r["TB.IndMulti"] = r["TB.IndMultiActive"] = r["TB.UlIdle"] = r["TB.UlActive"] = 4.0;
 			r["TB.IndHeight"] = 4.0;
 			r["TB.IndRadius"] = new CornerRadius(2.0);
 			r["TB.IndMargin"] = r["TB.UlMargin"] = new Thickness(0.0, 0.0, 0.0, islands ? step + 3.0 : 3.0);
+			if (one)
+			{
+				ShapeOne(side, bar, step, inset, islandRadius - step, lift);
+			}
 		}
 		else if (_role == BarRole.Menu)
 		{
@@ -79,20 +98,20 @@ public partial class TaskbarWindow
 
 		Visibility shown = islands ? Visibility.Visible : Visibility.Collapsed;
 		AppIsland.Visibility = shown;
-		TrayIsland.Visibility = _role == BarRole.Dock ? Visibility.Collapsed : shown;
-		DockHit.Visibility = head > 0.0 ? Visibility.Visible : Visibility.Collapsed;
-		DockHit.Margin = new Thickness(-6.0, head, -6.0, 0.0);
+		TrayIsland.Visibility = LikeDock ? Visibility.Collapsed : shown;
+		DockHit.Visibility = head > 0.0 || one ? Visibility.Visible : Visibility.Collapsed;
+		DockHit.Margin = side ? new Thickness(0.0, -6.0, 0.0, -6.0) : new Thickness(-6.0, head, -6.0, 0.0);
 		BarEdgeLine.Visibility = premium ? Visibility.Collapsed : Visibility.Visible;
 		if (premium)
 		{
 			AppIsland.CornerRadius = TrayIsland.CornerRadius = new CornerRadius(islandRadius);
 			// the network panel draws its body on its content; the panel itself needs one too, or its edge line stands alone
 			NetworkFlyoutRoot.SetResourceReference(Border.BackgroundProperty, "TB.NetworkBackground");
-			AppIsland.Margin = _role == BarRole.Dock ? new Thickness(-6.0, step + head, -6.0, step) : new Thickness(2.0 - step, step, 2.0 - step, step);
+			AppIsland.Margin = side ? new Thickness(step, -6.0, step, -6.0) : LikeDock ? new Thickness(-6.0, step + head, -6.0, step) : new Thickness(2.0 - step, step, 2.0 - step, step);
 			// the strip to the right of the island stays the show-desktop corner; its width is the flyouts' distance from the edge
 			TrayIsland.Margin = new Thickness(-6.0, step, 6.0, step);
 			ShowDesktop.Width = 6.0;
-			ActionCenterBtn.Margin = islands ? new Thickness(0.0, 0.0, step, 0.0) : default;
+			ActionCenterBtn.Margin = islands && !one ? new Thickness(0.0, 0.0, step, 0.0) : default;
 			OverflowChevron.FontSize = _role == BarRole.Menu ? 10.0 : 12.0;
 			if (_role == BarRole.Menu)
 			{
@@ -105,6 +124,57 @@ public partial class TaskbarWindow
 				AppIsland.BorderThickness = default;
 				ActionCenterBtn.Margin = default;
 			}
+		}
+	}
+
+	// Everything on one island: Start, the search and the tray stand on the same line as the apps, which is a little off the
+	// middle to leave room for the dots, while what lights up under the mouse fills the island evenly. At a side of the screen
+	// the places are squares, and the dots lie towards the edge.
+	private void ShapeOne(bool side, double bar, double step, double inset, double round, Thickness lift)
+	{
+		ResourceDictionary r = base.Resources;
+		Thickness tray;
+		if (side)
+		{
+			bool left = _position == "Left";
+			double pad = (Place - 4.0 - BarIcon) * 0.5, dot = step + 3.0 - (bar - Place) * 0.5;
+			r["TB.BarHeight"] = Place;
+			r["TB.TileMargin"] = new Thickness((Place - bar) * 0.5 + inset);
+			r["TB.TaskMargin"] = new Thickness(lift.Left + pad, 0.0, lift.Right + pad, 0.0);
+			r["TB.IndMargin"] = r["TB.UlMargin"] = left ? new Thickness(dot, 0.0, 0.0, 0.0) : new Thickness(0.0, 0.0, dot, 0.0);
+			r["TB.IndH"] = r["TB.UlAlign"] = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+			r["TB.IndV"] = VerticalAlignment.Center;
+			r["TB.IndO"] = Orientation.Vertical;
+			r["TB.IndGap"] = new Thickness(0.0, 3.0, 0.0, 0.0);
+			tray = new Thickness(inset - lift.Left, 1.0, inset - lift.Right, 1.0);
+		}
+		else
+		{
+			r["TB.BarHeight"] = HeightPx;
+			tray = new Thickness(1.0, inset, 1.0, inset - lift.Bottom);
+		}
+		r["TB.GlyphMargin"] = r["TB.TileMargin"];
+		r["TB.GlyphRadius"] = new CornerRadius(round);
+		r["TB.StartInset"] = lift;
+		TaskHost.Width = side ? Place : double.NaN;
+		TrayRoot.Margin = lift;
+		TrayRoot.Resources["TB.GlyphMargin"] = tray;
+		TrayRoot.Resources["TB.GlyphRadius"] = new CornerRadius(round - 1.0);
+		double line = bar - 2.0 * inset - 8.0;
+		foreach (Border split in new[] { _split, _splitTray })
+		{
+			(split.Width, split.Height) = side ? (line, 1.0) : (1.0, line);
+			split.Margin = side ? new Thickness(0.0, 6.0, 0.0, 6.0) : new Thickness(6.0, 0.0, 6.0, 0.0);
+			split.VerticalAlignment = VerticalAlignment.Center;
+			split.HorizontalAlignment = HorizontalAlignment.Center;
+		}
+		if (!side)
+		{
+			_split.Margin = new Thickness(6.0, lift.Top, 6.0, lift.Bottom);
+		}
+		else
+		{
+			_split.Margin = new Thickness(lift.Left, 6.0, lift.Right, 6.0);
 		}
 	}
 
@@ -128,17 +198,17 @@ public partial class TaskbarWindow
 		Brush fill = Look.Body(body, alpha);
 		base.Resources["TB.Island"] = kind == "None" ? Brushes.Transparent : fill;
 		AppIsland.BorderBrush = TrayIsland.BorderBrush = kind == "None" ? Brushes.Transparent : day ? Daylight.Rim : Look.Rim;
-		Size whole = new Size(System.Math.Max(1.0, base.ActualWidth), HeightPx);
+		Size whole = _role == BarRole.One && OnSide ? new Size(HeightPx, System.Math.Max(1.0, base.ActualHeight)) : new Size(System.Math.Max(1.0, base.ActualWidth), HeightPx);
 		AppIsland.SetGlass(glass?.Image, whole);
 		TrayIsland.SetGlass(glass?.Image, whole);
 		// without a body the symbols and the clock need an edge of their own on the picture
 		TrayRoot.Effect = kind != GlassBack.NoneId ? null : day ? OnBrightPicture : OnPicture;
-		if (_role == BarRole.Menu)
+		if (_role is BarRole.Menu or BarRole.One)
 		{
 			LeftCluster.Effect = TrayRoot.Effect;
 		}
 		// beside a dock, and between islands that lie on a window, the mouse reaches what is under them
-		base.Background = Headroom > 0.0 || (_noStrip && HasIslands) ? Brushes.Transparent : HasIslands || _role == BarRole.Menu ? Look.HitOnly : fill;
+		base.Background = Headroom > 0.0 || _role == BarRole.One || (_noStrip && HasIslands) ? Brushes.Transparent : HasIslands || _role == BarRole.Menu ? Look.HitOnly : fill;
 		base.Resources["TB.Lift1"] = base.Resources["TB.ClockHover"] = Lift(1, day);
 		base.Resources["TB.Lift2"] = Lift(2, day);
 		base.Resources["TB.Lift3"] = base.Resources["TB.ToolbarPressed"] = Lift(3, day);
@@ -152,12 +222,18 @@ public partial class TaskbarWindow
 		{
 			// the icon itself answers the mouse, and in a dock the dot tells which app is in front
 			base.Resources["TB.BtnHover"] = Brushes.Transparent;
-			if (_role == BarRole.Dock)
+			if (LikeDock)
 			{
 				base.Resources["TB.BtnActive"] = Brushes.Transparent;
 				base.Resources["TB.BtnPressed"] = Brushes.Transparent;
 				base.Resources["TB.GlyphHover"] = base.Resources["TB.GlyphPressed"] = Brushes.Transparent;
 			}
+		}
+		if (_role == BarRole.One)
+		{
+			TrayRoot.Resources["TB.GlyphHover"] = Lift(1, day);
+			TrayRoot.Resources["TB.GlyphPressed"] = Lift(3, day);
+			_split.Background = _splitTray.Background = Lift(3, day);
 		}
 	}
 
@@ -166,7 +242,12 @@ public partial class TaskbarWindow
 	{
 		System.Drawing.Rectangle monitor = SettingsStore.ReadOnlyDiagnostics ? new System.Drawing.Rectangle(0, 0, 1920, 1080) : (_screen ?? System.Windows.Forms.Screen.PrimaryScreen!).Bounds;
 		int thick = (int)System.Math.Round(HeightPx * (SettingsStore.ReadOnlyDiagnostics ? 1.0 : DpiScale()));
-		System.Drawing.Rectangle strip = new System.Drawing.Rectangle(monitor.X, _position == "Top" ? monitor.Y : monitor.Bottom - thick, monitor.Width, thick);
+		System.Drawing.Rectangle strip = _position switch
+		{
+			"Left" => new System.Drawing.Rectangle(monitor.X, monitor.Y, thick, monitor.Height),
+			"Right" => new System.Drawing.Rectangle(monitor.Right - thick, monitor.Y, thick, monitor.Height),
+			_ => new System.Drawing.Rectangle(monitor.X, _position == "Top" ? monitor.Y : monitor.Bottom - thick, monitor.Width, thick)
+		};
 		return GlassBack.ForBar(monitor, strip, body, kind, () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (System.Action)OnBarGlass));
 	}
 
@@ -285,8 +366,7 @@ public partial class TaskbarWindow
 		_tray.SetNetwork(up: true, wifi: false);
 		TrayPanel.Visibility = Visibility.Visible;
 		System.DateTime sample = new System.DateTime(2026, 12, 25, 18, 30, 0);
-		ClockTime.Text = ClockFormat.Short(sample);
-		ClockDate.Text = sample.ToString(ClockDateFormat);
+		TellTime(sample);
 		FrameworkElement root = (FrameworkElement)base.Content;
 		for (int pass = 0; pass < 4; pass++)
 		{

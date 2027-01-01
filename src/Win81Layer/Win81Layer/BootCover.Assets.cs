@@ -159,7 +159,7 @@ internal static partial class BootCover
 		sb.Append(monitorKey).Append('|').Append(enabled).Append('|').Append(TaskbarWindow.ThemeSignature(s));
 		sb.Append('|').Append(FileStamp(TaskbarTheme.WallpaperPath()));
 		sb.Append('|').Append(DarkRest.IsOn);
-		sb.Append('|').Append(s.TaskbarSize).Append('|').Append(s.TaskbarAlignment).Append('|').Append(s.TaskbarPosition).Append('|').Append(s.TaskbarAutoHide).Append('|').Append(s.MenuBar).Append('|').Append(s.StartLogo);
+		sb.Append('|').Append(s.TaskbarSize).Append('|').Append(s.TaskbarAlignment).Append('|').Append(s.TaskbarPosition).Append('|').Append(s.TaskbarAutoHide).Append('|').Append(s.MenuBar).Append('|').Append(s.BarsJoined).Append('|').Append(s.StartLogo);
 		foreach (PinnedApp pin in TaskbarPins.Load())
 		{
 			sb.Append('|').Append(pin.LaunchPath);

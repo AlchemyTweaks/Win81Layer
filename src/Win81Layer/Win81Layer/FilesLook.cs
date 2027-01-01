@@ -19,12 +19,21 @@ internal sealed class FilesLook
 
 	internal readonly bool Dark, Glass;
 
-	internal readonly Brush Page, Plain, Strip, Ink, Ink2, Row, Picked, PickedInk, PickedInk2, PickedFar, Line, Stripe, Accent, Bar, Side, SideInk, SideInk2, SideHover, SidePicked, SidePickedInk, Field, FieldEdge, Drop;
+	internal readonly Brush Page, Plain, Strip, Ink, Ink2, Row, Picked, PickedInk, PickedInk2, PickedFar, Line, Stripe, Accent, Bar, Side, SideInk, SideInk2, SideHover, SidePicked, SidePickedInk, Sign, Field, FieldEdge, Drop;
 
 	// The pieces of glass that lie on a Mac's window: their body, their rim (light from above), and the one that is chosen.
 	internal readonly Brush Glassy = Brushes.Transparent, Rim = Brushes.Transparent, Lifted = Brushes.Transparent, Sunk = Brushes.Transparent;
 
 	internal readonly Pen? RowEdge, PickedEdge, FarEdge;
+
+	internal readonly Brush Net;   // the frame that is drawn over free space to choose what it touches
+
+	internal readonly Pen NetEdge;
+
+	internal readonly Pen? SignPen;
+
+	// The real pictures of the places at the side, and not signs: always in the styles of Windows, by choice on a Mac.
+	internal bool SidePictures => !Mac || SettingsStore.FastSnapshot.FilesSideSigns == "Pictures";
 
 	internal readonly Pen Hair, DropEdge;
 
@@ -76,6 +85,18 @@ internal sealed class FilesLook
 		return g;
 	}
 
+	// The edge of a piece of glass: it catches the light at the upper left, and what has gone through it at the lower right.
+	private static Brush Gleam()
+	{
+		LinearGradientBrush g = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(1.0, 1.0) };
+		foreach ((double at, byte a) in new (double, byte)[] { (0.0, 0x74), (0.28, 0x2A), (0.68, 0x14), (1.0, 0x4A) })
+		{
+			g.GradientStops.Add(new GradientStop(Color.FromArgb(a, 0xFF, 0xFF, 0xFF), at));
+		}
+		g.Freeze();
+		return g;
+	}
+
 	internal FilesLook(StyleKind kind, bool glass)
 	{
 		Kind = kind;
@@ -100,10 +121,10 @@ internal sealed class FilesLook
 		Plain = Page;
 		if (kind == StyleKind.Mac && Glass && WindowGlass.Whole && Page is SolidColorBrush flat)
 		{
-			Page = WindowGlass.Tint(flat.Color, Pal.Ink2);
+			Page = WindowGlass.Tint(flat.Color, Pal.Ink2, page: true);
 		}
 		Strip = Pal.HighContrast || Pal.Rest ? Pal.Page : Solid(kind == StyleKind.Windows7 ? Dark ? Hex(0x2A323D) : Hex(0xC3D6EC) : Dark ? Hex(0x181818) : Hex(0xE4E4E4));
-		Accent = Pal.ToggleOn;
+		Accent = Sign = Pal.ToggleOn;
 		Line = Pal.Separator;
 		Hair = Of(Line);
 		Stripe = kind == StyleKind.Mac && !Pal.HighContrast ? Wash(0x07) : Brushes.Transparent;
@@ -117,6 +138,7 @@ internal sealed class FilesLook
 		(Field, FieldEdge) = (Pal.Field, Pal.CardBorder);
 		Drop = Tone(0x30);
 		DropEdge = Of(Tone(0xFF), 1.5);
+		(Net, NetEdge) = (Drop, Of(Accent));
 		if (Pal.HighContrast)
 		{
 			(Picked, PickedInk, PickedInk2, PickedFar, Bar) = (SystemColors.HighlightBrush, SystemColors.HighlightTextBrush, SystemColors.HighlightTextBrush, SystemColors.HighlightBrush, Pal.Page);
@@ -127,6 +149,7 @@ internal sealed class FilesLook
 		switch (kind)
 		{
 		case StyleKind.Mac:
+			(Net, NetEdge) = (Wash(0x1C), Of(Wash(0x66)));
 			Picked = Pal.Selected;
 			PickedInk = Pal.SelectedInk ?? Brushes.White;
 			PickedInk2 = PickedInk;
@@ -135,9 +158,18 @@ internal sealed class FilesLook
 			Side = Glass ? WindowGlass.Tint(Pal.RailColor, Pal.RailInk2) : Pal.Rail;
 			(SideInk, SideInk2) = (Pal.RailInk, Pal.RailInk2);
 			SidePicked = Wash(0x20);
-			Glassy = Solid(Dark ? Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF));
+			Glassy = Solid(Dark ? Color.FromArgb(Glass ? (byte)0x1A : (byte)0x12, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF));
 			Lifted = Solid(Dark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF));
 			Rim = Pal.Rest ? Line : Fall(Dark ? Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00), Dark ? Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2C, 0x00, 0x00, 0x00));
+			// a Mac's signs are blue, unless the user's own colour is a clear one
+			Color sign = Pal.Rest || Clear(tone) ? tone : Dark ? Hex(0x4AA3FF) : Hex(0x0A6FE8);
+			Sign = Solid(sign);
+			if (Dark && Glass && !Pal.Rest)
+			{
+				Sign = Solid(HubPalette.UntilContrast(sign, Hex(0x606060), 2.7, darker: false));   // (seen over a white page behind the glass too)
+				Rim = Gleam();
+			}
+			SignPen = FilesSigns.PenOf(Sign);
 			Sunk = Dark ? Glassy : Solid(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
 			Field = Glassy;
 			FieldEdge = Rim;
@@ -183,6 +215,12 @@ internal sealed class FilesLook
 			(Round, RowH, SideRowH, HeadH) = (3.0, 22.0 - Close, 24.0 - Close, 25.0);
 			break;
 		}
+	}
+
+	private static bool Clear(Color c)
+	{
+		int most = Math.Max(c.R, Math.Max(c.G, c.B)), least = Math.Min(c.R, Math.Min(c.G, c.B));
+		return most >= 0x90 && most - least > most * 0.55;
 	}
 
 	private static Color Mix(Color c, bool dark, double share)
@@ -316,6 +354,22 @@ internal sealed class FilesButton : Button
 	{
 		base.OnIsPressedChanged(e);
 		InvalidateVisual();
+		if (_look.Mac && Motion.AllowPress)
+		{
+			_give ??= new Spring(1.0, 0.24, 0.52, 0.002);
+			_give.Target = IsPressed ? 0.86 : 1.0;
+			RenderTransformOrigin = new Point(0.5, 0.5);
+			Frames.Run(Gives);
+		}
+	}
+
+	private Spring? _give;
+
+	private bool Gives(double dt)
+	{
+		bool more = _give!.Step(dt) && IsVisible;
+		RenderTransform = _give.Value == 1.0 || !more && !IsPressed ? null : new ScaleTransform(_give.Value, _give.Value);
+		return more;
 	}
 
 	protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
@@ -366,7 +420,7 @@ internal sealed class FilesButton : Button
 			dc.PushOpacity(0.36);
 		}
 		double x = Side, part = (_signDrawn != null ? 18.0 : 0.0) + (_wordDrawn != null ? _wordDrawn.Width + (_signDrawn != null ? 7.0 : 0.0) : 0.0) + (_arrow != null && !Filled ? 13.0 : 0.0);
-		x = Math.Max(x, Math.Round((w - part) / 2.0));
+		x = _wordDrawn == null && _arrow == null ? (w - part) / 2.0 : Math.Max(x, Math.Round((w - part) / 2.0));   // (a sign alone stands in the middle, however narrow its button is)
 		if (_signDrawn != null)
 		{
 			_signDrawn.Draw(dc, Math.Round(x + (18.0 - _signDrawn.Width) / 2.0), Math.Round((h - _signDrawn.Height) / 2.0));

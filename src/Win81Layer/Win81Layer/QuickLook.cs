@@ -16,7 +16,7 @@ namespace Win81Layer;
 internal static class QuickLook
 {
 	// On by itself with the menu bar (the macOS style); the choice in PC settings goes before that.
-	internal static bool On => QaOn ?? (SettingsStore.FastSnapshot is AppSettings s && (s.QuickLook ?? TaskbarWindow.WantsMenuBar(s)));
+	internal static bool On => QaOn ?? (SettingsStore.Peek() is AppSettings s && (s.QuickLook ?? TaskbarWindow.WantsMenuBar(s)));
 
 	internal static bool? QaOn;
 

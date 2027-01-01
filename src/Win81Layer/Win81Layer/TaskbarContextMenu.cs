@@ -75,6 +75,18 @@ public static class TaskbarContextMenu
 			ctx.Items.Add(Check("Always show this bar", SettingsStore.FastSnapshot.MenuBarStays, TaskbarWindow.KeepMenuBar));
 			ctx.Items.Add(Sep());
 		}
+		if (Look.Premium && TaskbarWindow.WantsMenuBar(SettingsStore.FastSnapshot))
+		{
+			ctx.Items.Add(Check("One bar for everything", SettingsStore.FastSnapshot.BarsJoined, TaskbarWindow.Join));
+			if (owner is { Role: BarRole.One })
+			{
+				string at = SettingsStore.FastSnapshot.TaskbarPosition;
+				MenuItem where = Sub("Place on the screen", 0xE7C5, PositionRadio("Bottom", at), PositionRadio("Top", at), PositionRadio("Left", at), PositionRadio("Right", at));
+				MakeRadioGroup(where);
+				ctx.Items.Add(where);
+			}
+			ctx.Items.Add(Sep());
+		}
 		ctx.Items.Add(SystemToolsSub());
 		ctx.Items.Add(Leaf("Settings", 0xE713, delegate
 		{
@@ -1276,6 +1288,16 @@ public static class TaskbarContextMenu
 	}
 
 	internal static void RunDialog()
+	{
+		if (SettingsStore.FastSnapshot.OwnRun && Application.Current is { } app)
+		{
+			app.Dispatcher.BeginInvoke((Action)RunWindow.Open);
+			return;
+		}
+		WindowsRun();
+	}
+
+	internal static void WindowsRun()
 	{
 		ShellLaunch.Run(delegate
 		{
