@@ -198,7 +198,7 @@ internal static class FileContextMenu
 			menu.Opened += delegate { OpenWithMenu.Fill(with, capture().Path); };
 			menu.Items.Add(Only(t => FileVerbs.IsBatch(t.Path), Row("Run as administrator", 0xEA18, t => FileShell.RunAsAdmin(t.Path))));
 			menu.Items.Add(Only(t => FileVerbs.IsPowerShell(t.Path), Row("Run with PowerShell", 0xE756, t => FileVerbs.RunPowerShell(t.Path))));
-			menu.Items.Add(Only(t => FileVerbs.IsText(t.Path), Row("Edit in Notepad", 0xE70F, t => FileVerbs.EditInNotepad(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsText(t.Path), Row(FileVerbs.EditsInNotes ? "Edit in Notes" : "Edit in Notepad", 0xE70F, t => FileVerbs.EditInNotepad(t.Path))));
 			menu.Items.Add(Only(t => FileVerbs.IsPicture(t.Path), Row("Set as wallpaper", 0xE91B, t => FileVerbs.SetWallpaper(t.Path))));
 			menu.Items.Add(Only(t => FileVerbs.IsDiscImage(t.Path), Row("Mount as a drive", 0xE958, t => FileVerbs.Mount(t.Path))));
 		}

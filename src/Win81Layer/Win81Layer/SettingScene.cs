@@ -80,6 +80,10 @@ internal sealed record Scene
 
 	internal bool PaleTitle { get; init; }
 
+	internal bool WinButtons { get; init; }   // the window of another program: Windows' own buttons
+
+	internal bool OnlyTitle { get; init; }    // glass in its title bar only
+
 	internal double Tint { get; init; } = 0.55;
 
 	internal StyleKind? Files { get; init; }
@@ -811,6 +815,10 @@ internal static class SceneArt
 		Box(dc, Sheet(s, s.Glass), w.X, w.Y, w.Width, w.Height, r, full ? null : P(s.Dark ? B(0xFFFFFF, 0.2) : B(0x000000, 0.12), 0.6));
 		double head = 9.0 + s.ButtonSize;
 		dc.PushClip(new RectangleGeometry(w, r, r));
+		if (s.OnlyTitle)
+		{
+			Box(dc, s.Dark ? B(0x1D1E22) : B(0xFFFFFF), w.X, w.Y + head + 1.0, w.Width, w.Height - head - 1.0);
+		}
 		if (s.PaleTitle)
 		{
 			Box(dc, B(0xFFFFFF), w.X, w.Y, w.Width, head + 1.0);
@@ -820,7 +828,7 @@ internal static class SceneArt
 			Box(dc, s.Style == StyleKind.Windows81 ? B(accent) : s.Dark ? B(0x3B5A82, s.Tint + 0.15) : B(0x7FA9DC, s.Tint + 0.15), w.X, w.Y, w.Width, head + 1.0);
 		}
 		dc.Pop();
-		Buttons(dc, s, s.Style, w, head);
+		Buttons(dc, s, s.WinButtons ? StyleKind.Windows11 : s.Style, w, head);
 		Brush line = s.Dark ? B(0xFFFFFF, 0.2) : B(0x000000, 0.16);
 		double x = w.X + 8.0, y = w.Y + head + 8.0;
 		Box(dc, B(accent), x, y, Math.Min(38.0, w.Width * 0.34), 4.0, r > 0.0 ? 2.0 : 0.0);

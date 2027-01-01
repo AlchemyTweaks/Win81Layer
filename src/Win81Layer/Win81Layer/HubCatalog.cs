@@ -611,6 +611,8 @@ internal static class HubCatalog
 			R("pointers.folder", "Pointers", "Your own pointer sets", "Δικά σας σετ δεικτών", "pointers folder cur ani cursor|φάκελος δείκτες κέρσορες", Bt),
 			R("pointers.scheme", "Pointers", "Pointer style", "Στυλ δείκτη", "cursor scheme alchemy windows 8.1|σχήμα κέρσορα", Ch),
 			R("frames.mode", "Mode", "Composition mode", "Λειτουργία σύνθεσης", "aero glass flat native|γυαλί επίπεδο", Cu),
+			R("frames.others", "Windows of other programs", "Other programs follow the style", "Και τα άλλα προγράμματα στο στυλ", "title bars borders corners dwm glass mica acrylic all windows frame colour|γραμμές τίτλου πλαίσια γωνίες γυαλί όλα τα παράθυρα", Tg),
+			R("frames.leave", "Windows of other programs", "Programs left alone", "Προγράμματα που μένουν ως έχουν", "except exclude title bars|εξαιρέσεις γραμμές τίτλου", Bt),
 			R("frames.buttons", "Options", "Close, minimize and enlarge", "Κλείσιμο, ελαχιστοποίηση και μεγέθυνση", "window buttons traffic lights left right side mac|κουμπιά παραθύρων δεξιά αριστερά θέση", Ch),
 			R("frames.buttonsize", "Options", "Size of the window buttons", "Μέγεθος των κουμπιών των παραθύρων", "close minimize enlarge larger bigger traffic lights mac|κλείσιμο ελαχιστοποίηση μεγαλύτερα κουμπιά", Ch),
 			R("frames.transparency", "Options", "Transparency effects", "Εφέ διαφάνειας", "glass translucent|διαφάνεια", Tg),
@@ -747,9 +749,10 @@ internal static class HubCatalog
 			R("programs.run", "For the PC", "Run", "Εκτέλεση", "win+r run dialog command open program|εκτέλεση εντολή άνοιγμα προγράμματος", Tg),
 			R("programs.about", "For the PC", "About Windows", "Πληροφορίες για τα Windows", "winver version about build|έκδοση πληροφορίες", Tg),
 			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
-			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo|μητρώο κλειδιά τιμές", Bt),
-			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx|πολιτική ομάδας πολιτικές", Bt),
-			R("programs.advanced", "Advanced", "Use them in place of Windows' own", "Στη θέση των εργαλείων των Windows", "regedit gpedit replace|μητρώο πολιτικές αντικατάσταση", Tg),
+			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
+			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
+			R("programs.outside", "When it was not the launcher that was asked", "Our programs everywhere", "Τα δικά μας προγράμματα παντού", "edit with notepad default replace system wide calculator key|επεξεργασία με σημειωματάριο αντικατάσταση παντού", Tg),
+			R("programs.kinds", "When it was not the launcher that was asked", "What opens a kind of file", "Τι ανοίγει κάθε είδος αρχείου", "default apps file types associations txt jpg mp4|προεπιλεγμένες εφαρμογές τύποι αρχείων", Bt),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),

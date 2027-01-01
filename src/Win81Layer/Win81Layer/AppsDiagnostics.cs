@@ -145,6 +145,8 @@ internal static partial class AppsDiagnostics
 		["reg"] = RegDiagnostics.Run,
 		["pol"] = PolDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
+		["frames"] = OtherFramesDiagnostics.Run,
+		["outside"] = OwnOutsideDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 

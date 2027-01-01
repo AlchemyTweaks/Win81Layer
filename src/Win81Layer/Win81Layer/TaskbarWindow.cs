@@ -2913,6 +2913,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				QueueRefresh(prompt: true);
 				if (_isPrimary)
 				{
+					if ((nint)wParam == 1)
+					{
+						OtherFrames.Came(lParam);   // (before it is drawn for the first time)
+					}
 					QueueTrayScan();
 					Habits.WindowsChanged();
 				}

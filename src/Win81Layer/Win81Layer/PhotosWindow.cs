@@ -25,6 +25,8 @@ internal sealed partial class PhotosWindow : SmallApp
 {
 	private static readonly HashSet<string> Known = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".ico", ".webp", ".heic", ".heif", ".avif", ".jxl", ".jxr", ".wdp", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".raf", ".pef", ".srw" };
 
+	internal static IEnumerable<string> Kinds => Known;
+
 	internal static bool CanShow(string path) => Known.Contains(Path.GetExtension(path));
 
 	internal static string Taken => Path.Combine(Environment.SystemDirectory, "mspaint.exe");

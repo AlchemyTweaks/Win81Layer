@@ -271,6 +271,7 @@ internal static class FilesOnly
 		{
 			Native = done;
 			Serve();
+			OwnOutside.Serve();   // (or for the one that opens a text: Windows does not say which)
 		});
 		serve.SetApartmentState(ApartmentState.MTA);
 		serve.Start();
@@ -281,11 +282,13 @@ internal static class FilesOnly
 		{
 			Stop();
 		}
+		OwnOutside.Stop();
 		try
 		{
 			if (!Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName).Any(p => p.Id != Environment.ProcessId))
 			{
 				Remove();
+				OwnOutside.Leave();
 			}
 		}
 		catch
@@ -296,9 +299,14 @@ internal static class FilesOnly
 
 	internal static ManualResetEventSlim? Native;
 
+	// other: what it does with the files instead (OwnOutside); null: it opens folders.
 	[ComVisible(true)]
-	private sealed class Factory : IClassFactory
+	internal sealed class Factory : IClassFactory
 	{
+		private readonly Action<List<string>>? _other;
+
+		internal Factory(Action<List<string>>? other = null) => _other = other;
+
 		public int CreateInstance(IntPtr outer, ref Guid iid, out IntPtr made)
 		{
 			made = IntPtr.Zero;
@@ -306,7 +314,7 @@ internal static class FilesOnly
 			{
 				return unchecked((int)0x80040110);
 			}
-			IntPtr one = Marshal.GetIUnknownForObject(new OpenIt());
+			IntPtr one = Marshal.GetIUnknownForObject(new OpenIt(_other));
 			int hr = Marshal.QueryInterface(one, in iid, out made);
 			Marshal.Release(one);
 			return hr;
@@ -319,7 +327,11 @@ internal static class FilesOnly
 	[ComVisible(true)]
 	private sealed class OpenIt : IExecuteCommand, IObjectWithSelection, IInitializeCommand, IObjectWithSite
 	{
+		private readonly Action<List<string>>? _other;
+
 		private IShellItemArray? _what;
+
+		internal OpenIt(Action<List<string>>? other) => _other = other;
 
 		public int SetKeyState(uint state) => 0;
 
@@ -367,6 +379,11 @@ internal static class FilesOnly
 				{
 					_what!.GetItemAt(i, out IShellItem item);
 					places.Add(NameOf(item));
+				}
+				if (_other != null)
+				{
+					_other(places);
+					return 0;
 				}
 				if (Native != null)
 				{
@@ -489,13 +506,13 @@ internal static class FilesOnly
 	// ----- Windows' faces
 
 	[DllImport("ole32.dll")]
-	private static extern int CoRegisterClassObject(ref Guid id, [MarshalAs(UnmanagedType.IUnknown)] object factory, uint context, uint flags, out uint cookie);
+	internal static extern int CoRegisterClassObject(ref Guid id, [MarshalAs(UnmanagedType.IUnknown)] object factory, uint context, uint flags, out uint cookie);
 
 	[DllImport("ole32.dll")]
-	private static extern int CoRevokeClassObject(uint cookie);
+	internal static extern int CoRevokeClassObject(uint cookie);
 
 	[DllImport("ole32.dll")]
-	private static extern int CoIncrementMTAUsage(out IntPtr cookie);
+	internal static extern int CoIncrementMTAUsage(out IntPtr cookie);
 
 	[DllImport("shell32.dll")]
 	private static extern int SHGetIDListFromObject([MarshalAs(UnmanagedType.IUnknown)] object item, out IntPtr list);
@@ -507,7 +524,7 @@ internal static class FilesOnly
 	private static extern int GetClassName(IntPtr h, StringBuilder name, int room);
 
 	[ComImport, Guid("00000001-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-	private interface IClassFactory
+	internal interface IClassFactory
 	{
 		[PreserveSig] int CreateInstance(IntPtr outer, ref Guid iid, out IntPtr made);
 

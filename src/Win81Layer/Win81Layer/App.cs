@@ -2084,6 +2084,7 @@ public partial class App : System.Windows.Application
 						throw new InvalidOperationException(recovery.Message);
 					}
 					FilesOnly.Remove();
+					OwnOutside.Leave();
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -3321,13 +3322,14 @@ public partial class App : System.Windows.Application
 		});
 		// Alchemy "auto" follows light/dark mode; the handler ignores every other setting.
 		ShellTheme.Changed += PointerScheme.OnThemeChanged;
-		ShellTheme.Changed += delegate { Widgets.LooksChanged(); ActionCenter.ThemeChanged(); };
+		ShellTheme.Changed += delegate { Widgets.LooksChanged(); ActionCenter.ThemeChanged(); OtherFrames.Follow(); };
 		TaskbarWorkArea.RecoverFromUncleanExit();
 		BootTimeline.Mark("work-area recover");
 		Task.Run((Action)DwmBlurGlassBridge.EnsureOnDemandAutostartPolicy);
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
 			DesktopComposition.Resume();
+			OtherFrames.Begin();
 			BootTimeline.Mark("composition applied");
 		}, (DispatcherPriority)4, Array.Empty<object>());
 		// The bars come first, synchronously and with no dispatcher turn in between: nothing queued can run until OnStartup
@@ -5034,6 +5036,7 @@ public partial class App : System.Windows.Application
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
+		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
 		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }
@@ -6061,8 +6064,10 @@ public partial class App : System.Windows.Application
 		if (!_sessionEnding)
 		{
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
+			try { if (!_restarting) { OtherFrames.PutBack(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }
+			try { if (!_restarting) { OwnOutside.Leave(); } } catch (Exception ex8) { Logger.Log("texts to Windows failed: " + ex8.Message); }
 			try { NativeShell.ResumeShellHosts(); } catch (Exception ex2) { Logger.Log("ResumeShellHosts failed: " + ex2.Message); }
 			bool barsComeBack = _restarting && SettingsStore.FastSnapshot.TaskbarEnabled;   // then Windows' own bar does not show in between
 			try { _taskbar?.Deactivate(barsComeBack); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }

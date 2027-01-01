@@ -404,6 +404,12 @@ public sealed class AppSettings
 	// "Task Manager" in the menus and Ctrl+Shift+Esc open the launcher's own Activity window.
 	public bool OwnTaskManager { get; set; } = true;
 
+	// The title bars and edges of other programs' windows: "" as Windows has them, "Style" in the manner of the chosen style; and the
+	// programs that are left alone (file names, with ;).
+	public string OtherFrames { get; set; } = "";
+
+	public string OtherFramesNot { get; set; } = "";
+
 	// The launcher's own Run window for Win+R, the menus and search.
 	public bool OwnRun { get; set; } = true;
 
@@ -421,6 +427,12 @@ public sealed class AppSettings
 
 	// (the registry and the policies in place of regedit and gpedit.msc; they open from their page either way)
 	public bool OwnAdvanced { get; set; }
+
+	// (which of them, one by one: reg;pol;svc;tsk. Null: all, as OwnAdvanced says)
+	public string? OwnTools { get; set; }
+
+	// Ours also for "Edit" in the menus of Windows, for the calculator key and in Windows' page of default programs (OwnOutside).
+	public bool OwnOutside { get; set; }
 
 	// "Control Panel" opens the page of it in PC settings, at once; Windows' own is one click away there.
 	public bool OwnControlPanel { get; set; } = true;

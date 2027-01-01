@@ -26,9 +26,21 @@ internal static class OwnApps
 		// (the programs "Photos" and "Media Player" themselves, opened without a file, stay Windows' own: they show a collection)
 		new App("photos", s => s.OwnPhotos, Array.Empty<string>(), Array.Empty<string>(), null, PhotosWindow.CanShow, PhotosWindow.Open, new[] { "Microsoft.Windows.Photos_", "PhotoViewer.dll" }),
 		new App("play", s => s.OwnPlayer, Array.Empty<string>(), Array.Empty<string>(), null, PlayFacts.Known, p => PlayWindow.Open(p), new[] { "Microsoft.ZuneMusic_", "Microsoft.ZuneVideo_", "wmplayer.exe" }),
-		new App("reg", s => s.OwnAdvanced ? OwnUse.Instead : OwnUse.Off, new[] { "regedit" }, Array.Empty<string>(), () => RegWindow.Open()),
-		new App("pol", s => s.OwnAdvanced ? OwnUse.Instead : OwnUse.Off, new[] { "gpedit.msc" }, Array.Empty<string>(), () => PolWindow.Open()),
+		new App("reg", s => Tool(s, "reg"), new[] { "regedit" }, Array.Empty<string>(), () => RegWindow.Open()),
+		new App("pol", s => Tool(s, "pol"), new[] { "gpedit.msc" }, Array.Empty<string>(), () => PolWindow.Open()),
 	};
+
+	internal static readonly string[] Tools = { "reg", "pol", "svc", "tsk" };
+
+	internal static bool ToolOn(AppSettings s, string id) => s.OwnTools is { } some ? some.Split(';').Contains(id) : s.OwnAdvanced;
+
+	private static OwnUse Tool(AppSettings s, string id) => ToolOn(s, id) ? OwnUse.Instead : OwnUse.Off;
+
+	internal static void SetTool(AppSettings s, string id, bool on)
+	{
+		s.OwnTools = string.Join(';', Tools.Where(t => t == id ? on : ToolOn(s, t)));
+		s.OwnAdvanced = s.OwnTools.Length > 0;
+	}
 
 	// These do something when they are opened; they are never only shown.
 	private static readonly HashSet<string> Doers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msc", ".reg", ".scr", ".lnk", ".url", ".cpl", ".hta", ".inf", ".pif", ".appref-ms", ".html", ".htm", ".xhtml", ".svg" };

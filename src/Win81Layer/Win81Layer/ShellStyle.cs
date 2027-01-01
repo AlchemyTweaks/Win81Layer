@@ -189,6 +189,7 @@ internal sealed class WindowButtons : StackPanel
 		FilesWindow.Restyle();
 		ActivityWindow.Restyle();
 		SmallApp.Restyle();
+		OtherFrames.Follow();
 		PcSettingsWindow.Redress();
 		Win81Window.RefreshAllAccents();
 	}

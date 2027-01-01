@@ -45,6 +45,7 @@ internal static class PutAllBack
 		Step("folders open in File Explorer", () => { bool had = FilesOnly.Registered; FilesOnly.Remove(); return had ? "Windows' own" : "never changed"; });
 		Step("icons", () => { SystemIcons81.Restore(); return ""; });
 		Step("colours of windows", () => DesktopComposition.PutColoursBack() ? "Windows' own" : "never changed");
+		Step("title bars of other programs", () => OtherFrames.PutBack() is int n and > 0 ? n + " windows as Windows has them" : "never changed");
 		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });
 		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
@@ -57,6 +58,7 @@ internal static class PutAllBack
 			string before = SettingsStore.Load().MemorySaversBefore;
 			return string.IsNullOrEmpty(before) ? "never changed" : MemorySavers.Run(new[] { MemorySavers.Switch, "off", before }) == 0 ? "as before" : throw new InvalidOperationException("administrator rights are needed");
 		});
+		Step("Notepad and calculator of other programs", () => { bool had = OwnOutside.IsSet; OwnOutside.Forget(); return had ? "Windows' own" : "never changed"; });
 		Step("start with Windows", () =>
 		{
 			Autostart.SetEnabled(false);

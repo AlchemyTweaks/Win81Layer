@@ -90,6 +90,7 @@ public partial class PcSettingsWindow
 		["appearance.windowglass"] = (s, i) => s with { Glass = i < 2, Behind = i == 0 ? GlassBack.GlassId : GlassBack.SolidId, BarGone = true, MenuGone = true, Look = Part(30.0, 12.0, 158.0) },
 		["appearance.frameaccent"] = (s, _) => Corner(s with { Style = StyleKind.Windows81 }),
 		["appearance.frames"] = (s, _) => Corner(s),
+		["frames.others"] = (s, i) => Corner(s with { WinButtons = true, ButtonsLeft = false, OnlyTitle = true, PaleTitle = i == 0, Glass = i == 1 && s.Glass, Style = i == 1 ? s.Style : StyleKind.Windows11 }),
 		["frames.buttons"] = (s, i) => Corner(s with { ButtonsLeft = i == 1 }),
 		["frames.buttonsize"] = (s, i) => Corner(s with { ButtonSize = i }),
 		["frames.transparency"] = (s, i) => s with { Glass = i == 1, BarGone = true, MenuGone = true, Look = Part(36.0, 14.0, 144.0) },

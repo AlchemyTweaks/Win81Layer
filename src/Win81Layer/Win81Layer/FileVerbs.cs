@@ -61,8 +61,16 @@ internal static class FileVerbs
 		return can;
 	}
 
+	// (ours, unless Windows' own was chosen)
+	internal static bool EditsInNotes => SettingsStore.FastSnapshot.OwnNotes != OwnUse.Off;
+
 	internal static void EditInNotepad(string path)
 	{
+		if (EditsInNotes && System.Windows.Application.Current is { } app)
+		{
+			app.Dispatcher.BeginInvoke((Action)delegate { NotesWindow.Open(path); });
+			return;
+		}
 		Run("notepad.exe", "\"" + path + "\"", path);
 	}
 

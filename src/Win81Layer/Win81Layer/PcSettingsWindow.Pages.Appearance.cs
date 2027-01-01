@@ -193,6 +193,7 @@ public sealed partial class PcSettingsWindow
 				WindowGlass.Follow();
 				FilesWindow.Restyle();
 				SmallApp.Restyle();
+				OtherFrames.Follow();
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);
 			}, "Files, Activity, Quick Look and this window. The graphics card makes it, and only when something behind it changes. It rests by itself on battery and while a game runs.", width: 200.0));
 		}
@@ -1278,6 +1279,22 @@ public sealed partial class PcSettingsWindow
 		mode.Children.Add(actions);
 		pg.Add(CustomRow("frames.mode", mode));
 		pg.Footnote("Uses the modern Windows DWM as the backend: no system files are replaced, and every mode can be undone.");
+		if (OtherFrames.Possible)
+		{
+			pg.Header("Windows of other programs");
+			FrameworkElement? not = null;
+			pg.Add(ToggleRow("frames.others", s.OtherFrames == OtherFrames.StyleId, delegate(bool v)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.OtherFrames = v ? OtherFrames.StyleId : ""; });
+				OtherFrames.Follow();
+				if (not != null)
+				{
+					not.IsEnabled = v;
+				}
+			}, "Windows draws these title bars as always and is only told which colours, corners and material to use. Off: every window is as it was, at once. A program that draws its own title bar keeps it.", secondary: "Their title bars and edges follow the style: glass on a Mac, square in Windows 8.1, clear in Windows 7"));
+			pg.Add(not = ButtonRow("frames.leave", "Choose...", LeaveMenu, "For a program whose title bar should stay as it is"));
+			not.IsEnabled = s.OtherFrames == OtherFrames.StyleId;
+		}
 		pg.Header("Options");
 		pg.Add(ChoiceRow("frames.buttons", new[] { "At the right", "At the left" }, s.MacButtons == "Left" ? 1 : 0, delegate(int i)
 		{
@@ -1327,6 +1344,33 @@ public sealed partial class PcSettingsWindow
 		pg.Header("More");
 		pg.Add(DrillRow("launcher.diagnostics", null, delegate { Navigate("launcher/diagnostics", null, push: true); }, "Composition status and frame timing"));
 		return pg.Done();
+	}
+
+	// The programs that are open with a title bar of Windows, and those left alone already.
+	private void LeaveMenu()
+	{
+		ContextMenu m = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
+		TaskbarContextMenu.ApplyTheme(m);
+		List<string> left = SettingsStore.FastSnapshot.OtherFramesNot.Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+		foreach (string name in OtherFrames.Programs().Union(left, StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+		{
+			MenuItem i = TaskbarContextMenu.Leaf(Path.GetFileNameWithoutExtension(name), delegate
+			{
+				if (left.RemoveAll(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) == 0)
+				{
+					left.Add(name);
+				}
+				SettingsStore.Update(delegate(AppSettings x) { x.OtherFramesNot = string.Join(';', left); });
+				OtherFrames.Follow();
+			});
+			i.IsChecked = left.Contains(name, StringComparer.OrdinalIgnoreCase);
+			m.Items.Add(i);
+		}
+		if (m.Items.Count == 0)
+		{
+			m.Items.Add(new MenuItem { Header = "No such program is open now", IsEnabled = false });
+		}
+		m.IsOpen = true;
 	}
 
 	private DispatcherTimer NewBlurDebounce()
