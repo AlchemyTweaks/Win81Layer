@@ -8,7 +8,8 @@ using System.Text;
 namespace Win81Layer;
 
 // What an act on a text has come to. Text null: it was not done and Word says why; At: where in the text the trouble is.
-internal readonly record struct NotesMade(string? Text, string? Word = null, int At = -1);
+// Ends: its lines end as they should already, some of them perhaps another way than the rest, because they belong to a value.
+internal readonly record struct NotesMade(string? Text, string? Word = null, int At = -1, bool Ends = false);
 
 // JSON as it is written and not as it is meant: its pieces with their places, so that a number, the order of the names and a remark
 // stay letter for letter as they were.
@@ -593,6 +594,8 @@ internal sealed class NotesJson
 		return n;
 	}
 
+	private static string Plain(string name) => name.Contains('\\') ? NotesShape.FromEscapes(name).Text ?? name : name.Substring(1, name.Length - 2);
+
 	private void Write(Node n, StringBuilder b)
 	{
 		if (n.Members == null && n.Items == null)
@@ -604,7 +607,8 @@ internal sealed class NotesJson
 		bool first = true;
 		if (n.Members != null)
 		{
-			foreach ((string name, _, _, Node value) in n.Members.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Name, StringComparer.Ordinal))
+			// (by what it says and not by how it is written: of two that are the same the last one counts, so they stay in their order)
+			foreach ((string name, _, _, Node value) in n.Members.OrderBy(m => Plain(m.Name), StringComparer.OrdinalIgnoreCase).ThenBy(m => Plain(m.Name), StringComparer.Ordinal))
 			{
 				b.Append(first ? "" : ",").Append(name).Append(':');
 				Write(value, b);
@@ -700,6 +704,9 @@ internal static class NotesXml
 
 	private enum What : byte { Open, Close, Whole, Text, Other }
 
+	// (what XML calls white space: a space that does not break is a letter)
+	private const string White = " \t\r\n";
+
 	private sealed class Piece
 	{
 		internal What Kind;
@@ -722,7 +729,7 @@ internal static class NotesXml
 				int e = s.IndexOf('<', i);
 				i = e < 0 ? s.Length : e;
 				kind = What.Text;
-				if (open.Count > 0 && !s.AsSpan(at, i - at).IsWhiteSpace())
+				if (open.Count > 0 && s.AsSpan(at, i - at).Trim(White).Length > 0)
 				{
 					open.Peek().Words = true;
 				}
@@ -775,7 +782,7 @@ internal static class NotesXml
 			all.Add(p);
 			if (kind == What.Open)
 			{
-				p.Words = s.AsSpan(p.At, p.Length).Contains("xml:space=", StringComparison.Ordinal);
+				p.Words = s.AsSpan(p.At, p.Length).Contains("xml:space", StringComparison.Ordinal);
 				open.Push(p);
 			}
 			else if (kind == What.Close && open.Count > 0)
@@ -817,6 +824,7 @@ internal static class NotesXml
 			{
 			case What.Text:
 				gap = b.Length > 0 && s.AsSpan(p.At, p.Length).Count('\n') > 1;
+				Space(p);
 				continue;
 			case What.Close:
 				depth--;
@@ -835,10 +843,7 @@ internal static class NotesXml
 			if (p.Kind == What.Open && p.End > 0 && (p.Words || all.Skip(i + 1).Take(p.End - i - 1).All(x => x.Kind == What.Text)))
 			{
 				Tag(p);
-				if (p.Words || all[p.End].At - p.At - p.Length is > 0 and < 100 && s.AsSpan(p.At + p.Length, all[p.End].At - p.At - p.Length).IndexOfAny('\r', '\n') < 0)   // (a single space can be a value too)
-				{
-					b.Append(s, p.At + p.Length, all[p.End].At - p.At - p.Length);
-				}
+				b.Append(s, p.At + p.Length, all[p.End].At - p.At - p.Length);   // (a space or a line end alone can be a value too)
 				Tag(all[p.End]);
 				i = p.End;
 				continue;
@@ -846,14 +851,20 @@ internal static class NotesXml
 			Tag(p);
 			if (p.Kind == What.Open)
 			{
-				depth++;
+				if (++depth > 500 && wide)
+				{
+					return new NotesMade(null, "this is nested too deeply", p.At);
+				}
 				if (i + 1 < all.Count && all[i + 1].Kind == What.Text)
 				{
-					i++;   // (no free line right behind an opening)
+					Space(all[++i]);   // (no free line right behind an opening)
 				}
 			}
 		}
 		return new NotesMade(b.Append(wide && s.EndsWith('\n') ? "\n" : "").ToString());
+
+		// (in one line: a space between two elements can part two words, one with a line end in it is there for the looks)
+		void Space(Piece p) => b.Append(!wide && depth > 0 && s.AsSpan(p.At, p.Length).IndexOfAny('\r', '\n') < 0 ? " " : "");
 
 		// (attributes one below the other stay so, unless it all has to be one line)
 		void Tag(Piece p)

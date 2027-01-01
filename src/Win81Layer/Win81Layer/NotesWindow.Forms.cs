@@ -140,8 +140,8 @@ internal sealed partial class NotesWindow
 			"Registry" => new[] { tidy, ("Undo file", "Make the file that puts everything back as it is now", MakeUndo) },
 			"Batch" when !NotesScript.HasEchoOff(start) => new[] { ("Add @echo off", "Put @echo off in front", AddEchoOff), save },
 			"Batch" or "PowerShell" => new[] { check, save },
-			"Json" when ending == ".jsonl" => new[] { ("As one list", "One list of all the entries", () => Work(NotesJson.ToList)), check },
-			"Json" or "XML" => d.LineCount < 3 ? new[] { tidy, check } : new[] { tidy, ("One line", "All in one line", (Action)(() => Work(t.Kind == "XML" ? NotesXml.Flat : NotesJson.Flat))) },
+			"Json" when ending == ".jsonl" => new[] { ("As one list", "One list of all the entries", () => Shape(NotesJson.ToList)), check },
+			"Json" or "XML" => d.LineCount < 3 ? new[] { tidy, check } : new[] { tidy, ("One line", "All in one line", (Action)(() => Shape(t.Kind == "XML" ? NotesXml.Flat : NotesJson.Flat))) },
 			"CSV" => new[] { ("Align columns", "Columns below each other (Shift+Alt+F)", () => Tidy()), save },
 			"Log" => new[] { ("Errors and warnings", "Only the lines with errors and warnings, in a new tab", Troubles), save },
 			_ => ending.Length > 0 ? new[] { save } : Array.Empty<(string, string, Action)>()
@@ -334,19 +334,18 @@ internal sealed partial class NotesWindow
 
 	internal Task Working { get; private set; } = Task.CompletedTask;
 
-	private void Work(Func<string, NotesMade> make) => Work((s, _) => make(s));
-
 	// What is selected becomes something else, or the whole text: one step back. lines: whole lines only. A long text is worked on off
-	// this thread, and if it was typed on meanwhile nothing happens. after: what is said then, instead of the word of the act.
-	private void Work(Func<string, bool, NotesMade> make, bool lines = false, bool all = false, Action<NotesMade>? after = null)
+	// this thread, and if it was typed on meanwhile nothing happens. only: this part, whatever is selected. after: what is said then,
+	// instead of the word of the act.
+	private void Work(Func<string, bool, NotesMade> make, bool lines = false, bool all = false, (int From, int To)? only = null, Action<NotesMade>? after = null)
 	{
 		NotesTab t = _tab;
 		if (_shown is not { IsReadOnly: false, Document: { } d } e)
 		{
 			return;
 		}
-		bool some = e.SelectionLength > 0 && !all;
-		(int from, int to) = !some ? (0, d.TextLength) : lines ? e.Whole : (e.SelectionStart, e.SelectionStart + e.SelectionLength);
+		bool some = only != null || e.SelectionLength > 0 && !all;
+		(int from, int to) = only ?? (!some ? (0, d.TextLength) : lines ? e.Whole : (e.SelectionStart, e.SelectionStart + e.SelectionLength));
 		some = to - from < d.TextLength;
 		string text = d.GetText(from, to - from);
 		NotesEnding ending = t.Ending;
@@ -373,7 +372,7 @@ internal sealed partial class NotesWindow
 		NotesMade Go()
 		{
 			NotesMade m = make(text, some);
-			return m.Text == null ? m : m with { Text = NotesEnds.Made(m.Text, ending) };
+			return m.Text == null || m.Ends ? m : m with { Text = NotesEnds.Made(m.Text, ending) };
 		}
 
 		void Take(NotesMade m)
@@ -462,15 +461,30 @@ internal sealed partial class NotesWindow
 
 	// ----- tidy
 
-	private static (Func<string, bool, NotesMade> Act, bool Lines)? Tidier(string language) => language switch
+	private static Func<string, bool, NotesMade>? Tidier(string language) => language switch
 	{
-		"Registry" => (NotesReg.Tidy, true),
-		"Json" => ((s, _) => NotesJson.Tidy(s), false),
-		"XML" => ((s, _) => NotesXml.Tidy(s), false),
-		"Batch" => ((s, _) => NotesScript.IndentBatch(s), true),
-		"PowerShell" => ((s, _) => NotesScript.IndentShell(s), true),
+		"Registry" => NotesReg.Tidy,
+		"Json" => (s, _) => NotesJson.Tidy(s),
+		"XML" => (s, _) => NotesXml.Tidy(s),
+		"Batch" => (s, _) => NotesScript.IndentBatch(s),
+		"PowerShell" => (s, _) => NotesScript.IndentShell(s),
 		_ => null
 	};
+
+	// Which part is meant: the lines that are selected, or null for all of it. A word that is selected, as after finding, does not mean
+	// "only this", a line of a registry file is nothing without the ones it goes on in, and a piece of a table or of XML can begin
+	// inside of a value.
+	private (int From, int To)? Part(string kind)
+	{
+		if (_shown is not { SelectionLength: > 0, Document: { } d } e || kind is "XML" or "CSV")
+		{
+			return null;
+		}
+		(int from, int to) = e.Whole;
+		return e.SelectionLength < to - from && d.GetLineByOffset(from).EndOffset == to ? null : kind == "Registry" ? NotesReg.Whole(d.Text, from, to) : (from, to);
+	}
+
+	private void Shape(Func<string, NotesMade> make) => Work((s, _) => make(s), all: true, only: Part(_tab.Kind));
 
 	internal void Tidy(bool offers = false)
 	{
@@ -478,7 +492,7 @@ internal sealed partial class NotesWindow
 		string kind = t.Kind;
 		if (kind == "CSV" && !offers)
 		{
-			Work((s, _) => NotesTable.Align(s), lines: true);
+			Work((s, _) => NotesTable.Align(s), all: true);
 			return;
 		}
 		if (kind.Length == 0)
@@ -490,22 +504,33 @@ internal sealed partial class NotesWindow
 				return;
 			}
 		}
-		if (Tidier(kind) is not var (act, lines))
+		if (Tidier(kind) is not { } act)
 		{
 			Say(kind.Length == 0 ? "Tidy is for registry files, batch, PowerShell, JSON, XML and tables." : "There is no tidy for " + NotesColours.Shown(kind) + ".");
 			return;
 		}
 		if (!offers)
 		{
-			Work(act, lines);
+			(int From, int To)? part = Part(kind);
+			// (how deep a line of a script stands is only seen from the top)
+			if (part is var (from, to) && kind is "Batch" or "PowerShell")
+			{
+				Work((s, _) => kind == "Batch" ? NotesScript.IndentBatch(s, from, to) : NotesScript.IndentShell(s, from, to), all: true);
+				return;
+			}
+			Work(act, all: true, only: part);
 			return;
 		}
 		// (what was just pasted: when it cannot be done it is only said what it is)
-		Work((s, some) => act(s, some) is { Text: not null } m ? m : new NotesMade(s), lines, all: true, after: m => Offer(t, NotesKind.Words(kind)));
-		if (t.Editor?.Document.UndoStack.CanUndo == true && Tells)
+		ITextSourceVersion? was = t.Editor?.Document.Version;
+		Work((s, some) => act(s, some) is { Text: not null } m ? m : new NotesMade(s, Ends: true), all: true, after: m =>
 		{
-			Tell(NotesKind.Words(kind) + ", tidied", stays: false, ("Undo", "As it was pasted (Ctrl+Z)", () => t.Editor?.Undo()));
-		}
+			Offer(t, NotesKind.Words(kind));
+			if (was != null && t.Editor?.Document.Version is { } now && now.BelongsToSameDocumentAs(was) && now.CompareAge(was) != 0 && Tells)
+			{
+				Tell(NotesKind.Words(kind) + ", tidied", stays: false, ("Undo", "As it was pasted (Ctrl+Z)", () => t.Editor?.Undo()));
+			}
+		});
 	}
 
 	// A text nobody has said anything about can still be one of them, and one with a mistake in it is not recognised.
@@ -667,8 +692,7 @@ internal sealed partial class NotesWindow
 			return;
 		}
 		// (a word that is selected, as after finding, does not mean: only from this line)
-		(int from, int to) = _shown.SelectionLength > 0 ? _shown.Whole : (0, d.TextLength);
-		string text = d.GetLineByOffset(from).EndOffset < to - 2 ? d.GetText(from, to - from) : d.Text;
+		string text = Part(_tab.Kind) is var (from, to) ? d.GetText(from, to - from) : d.Text;
 		Working = Later(Task.Run(() => make(text)), m =>
 		{
 			if (m.Text == null)
@@ -802,15 +826,15 @@ internal sealed partial class NotesWindow
 			rows.AddRange(new object[] { tidy, check, Sep(), Leaf("Its registry commands as a registry file", "", () => Other(NotesReg.FromPowerShell, "Registry"), full) });
 			break;
 		case "Json":
-			rows.AddRange(new object[] { tidy, Do("One line", NotesJson.Flat), Do("Sort the names", NotesJson.Sort) });
+			rows.AddRange(new object[] { tidy, Leaf("One line", "", () => Shape(NotesJson.Flat), full), Leaf("Sort the names", "", () => Shape(NotesJson.Sort), full) });
 			if (there && NotesKind.Ending(kind, Start(_shown!.Document, NotesKind.Looks + 1)) == ".jsonl")
 			{
-				rows.Add(Do("Entries as one list", NotesJson.ToList));
+				rows.Add(Leaf("Entries as one list", "", () => Shape(NotesJson.ToList), full));
 			}
 			rows.Add(check);
 			break;
 		case "XML":
-			rows.AddRange(new object[] { tidy, Do("One line", NotesXml.Flat), check });
+			rows.AddRange(new object[] { tidy, Leaf("One line", "", () => Shape(NotesXml.Flat), full), check });
 			break;
 		case "CSV":
 			char now = there ? NotesTable.Mark(start) : ',';
@@ -820,7 +844,7 @@ internal sealed partial class NotesWindow
 				i.IsEnabled = full;
 				return i;
 			}
-			rows.AddRange(new object[] { tidy, Do("Take the spaces out again", NotesTable.Tight, lines: true), TaskbarContextMenu.Sub("Separator", To("Comma", ','), To("Semicolon", ';'), To("Tab", '\t'), To("Upright line", '|')), check });
+			rows.AddRange(new object[] { tidy, Leaf("Take the spaces out again", "", () => Shape(NotesTable.Tight), full), TaskbarContextMenu.Sub("Separator", To("Comma", ','), To("Semicolon", ';'), To("Tab", '\t'), To("Upright line", '|')), check });
 			break;
 		case "MarkDown":
 			rows.AddRange(new object[] { Leaf("Bold", "Ctrl+B", () => _shown?.Around("**"), there), Leaf("Italic", "Ctrl+I", () => _shown?.Around("*"), there), Leaf("List", "Ctrl+Shift+8", () => _shown?.Listed(false), there), Leaf("Numbered list", "Ctrl+Shift+7", () => _shown?.Listed(true), there) });

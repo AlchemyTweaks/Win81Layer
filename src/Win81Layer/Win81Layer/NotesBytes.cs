@@ -57,6 +57,9 @@ internal readonly record struct NotesEnds(int Crlf, int Lf, int Cr, int Longest)
 		}
 	}
 
+	// Something in front of a text that stays letter for letter as it is, with its own line ends.
+	internal static NotesMade Before(string front, string text) => text.AsSpan().IndexOfAny('\r', '\n') < 0 ? new NotesMade(front + text) : new NotesMade(Made(front, Of(text).Main) + text, Ends: true);
+
 	// The same text with every line ending alike.
 	internal static string Made(string text, NotesEnding to)
 	{

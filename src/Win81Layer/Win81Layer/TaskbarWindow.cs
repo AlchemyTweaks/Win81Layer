@@ -2065,13 +2065,24 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				scale = 1.0;
 			}
 			int targetPx = (int)Math.Round(StartGlyphDip * scale);
-			mask.ImageSource = StartLogo.Mask(targetPx);
 			if (_startGlyphBrush == null)
 			{
 				_startGlyphBrush = new SolidColorBrush(Colors.White);
 			}
-			rect.Fill = _startGlyphBrush;
 			UpdateStartOrb();
+			if (StartLogo.IsRound)
+			{
+				// Windows 7 has a round button of its own colours there, nearly as high as the bar
+				double high = Math.Min(40.0, Math.Floor(HeightPx - 6.0));
+				(rect.Width, rect.Height) = (high, high);
+				mask.ImageSource = StartLogo.Whole;
+				rect.Fill = new ImageBrush(StartLogo.RoundSign((int)Math.Round(high * scale)));
+				return;
+			}
+			rect.ClearValue(FrameworkElement.WidthProperty);
+			rect.ClearValue(FrameworkElement.HeightProperty);
+			mask.ImageSource = StartLogo.Mask(targetPx);
+			rect.Fill = _startGlyphBrush;
 			UpdateStartGlyphColor(animate: false);
 		}
 		catch (Exception ex)
@@ -2086,7 +2097,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			if (StartButton.Template?.FindName("StartOrb", StartButton) is System.Windows.Shapes.Ellipse orb)
 			{
-				orb.Visibility = UsesMetroStartFrame(DesktopComposition.EffectiveMode) ? Visibility.Collapsed : Visibility.Visible;
+				orb.Visibility = StartLogo.IsRound || UsesMetroStartFrame(DesktopComposition.EffectiveMode) ? Visibility.Collapsed : Visibility.Visible;
 			}
 		}
 		catch

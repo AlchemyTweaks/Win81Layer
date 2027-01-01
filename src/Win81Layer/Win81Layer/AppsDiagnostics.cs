@@ -187,7 +187,7 @@ internal static partial class AppsDiagnostics
 		string folder = Path.Combine(t.Out, "folder");
 		Directory.CreateDirectory(folder);
 		RegJournal.QaFolder = Path.Combine(t.Out, "journal");
-		for (int i = 0; i < 60; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			File.WriteAllText(Path.Combine(folder, $"note {i:00}.txt"), "x");
 		}

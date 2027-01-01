@@ -110,7 +110,22 @@ internal static class NotesShape
 
 	// ----- encodings
 
-	internal static NotesMade To64(string s, bool wide) => new NotesMade(Convert.ToBase64String((wide ? Encoding.Unicode : Encoding.UTF8).GetBytes(s)));
+	// Where half a letter stands that has lost its other half: nothing that is made of bytes can hold it. -1: nowhere.
+	private static int Half(string s)
+	{
+		for (int i = 0; i < s.Length; i++)
+		{
+			if (char.IsSurrogate(s[i]) && !(char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[++i])))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	private const string HalfWord = "Here is half a letter, and that cannot be written so.";
+
+	internal static NotesMade To64(string s, bool wide) => Half(s) is >= 0 and var at ? new NotesMade(null, HalfWord, at) : new NotesMade(Convert.ToBase64String((wide ? Encoding.Unicode : Encoding.UTF8).GetBytes(s)));
 
 	internal static NotesMade From64(string s)
 	{
@@ -160,6 +175,10 @@ internal static class NotesShape
 
 	internal static NotesMade ToUrl(string s)
 	{
+		if (Half(s) is >= 0 and var at)
+		{
+			return new NotesMade(null, HalfWord, at);
+		}
 		StringBuilder b = new StringBuilder(s.Length + 16);
 		foreach (ReadOnlySpan<char> part in Cut(s))
 		{
@@ -206,8 +225,14 @@ internal static class NotesShape
 
 	internal static NotesMade FromEscapes(string s)
 	{
+		// (the quotation marks around it only when they are its two ends, and not the first and the last of several)
 		string t = s.Trim();
-		t = t.Length > 1 && t[0] == '"' && t[^1] == '"' ? t.Substring(1, t.Length - 2) : s;
+		int last = 1;
+		while (last < t.Length && t[last] != '"')
+		{
+			last += t[last] == '\\' ? 2 : 1;
+		}
+		t = t.Length > 1 && t[0] == '"' && last == t.Length - 1 ? t.Substring(1, last - 1) : s;
 		if (!t.Contains('\\'))
 		{
 			return new NotesMade(null, "There is no \\n or the like in it.");
@@ -222,7 +247,7 @@ internal static class NotesShape
 			}
 			char c = t[++i];
 			int digits = c is 'u' ? 4 : c is 'x' ? 2 : 0;
-			if (digits > 0 && i + digits < t.Length + 0 && ushort.TryParse(t.AsSpan(i + 1, digits), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort n))
+			if (digits > 0 && i + digits < t.Length && ushort.TryParse(t.AsSpan(i + 1, digits), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort n))
 			{
 				b.Append((char)n);
 				i += digits;
@@ -243,7 +268,7 @@ internal static class NotesShape
 		bool bare = t.Length is > 0 and < 17 && t.All(char.IsAsciiHexDigit);
 		if (bare && ulong.TryParse(t, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong one))
 		{
-			return new NotesMade(one.ToString(CultureInfo.InvariantCulture));
+			return Around(s, one.ToString(CultureInfo.InvariantCulture));
 		}
 		// every 0x.. that is in it
 		StringBuilder b = new StringBuilder(s.Length);
@@ -269,8 +294,34 @@ internal static class NotesShape
 		return found > 0 ? new NotesMade(b.ToString(), RegText.Many(found, "number", "numbers") + ".") : new NotesMade(null, "Select a number like 0x1f first.");
 	}
 
-	internal static NotesMade ToHex(string s) => ulong.TryParse(s.Trim().Replace(".", "").Replace(",", ""), NumberStyles.None, CultureInfo.InvariantCulture, out ulong n) ? new NotesMade("0x" + n.ToString("x"))
-		: long.TryParse(s.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long m) ? new NotesMade("0x" + (m >= int.MinValue ? ((uint)(int)m).ToString("x8") : ((ulong)m).ToString("x16"))) : new NotesMade(null, "Select a whole number first.");
+	internal static NotesMade ToHex(string s)
+	{
+		string t = Ungrouped(s.Trim());
+		return ulong.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out ulong n) ? Around(s, "0x" + n.ToString("x"))
+			: !long.TryParse(t, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long m) ? new NotesMade(null, "Select a whole number first.")
+			: m >= 0 ? Around(s, "0x" + m.ToString("x")) : m >= int.MinValue ? Around(s, "0x" + ((uint)(int)m).ToString("x8"), "In 32 bits.") : Around(s, "0x" + ((ulong)m).ToString("x16"), "In 64 bits.");
+	}
+
+	// The space that was selected with a number stays.
+	private static NotesMade Around(string s, string made, string? word = null)
+	{
+		int front = s.Length - s.AsSpan().TrimStart().Length;
+		return new NotesMade(s.Substring(0, front) + made + s.Substring(front + s.AsSpan().Trim().Length), word);
+	}
+
+	// 1,234,567 without its signs. (1.234 alone can be a little more than one: then only the sign this PC uses for it counts)
+	private static string Ungrouped(string t)
+	{
+		foreach (char sign in ".,")
+		{
+			string[] groups = t.Split(sign);
+			if (groups.Length > 1 && groups[0].TrimStart('-').Length is > 0 and < 4 && groups.Skip(1).All(g => g.Length == 3) && (groups.Length > 2 || CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator == sign.ToString()))
+			{
+				return string.Concat(groups);
+			}
+		}
+		return t;
+	}
 
 	internal static (int Words, int Letters, int Full, int Lines) Count(ReadOnlySpan<char> s)
 	{
@@ -299,9 +350,16 @@ internal static class NotesShape
 // Values with a sign between them: in columns to be read, and back.
 internal static class NotesTable
 {
+	// "sep=;" in the first line, which says to Excel what stands between the fields.
+	private static bool Says(string s) => s.Length > 4 && s.StartsWith("sep=", StringComparison.OrdinalIgnoreCase) && s[4] is not ('"' or '\r' or '\n') && (s.Length == 5 || s[5] is '\r' or '\n');
+
 	// The sign that stands equally often in each of the first lines.
 	internal static char Mark(string s)
 	{
+		if (Says(s))
+		{
+			return s[4];
+		}
 		char best = ',';
 		double most = 0.0;
 		foreach (char mark in "\t;,|")
@@ -314,11 +372,20 @@ internal static class NotesTable
 					continue;
 				}
 				int n = 0;
-				bool quoted = false;
-				foreach (char c in line)
+				bool quoted = false, begins = true;   // (a quotation mark in the middle of a field is a letter like any other)
+				for (int i = 0; i < line.Length; i++)
 				{
-					quoted ^= c == '"';
-					n += c == mark && !quoted ? 1 : 0;
+					char c = line[i];
+					if (c == '"' && (quoted || begins))
+					{
+						bool two = quoted && i + 1 < line.Length && line[i + 1] == '"';
+						(quoted, begins, i) = (two || !quoted, false, two ? i + 1 : i);
+					}
+					else if (!quoted)
+					{
+						n += c == mark ? 1 : 0;
+						begins = c == mark || begins && c == ' ';
+					}
 				}
 				lines++;
 				first = first < 0 ? n : first;
@@ -334,11 +401,13 @@ internal static class NotesTable
 	}
 
 	// The fields as they are written, with their quotation marks.
-	private static List<List<string>> Rows(string s, char mark, out int at) => Rows(s, mark, out at, out _);
+	private static List<List<string>> Rows(string s, char mark, out int at) => Rows(s, mark, out at, out _, out _);
 
-	private static List<List<string>> Rows(string s, char mark, out int at, out List<int> begins)
+	// at: a field with a line end in it, or one that is not closed. begins, ends: where each row starts, and the line end behind it.
+	private static List<List<string>> Rows(string s, char mark, out int at, out List<int> begins, out List<string> ends)
 	{
 		begins = new List<int> { 0 };
+		ends = new List<string>();
 		List<List<string>> all = new List<List<string>>();
 		List<string> row = new List<string>();
 		StringBuilder b = new StringBuilder();
@@ -375,9 +444,10 @@ internal static class NotesTable
 			}
 			else if (c is '\r' or '\n')
 			{
+				string end = i == s.Length ? "" : c.ToString();
 				if (c == '\r' && i + 1 < s.Length && s[i + 1] == '\n')
 				{
-					i++;
+					(i, end) = (i + 1, "\r\n");
 				}
 				if (i == s.Length && row.Count == 0 && b.Length == 0)
 				{
@@ -386,6 +456,7 @@ internal static class NotesTable
 				row.Add(b.ToString());
 				b.Clear();
 				all.Add(row);
+				ends.Add(end);
 				begins.Add(Math.Min(s.Length, i + 1));
 				row = new List<string>();
 			}
@@ -401,21 +472,21 @@ internal static class NotesTable
 		return all;
 	}
 
-	private static bool Ends(string s) => s.Length > 0 && s[^1] is '\n' or '\r';
-
-	private static string Made(List<List<string>> rows, string between, bool ends) => string.Join("\n", rows.Select(r => string.Join(between, r).TrimEnd(' '))) + (ends ? "\n" : "");
+	// (the line end of each row as it was: one inside a field is a part of it and can be another)
+	private static NotesMade Made(IEnumerable<IEnumerable<string>> rows, string between, List<string> ends, string? word = null) => new NotesMade(string.Concat(rows.Select((r, i) => string.Join(between, r) + ends[i])), word, Ends: true);
 
 	internal static NotesMade Align(string s)
 	{
 		char mark = Mark(s);
-		List<List<string>> rows = Rows(s, mark, out int at);
+		List<List<string>> rows = Rows(s, mark, out int at, out _, out List<string> ends);
 		if (at >= 0)
 		{
 			return new NotesMade(null, "A field with a line end in it, or one that is not closed, cannot stand in a column.", at);
 		}
-		rows = rows.Select(r => r.Select(c => c.Trim()).ToList()).ToList();
+		rows = rows.Select(r => r.Select(c => c.Trim(' ')).ToList()).ToList();
+		bool says = Says(s);
 		List<int> wide = new List<int>();
-		foreach (List<string> r in rows)
+		foreach (List<string> r in rows.Skip(says ? 1 : 0))
 		{
 			for (int i = 0; i < r.Count; i++)
 			{
@@ -428,7 +499,8 @@ internal static class NotesTable
 		}
 		// (a tab goes on to the next place of four: the field before it has to end on one)
 		int most = mark == '\t' ? 4 : 1;
-		return new NotesMade(Made(rows.Select(r => r.Select((c, i) => i == r.Count - 1 ? c : c.PadRight((wide[i] + most - 1) / most * most)).ToList()).ToList(), mark == '\t' ? "\t" : mark == '|' ? " | " : mark + " ", Ends(s)));
+		string between = mark == '\t' ? "\t" : mark == '|' ? " | " : mark + " ";
+		return Made(rows.Select((r, n) => says && n == 0 ? new[] { s.Substring(0, 5) } : new[] { string.Join(between, r.Select((c, i) => i == r.Count - 1 ? c : c.PadRight((wide[i] + most - 1) / most * most))).TrimEnd(' ') }), "", ends, "The spaces are only for reading, some programs take them for a part of the fields. The menu takes them out again.");
 	}
 
 	// Lines with more or fewer fields than most have.
@@ -436,8 +508,8 @@ internal static class NotesTable
 	{
 		char mark = Mark(s);
 		List<NotesFault> faults = new List<NotesFault>();
-		List<List<string>> rows = Rows(s, mark, out int at, out List<int> begins);
-		List<int> full = Enumerable.Range(0, rows.Count).Where(i => rows[i].Count > 1 || rows[i][0].Trim().Length > 0).ToList();
+		List<List<string>> rows = Rows(s, mark, out int at, out List<int> begins, out _);
+		List<int> full = Enumerable.Range(0, rows.Count).Where(i => !(i == 0 && Says(s))).Where(i => rows[i].Count > 1 || rows[i][0].Trim().Length > 0).ToList();
 		int usual = full.Count == 0 ? 0 : full.GroupBy(i => rows[i].Count).OrderByDescending(g => g.Count()).First().Key;
 		foreach (int i in full)
 		{
@@ -457,10 +529,11 @@ internal static class NotesTable
 	internal static NotesMade Tight(string s)
 	{
 		char mark = Mark(s);
-		List<List<string>> rows = Rows(s, mark, out _);
-		return new NotesMade(Made(rows.Select(r => r.Select(c => c.Trim()).ToList()).ToList(), mark.ToString(), Ends(s)));
+		List<List<string>> rows = Rows(s, mark, out _, out _, out List<string> ends);
+		return Made(rows.Select(r => r.Select(c => c.Trim(' '))), mark.ToString(), ends);
 	}
 
+	// Each field keeps what it says: one that has the new sign inside gets quotation marks, and those that are in it already are doubled.
 	internal static NotesMade Marked(string s, char to)
 	{
 		char mark = Mark(s);
@@ -468,9 +541,56 @@ internal static class NotesTable
 		{
 			return new NotesMade(null, "That is what it has already.");
 		}
-		List<List<string>> rows = Rows(s, mark, out _);
-		int n = rows.Sum(r => r.Count(c => c.Contains(to) && !c.TrimStart().StartsWith('"')));
-		return new NotesMade(Made(rows.Select(r => r.Select(c => c.Contains(to) && !c.TrimStart().StartsWith('"') ? "\"" + c + "\"" : c).ToList()).ToList(), to.ToString(), Ends(s)), n == 0 ? null : RegText.Many(n, "field has", "fields have") + " the new sign inside and stand" + (n == 1 ? "s" : "") + " in quotation marks.");
+		List<List<string>> rows = Rows(s, mark, out _, out List<int> begins, out List<string> ends);
+		if (Says(s))
+		{
+			rows[0] = new List<string> { s.Substring(0, 4) + to };
+		}
+		int n = 0;
+		for (int i = Says(s) ? 1 : 0; i < rows.Count; i++)
+		{
+			for (int k = 0; k < rows[i].Count; k++)
+			{
+				string c = rows[i][k];
+				if (!c.Contains(to))
+				{
+					continue;
+				}
+				int shut = Shut(c);
+				if (shut == 0)
+				{
+					rows[i][k] = "\"" + c.Replace("\"", "\"\"") + "\"";
+					n++;
+				}
+				else if (shut < 0 || c.AsSpan(shut).Contains(to))
+				{
+					return new NotesMade(null, "The quotation marks of a field in this line do not go around all of it, so nobody can tell what it says.", begins[i]);
+				}
+			}
+		}
+		return Made(rows, to.ToString(), ends, n == 0 ? null : RegText.Many(n, "field has", "fields have") + " the new sign inside and stand" + (n == 1 ? "s" : "") + " in quotation marks.");
+	}
+
+	// Where the quotation marks of a field end. 0: it has none around it. -1: they are not closed.
+	private static int Shut(string c)
+	{
+		int i = c.Length - c.AsSpan().TrimStart().Length;
+		if (i == c.Length || c[i] != '"')
+		{
+			return 0;
+		}
+		for (i++; i < c.Length; i++)
+		{
+			if (c[i] == '"')
+			{
+				if (i + 1 == c.Length || c[i + 1] != '"')
+				{
+					return i + 1;
+				}
+				i++;
+			}
+		}
+		return -1;
 	}
 }
 
@@ -614,6 +734,8 @@ internal static class NotesScript
 		}
 	}
 
+	private const string TooDeep = "this is nested too deeply";
+
 	internal static List<NotesFault> CheckBatch(string s, out string good)
 	{
 		List<NotesFault> faults = new List<NotesFault>();
@@ -704,7 +826,8 @@ internal static class NotesScript
 	}
 
 	// Only the space before the lines changes: what stands behind them can be a part of a value.
-	internal static NotesMade IndentBatch(string s)
+	// from, to: only the lines that begin there, but what goes before them counts.
+	internal static NotesMade IndentBatch(string s, int from = 0, int to = int.MaxValue)
 	{
 		if (CheckBatch(s, out _).Find(f => f.Why.Contains('(') || f.Why.Contains(')') || f.Why.Contains('"')) is { Why: not null } bad)
 		{
@@ -722,11 +845,11 @@ internal static class NotesScript
 				a++;
 			}
 			bool on = end > a && s[end - 1] == '^' && !(end - 2 >= a && s[end - 2] == '^');
-			if (goes)
+			if (goes || a == end)
 			{
-				b.Append(s, i, end - i);
+				b.Append(s, i, goes || i < from || i >= to ? end - i : 0);
 			}
-			else if (a < end)
+			else
 			{
 				while (whole < s.Length && whole > a && s[whole - 1] == '^' && !(whole - 2 >= a && s[whole - 2] == '^'))
 				{
@@ -735,21 +858,22 @@ internal static class NotesScript
 				}
 				int depth = open.Count - (s[a] == ')' ? 1 : 0);
 				Line(s, a, whole, open, null);
-				bool label = s[a] == ':' && !(a + 1 < end && s[a + 1] == ':');
-				for (int k = 0; k < depth && !label; k++)
+				if (open.Count > 500)
+				{
+					return new NotesMade(null, TooDeep, a);
+				}
+				bool label = s[a] == ':' && !(a + 1 < end && s[a + 1] == ':'), stays = i < from || i >= to;
+				for (int k = 0; k < depth && !label && !stays; k++)
 				{
 					b.Append(step);
 				}
-				b.Append(s, a, end - a);
+				b.Append(s, stays ? i : a, end - (stays ? i : a));
 			}
 			goes = on;
-			if (end < s.Length)
-			{
-				b.Append('\n');
-			}
 			i = end + (end + 1 < s.Length && s[end] == '\r' && s[end + 1] == '\n' ? 2 : 1);
+			b.Append(s, end, Math.Min(i, s.Length) - end);
 		}
-		return new NotesMade(b.ToString());
+		return new NotesMade(b.ToString(), Ends: true);
 	}
 
 	internal static NotesMade WithEchoOff(string s)
@@ -759,7 +883,7 @@ internal static class NotesScript
 			ReadOnlySpan<char> l = line.Trim();
 			if (l.Length > 0)
 			{
-				return l.TrimStart('@').TrimStart().StartsWith("echo off", StringComparison.OrdinalIgnoreCase) ? new NotesMade(s, "It begins with it already.") : new NotesMade("@echo off\n" + s.TrimStart('\uFEFF', '\r', '\n'));
+				return l.TrimStart('@').TrimStart().StartsWith("echo off", StringComparison.OrdinalIgnoreCase) ? new NotesMade(s, "It begins with it already.", Ends: true) : NotesEnds.Before("@echo off\n", s.TrimStart('\uFEFF', '\r', '\n'));
 			}
 		}
 		return new NotesMade("@echo off\n");
@@ -783,7 +907,9 @@ internal static class NotesScript
 
 		private int _line;
 
-		private bool _goes;   // the last line of code goes on here
+		private bool _goes, _tied;   // the last line of code goes on here; and its last word with it, when nothing parts them
+
+		private int _deep, _in, _inLine;   // texts in each other; how many of Open move their lines in, and how many of these stand in this line
 
 		// (PowerShell takes the curly quotation marks for plain ones)
 		internal Reader(string s) => _s = s.AsSpan().IndexOfAny("\u201C\u201D\u201E\u2018\u2019\u201A\u201B") < 0 ? s : s.Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u201E', '"').Replace('\u2018', '\'').Replace('\u2019', '\'').Replace('\u201A', '\'').Replace('\u201B', '\'');
@@ -816,10 +942,32 @@ internal static class NotesScript
 				a++;
 			}
 			bool closes = free && a < _s.Length && less > 0;
-			int depth = Open.Count(o => o.In) - less + (_goes && !closes ? 1 : 0);
-			_goes = false;
-			_line++;
+			int depth = _in - less + (_goes && !closes ? 1 : 0);
+			free &= !_tied || at < _s.Length && _s[at] is ' ' or '\t';
+			(_goes, _tied) = (false, false);
+			(_line, _inLine) = (_line + 1, 0);
 			Lines.Add((at, depth, free));
+		}
+
+		private void Shut(int least)
+		{
+			for (int k = Open.Count - 1; k >= least; k--)
+			{
+				_in -= Open[k].In ? 1 : 0;
+				_inLine -= Open[k].In && Open[k].Line == _line ? 1 : 0;
+				Open.RemoveAt(k);
+			}
+		}
+
+		// (a text of nothing but brackets would otherwise need more memory for this than there is)
+		private void TooMuch(ref int i)
+		{
+			Faults.Add(new NotesFault(Math.Min(i, _s.Length - 1), TooDeep));
+			i = _s.Length;
+			for (int k = 0; k < Open.Count; k++)
+			{
+				_told.Add(Open[k].At);
+			}
 		}
 
 		private void Broken(ref int i, bool free)
@@ -853,6 +1001,7 @@ internal static class NotesScript
 						Faults.Add(new NotesFault(i, "there is space behind this `, so the line does not go on"));
 					}
 					last = e == i + 1 && e < _s.Length && _s[e] is '\r' or '\n' ? '`' : 'x';
+					_tied = last == '`' && i > 0 && _s[i - 1] is not (' ' or '\t');
 					i += last == '`' ? 1 : 2;
 					continue;
 				case '#' when i == 0 || _s[i - 1] is ' ' or '\t' or '\r' or '\n' or ';' or '{' or '}' or '(' or ')' or '|' or ',':
@@ -891,7 +1040,15 @@ internal static class NotesScript
 					last = '"';
 					continue;
 				case '(' or '{' or '[':
-					Open.Add((i, _line, !Open.Exists(o => o.Line == _line && o.In)));
+					if (Open.Count == 500)
+					{
+						TooMuch(ref i);
+						return until >= 0;
+					}
+					bool first = _inLine == 0;
+					Open.Add((i, _line, first));
+					_in += first ? 1 : 0;
+					_inLine += first ? 1 : 0;
 					break;
 				case ')' or '}' or ']':
 					if (until >= 0 && Open.Count == until && c == ')')
@@ -913,14 +1070,14 @@ internal static class NotesScript
 							int back = Open.FindLastIndex(o => _s[o.At] == (c switch { ')' => '(', '}' => '{', _ => '[' }));
 							if (back >= Math.Max(0, until))
 							{
-								Open.RemoveRange(back + 1, Open.Count - back - 1);
+								Shut(back + 1);
 							}
 							else
 							{
 								break;
 							}
 						}
-						Open.RemoveAt(Open.Count - 1);
+						Shut(Open.Count - 1);
 					}
 					break;
 				}
@@ -973,9 +1130,20 @@ internal static class NotesScript
 				{
 					int at = i;
 					i += 2;
-					if (!Code(ref i, Open.Count))
+					if (++_deep > 300)
+					{
+						TooMuch(ref i);
+						return;
+					}
+					bool shut = Code(ref i, Open.Count);
+					_deep--;
+					if (!shut)
 					{
 						Faults.Add(new NotesFault(at, "this $( is never closed"));
+						return;
+					}
+					if (Faults.Count > 0 && Faults[^1].Why == TooDeep)
+					{
 						return;
 					}
 				}
@@ -1032,7 +1200,7 @@ internal static class NotesScript
 		return r.Faults.OrderBy(f => f.At).ToList();
 	}
 
-	internal static NotesMade IndentShell(string s)
+	internal static NotesMade IndentShell(string s, int from = 0, int to = int.MaxValue)
 	{
 		Reader r = new Reader(s);
 		r.Go();
@@ -1055,7 +1223,7 @@ internal static class NotesScript
 		{
 			(int at, int depth, bool free) = r.Lines[i];
 			int end = i + 1 < r.Lines.Count ? r.Lines[i + 1].At : s.Length, a = at;
-			if (free)
+			if (free && at >= from && at < to)
 			{
 				while (a < end && s[a] is ' ' or '\t')
 				{
@@ -1068,6 +1236,6 @@ internal static class NotesScript
 			}
 			b.Append(s, a, end - a);
 		}
-		return new NotesMade(b.ToString());
+		return new NotesMade(b.ToString(), Ends: true);
 	}
 }

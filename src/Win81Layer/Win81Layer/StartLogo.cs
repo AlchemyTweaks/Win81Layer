@@ -79,6 +79,11 @@ internal static class StartLogo
 
 	internal static bool IsOwn => Shape() == null;
 
+	// The round button of Windows 7 in place of a sign of one colour.
+	internal static bool IsRound => ShellStyle.Now == StyleKind.Windows7 && Chosen == Own;
+
+	internal static readonly ImageSource Whole = Boxed(new RectangleGeometry(new Rect(0.0, 0.0, 8.0, 8.0)), 0.0);
+
 	// The shape for an opacity mask at a size in device pixels.
 	internal static ImageSource Mask(int px)
 	{
@@ -187,7 +192,7 @@ internal static class StartLogo
 
 	// The round button of Windows 7. Where the user has put the original into the folder (mods\logos\original\windows7.png) it is that
 	// one; it belongs to Microsoft and never comes with the program. Otherwise one drawn after it.
-	private static ImageSource RoundSign(int px)
+	internal static ImageSource RoundSign(int px)
 	{
 		ImageSource? original = null;
 		try

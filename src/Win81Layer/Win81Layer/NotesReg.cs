@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Win81Layer;
@@ -14,7 +15,7 @@ internal readonly record struct NotesFault(int At, string Why);
 
 // A registry file as somebody wrote it: put in order with its remarks, looked over, said as commands and read back from them, and
 // turned round into the file that undoes it. Nothing here ever writes to the registry.
-internal static class NotesReg
+internal static partial class NotesReg
 {
 	internal const string Head = "Windows Registry Editor Version 5.00";
 
@@ -37,6 +38,16 @@ internal static class NotesReg
 		internal bool Away;           // a key or a value that is to go
 
 		internal bool Old;            // the file is one of REGEDIT4
+
+		internal bool Left;           // what its text means is not what it looks like: its data stays as it is written, and that is told
+
+		internal bool Mended;         // Windows would pass over this line for signs from a web page, and it can only mean one thing
+
+		internal bool Short;          // a key that began with HKCU or the like: Windows passes over such a line too
+
+		internal bool Bytes;          // a text with a CR inside, which is only kept right as bytes
+
+		internal int From, To;        // its lines, without the end of the last one
 	}
 
 	// ----- reading
@@ -44,6 +55,10 @@ internal static class NotesReg
 	private static List<Piece> Read(string s, List<NotesFault> faults)
 	{
 		List<Piece> all = new List<Piece>();
+		if (!s.Contains('\n'))
+		{
+			s = s.Replace('\r', '\n');   // (the places stay the same)
+		}
 		string? flat = null;
 		bool old = false, began = false;
 		int i = s.Length > 0 && s[0] == '\uFEFF' ? 1 : 0;
@@ -55,7 +70,7 @@ internal static class NotesReg
 				a++;
 			}
 			ReadOnlySpan<char> line = s.AsSpan(a, end - a).TrimEnd();
-			Piece p = new Piece { At = a, Old = old };
+			Piece p = new Piece { At = a, Old = old, From = i };
 			int next = end;
 			if (line.Length == 0)
 			{
@@ -82,20 +97,21 @@ internal static class NotesReg
 				if (!Value(p, s, a, ref next, faults))
 				{
 					List<NotesFault> curly = new List<NotesFault>();
-					Piece q = new Piece { At = a, Old = old };
+					Piece q = new Piece { At = a, Old = old, From = i, Mended = true };
 					int to = end;
-					if (line.IndexOfAny('\u201C', '\u201D', '\u201E') >= 0 && Value(q, flat ??= s.Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u201E', '"'), a, ref to, curly))
+					// (with half of its quotation marks plain ones Windows would read on in the lines below)
+					if (line.IndexOfAny('\u201C', '\u201D', '\u201E') >= 0 && line.Count('"') % 2 == 0 && Value(q, flat ??= s.Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u201E', '"'), a, ref to, curly))
 					{
 						faults.RemoveRange(known, faults.Count - known);
 						faults.Add(new NotesFault(a + line.IndexOfAny('\u201C', '\u201D', '\u201E'), "curly quotation marks, the registry wants plain ones"));
 						faults.AddRange(curly);
 						(p, next) = (q, to);
 					}
-					else if (Bare(line) is string path)
+					else if (Bare(line))
 					{
 						faults.RemoveRange(known, faults.Count - known);
-						faults.Add(new NotesFault(a, "a key stands in [ ]"));
-						(p.Kind, p.Path, p.Made) = (What.Key, path, "[" + path + "]");
+						faults.Add(new NotesFault(a, "a key stands in [ ], and without them the values below go to the key above"));
+						(p.Kind, p.Path, p.Made) = (What.Odd, "?", line.ToString());
 					}
 					else
 					{
@@ -103,6 +119,7 @@ internal static class NotesReg
 					}
 				}
 			}
+			p.To = next;
 			all.Add(p);
 			i = Behind(s, next);
 		}
@@ -113,40 +130,52 @@ internal static class NotesReg
 
 	private static int Behind(string s, int end) => end >= s.Length ? s.Length : end + (s[end] == '\r' && end + 1 < s.Length && s[end + 1] == '\n' ? 2 : 1);
 
-	private static string? Bare(ReadOnlySpan<char> line) => line.Contains('\\') && line.IndexOfAny('=', '"') < 0 && NotesKind.IsRegKey("[" + line.ToString() + "]") && RegKeys.Parse(line.ToString()) is ({ Length: > 0 } path, _) ? path : null;
+	private static bool Bare(ReadOnlySpan<char> line) => line.Contains('\\') && line.IndexOfAny('=', '"') < 0 && NotesKind.IsRegKey("[" + line.ToString() + "]") && PathOf(line.ToString()) != null;
 
+	// A key as RegFile reads it between [ and ]. (A name may end in a quotation mark or a space, which RegKeys takes away where there are no brackets.)
+	private static string? PathOf(string key) => key.Length > 0 && key[0] != '-' && RegKeys.Parse("[" + key + "]") is ({ Length: > 0 } path, _) ? path : null;
+
+	// What is selected, widened to whole values: one can go on over several lines.
+	internal static (int From, int To) Whole(string s, int from, int to)
+	{
+		foreach (Piece p in Read(s, new List<NotesFault>()))
+		{
+			(from, to) = (p.From < from && p.To > from ? p.From : from, p.From < to && p.To > to ? p.To : to);
+		}
+		return (from, to);
+	}
+
+	// (Path of a line that is not understood: it was to be a key, and nobody knows which one)
 	private static void Key(Piece p, ReadOnlySpan<char> line, List<NotesFault> faults)
 	{
+		(p.Kind, p.Path, p.Made) = (What.Odd, "?", line.ToString());
+		// (Windows takes the last ] of the line for the end of the name, whatever stands before it)
 		int close = line.LastIndexOf(']');
-		// (a ] may belong to the name of a key, and a ; too: what comes behind the last ] has to be a remark)
-		while (close > 0 && line.Slice(close + 1).TrimStart() is { Length: > 0 } rest && rest[0] != ';')
+		ReadOnlySpan<char> tail = close < 0 ? default : line.Slice(close + 1).Trim();
+		if (close < 0 || tail.Length > 0 && tail[0] != ';')
 		{
-			close = line.Slice(0, close).LastIndexOf(']');
-		}
-		if (line.IndexOf("] ;") is > 0 and var c && c < close)
-		{
-			close = c;
-		}
-		if (close < 0)
-		{
-			faults.Add(new NotesFault(p.At, "this key has no closing ]"));
-			(p.Kind, p.Made) = (What.Odd, line.ToString());
+			faults.Add(new NotesFault(p.At, close < 0 ? "this key has no closing ]" : "something follows the key, a remark begins with ;"));
 			return;
 		}
-		ReadOnlySpan<char> name = line.Slice(1, close - 1).Trim();
-		p.Away = name.Length > 0 && name[0] == '-';
-		name = (p.Away ? name.Slice(1) : name).Trim();
-		if (RegKeys.Parse(name.ToString()) is not ({ Length: > 0 } path, _))
+		if (line.Slice(0, close).IndexOf("] ;") is > 0 and var c)
+		{
+			faults.Add(new NotesFault(p.At + c, "with a ] in the remark behind it, Windows takes all up to there for the name of the key"));
+			return;
+		}
+		p.Away = line.StartsWith("[-");
+		ReadOnlySpan<char> name = line.Slice(p.Away ? 2 : 1, close - (p.Away ? 2 : 1));
+		if (PathOf(name.ToString()) is not string path)
 		{
 			faults.Add(new NotesFault(p.At, "this key does not begin with HKEY_LOCAL_MACHINE or another root"));
-			(p.Kind, p.Made) = (What.Odd, line.ToString());
+			p.Away = false;
 			return;
 		}
 		if (!name.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase))
 		{
 			faults.Add(new NotesFault(p.At, "Windows wants the whole name here: " + path.Split('\\')[0]));
+			p.Short = true;
 		}
-		(p.Kind, p.Path, p.Made, p.Tail) = (What.Key, path, (p.Away ? "[-" : "[") + path + "]", line.Slice(close + 1).Trim().ToString());
+		(p.Kind, p.Path, p.Made, p.Tail) = (What.Key, path, (p.Away ? "[-" : "[") + path + "]", tail.ToString());
 	}
 
 	// Where the quotation mark that closes the one at p stands. A text can go on over several lines; one that only forgot its mark
@@ -202,7 +231,7 @@ internal static class NotesReg
 
 	private static bool Value(Piece p, string s, int a, ref int next, List<NotesFault> faults)
 	{
-		int i = a, end = End(s, a);
+		int i = a, end = End(s, a), had = faults.Count;
 		if (s[i] == '@')
 		{
 			(p.Name, i) = ("@", i + 1);
@@ -216,12 +245,14 @@ internal static class NotesReg
 				return false;
 			}
 			(p.Name, i) = (s.Substring(i, close + 1 - i), close + 1);
+			p.Left = faults.Count > had;
 		}
 		else
 		{
 			faults.Add(new NotesFault(a, s.AsSpan(a, end - a).Contains('=') ? "the name of a value stands in quotation marks" : "this is no key, no value and no remark (;)"));
 			return false;
 		}
+		int behind = i;
 		Skip(ref i);
 		if (i >= end || s[i] != '=')
 		{
@@ -236,6 +267,11 @@ internal static class NotesReg
 			faults.Add(new NotesFault(i, "there is nothing behind the ="));
 			return false;
 		}
+		if (s.AsSpan(behind, i - behind).IndexOf('\u00A0') is >= 0 and var odd)
+		{
+			faults.Add(new NotesFault(behind + odd, "this is not a plain space but one from a web page (U+00A0)"));
+			(p.Mended, had) = (true, had + 1);
+		}
 		string made;
 		if (s[i] == '"')
 		{
@@ -245,11 +281,19 @@ internal static class NotesReg
 				faults.Add(new NotesFault(i, "this text has no closing quotation mark"));
 				return false;
 			}
-			made = s.Substring(i, close + 1 - i).Replace("\r\n", "\n").Replace('\r', '\n');
-			if (made.Contains('\\') && !made.Contains("\\\\", StringComparison.Ordinal) && !made.Contains("\\\"", StringComparison.Ordinal))
+			made = s.Substring(i, close + 1 - i);
+			p.Left |= faults.Count > had;   // (a single stroke: "C:\new" has a line end in it for Windows, and nobody but the writer knows what it was to be)
+			if (made.Replace("\r\n", "\n").Contains('\r'))
 			{
-				made = made.Replace("\\", "\\\\");   // (a path as it stands in Explorer: nobody means one half of it)
+				if (p.Old)
+				{
+					faults.Add(new NotesFault(i, "this text has a line end of an old kind in it (CR)"));
+					return false;
+				}
+				p.Made = Hex(p.Name + "=hex(1):", RegFile.Parse(Head + "\n[HKEY_CURRENT_USER\\x]\n@=" + made + "\n").Wishes[1].Value!.Data);
+				(made, p.Bytes) = ("", true);
 			}
+			made = made.Replace("\r\n", "\n");
 			i = close + 1;
 			end = End(s, i);
 		}
@@ -259,21 +303,14 @@ internal static class NotesReg
 		}
 		else if (string.Compare(s, i, "dword:", 0, 6, StringComparison.OrdinalIgnoreCase) == 0)
 		{
-			i += 6;
-			Skip(ref i);
-			int at = i;
-			if (i + 1 < end && s[i] == '0' && s[i + 1] is 'x' or 'X')
-			{
-				faults.Add(new NotesFault(i, "dword is hexadecimal already, without 0x"));
-				i = at += 2;
-			}
+			int at = i += 6;
 			while (i < end && char.IsAsciiHexDigit(s[i]))
 			{
 				i++;
 			}
 			if (!uint.TryParse(s.AsSpan(at, i - at), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint n) || i < end && char.IsLetterOrDigit(s[i]))
 			{
-				faults.Add(new NotesFault(at, i - at > 8 ? "a dword has 8 digits at most" : "a dword is made of the digits 0 to 9 and a to f"));
+				faults.Add(new NotesFault(at, at < end && s[at] is ' ' or '\t' ? "no space stands behind dword:" : i == at + 1 && i < end && s[at] == '0' && s[i] is 'x' or 'X' ? "dword is hexadecimal already, without 0x" : i - at > 8 ? "a dword has 8 digits at most" : "a dword is made of the digits 0 to 9 and a to f"));
 				return false;
 			}
 			made = "dword:" + n.ToString("x8");
@@ -281,7 +318,7 @@ internal static class NotesReg
 		else if (string.Compare(s, i, "hex", 0, 3, StringComparison.OrdinalIgnoreCase) == 0)
 		{
 			int colon = s.IndexOf(':', i);
-			ReadOnlySpan<char> sort = colon < 0 || colon > end ? default : s.AsSpan(i + 3, colon - i - 3).Trim();
+			ReadOnlySpan<char> sort = colon < 0 || colon > end ? default : s.AsSpan(i + 3, colon - i - 3);
 			uint type = RegVal.Binary;
 			if (colon < 0 || colon > end || sort.Length > 0 && !(sort[0] == '(' && sort[^1] == ')' && uint.TryParse(sort.Slice(1, sort.Length - 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out type)))
 			{
@@ -348,12 +385,18 @@ internal static class NotesReg
 				{
 					n++;
 				}
-				if (n < s.Length && s[n] is not ('\r' or '\n'))
+				if (n >= s.Length || s[n] is not ('\r' or '\n'))
 				{
-					faults.Add(new NotesFault(i, "a \\ only stands at the end of a line, where the bytes go on below"));
+					faults.Add(new NotesFault(i, n >= s.Length ? "the bytes do not go on behind this \\" : "a \\ only stands at the end of a line, where the bytes go on below"));
 					return null;
 				}
+				int from = i;
 				i = Behind(s, n);
+				if (s.AsSpan(i).TrimStart(" \t") is not { Length: > 0 } rest || rest[0] is '\r' or '\n')
+				{
+					faults.Add(new NotesFault(from, "the bytes do not go on behind this \\"));
+					return null;
+				}
 			}
 			else if (c is '\r' or '\n' or ';')
 			{
@@ -379,7 +422,7 @@ internal static class NotesReg
 	}
 
 	// The lines regedit itself would write.
-	private static string Hex(string front, List<byte> data)
+	private static string Hex(string front, IReadOnlyList<byte> data)
 	{
 		StringBuilder b = new StringBuilder(front);
 		int column = b.Length;
@@ -405,6 +448,34 @@ internal static class NotesReg
 
 	private static string NameOf(Piece p) => p.Name == "@" ? "" : RegFile.Parse(Head + "\n[HKEY_CURRENT_USER\\x]\n" + p.Name + "=-\n").Wishes is { Count: 2 } w ? w[1].Name ?? "" : "";
 
+	// Whether a text is all there is to it: one without an end, with more behind its end or with half a letter is only right as bytes.
+	private static bool Exact(RegVal v) => v.Type switch
+	{
+		RegVal.Sz or RegVal.Expand => v.Data.AsSpan().SequenceEqual(RegVal.Of(v.Name, RegText.Str(v.Data), v.Type).Data),
+		RegVal.Multi => v.Data.AsSpan().SequenceEqual(RegVal.Of(v.Name, RegText.Lines(v.Data)).Data),
+		RegVal.Dword => v.Data.Length == 4, RegVal.Qword => v.Data.Length == 8, RegVal.None or RegVal.Binary => true, _ => false
+	};
+
+	// Whether the one text asks Windows for the same as the other, in the same order, but for the lines that were mended.
+	private static bool Alike(string was, string made, bool old, int mended)
+	{
+		string top = (old ? "REGEDIT4" : Head) + "\n[HKEY_CURRENT_USER\\x]\n";
+		List<RegFile.Wish> a = RegFile.Parse(top + (was.Contains('\n') ? was : was.Replace('\r', '\n'))).Wishes, b = RegFile.Parse(top + made).Wishes;
+		int k = 0;
+		foreach (RegFile.Wish w in b)
+		{
+			if (k < a.Count && a[k] is var x && x.Path == w.Path && x.Away == w.Away && x.Name == w.Name && x.Value?.Type == w.Value?.Type && x.Value?.Data.AsSpan().SequenceEqual(w.Value!.Data) != false)
+			{
+				k++;
+			}
+			else if (--mended < 0)
+			{
+				return false;
+			}
+		}
+		return k == a.Count;
+	}
+
 	// ----- acts
 
 	internal static bool HasHead(string s)
@@ -420,9 +491,9 @@ internal static class NotesReg
 		return false;
 	}
 
-	internal static NotesMade WithHead(string s) => HasHead(s) ? new NotesMade(s, "It has its first line already.") : new NotesMade(Head + "\n\n" + s.TrimStart('\uFEFF', '\r', '\n'));
+	internal static NotesMade WithHead(string s) => HasHead(s) ? new NotesMade(s, "It has its first line already.", Ends: true) : NotesEnds.Before(Head + "\n\n", s.TrimStart('\uFEFF', '\r', '\n'));
 
-	// part: a piece out of the middle of a file, which gets no first line.
+	// What a line asks for stays as it is, or the line does. part: a piece out of the middle of a file, which gets no first line.
 	internal static NotesMade Tidy(string s, bool part = false)
 	{
 		List<NotesFault> faults = new List<NotesFault>();
@@ -432,7 +503,6 @@ internal static class NotesReg
 		{
 			b.Append(Head).Append("\n\n");
 		}
-		int odd = 0;
 		for (int i = 0; i < all.Count; i++)
 		{
 			Piece p = all[i];
@@ -440,7 +510,6 @@ internal static class NotesReg
 			{
 				continue;
 			}
-			odd += p.Kind == What.Odd ? 1 : 0;
 			bool free = i > 0 && all[i - 1].Kind == What.Blank;
 			int k = i;
 			while (k < all.Count && all[k].Kind == What.Remark)
@@ -457,7 +526,21 @@ internal static class NotesReg
 			b.Append(p.Made).Append(p.Tail.Length > 0 ? " " + p.Tail : "").Append('\n');
 		}
 		string made = part && !(s.EndsWith('\n') || s.EndsWith('\r')) ? b.ToString().TrimEnd('\n') : b.ToString();
-		return new NotesMade(made, odd == 0 ? null : RegText.Many(odd, "line was", "lines were") + " not understood and left as " + (odd == 1 ? "it is." : "they are."), odd == 0 ? -1 : all.Find(p => p.Kind == What.Odd)!.At);
+		int left = all.Count(p => p.Kind == What.Odd || p.Left), whole = all.Count(p => p.Short), mended = all.Count(p => p.Mended), bytes = all.Count(p => p.Bytes);
+		// (held against each other as Windows reads them: in a text that is not closed, for one, even an empty line counts)
+		if (!Alike(s, made.Replace('\r', '\n'), all.Exists(p => p.Kind == What.Head && p.Made == "REGEDIT4"), mended))
+		{
+			NotesFault f = faults.Count == 0 ? new NotesFault(-1, "Nothing was done, because it would change what this file does.") : faults.MinBy(f => f.At);
+			return new NotesMade(null, f.Why, f.At);
+		}
+		string word = string.Join(" ", new[]
+		{
+			left == 0 ? "" : RegText.Many(left, "line has a mistake in it and was left as it is, F8 shows it.", "lines have mistakes in them and were left as they are, F8 shows them."),
+			whole == 0 ? "" : RegText.Many(whole, "key", "keys") + " with the whole name now.",
+			mended == 0 ? "" : RegText.Many(mended, "line", "lines") + " with quotation marks or spaces from a web page put right.",
+			bytes == 0 ? "" : RegText.Many(bytes, "text", "texts") + " with line ends of an old kind inside written as bytes."
+		}.Where(x => x.Length > 0));
+		return new NotesMade(made, word.Length == 0 ? null : word, left == 0 ? -1 : all.Find(p => p.Kind == What.Odd || p.Left)!.At);
 
 		What Last(int i)
 		{
@@ -475,7 +558,7 @@ internal static class NotesReg
 		int keys = 0, values = 0;
 		string? key = null;
 		Dictionary<string, int> seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		bool away = false;
+		bool away = false, lost = false;   // lost: below a key that is not understood
 		if (!all.Exists(p => p.Kind == What.Head))
 		{
 			faults.Insert(0, new NotesFault(0, all.Count == 0 ? "there is nothing in it" : "the first line has to be " + Head));
@@ -484,7 +567,15 @@ internal static class NotesReg
 		{
 			if (p.Kind == What.Key)
 			{
-				(keys, key, away) = (keys + 1, p.Path, p.Away);
+				(keys, key, away, lost) = (keys + 1, p.Path, p.Away, false);
+			}
+			else if (p.Kind == What.Odd)
+			{
+				lost |= p.Path.Length > 0;
+			}
+			else if (p.Kind == What.Value && lost)
+			{
+				values++;
 			}
 			else if (p.Kind == What.Value)
 			{
@@ -535,15 +626,26 @@ internal static class NotesReg
 		return b.Append('\\', strokes).Append('"').ToString();
 	}
 
+	// Null: a line for cmd cannot hold it. (reg.exe takes what is given for REG_NONE for a text, and not for its bytes)
 	private static string? RegExe(string path, RegVal v)
 	{
-		string? line = RegText.RegExe("HKEY_CURRENT_USER\\x", v);   // (it knows what such a line cannot hold)
-		if (line == null || v.Data.Length == 0)
-		{
-			return null;
-		}
-		string data = RegText.IsText(v.Type) ? Arg(v.Type == RegVal.Multi ? string.Join("\\0", RegText.Lines(v.Data)) : RegText.Str(v.Data)) : line.Substring(line.LastIndexOf(" /d ", StringComparison.Ordinal) + 4, line.Length - line.LastIndexOf(" /d ", StringComparison.Ordinal) - 7);
-		return "reg add " + Arg(RegKeys.Short(path)) + " " + (v.Name.Length == 0 ? "/ve" : "/v " + Arg(v.Name)) + " /t " + RegText.TypeName(v.Type) + " /d " + data + " /f";
+		string text = v.Name + (RegText.IsText(v.Type) ? RegText.Chars(v.Data) : "");
+		return v.Type == RegVal.None || !Exact(v) || text.AsSpan().ContainsAnyInRange('\u0001', '\u0008') || text.AsSpan().ContainsAnyInRange('\u000A', '\u001F') ? null : RegText.RegExe(path, v, batch: true);
+	}
+
+	// The same for PowerShell, which takes some more signs for quotation marks than are told to it there.
+	private static string? PowerShell(string path, RegVal v)
+	{
+		string text = path + v.Name + (RegText.IsText(v.Type) ? RegText.Chars(v.Data) : "");
+		return !Exact(v) || text.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0 || text.AsSpan().IndexOfAny('\r', '\n') >= 0 && text.AsSpan().IndexOfAny('\u201C', '\u201D', '\u201E') >= 0 ? null
+			: RegText.PowerShell(path, v) is var full ? full.Substring(full.LastIndexOf('\n') + 1) : null;
+	}
+
+	// A key or a name that PowerShell itself would take for something else, said to .NET. The closing bracket is still to come.
+	private static string Net(string path, string act)
+	{
+		int cut = path.IndexOf('\\');
+		return "[Microsoft.Win32.Registry]::" + (cut < 0 ? path : path.Substring(0, cut)) switch { "HKEY_CLASSES_ROOT" => "ClassesRoot", "HKEY_LOCAL_MACHINE" => "LocalMachine", "HKEY_USERS" => "Users", "HKEY_CURRENT_CONFIG" => "CurrentConfig", _ => "CurrentUser" } + "." + act + "(" + Ps(cut < 0 ? "" : path.Substring(cut + 1));
 	}
 
 	internal static NotesMade ToBatch(string s) => Said(s, batch: true);
@@ -565,7 +667,7 @@ internal static class NotesReg
 			}
 			b.Append('\n');
 		}
-		string? key = null, said = null;
+		string? key = null;
 		int lost = 0, done = 0, at = -1;
 		bool gap = false;
 		for (int i = 0; i < all.Count; i++)
@@ -590,41 +692,49 @@ internal static class NotesReg
 			{
 				Remark(p.Tail.TrimStart(';').Trim());
 			}
-			if (p.Kind == What.Odd || p.Kind == What.Value && key == null)
+			if (p.Kind == What.Odd || p.Left || p.Kind == What.Value && key == null)
 			{
-				Lost(p, p.Kind == What.Odd ? "not understood: " : "no key above: ");
+				key = p.Kind == What.Odd && p.Path.Length > 0 ? null : key;
+				Lost(p, p.Kind == What.Odd ? "not understood: " : p.Left ? "a single \\ in a text: " : "no key above: ");
 				continue;
 			}
 			if (p.Kind == What.Key)
 			{
 				key = p.Away ? null : p.Path;
-				if (p.Away)
+				string? make = p.Away ? batch ? "reg delete " + Arg(RegKeys.Short(p.Path)) + " /f" : p.Path.Contains('/') ? Net(p.Path, "DeleteSubKeyTree") + ", $false)" : "Remove-Item -LiteralPath " + Ps("Registry::" + p.Path) + " -Recurse -Force -ErrorAction SilentlyContinue"
+					: batch && Follows(i) ? ""   // (a value makes its key by itself with reg.exe)
+					: batch ? RegText.RegExe(p.Path, null, batch: true) : RegText.PowerShell(p.Path, null).Replace("\r\n", "\n");
+				if (make == null || make.Length > 8000 && batch || !batch && p.Path.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0)
 				{
-					done++;
-					b.Append(batch ? "reg delete " + Arg(RegKeys.Short(p.Path)) + " /f\n" : "Remove-Item -LiteralPath " + Ps("Registry::" + p.Path) + " -Recurse -Force -ErrorAction SilentlyContinue\n");
+					key = null;
+					Lost(p, "too long or too odd for a command: ");
 				}
-				else if (!batch || !Follows(i))
+				else if (make.Length > 0)
 				{
-					// (a value makes its key by itself with reg.exe)
 					done++;
-					said = p.Path;
-					b.Append(batch ? "reg add " + Arg(RegKeys.Short(p.Path)) + " /f\n" : RegText.PowerShell(p.Path, null).Replace("\r\n", "\n") + "\n");
+					b.Append(make).Append('\n');
 				}
 				continue;
 			}
 			if (p.Away)
 			{
-				done++;
 				string name = NameOf(p);
+				if (name.Replace('\t', ' ').AsSpan().ContainsAnyInRange('\0', '\u001F') || name.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0)
+				{
+					Lost(p, "a name that no command can hold: ");
+					continue;
+				}
+				done++;
 				b.Append(batch ? "reg delete " + Arg(RegKeys.Short(key!)) + " " + (name.Length == 0 ? "/ve" : "/v " + Arg(name)) + " /f\n"
-					: "Remove-ItemProperty -LiteralPath $key -Name " + (name.Length == 0 ? "'(default)'" : name.AsSpan().IndexOfAny("*?[]`") >= 0 ? "([WildcardPattern]::Escape(" + Ps(name) + "))" : Ps(name)) + " -Force -ErrorAction SilentlyContinue\n");
+					: key!.Contains('/') || name.AsSpan().IndexOfAny("*?[]`\\/") >= 0 || name.Equals("(default)", StringComparison.OrdinalIgnoreCase) ? Net(key, "CreateSubKey") + ").DeleteValue(" + Ps(name) + ", $false)\n"
+					: "Remove-ItemProperty -LiteralPath $key -Name " + (name.Length == 0 ? "'(default)'" : Ps(name)) + " -Force -ErrorAction SilentlyContinue\n");
 				continue;
 			}
 			RegVal? v = Meant(p);
-			string? line = v == null ? null : batch ? RegExe(key!, v) : RegText.PowerShell(key!, v) is var full ? full.Substring(full.LastIndexOf('\n') + 1) : null;
+			string? line = v == null ? null : batch ? RegExe(key!, v) : PowerShell(key!, v);
 			if (line == null)
 			{
-				Lost(p, "reg.exe cannot say this: ");
+				Lost(p, (batch ? "reg.exe" : "PowerShell") + " cannot say this: ");
 				continue;
 			}
 			done++;
@@ -632,7 +742,8 @@ internal static class NotesReg
 		}
 		return new NotesMade(b.ToString(), lost == 0 ? RegText.Many(done, "command", "commands") + "." : RegText.Many(lost, "line", "lines") + " could not be said as a command, see the remarks.", at);
 
-		void Remark(string text) => b.Append((remark + (batch ? text.Replace("%", "%%") : text)).TrimEnd()).Append('\n');
+		// (cmd joins the next line to a remark of one word with a ^ at its end, and looks at the signs that part commands: so never as the first word)
+		void Remark(string text) => b.Append((remark + (batch && text.AsSpan().IndexOfAny("&|<>^") >= 0 ? "- " : "") + (batch ? text.Replace("%", "%%") : text)).TrimEnd()).Append('\n');
 
 		void Lost(Piece p, string why)
 		{
@@ -644,9 +755,10 @@ internal static class NotesReg
 
 		bool Follows(int i)
 		{
-			while (++i < all.Count && all[i].Kind != What.Key)
+			Piece p = all[i];
+			while (++i < all.Count && all[i].Kind != What.Key && !(all[i].Kind == What.Odd && all[i].Path.Length > 0))
 			{
-				if (all[i].Kind == What.Value && !all[i].Away && Meant(all[i]) is { } v && RegExe("HKEY_CURRENT_USER", v) != null)
+				if (all[i].Kind == What.Value && !all[i].Away && !all[i].Left && Meant(all[i]) is { } v && RegExe(p.Path, v) != null)
 				{
 					return true;
 				}
@@ -665,7 +777,7 @@ internal static class NotesReg
 
 		private string? _key;
 
-		internal int Done, Lost, At = -1;
+		internal int Done, Lost, Free;   // Free: values that PowerShell writes in the type they have already, if they are there
 
 		internal void Key(string path, bool away)
 		{
@@ -691,7 +803,7 @@ internal static class NotesReg
 		internal void Odd(string line)
 		{
 			Lost++;
-			Remark("not understood: " + line);
+			Remark("not understood: " + line.Split('\n')[0]);
 		}
 
 		internal NotesMade Made()
@@ -699,27 +811,30 @@ internal static class NotesReg
 			_b.Append(_held.Length > 0 ? "\n" + _held : "");
 			string all = _b.ToString();
 			return Done == 0 ? new NotesMade(null, "There is no command in it that changes the registry.")
-				: new NotesMade(all, Lost == 0 ? RegText.Many(Done, "command", "commands") + " as a registry file." : RegText.Many(Lost, "line", "lines") + " could not be said in a registry file, see the remarks.", Lost == 0 ? -1 : all.IndexOf("; not understood: ", StringComparison.Ordinal));
+				: new NotesMade(all, (Lost == 0 ? RegText.Many(Done, "command", "commands") + " as a registry file." : RegText.Many(Lost, "line", "lines") + " could not be said in a registry file, see the remarks.")
+					+ (Free == 0 ? "" : " " + RegText.Many(Free, "value has", "values have") + " no type there and " + (Free == 1 ? "is written as a new one." : "are written as new ones.")), Lost == 0 ? -1 : all.IndexOf("; not understood: ", StringComparison.Ordinal));
 		}
 	}
 
 	private static string Quoted(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
-	private static string Line(RegVal v) => RegFile.Line(v).TrimEnd('\r', '\n').Replace("\r\n", "\n");
+	// As regedit writes it. A text that holds a CR, or is not all there is to it, is only right as bytes.
+	private static string Line(RegVal v) => v.Type == RegVal.Sz && (!Exact(v) || RegText.Str(v.Data).Contains('\r')) ? Hex((v.Name.Length == 0 ? "@" : Quoted(v.Name)) + "=hex(1):", v.Data) : RegFile.Line(v).TrimEnd('\r', '\n').Replace("\r\n", "\n");
 
 	internal static NotesMade FromBatch(string s)
 	{
 		Written w = new Written();
 		StringBuilder whole = new StringBuilder();
+		bool late = s.Contains("enabledelayedexpansion", StringComparison.OrdinalIgnoreCase);   // then !name! is a variable too
+		List<bool> open = new List<bool>();   // the ( ) around a line, and whether they hang on a condition
 		foreach (ReadOnlySpan<char> part in s.AsSpan().TrimStart('\uFEFF').EnumerateLines())
 		{
-			ReadOnlySpan<char> line = part.TrimEnd();
-			if (line.EndsWith("^") && !line.EndsWith("^^"))
+			if ((part.Length - part.TrimEnd('^').Length) % 2 == 1 && GoesOn(whole.ToString() + part.ToString()))
 			{
-				whole.Append(line.Slice(0, line.Length - 1));
+				whole.Append(part.Slice(0, part.Length - 1));
 				continue;
 			}
-			string all = whole.Append(line).ToString().Trim().TrimStart('@').TrimStart();
+			string all = whole.Append(part).ToString().Trim().TrimStart('@').TrimStart();
 			whole.Clear();
 			if (all.Length == 0)
 			{
@@ -727,34 +842,71 @@ internal static class NotesReg
 			}
 			if (all.StartsWith("::", StringComparison.Ordinal) || all.StartsWith("rem ", StringComparison.OrdinalIgnoreCase) || all.Equals("rem", StringComparison.OrdinalIgnoreCase))
 			{
-				w.Remark(all.Substring(all[0] == ':' ? 2 : 3).Trim().Replace("%%", "%"));
+				string text = all.Substring(all[0] == ':' ? 2 : 3).Trim().Replace("%%", "%");
+				w.Remark(text.StartsWith("- ", StringComparison.Ordinal) && text.AsSpan().IndexOfAny("&|<>^") >= 0 ? text.Substring(2) : text);
 				continue;
 			}
-			foreach (string one in Commands(all))
+			bool hangs = open.Contains(true);
+			if (Missing(all) is string key)
 			{
-				string word = one.Split(' ', '\t', '(')[0];
-				if (!NotesKind.IsRegLine(one))
+				if (hangs || !Reg("reg add " + key + " /f", w, only: true))
 				{
-					if (!(word.Equals("echo", StringComparison.OrdinalIgnoreCase) || word.StartsWith("echo.", StringComparison.OrdinalIgnoreCase) || word.ToLowerInvariant() is "chcp" or "setlocal" or "endlocal" or "pause" or "exit" or "cls" or "title" or "color" or "timeout"))
-					{
-						w.Odd(one);
-					}
-					continue;
+					w.Odd(all);
 				}
-				if (!Reg(one, w))
+				continue;
+			}
+			if (all[0] == ')' && open.Count > 0)
+			{
+				open.RemoveAt(open.Count - 1);
+				hangs = open.Contains(true);
+			}
+			foreach ((string one, bool sure) in all is "(" or ")" ? Array.Empty<(string, bool)>() : Commands(all))
+			{
+				if (NotesKind.IsRegLine(one) ? hangs || !sure || late && one.Contains('!') || !Reg(one, w) : !Idle(one))
 				{
 					w.Odd(one);
 				}
+			}
+			if (all[^1] == '(' && !all.EndsWith("^(", StringComparison.Ordinal) && !Idle(all))
+			{
+				open.Add(all.Length > 1);
 			}
 		}
 		return w.Made();
 	}
 
-	// The commands of one line, parted at & and &&, without what is sent elsewhere by > and 2>.
-	private static IEnumerable<string> Commands(string s)
+	// Whether a ^ at the end of this line joins the next one to it: not in quotation marks, and not behind a REM of more than one word.
+	private static bool GoesOn(string s)
+	{
+		ReadOnlySpan<char> t = s.AsSpan().TrimStart(" \t@");
+		return s.Count(c => c == '"') % 2 == 0 && !(t.Length > 4 && t.StartsWith("rem", StringComparison.OrdinalIgnoreCase) && t[3] is ' ' or '\t' && t.Slice(4).TrimStart(" \t").IndexOfAny(' ', '\t') >= 0);
+	}
+
+	// The form in which a key is made only when it is missing: the key. ("reg add" alone also empties its default value.)
+	private static string? Missing(string s)
+	{
+		const string query = "reg query ", or = " >nul 2>nul || (reg add ";
+		int cut = s.IndexOf(or, StringComparison.Ordinal);
+		if (cut < query.Length || !s.StartsWith(query, StringComparison.Ordinal))
+		{
+			return null;
+		}
+		string key = s.Substring(query.Length, cut - query.Length), rest = s.Substring(cut + or.Length);
+		return rest == key + " /f && reg delete " + key + " /ve /f)" || rest == key + " /f && reg delete " + key + " /ve /f) >nul" ? key : null;
+	}
+
+	// A command that has nothing to do with the registry and always goes well.
+	private static bool Idle(string one)
+	{
+		string word = one.Split(' ', '\t', '(')[0];
+		return word.StartsWith("echo.", StringComparison.OrdinalIgnoreCase) || word.ToLowerInvariant() is "echo" or "chcp" or "setlocal" or "endlocal" or "pause" or "exit" or "cls" or "title" or "color" or "timeout";
+	}
+
+	// The commands of one line, parted at & and &&, without what is sent elsewhere by > and 2>. Sure: it runs whatever the ones before it did.
+	private static IEnumerable<(string Text, bool Sure)> Commands(string s)
 	{
 		StringBuilder b = new StringBuilder();
-		bool quoted = false, away = false;
+		bool quoted = false, away = false, sure = true;
 		for (int i = 0; i < s.Length; i++)
 		{
 			char c = s[i];
@@ -781,13 +933,17 @@ internal static class NotesReg
 			}
 			else if (!quoted && c is '&' or '|')
 			{
-				if (b.ToString().Trim() is { Length: > 0 } one)
+				string one = b.ToString().Trim();
+				bool twice = i + 1 < s.Length && s[i + 1] == c;
+				if (one.Length > 0)
 				{
-					yield return one;
+					yield return (one, sure);
 				}
+				// (behind || only when the one before failed, behind && only when it did not: that an "add" fails is not what anybody means)
+				sure = !twice || c == '&' && sure && (one.Length == 0 || Idle(one) || NotesKind.IsRegLine(one) && Args(one)[1].Text.Equals("add", StringComparison.OrdinalIgnoreCase));
 				b.Clear();
 				away = false;
-				i += i + 1 < s.Length && s[i + 1] == c ? 1 : 0;
+				i += twice ? 1 : 0;
 				continue;
 			}
 			if (away)
@@ -802,12 +958,12 @@ internal static class NotesReg
 		}
 		if (b.ToString().Trim() is { Length: > 0 } last)
 		{
-			yield return last;
+			yield return (last, sure);
 		}
 	}
 
-	// As cmd and then the program itself take a line apart.
-	private static List<(string Text, bool Quoted)> Args(string s)
+	// As cmd and then the program itself take a line apart. batch: false for a line of PowerShell, which knows no ^ and no %%.
+	private static List<(string Text, bool Quoted)> Args(string s, bool batch = true)
 	{
 		StringBuilder b = new StringBuilder();
 		bool quoted = false;
@@ -815,12 +971,12 @@ internal static class NotesReg
 		{
 			char c = s[i];
 			quoted ^= c == '"';
-			if (c == '^' && !quoted && i + 1 < s.Length)
+			if (batch && c == '^' && !quoted && i + 1 < s.Length)
 			{
 				b.Append(s[++i]);
 				continue;
 			}
-			if (c == '%' && i + 1 < s.Length && s[i + 1] == '%')
+			if (batch && c == '%' && i + 1 < s.Length && s[i + 1] == '%')
 			{
 				i++;
 			}
@@ -876,17 +1032,26 @@ internal static class NotesReg
 		return all;
 	}
 
-	private static bool Reg(string line, Written w)
+	// A number as a program reads it, without anything around it.
+	private static bool IsNumber(string s, int digits = 16) => s.Length > 2 && s[0] == '0' && s[1] is 'x' or 'X' ? s.Length <= digits + 2 && s.AsSpan(2).IndexOfAnyExcept(HexDigits) < 0 : s.Length is > 0 and < 21 && s.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
+
+	private static readonly System.Buffers.SearchValues<char> HexDigits = System.Buffers.SearchValues.Create("0123456789abcdefABCDEF");
+
+	// only: the key and nothing else (see Missing).
+	private static bool Reg(string line, Written w, bool batch = true, bool only = false)
 	{
-		List<(string Text, bool Quoted)> a = Args(line);
+		// (cmd puts what a variable holds in the place of its name, in a key, a name and the data, and nobody knows it now)
+		if (batch && line.Replace("%%", "").Contains('%'))
+		{
+			return false;
+		}
+		List<(string Text, bool Quoted)> a = Args(line, batch);
 		bool add = a[1].Text.Equals("add", StringComparison.OrdinalIgnoreCase);
-		string key = a.Count > 2 ? a[2].Text : "";
-		if (key.Contains('%') || RegKeys.Parse(key) is not ({ Length: > 0 } path, _))
+		if (a.Count < 3 || PathOf(a[2].Text) is not string path)
 		{
 			return false;
 		}
 		string? name = null, data = null, type = null, apart = "\\0";
-		bool all = false;
 		for (int i = 3; i < a.Count; i++)
 		{
 			string next = i + 1 < a.Count ? a[i + 1].Text : "";
@@ -897,9 +1062,6 @@ internal static class NotesReg
 				break;
 			case "/ve":
 				name = "";
-				break;
-			case "/va":
-				all = true;
 				break;
 			case "/t" when i + 1 < a.Count:
 				(type, i) = (next.ToUpperInvariant(), i + 1);
@@ -913,12 +1075,8 @@ internal static class NotesReg
 			case "/f" or "/reg:64":
 				break;
 			default:
-				return false;
+				return false;   // (/va too: all the values of a key and not their names, such a file cannot say that)
 			}
-		}
-		if (all)
-		{
-			return false;   // (all the values of a key and not their names: such a file cannot say that)
 		}
 		if (!add)
 		{
@@ -930,27 +1088,17 @@ internal static class NotesReg
 			w.Done++;
 			return true;
 		}
-		if (name == null && data == null && type == null)
-		{
-			w.Key(path, away: false);
-			w.Done++;
-			return true;
-		}
+		bool bare = name == null && data == null && type == null;
 		name ??= "";
-		if (data != null && type is null or "REG_SZ" && line.Replace("%%", "").Count(c => c == '%') > 1)
-		{
-			return false;   // (cmd puts the content of a variable here, and nobody knows it now)
-		}
 		RegVal? v = (type ?? "REG_SZ") switch
 		{
 			"REG_SZ" => RegVal.Of(name, data ?? ""),
 			"REG_EXPAND_SZ" => RegVal.Of(name, data ?? "", RegVal.Expand),
-			"REG_MULTI_SZ" => RegVal.Of(name, (data ?? "").Length == 0 ? Array.Empty<string>() : data!.Split(apart).Where(x => x.Length > 0)),
-			"REG_DWORD" or "REG_DWORD_LITTLE_ENDIAN" when RegText.Typed(data ?? "0", false) is ulong n && n <= uint.MaxValue => RegVal.Of(name, (uint)n),
-			"REG_DWORD_BIG_ENDIAN" when RegText.Typed(data ?? "0", false) is ulong n && n <= uint.MaxValue => new RegVal(name, RegVal.DwordBig, BitConverter.GetBytes((uint)n).Reverse().ToArray()),
-			"REG_QWORD" or "REG_QWORD_LITTLE_ENDIAN" when RegText.Typed(data ?? "0", false, wide: true) is ulong n => RegVal.Of(name, n),
-			"REG_BINARY" when RegText.Bytes(data ?? "") is { } bytes => new RegVal(name, RegVal.Binary, bytes),
-			"REG_NONE" when RegText.Bytes(data ?? "") is { } bytes => new RegVal(name, RegVal.None, bytes),
+			"REG_MULTI_SZ" when data is { Length: > 0 } && apart.Length > 0 && (data.EndsWith(apart, StringComparison.Ordinal) ? data.Substring(0, data.Length - apart.Length) : data).Split(apart) is var lines && Array.TrueForAll(lines, l => l.Length > 0) => RegVal.Of(name, lines),
+			"REG_DWORD" or "REG_DWORD_LITTLE_ENDIAN" when data != null && IsNumber(data) && RegText.Typed(data, false, wide: true) is ulong n && n <= uint.MaxValue => RegVal.Of(name, (uint)n),
+			"REG_QWORD" or "REG_QWORD_LITTLE_ENDIAN" when IsNumber(data ?? "0") && RegText.Typed(data ?? "0", false, wide: true) is ulong n => RegVal.Of(name, n),
+			"REG_BINARY" when (data ?? "") is var hex && hex.AsSpan().IndexOfAnyExcept(HexDigits) < 0 => new RegVal(name, RegVal.Binary, Convert.FromHexString(hex.Length % 2 == 0 ? hex : "0" + hex)),
+			"REG_NONE" => new RegVal(name, RegVal.None, RegVal.Of(name, data ?? "").Data),
 			_ => null
 		};
 		if (v == null)
@@ -958,75 +1106,139 @@ internal static class NotesReg
 			return false;
 		}
 		w.Key(path, away: false);
-		w.Value(Line(v));
+		if (!(bare && only))
+		{
+			w.Value(Line(v));   // (a bare "reg add" empties the default value of the key: that is what it does)
+		}
 		w.Done++;
 		return true;
 	}
+
+	// One argument, and whether it was a text or only a number or a word.
+	private readonly record struct Bit(string Text, bool Quoted);
+
+	// What a { } hangs on. Missing, There: on whether this key is there. Maybe: on something else.
+	private enum Hang : byte { Nothing, Missing, There, Maybe }
 
 	// The lines for PowerShell that are usual for this: New-Item, New-ItemProperty, Set-ItemProperty, Remove-.., SetValue of .NET, with
 	// the path in the line or in a variable above.
 	internal static NotesMade FromPowerShell(string s)
 	{
 		Written w = new Written();
-		Dictionary<string, string> known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		Dictionary<string, Bit> known = new Dictionary<string, Bit>(StringComparer.OrdinalIgnoreCase);
+		List<(Hang On, string Path)> open = new List<(Hang, string)>();
 		StringBuilder whole = new StringBuilder();
+		string? until = null;   // inside of a remark or a text over several lines: what ends it
+		string head = "";       // what the next { belongs to
 		foreach (ReadOnlySpan<char> part in s.AsSpan().TrimStart('\uFEFF').EnumerateLines())
 		{
-			ReadOnlySpan<char> line = part.TrimEnd();
-			if (line.EndsWith("`"))
+			if (until != null)
 			{
-				whole.Append(line.Slice(0, line.Length - 1)).Append(' ');
+				string line = part.ToString();
+				int at = until.Length == 1 ? PsEnd(until + line, 0) is var q && q > line.Length ? -1 : q - 1 : until[1] == '@' ? line.StartsWith(until, StringComparison.Ordinal) ? 0 : -1 : line.IndexOf(until, StringComparison.Ordinal);
+				if (until == "#>")
+				{
+					w.Remark((at < 0 ? line : line.Substring(0, at)).Trim());
+					if (at >= 0 && line.AsSpan(at + 2).Trim().Length > 0)
+					{
+						w.Odd(line);
+					}
+				}
+				until = at < 0 ? until : null;
 				continue;
 			}
-			string all = whole.Append(line).ToString().Trim();
+			if (part.EndsWith("`"))
+			{
+				whole.Append(part.Slice(0, part.Length - 1)).Append(' ');
+				continue;
+			}
+			string all = Plain(whole.Append(part).ToString(), w, out until);
 			whole.Clear();
 			if (all.Length == 0)
 			{
 				continue;
 			}
-			if (all[0] == '#')
+			if (until is { Length: 1 } or "\"@" or "'@")
 			{
-				w.Remark(all.TrimStart('#').Trim());
+				Forget(all, known, true);
+				w.Odd(all);
 				continue;
 			}
 			if (all[0] == '$' && all.IndexOf('=') is > 1 and var e && all.AsSpan(1, e - 1).TrimEnd() is var name && name.IndexOfAnyExcept(Letters) < 0)
 			{
 				int p = e + 1;
-				if (Value(all, ref p, known) is { Count: 1 } one && all.AsSpan(p).Trim(" ;").Length == 0)
+				if (Value(all, ref p, known, false, out string? cast) is { Count: 1 } one && cast == null && all.AsSpan(p).Trim(" ;").Length == 0 && open.TrueForAll(o => o.On == Hang.Nothing))
 				{
 					known[name.ToString()] = one[0];
 					continue;
 				}
 			}
-			int found = 0;
-			bool good = true;
+			head = all[0] == '{' ? head : "";
+			int found = 0, from = 0;
+			bool good = true, chained = false;
 			for (int i = 0; i < all.Length; i++)
 			{
-				if (all[i] is '\'' or '"')
+				char c = all[i];
+				if (c is '\'' or '"')
 				{
 					i = PsEnd(all, i);
 					continue;
 				}
-				bool start = i == 0 || !(char.IsLetterOrDigit(all[i - 1]) || all[i - 1] is '-' or '$' or '_');
-				if (!start)
+				if (c == '$' && i + 1 < all.Length && all[i + 1] == '{' && all.IndexOf('}', i) is > 0 and var shut)
+				{
+					i = shut;
+					continue;
+				}
+				if (c == '{')
+				{
+					open.Add(Hangs(from == 0 && head.Length > 0 ? head : all.Substring(from, i - from), known));
+				}
+				else if (c == '}' && open.Count > 0)
+				{
+					open.RemoveAt(open.Count - 1);
+				}
+				if (c is '{' or '}' or ';')
+				{
+					(from, head) = (i + 1, "");
+					continue;
+				}
+				if (c is '&' or '|' && i + 1 < all.Length && all[i + 1] == c)
+				{
+					(good, chained) = (false, true);   // (what comes behind it does not always run)
+				}
+				if (i > 0 && (char.IsLetterOrDigit(all[i - 1]) || all[i - 1] is '-' or '$' or '_' or '.' or '\\'))
 				{
 					continue;
 				}
-				string rest = all.Substring(i, Math.Min(48, all.Length - i)).ToLowerInvariant();
+				string rest = all.Substring(i, Math.Min(60, all.Length - i)).ToLowerInvariant();
+				bool sure = !chained && open.TrueForAll(o => o.On == Hang.Nothing);
 				if (rest.StartsWith("[microsoft.win32.registry]::setvalue(", StringComparison.Ordinal))
 				{
 					found++;
 					int p = i + 37;
-					good &= SetValue(all, ref p, known, w);
+					good &= sure && SetValue(all, ref p, known, w);
 					i = p;
+				}
+				else if (rest.StartsWith("[microsoft.win32.registry]::", StringComparison.Ordinal) && NetLine().Match(all, i) is { Success: true } net)
+				{
+					found++;
+					good &= sure && Taken(net, w);
+					i += net.Length - 1;
 				}
 				else if (rest.StartsWith("reg add ", StringComparison.Ordinal) || rest.StartsWith("reg delete ", StringComparison.Ordinal) || rest.StartsWith("reg.exe ", StringComparison.Ordinal) && NotesKind.IsRegLine(all.AsSpan(i)))
 				{
 					found++;
-					good &= !all.Contains('$') && Reg(all.Substring(i).Split('|')[0], w);
+					string line = all.Substring(i);
+					for (int k = 0; k < line.Length; k++)
+					{
+						k = line[k] == '"' ? PsEnd(line, k) : k;
+						line = k < line.Length && line[k] == '|' ? line.Substring(0, k) : line;
+					}
+					// (PowerShell has its own signs for quotation marks and variables, and says \" another way)
+					good &= sure && line.AsSpan().IndexOfAny("$`'\u2018\u2019\u201A\u201B\u201C\u201D\u201E") < 0 && !line.Contains("\\\"", StringComparison.Ordinal) && !line.Contains("\"\"", StringComparison.Ordinal) && Reg(line, w, batch: false);
 					i = all.Length;
 				}
-				else
+				else if (all.AsSpan(0, i).TrimEnd() is { Length: 0 } or [.., ';' or '{' or '}' or '(' or '|' or '='])
 				{
 					foreach (string verb in new[] { "new-itemproperty", "set-itemproperty", "remove-itemproperty", "new-item", "remove-item" })
 					{
@@ -1034,20 +1246,132 @@ internal static class NotesReg
 						{
 							found++;
 							int p = i + verb.Length;
-							good &= Item(verb, all, ref p, known, w);
-							i = p;
+							good &= !chained && Item(verb, all, ref p, known, open, w);
+							i = p - 1;
 							break;
 						}
 					}
 				}
 			}
-			if (found == 0 && all is not ("{" or "}" or ")" or "try {" or "} catch {") || !good)
+			head = from < all.Length ? all.Substring(from) : head;
+			string left = all.Trim(' ', '\t', '{', '}', ';');
+			if (found == 0 && !(left.Length == 0 || left is ")" or "try" or "finally" or "catch" || Hangs(left, known).On is Hang.Missing or Hang.There) || !good)
 			{
 				w.Odd(all);
 			}
+			Forget(all, known, found == 0);
 		}
 		return w.Made();
 	}
+
+	// The line without its remarks. until: what ends a text or a remark that goes on in the next line.
+	private static string Plain(string s, Written w, out string? until)
+	{
+		until = null;
+		for (int i = 0; i < s.Length; i++)
+		{
+			char c = s[i];
+			if (c == '@' && i + 1 < s.Length && s[i + 1] is '"' or '\'' && s.AsSpan(i + 2).Trim().Length == 0)
+			{
+				until = s[i + 1] + "@";
+				break;
+			}
+			if (c is '\'' or '"')
+			{
+				i = PsEnd(s, i);
+				until = i >= s.Length ? c.ToString() : null;
+			}
+			else if (c == '`')
+			{
+				i++;
+			}
+			else if (c == '<' && i + 1 < s.Length && s[i + 1] == '#')
+			{
+				int e = s.IndexOf("#>", i + 2, StringComparison.Ordinal);
+				w.Remark((e < 0 ? s.Substring(i + 2) : s.Substring(i + 2, e - i - 2)).Trim());
+				until = e < 0 ? "#>" : null;
+				s = s.Substring(0, i) + (e < 0 ? "" : " " + s.Substring(e + 2));
+				i--;
+			}
+			else if (c == '#' && (i == 0 || s[i - 1] is ' ' or '\t' or ';' or '{' or '}' or '(' or ')' or '|' or ','))
+			{
+				w.Remark(s.Substring(i).TrimStart('#').Trim());
+				s = s.Substring(0, i);
+			}
+		}
+		return s.Trim();
+	}
+
+	// What a { } hangs on that stands behind these words.
+	private static (Hang On, string Path) Hangs(string s, Dictionary<string, Bit> known)
+	{
+		s = s.Trim();
+		if (s.Length == 0 || s[^1] == '@' || Blocks().IsMatch(s))
+		{
+			return (Hang.Nothing, "");
+		}
+		if (Tests().Match(s) is { Success: true } m)
+		{
+			int p = m.Length;
+			if (Value(s, ref p, known, true, out _) is { Count: 1 } one && PathOf(one[0].Text) is string path && s.AsSpan(p).Trim(" \t)").Length == 0)
+			{
+				return (m.Groups[1].Length > 0 ? Hang.Missing : Hang.There, path);
+			}
+		}
+		return (Hang.Maybe, "");
+	}
+
+	// A variable that now holds something nobody can tell does not keep what it had before.
+	private static void Forget(string s, Dictionary<string, Bit> known, bool whole)
+	{
+		if (known.Count > 0)
+		{
+			foreach (Match m in (whole && Lists().IsMatch(s) ? Named() : Sets()).Matches(s))
+			{
+				known.Remove(m.Groups[1].Value);
+			}
+		}
+	}
+
+	private const RegexOptions Any = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+	[GeneratedRegex(@"^(function|filter|try|finally|begin|process|end)\b", Any)]
+	private static partial Regex Blocks();
+
+	[GeneratedRegex(@"^if\s*\(\s*(!|-not\b)?\s*\(?\s*test-path\s+(?:-(?:literal)?path\s+)?", Any)]
+	private static partial Regex Tests();
+
+	[GeneratedRegex(@"^\s*(\[|param\b|function\b|filter\b|for(each)?\b|\$\w+\s*,)", Any)]
+	private static partial Regex Lists();
+
+	[GeneratedRegex(@"\$\{?(\w+)", Any)]
+	private static partial Regex Named();
+
+	[GeneratedRegex(@"\$\{?(\w+)\}?\s*(?:[-+*/%]?=(?!=)|\+\+|--|,|\s+in\b)", Any)]
+	private static partial Regex Sets();
+
+	// As "As PowerShell" writes what PowerShell itself has no words for.
+	[GeneratedRegex(@"\G\[Microsoft\.Win32\.Registry\]::(ClassesRoot|CurrentUser|LocalMachine|Users|CurrentConfig)\.(CreateSubKey|DeleteSubKeyTree)\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019)*)'(, \$false)?\)(?:\.DeleteValue\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019)*)', \$false\))?(?=\s*($|[;|}]))", Any)]
+	private static partial Regex NetLine();
+
+	private static bool Taken(Match m, Written w)
+	{
+		bool gone = m.Groups[2].Value.StartsWith("D", StringComparison.OrdinalIgnoreCase);
+		string root = m.Groups[1].Value.ToLowerInvariant() switch { "classesroot" => "HKCR", "localmachine" => "HKLM", "users" => "HKU", "currentconfig" => "HKCC", _ => "HKCU" };
+		if (PathOf(root + "\\" + Single(m.Groups[3].Value)) is not string path || gone && m.Groups[5].Success)
+		{
+			return false;
+		}
+		w.Key(path, away: gone);
+		if (m.Groups[5].Success)
+		{
+			w.Value((m.Groups[5].Length == 0 ? "@" : Quoted(Single(m.Groups[5].Value))) + "=-");
+		}
+		w.Done++;
+		return true;
+	}
+
+	private static string Single(string s) => s.Replace("''", "'").Replace("\u2018\u2018", "\u2018").Replace("\u2019\u2019", "\u2019");
 
 	private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
 
@@ -1076,11 +1400,14 @@ internal static class NotesReg
 		return s.Length;
 	}
 
-	// One argument: a text, a number, a variable, or a list of them in @( ) with [types] before it. Null: something that has to be worked out.
-	private static List<string>? Value(string s, ref int p, Dictionary<string, string> known)
+	// One argument: a text, a number, a variable, or a list of them in @( ). cast: the [type] before it. word: it stands behind a command,
+	// where a word needs no quotation marks. Null: something that has to be worked out, or that is not said clearly.
+	private static List<Bit>? Value(string s, ref int p, Dictionary<string, Bit> known, bool word, out string? cast)
 	{
-		List<string> all = new List<string>();
+		List<Bit> all = new List<Bit>();
+		cast = null;
 		int deep = 0;
+		bool item = false;   // the last thing was one, and the next has to stand behind a comma
 		while (p < s.Length)
 		{
 			char c = s[p];
@@ -1106,14 +1433,20 @@ internal static class NotesReg
 			{
 				int e = s.IndexOf(']', p);
 				e += e > 0 && e + 1 < s.Length && s[e + 1] == ']' ? 1 : 0;
-				if (e < 0)
+				string type = e < 0 ? "" : s.Substring(p + 1, e - p - 1).ToLowerInvariant();
+				// (behind a command that is a word like any other, and a type in the list is for one of them only)
+				if (word && deep == 0 || all.Count > 0 || cast != null || type is not ("string" or "string[]" or "byte[]" or "int" or "int32" or "uint32" or "long" or "int64" or "uint64") || e + 1 >= s.Length || s[e + 1] is ':' or '.')
 				{
 					return null;
 				}
-				p = e + 1;
+				(cast, p) = (type, e + 1);
 			}
 			else if (c == '(' || c == '@' && p + 1 < s.Length && s[p + 1] == '(')
 			{
+				if (all.Count > 0)
+				{
+					return null;
+				}
 				(deep, p) = (deep + 1, p + (c == '@' ? 2 : 1));
 			}
 			else if (c == ')' && deep > 0)
@@ -1121,46 +1454,53 @@ internal static class NotesReg
 				p++;
 				if (--deep == 0)
 				{
-					return p >= s.Length || s[p] is ' ' or '\t' or ';' or '|' or '}' ? all : null;   // (not when something is asked of it: (..).Year)
+					return p >= s.Length || s[p] is ' ' or '\t' or ';' or '|' or '}' or ')' ? all : null;   // (not when something is asked of it: (..).Year)
 				}
 			}
 			else if (c == ',')
 			{
-				if (deep == 0 && all.Count == 0)
+				if (!item)
 				{
 					return null;
 				}
-				p++;
+				(item, p) = (false, p + 1);
 				while (p < s.Length && s[p] is ' ' or '\t')
 				{
 					p++;
 				}
-				if (deep == 0 && p < s.Length && Single(s, ref p, known) is string more)
+				if (deep == 0)
 				{
+					if (p >= s.Length || Single(s, ref p, known) is not Bit more || !word && !more.Quoted && !IsNumber(more.Text.TrimStart('-')))
+					{
+						return null;
+					}
 					all.Add(more);
+					item = true;
 				}
 			}
 			else if (c is ';' or '|' or '}' or ')')
 			{
-				return deep == 0 && all.Count > 0 ? all : null;
+				return deep == 0 && item ? all : null;
 			}
 			else
 			{
-				if (deep == 0 && all.Count > 0 || deep > 0 && char.IsLetter(c))
+				// (a word in brackets, or behind a =, is a command)
+				if (item || (deep > 0 || !word) && !(c is '\'' or '"' or '$' || char.IsAsciiDigit(c) || c == '-' && p + 1 < s.Length && char.IsAsciiDigit(s[p + 1])))
 				{
-					return null;   // (a word in brackets is a command)
+					return null;
 				}
-				if (Single(s, ref p, known) is not string one)
+				if (Single(s, ref p, known) is not Bit one)
 				{
 					return null;
 				}
 				all.Add(one);
+				item = true;
 			}
 		}
-		return deep == 0 ? all : null;
+		return deep == 0 && (item || all.Count == 0) ? all : null;
 	}
 
-	private static string? Single(string s, ref int p, Dictionary<string, string> known)
+	private static Bit? Single(string s, ref int p, Dictionary<string, Bit> known)
 	{
 		char c = s[p];
 		if (c is '\'' or '"')
@@ -1172,15 +1512,28 @@ internal static class NotesReg
 			}
 			string inside = s.Substring(p + 1, e - p - 1);
 			p = e + 1;
-			return c == '\'' ? inside.Replace("''", "'").Replace("\u2018\u2018", "\u2018").Replace("\u2019\u2019", "\u2019") : Filled(inside);
+			// (PowerShell takes the curly ones for quotation marks too: one of them alone ends the text)
+			if (c == '\'')
+			{
+				return inside.Replace("\u2018\u2018", "").Replace("\u2019\u2019", "").AsSpan().IndexOfAny("\u2018\u2019\u201A\u201B") >= 0 ? null : new Bit(Single(inside), true);
+			}
+			return inside.AsSpan().IndexOfAny("\u201C\u201D\u201E") < 0 && Filled(inside) is string text ? new Bit(text, true) : null;
 		}
 		int from = p;
 		while (p < s.Length && s[p] is not (' ' or '\t' or ',' or ')' or ';' or '|' or '}' or '\'' or '"' or '('))
 		{
-			p++;
+			p += s[p] == '$' && p + 1 < s.Length && s[p + 1] == '{' && s.IndexOf('}', p) is > 0 and var shut ? shut - p + 1 : 1;
 		}
 		string word = s.Substring(from, p - from);
-		return word.Length == 0 || p < s.Length && s[p] is '(' or '\'' or '"' ? null : word[0] == '-' && word.Length > 1 && char.IsLetter(word[1]) ? null : Filled(word);
+		if (word.Length == 0 || p < s.Length && s[p] is '(' or '\'' or '"' || word[0] == '-' && word.Length > 1 && char.IsLetter(word[1]) || word.AsSpan().IndexOfAny("\u2018\u2019\u201A\u201B\u201C\u201D\u201E") >= 0 || word.Replace("${", "").Contains('{'))
+		{
+			return null;
+		}
+		if (word[0] == '$' && known.TryGetValue(word.Substring(1).Trim('{', '}'), out Bit all))
+		{
+			return all;
+		}
+		return Filled(word) is string made ? new Bit(made, word.Contains('$')) : null;
 
 		string? Filled(string t)
 		{
@@ -1189,7 +1542,12 @@ internal static class NotesReg
 			{
 				if (t[i] == '`' && i + 1 < t.Length)
 				{
-					b.Append(t[++i] switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', var x => x });
+					i++;
+					if (t[i] is 'a' or 'b' or 'e' or 'f' or 'u' or 'v')
+					{
+						return null;
+					}
+					b.Append(t[i] switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', var x => x });
 				}
 				else if (t[i] == '"' && i + 1 < t.Length && t[i + 1] == '"')
 				{
@@ -1203,11 +1561,12 @@ internal static class NotesReg
 					{
 						e++;
 					}
-					if (e == a || !known.TryGetValue(t.Substring(a, e - a), out string? v) || e < t.Length && t[e] is ':' or '.')
+					// (a number comes out as PowerShell writes it, 0x10 as 16)
+					if (e == a || !known.TryGetValue(t.Substring(a, e - a), out Bit v) || !v.Quoted && !Usual(v.Text) || braces != (e < t.Length && t[e] == '}' && braces) || e < t.Length && (t[e] == ':' || t[e] is '.' or '[' && c is not ('\'' or '"')))
 					{
 						return null;
 					}
-					b.Append(v);
+					b.Append(v.Text);
 					i = e - (braces ? 0 : 1);
 				}
 				else
@@ -1219,12 +1578,15 @@ internal static class NotesReg
 		}
 	}
 
-	private static bool Item(string verb, string s, ref int p, Dictionary<string, string> known, Written w)
+	// A whole number as PowerShell would write it itself.
+	private static bool Usual(string s) => s.AsSpan().TrimStart('-') is var n && n.Length is > 0 and < 19 && s.Length - n.Length < 2 && n.IndexOfAnyExceptInRange('0', '9') < 0 && (n[0] != '0' || s == "0");
+
+	private static bool Item(string verb, string s, ref int p, Dictionary<string, Bit> known, List<(Hang On, string Path)> open, Written w)
 	{
-		string? path = null, name = null, type = null;
-		List<string>? data = null;
-		List<string> loose = new List<string>();
-		bool good = true;
+		string? path = null, name = null, type = null, sort = null, cast = null;
+		List<Bit>? data = null;
+		List<(List<Bit> Of, string? Cast)> loose = new List<(List<Bit>, string?)>();
+		bool good = true, force = false, pattern = true;
 		while (p < s.Length)
 		{
 			char c = s[p];
@@ -1244,34 +1606,42 @@ internal static class NotesReg
 					e++;
 				}
 				string which = s.Substring(p + 1, e - p - 1).ToLowerInvariant();
-				p = e + (e < s.Length && s[e] == ':' ? 1 : 0);
-				if (which is "force" or "recurse" or "confirm" or "verbose" or "passthru" or "whatif")
+				if (which is "force" or "recurse" or "confirm" or "verbose" or "passthru")
 				{
-					p = e < s.Length && s[e] == ':' ? s.IndexOf(' ', e) is var n && n < 0 ? s.Length : n : p;
+					int to = e < s.Length && s[e] == ':' && s.AsSpan(e).IndexOfAny(" ;|})") is var n ? n < 0 ? s.Length : e + n : e;
+					force |= which == "force" && !s.AsSpan(e, to - e).Contains("$false", StringComparison.OrdinalIgnoreCase);
+					p = to;
 					continue;
 				}
-				List<string>? v = Value(s, ref p, known);
+				p = e + (e < s.Length && s[e] == ':' ? 1 : 0);
+				List<Bit>? v = Value(s, ref p, known, true, out string? of);
+				string? one = v is { Count: 1 } && of is null or "string" ? v![0].Text : null;
 				switch (which)
 				{
 				case "path" or "literalpath" or "lp" or "pspath":
-					path = v is { Count: 1 } ? v[0] : null;
+					(path, pattern) = (one, which == "path");
 					good &= path != null;
 					break;
 				case "name" or "n":
-					name = v is { Count: 1 } ? v[0] : null;
+					name = one;
 					good &= name != null;
 					break;
-				case "propertytype" or "type" or "itemtype":
-					type = v is { Count: 1 } ? v[0] : null;
+				case "propertytype" or "type":
+					type = one;
+					good &= type != null;
+					break;
+				case "itemtype":
+					sort = one;
+					good &= sort != null;
 					break;
 				case "value" or "v":
-					data = v;
+					(data, cast) = (v, of);
 					good &= v != null;
 					break;
 				case "erroraction" or "ea":
 					break;
 				default:
-					good = false;
+					good = false;   // (-WhatIf too: with that one nothing happens)
 					break;
 				}
 				if (!good)
@@ -1280,9 +1650,9 @@ internal static class NotesReg
 					break;
 				}
 			}
-			else if (Value(s, ref p, known) is { Count: 1 } one)
+			else if (Value(s, ref p, known, true, out string? with) is { } some)
 			{
-				loose.Add(one[0]);
+				loose.Add((some, with));
 			}
 			else
 			{
@@ -1291,39 +1661,71 @@ internal static class NotesReg
 				break;
 			}
 		}
-		foreach (string one in loose)
+		bool item = verb is "new-item" or "remove-item", gone = verb[0] == 'r';
+		foreach ((List<Bit> of, string? with) in loose)
 		{
-			(path, name) = path == null ? (one, name) : (path, name ?? one);
+			string? one = of.Count == 1 && with is null or "string" ? of[0].Text : null;
+			if (path == null && one != null)
+			{
+				path = one;
+			}
+			else if (path != null && !item && name == null && one != null)
+			{
+				name = one;
+			}
+			else if (path != null && name != null && verb[0] == 's' && data == null)
+			{
+				(data, cast) = (of, with);
+			}
+			else
+			{
+				return false;
+			}
 		}
-		if (!good || path == null || RegKeys.Parse(path) is not ({ Length: > 0 } key, _))
+		// (in a path that is not said to be literal, and in the name of a value, * and [ stand for others)
+		if (!good || path == null || pattern && verb != "new-item" && path.AsSpan().IndexOfAny("*?[") >= 0 || PathOf(path) is not string key)
 		{
 			return false;
 		}
-		bool item = verb is "new-item" or "remove-item";
+		key = item && name != null ? key + "\\" + name : key;
+		if (!open.TrueForAll(o => o.On == Hang.Nothing || item && o.On == (gone ? Hang.There : Hang.Missing) && o.Path.Equals(key, StringComparison.OrdinalIgnoreCase)))
+		{
+			return false;
+		}
 		if (item)
 		{
-			key = name != null ? key + "\\" + name : key;
-			w.Key(key, away: verb[0] == 'r');
-			w.Done++;
-			if (data is { Count: 1 })
+			if (gone && data != null || data != null && (data.Count != 1 || !data[0].Quoted || !(sort ?? "string").Equals("string", StringComparison.OrdinalIgnoreCase)))
 			{
-				w.Value("@=" + Quoted(data[0]));
+				return false;
 			}
+			if (!gone && force && open.TrueForAll(o => o.On == Hang.Nothing))
+			{
+				w.Remark("New-Item with -Force empties a key that is there already");
+				w.Key(key, away: true);
+			}
+			w.Key(key, away: gone);
+			if (data != null)
+			{
+				w.Value(Line(RegVal.Of("", data[0].Text)));
+			}
+			w.Done++;
 			return true;
 		}
-		if (name == null)
+		if (string.IsNullOrEmpty(name) || name.AsSpan().IndexOfAny("*?[") >= 0)
 		{
 			return false;
 		}
 		name = name.Equals("(default)", StringComparison.OrdinalIgnoreCase) ? "" : name;
-		if (verb[0] == 'r')
+		if (gone)
 		{
 			w.Key(key, away: false);
 			w.Value((name.Length == 0 ? "@" : Quoted(name)) + "=-");
 			w.Done++;
 			return true;
 		}
-		return Put(key, name, type, data, w);
+		bool put = Put(key, name, type, data, cast, w);
+		w.Free += put && type == null && verb[0] == 's' ? 1 : 0;
+		return put;
 
 		void Leave(ref int p)
 		{
@@ -1334,23 +1736,38 @@ internal static class NotesReg
 		}
 	}
 
-	private static bool Put(string key, string name, string? type, List<string>? data, Written w)
+	// net: said to .NET, which turns less into what is wanted than PowerShell does.
+	private static bool Put(string key, string name, string? type, List<Bit>? data, string? cast, Written w, bool net = false)
 	{
 		if (data == null)
 		{
 			return false;
 		}
-		string one = data.Count > 0 ? data[0] : "";
-		type = (type ?? (data.Count > 1 ? "multistring" : one.Length > 0 && RegText.Typed(one, false) != null && !one.StartsWith('+') ? "dword" : "string")).ToLowerInvariant();
-		ulong?[] numbers = type is "binary" or "none" ? data.Select(d => RegText.Typed(d, false)).ToArray() : Array.Empty<ulong?>();
-		RegVal? v = type switch
+		Bit one = data.Count > 0 ? data[0] : default;
+		bool hex = one.Text is { Length: > 1 } t && t[1] is 'x' or 'X';
+		// (without a type: a text stays one whatever is in it, and only a bare number that fits becomes a dword)
+		string kind = type?.ToLowerInvariant() ?? cast switch
 		{
-			"string" when data.Count < 2 => RegVal.Of(name, one),
-			"expandstring" when data.Count < 2 => RegVal.Of(name, one, RegVal.Expand),
-			"multistring" => RegVal.Of(name, data),
-			"dword" when data.Count == 1 && RegText.Typed(one, false) is ulong n && n <= uint.MaxValue => RegVal.Of(name, (uint)n),
-			"qword" when data.Count == 1 && RegText.Typed(one, false, wide: true) is ulong n => RegVal.Of(name, n),
-			"binary" or "none" when numbers.All(n => n <= 255UL) => new RegVal(name, type == "binary" ? RegVal.Binary : RegVal.None, numbers.Select(n => (byte)n!.Value).ToArray()),
+			"string[]" => "multistring",
+			"byte[]" => "binary",
+			"string" when data.Count == 1 => "string",
+			null or "int" or "int32" when data.Count == 1 => one.Quoted ? cast == null ? "string" : "" : IsNumber(one.Text, 8) && (hex || RegText.Typed(one.Text, false, wide: true) <= int.MaxValue) ? "dword" : "",
+			_ => ""
+		};
+		if (!(cast == null || (cast, kind) is ("string[]", "multistring") or ("byte[]", "binary" or "none") or ("string", "string" or "expandstring") or ("int" or "int32" or "uint32", "dword") or ("int" or "int32" or "long" or "int64" or "uint64", "qword")))
+		{
+			return false;
+		}
+		bool number = data.Count == 1 && IsNumber(one.Text.StartsWith('-') ? one.Text.Substring(1) : one.Text, kind == "dword" ? 8 : 16) && !(net && one.Quoted && hex);
+		bool texts = data.TrueForAll(d => d.Quoted || Usual(d.Text));
+		RegVal? v = kind switch
+		{
+			"string" when data.Count == 1 && texts => RegVal.Of(name, one.Text),
+			"expandstring" when data.Count == 1 && texts => RegVal.Of(name, one.Text, RegVal.Expand),
+			"multistring" when texts && !data.Exists(d => d.Text.Contains('\0')) => RegVal.Of(name, data.Select(d => d.Text)),
+			"dword" when number && Signed(one.Text, int.MinValue, net ? int.MaxValue : uint.MaxValue) is long n => RegVal.Of(name, (uint)n),
+			"qword" when number && (hex ? (long?)RegText.Typed(one.Text, false, wide: true) : Signed(one.Text, long.MinValue, long.MaxValue)) is long n => RegVal.Of(name, (ulong)n),
+			"binary" or "none" when data.TrueForAll(d => IsNumber(d.Text) && RegText.Typed(d.Text, false, wide: true) <= 255UL) => new RegVal(name, kind == "binary" ? RegVal.Binary : RegVal.None, data.Select(d => (byte)RegText.Typed(d.Text, false)!.Value).ToArray()),
 			_ => null
 		};
 		if (v == null)
@@ -1361,12 +1778,14 @@ internal static class NotesReg
 		w.Value(Line(v));
 		w.Done++;
 		return true;
+
+		static long? Signed(string s, long least, long most) => s.Length > 1 && s[1] is 'x' or 'X' ? (long?)RegText.Typed(s, false, wide: true) : long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long n) && n >= least && n <= most ? n : null;
 	}
 
 	// [Microsoft.Win32.Registry]::SetValue(path, name, data, kind)
-	private static bool SetValue(string s, ref int p, Dictionary<string, string> known, Written w)
+	private static bool SetValue(string s, ref int p, Dictionary<string, Bit> known, Written w)
 	{
-		List<List<string>> all = new List<List<string>>();
+		List<(List<Bit> Of, string? Cast)> all = new List<(List<Bit>, string?)>();
 		int from = p;
 		int deep = 1;
 		for (int i = p; i < s.Length && deep > 0; i++)
@@ -1380,18 +1799,20 @@ internal static class NotesReg
 			if (deep == 0 || deep == 1 && s[i] == ',')
 			{
 				int q = 0;
-				string one = s.Substring(from, i - from).Trim();
-				if (Value(one, ref q, known) is not { } v)
+				string one = s.Substring(from, i - from).Trim(), kind = one.Substring(one.LastIndexOf(':') + 1);
+				string? cast = null;
+				List<Bit>? v = one.Equals("[Microsoft.Win32.RegistryValueKind]::" + kind, StringComparison.OrdinalIgnoreCase) ? new List<Bit> { new Bit(kind, true) } : Value(one, ref q, known, false, out cast);
+				if (v == null || q > 0 && one.AsSpan(q).Trim().Length > 0)
 				{
 					p = i;
 					return false;
 				}
-				all.Add(v);
+				all.Add((v, cast));
 				from = i + 1;
 			}
 			p = i;
 		}
-		return all.Count is 3 or 4 && all[0].Count == 1 && all[1].Count <= 1 && RegKeys.Parse(all[0][0]) is ({ Length: > 0 } key, _) && Put(key, all[1].Count == 1 ? all[1][0] : "", all.Count == 4 && all[3].Count == 1 ? all[3][0] : null, all[2], w);
+		return deep == 0 && all.Count is 3 or 4 && all[0].Of.Count == 1 && all[1].Of.Count == 1 && (all.Count == 3 || all[3].Of.Count == 1) && PathOf(all[0].Of[0].Text) is string key && Put(key, all[1].Of[0].Text, all.Count == 4 ? all[3].Of[0].Text : null, all[2].Of, all[2].Cast, w, net: true);
 	}
 
 	// ----- the way back
@@ -1405,25 +1826,33 @@ internal static class NotesReg
 		List<string> gone = new List<string>(), order = new List<string>(), unread = new List<string>();
 		Dictionary<string, List<string>> names = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 		string? key = null;
-		int odd = 0;
+		int odd = all.Count(p => p.Kind == What.Odd);
+		// what Windows would do with it, which knows nothing of mistakes, and what was meant as far as that is clear: more than is needed does no harm here
+		foreach (RegFile.Wish x in RegFile.Parse((all.Exists(p => p.Kind == What.Head) ? "" : Head + "\n") + s.TrimStart('\uFEFF')).Wishes)
+		{
+			if (x.Name == null)
+			{
+				Key(x.Path, x.Away);
+			}
+			else
+			{
+				Name(x.Path, x.Name);
+			}
+		}
 		foreach (Piece p in all)
 		{
-			odd += p.Kind == What.Odd ? 1 : 0;
 			if (p.Kind == What.Key)
 			{
 				key = p.Away ? null : p.Path;
-				if (p.Away)
-				{
-					gone.Add(p.Path);
-				}
-				else if (names.TryAdd(p.Path, new List<string>()))
-				{
-					order.Add(p.Path);
-				}
+				Key(p.Path, p.Away);
 			}
-			else if (p.Kind == What.Value && key != null && NameOf(p) is var name && !names[key].Contains(name, StringComparer.OrdinalIgnoreCase))
+			else if (p.Kind == What.Odd && p.Path.Length > 0)
 			{
-				names[key].Add(name);
+				key = null;
+			}
+			else if (p.Kind == What.Value && key != null)
+			{
+				Name(key, NameOf(p));
 			}
 		}
 		if (gone.Count + order.Count == 0)
@@ -1463,7 +1892,7 @@ internal static class NotesReg
 			{
 				away.Append("[-").Append(g).Append("]\n\n");   // (what the file makes anew below it has to go first)
 			}
-			back.Append(RegFile.Text(g, b).Replace("\r\n", "\n").AsSpan(Head.Length).TrimStart('\n'));
+			Branch(g, b);
 			if (RegKeys.HoldsLink(b))
 			{
 				unread.Add(g + " (a link to another key)");
@@ -1496,6 +1925,11 @@ internal static class NotesReg
 			back.Append('[').Append(k).Append("]\n");
 			foreach (string name in names[k])
 			{
+				if (name.Contains('\r'))
+				{
+					unread.Add(k + " " + name.Replace('\r', ' ').Replace('\n', ' '));
+					continue;
+				}
 				RegVal? v = RegKeys.Value(k, name, out int error);
 				if (v != null)
 				{
@@ -1526,6 +1960,45 @@ internal static class NotesReg
 		made.Append('\n').Append(away).Append(back);
 		string word = RegText.Many(same, "value as it is now", "values as they are now") + (missing > 0 ? ", " + missing.ToString("N0") + " to be removed" : "") + (unread.Count > 0 || large || odd > 0 ? ". Not everything could be read, see the remarks." : ".");
 		return new NotesMade(made.ToString().TrimEnd('\n') + "\n", word);
+
+		void Key(string path, bool away)
+		{
+			if (away)
+			{
+				gone.Add(path);
+			}
+			else if (names.TryAdd(path, new List<string>()))
+			{
+				order.Add(path);
+			}
+		}
+
+		void Name(string path, string name)
+		{
+			if (!names[path].Contains(name, StringComparer.OrdinalIgnoreCase))
+			{
+				names[path].Add(name);
+			}
+		}
+
+		void Branch(string path, RegBranch b)
+		{
+			back.Append('[').Append(path).Append("]\n");
+			foreach (RegVal v in b.Values)
+			{
+				if (v.Name.Contains('\r'))
+				{
+					unread.Add(path + " " + v.Name.Replace('\r', ' ').Replace('\n', ' '));   // (such a name has no form in a file)
+					continue;
+				}
+				back.Append(Line(v)).Append('\n');
+			}
+			back.Append('\n');
+			foreach (RegBranch sub in b.Subs)
+			{
+				Branch(path + "\\" + sub.Name, sub);
+			}
+		}
 	}
 
 	// ----- a word about one value

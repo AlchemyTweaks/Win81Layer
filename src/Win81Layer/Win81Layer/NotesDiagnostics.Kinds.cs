@@ -233,7 +233,7 @@ internal static partial class NotesDiagnostics
 	{
 		foreach (Func<string, NotesMade> f in new Func<string, NotesMade>[]
 		{
-			x => NotesReg.Tidy(x), NotesReg.ToBatch, NotesReg.ToPowerShell, NotesReg.FromBatch, NotesReg.FromPowerShell, NotesJson.Tidy, NotesJson.Flat, NotesJson.Sort, NotesJson.ToList, NotesXml.Tidy, NotesXml.Flat, NotesScript.IndentBatch, NotesScript.IndentShell, NotesTable.Align, NotesTable.Tight,
+			x => NotesReg.Tidy(x), NotesReg.ToBatch, NotesReg.ToPowerShell, NotesReg.FromBatch, NotesReg.FromPowerShell, NotesJson.Tidy, NotesJson.Flat, NotesJson.Sort, NotesJson.ToList, NotesXml.Tidy, NotesXml.Flat, x => NotesScript.IndentBatch(x), x => NotesScript.IndentShell(x), NotesTable.Align, NotesTable.Tight,
 			x => NotesTable.Marked(x, ';'), NotesShape.Once, NotesShape.Full, NotesShape.Trim, NotesShape.Join, NotesShape.Number, NotesShape.From64, NotesShape.FromUrl, NotesShape.FromEscapes, NotesShape.ToDecimal, NotesShape.ToHex, NotesShape.Title
 		})
 		{
@@ -270,7 +270,7 @@ internal static partial class NotesDiagnostics
 
 	private static void Reg(AppsDiagnostics.Test t)
 	{
-		const string rough = "; menus\n[HKLM\\SOFTWARE\\Test]\n\n\n\"A\"=dword:1\n  \"B\" = dword:0xFF ; was 0\n\n\"C\"=hex:1,2, 03,\\\n  4\n@=\"x\"\n[Computer\\HKEY_CURRENT_USER\\Software\\T;est]\n\u201CD\u201D=\"C:\\\\x\"\n\"E\"=-\n; the end\n";
+		const string rough = "; menus\n[HKLM\\SOFTWARE\\Test]\n\n\n\"A\"=dword:1\n  \"B\" = dword:FF ; was 0\n\n\"C\"=hex:1,2, 03,\\\n  4\n@=\"x\"\n[Computer\\HKEY_CURRENT_USER\\Software\\T;est]\n\u201CD\u201D=\"C:\\\\x\"\n\"E\"=-\n; the end\n";
 		string tidy = N(NotesReg.Tidy(rough).Text);
 		t.Check("reg: tidy", tidy == "Windows Registry Editor Version 5.00\n\n; menus\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Test]\n\"A\"=dword:00000001\n\"B\"=dword:000000ff ; was 0\n\"C\"=hex:01,02,03,04\n@=\"x\"\n\n[HKEY_CURRENT_USER\\Software\\T;est]\n\"D\"=\"C:\\\\x\"\n\"E\"=-\n; the end\n", tidy.Replace("\n", "\u00B6"));
 		t.Check("reg: what is tidy stays as it is", N(NotesReg.Tidy(RegFull).Text) == N(RegFull) && Twice(s => NotesReg.Tidy(s), rough), N(NotesReg.Tidy(RegFull).Text).Replace("\n", "\u00B6"));
@@ -291,7 +291,9 @@ internal static partial class NotesDiagnostics
 		NotesMade cmd = NotesReg.ToBatch(full), ps = NotesReg.ToPowerShell(full);
 		t.Note("     " + N(cmd.Text).Replace("\n", "\n     ")[..Math.Min(1500, N(cmd.Text).Length)]);
 		NotesMade fromCmd = NotesReg.FromBatch(cmd.Text!), fromPs = NotesReg.FromPowerShell(ps.Text!);
-		t.Check("reg: as commands and back", Wishes(fromCmd.Text!) == Wishes(full), $"{cmd.Word} {fromCmd.Word} {Differs(Wishes(fromCmd.Text!), Wishes(full))}");
+		// (reg.exe takes what is given for REG_NONE for a text: the one value of that kind is left out, and that is said)
+		string sayable = string.Join("\n", Wishes(full).Split('\n').Where(l => !l.Contains("|none|", StringComparison.Ordinal)));
+		t.Check("reg: as commands and back", Wishes(fromCmd.Text!) == sayable && cmd.Word is { Length: > 10 } && N(cmd.Text).Contains("REM reg.exe cannot say this: ", StringComparison.Ordinal), $"{cmd.Word} {fromCmd.Word} {Differs(Wishes(fromCmd.Text!), Wishes(full))}");
 		t.Check("reg: as PowerShell and back", Wishes(fromPs.Text!) == Wishes(full), $"{ps.Word} {fromPs.Word} {Differs(Wishes(fromPs.Text!), Wishes(full))}");
 		string gone = "Windows Registry Editor Version 5.00\n\n; old things\n[-HKEY_CURRENT_USER\\Software\\Gone]\n\n[HKEY_CURRENT_USER\\Software\\Here]\n\"a\"=-\n@=-\n\"b*\"=-\n";
 		t.Check("reg: what goes, both ways", Wishes(NotesReg.FromBatch(NotesReg.ToBatch(gone).Text!).Text!) == Wishes(gone) && N(NotesReg.ToBatch(gone).Text).Contains("REM old things\nreg delete \"HKCU\\Software\\Gone\" /f\n", StringComparison.Ordinal) && N(NotesReg.FromBatch(NotesReg.ToBatch(gone).Text!).Text).Contains("; old things\n[-HKEY", StringComparison.Ordinal), N(NotesReg.ToBatch(gone).Text).Replace("\n", "\u00B6") + " " + N(NotesReg.ToPowerShell(gone).Text).Replace("\n", "\u00B6"));
@@ -351,15 +353,19 @@ internal static partial class NotesDiagnostics
 				s.SetValue("Lines", new[] { "a", "b" });
 				s.SetValue("Bytes", new byte[] { 1, 2, 3 });
 			}
+			// (texts a registry file only holds as bytes: with line ends of their own, and one without an end)
+			RegKeys.Set(top, RegVal.Of("Notice", "one\r\ntwo\rthree\nfour"));
+			RegKeys.Set(top, new RegVal("Bare", RegVal.Sz, new byte[] { 0x61, 0 }));
+			RegKeys.Set(top + "\\Whole", RegVal.Of("Notice", "one\r\n\r\ntwo"));
 			RegBranch before = RegKeys.Branch(top, new List<string>(), out _)!;
-			string file = $"{NotesReg.Head}\r\n\r\n[{top}]\r\n\"Number\"=dword:00000009\r\n\"Text\"=\"new\"\r\n\"Path\"=-\r\n\"Fresh\"=\"was not there\"\r\n\r\n[{top}\\New\\Below]\r\n\"x\"=dword:00000001\r\n\r\n[{top}\\New]\r\n\"y\"=\"\"\r\n\r\n[-{top}\\Whole]\r\n\r\n[{top}\\Whole\\Other]\r\n\"z\"=\"\"\r\n\r\n[-{top}\\NeverThere]\r\n";
+			string file = $"{NotesReg.Head}\r\n\r\n[{top}]\r\n\"Number\"=dword:00000009\r\n\"Text\"=\"new\"\r\n\"Path\"=-\r\n\"Notice\"=\"new\"\r\n\"Bare\"=-\r\n\"Fresh\"=\"was not there\"\r\n\r\n[{top}\\New\\Below]\r\n\"x\"=dword:00000001\r\n\r\n[{top}\\New]\r\n\"y\"=\"\"\r\n\r\n[-{top}\\Whole]\r\n\r\n[{top}\\Whole\\Other]\r\n\"z\"=\"\"\r\n\r\n[-{top}\\NeverThere]\r\n";
 			NotesMade undo = NotesReg.Undo(file, "now");
 			t.Check("undo: reading changes nothing", RegBranch.Same(before, RegKeys.Branch(top, new List<string>(), out _)));
 			t.Note("     " + undo.Word + "\n     " + N(undo.Text).Replace("\n", "\n     "));
 			// the file and then its undo file, done by hand on this key
 			Do(file, top);
 			RegBranch changed = RegKeys.Branch(top, new List<string>(), out _)!;
-			Do(undo.Text!, top);
+			Do(NotesEnds.Made(undo.Text!, NotesEnding.Crlf), top);   // (as it comes into its tab)
 			RegBranch after = RegKeys.Branch(top, new List<string>(), out _)!;
 			t.Check("undo: the file and then its undo file leave everything as it was", !RegBranch.Same(before, changed) && RegBranch.Same(before, after), Differs(RegFile.Text(top, after), RegFile.Text(top, before)));
 			t.Check("undo: it is a tidy file without mistakes", NotesReg.Check(undo.Text!, out _).Count == 0 && N(NotesReg.Tidy(undo.Text!).Text) == N(undo.Text), Differs(N(NotesReg.Tidy(undo.Text!).Text), N(undo.Text)));
@@ -593,6 +599,29 @@ internal static partial class NotesDiagnostics
 	}
 
 	// ----- in the window
+
+	// Kept and brought back: it writes files of its own, so it is not among the parts for this PC.
+	private static void Again(AppsDiagnostics.Test t)
+	{
+		const string json = "{\"b\":1.0,\n\"a\":[1,2]}\n";
+		try
+		{
+			NotesWindow.FolderForTest = Path.Combine(_dir, "kept-kinds");
+			NotesWindow k = t.Show(NotesWindow.ForTest(StyleKind.Mac, false));
+			k.QaPage.Pasted(json);
+			k.QaKeepNow();
+			t.Rest(200);
+			k.QaCrash();
+			k = t.Show(NotesWindow.ForTest(StyleKind.Mac, false));
+			t.Until(() => k.QaTab.Reading == null && k.QaTab.Waiting == null && k.QaTab.Length > 0);
+			t.Check("paste: what it was is known again the next time", k.QaTab.Kind == "Json" && k.QaPage.Document.Text == json && k.QaPage.Tongue == "Json", k.QaTab.Language);
+			k.QaCrash();
+		}
+		finally
+		{
+			NotesWindow.FolderForTest = null;
+		}
+	}
 
 	private static void Paste(AppsDiagnostics.Test t)
 	{
@@ -833,25 +862,11 @@ internal static partial class NotesDiagnostics
 			}
 			w.QaCrash();
 			t.Rest(30);
-
-			// kept and brought back
-			NotesWindow.FolderForTest = Path.Combine(_dir, "kept-kinds");
-			NotesWindow k = t.Show(NotesWindow.ForTest(StyleKind.Mac, false));
-			k.QaPage.Pasted(json);
-			k.QaKeepNow();
-			t.Rest(200);
-			k.QaCrash();
-			k = t.Show(NotesWindow.ForTest(StyleKind.Mac, false));
-			t.Until(() => k.QaTab.Reading == null && k.QaTab.Waiting == null && k.QaTab.Length > 0);
-			t.Check("paste: what it was is known again the next time", k.QaTab.Kind == "Json" && k.QaPage.Document.Text == json && k.QaPage.Tongue == "Json", k.QaTab.Language);
-			k.QaCrash();
-			NotesWindow.FolderForTest = null;
 		}
 		finally
 		{
 			AppsKept.Set("notes.knows", was);
 			AppsKept.Set("notes.tidies", tidies);
-			NotesWindow.FolderForTest = null;
 		}
 
 		static string Back(NotesEditor e)

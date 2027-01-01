@@ -76,7 +76,7 @@ public partial class PcSettingsWindow
 		["taskbar.taskviewbtn"] = (s, i) => Near(Bare(s) with { Views = i == 1 }, 1.7),
 		["taskbar.acbtn"] = (s, i) => Clock(s with { Quick = i == 1 }),
 		["taskbar.acpos"] = (s, i) => Clock(s with { Quick = true, QuickFirst = i == 1 }),
-		["taskbar.symbols"] = (s, i) => Clock(s with { FullSigns = i == 0, OldSigns = i == 2 }, 4.6),
+		["taskbar.symbols"] = (s, i) => Clock(s with { Quick = false, FullSigns = i == 0, OldSigns = i == 2 }, 3.8),
 		["taskbar.clockdate"] = (s, i) => Clock(s with { Date = i == 1 }, 4.0),
 		["taskbar.snap"] = (s, i) => i == 1 ? s with { HasWindow = false, Panel = "snap" } : s,
 		["taskbar.widgets"] = (s, i) => Bare(s) with { Widgets = i == 1 },

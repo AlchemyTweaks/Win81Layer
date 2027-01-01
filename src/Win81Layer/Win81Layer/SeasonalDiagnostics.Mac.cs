@@ -697,6 +697,26 @@ internal static partial class SeasonalDiagnostics
 		RenderTargetBitmap r = new RenderTargetBitmap(all.Length * 260, 100, 96.0, 96.0, PixelFormats.Pbgra32);
 		r.Render(v);
 		SavePng(r, Path.Combine(outDir, "tray-signs.png"));
+		// and the Start button of a whole bar: round and in its own colours with Windows 7, one colour with the others, also after a change of style
+		ShellTheme.ForceForTest(true);
+		AppSettings plain = mac.Clone();
+		(plain.SeasonalActive, plain.StartLogo, plain.MenuBar, plain.BarsJoined) = ("", "", false, false);
+		SettingsStore.DiagnosticsOverride = plain;
+		TaskbarWindow bar = new TaskbarWindow(BarRole.Whole) { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = 48.0 };
+		bar.Show();
+		List<string> signs = new List<string>();
+		foreach (StyleKind kind in new[] { StyleKind.Windows11, StyleKind.Windows7, StyleKind.Windows81 })
+		{
+			ShellStyle.ForTest = kind;
+			StartLogo.Apply();
+			TaskbarWindow.RaiseTaskbarSizeChanged();
+			TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
+			BitmapSource strip = bar.QaLookStrip(1920.0, Array.Empty<string>(), out Rect start, out _);
+			SavePng(strip, Path.Combine(outDir, "start-" + kind + ".png"));
+			signs.Add($"{kind}: button {start.Width:0}x{start.Height:0} at {start.X:0}, sign {bar.QaStartSign()}");
+		}
+		bar.Close();
+		File.WriteAllLines(Path.Combine(outDir, "start-signs.txt"), signs);
 		ShellStyle.ForTest = null;
 		ShellTheme.ForceForTest(was);
 		SettingsStore.DiagnosticsOverride = mac;
@@ -707,6 +727,8 @@ internal static partial class SeasonalDiagnostics
 public partial class TaskbarWindow
 {
 	internal void QaFront(string name) => FrontApp.Content = name;
+
+	internal string QaStartSign() => StartButton.Template?.FindName("StartGlyph", StartButton) is System.Windows.Shapes.Rectangle r ? $"{r.ActualWidth:0}x{r.ActualHeight:0} {r.Fill?.GetType().Name}" : "none";
 
 	// The name the menu bar shows, and how many apps this bar has.
 	internal (string Front, int Apps) QaLive() => (FrontApp.Content as string ?? "", _visiblePinItems.Count + _visibleTasks.Count);

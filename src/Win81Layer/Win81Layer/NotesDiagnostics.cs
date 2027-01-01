@@ -25,7 +25,7 @@ internal static partial class NotesDiagnostics
 {
 	private static string _dir = "";
 
-	private static readonly string[] Many = { "disk", "kept", "rough", "window", "session", "losses", "large", "pictures" };
+	private static readonly string[] Many = { "disk", "kept", "rough", "window", "session", "losses", "large", "pictures", "again" };
 
 	private static bool _draws;   // pictures are kept
 
@@ -77,7 +77,9 @@ internal static partial class NotesDiagnostics
 		Part("undo", UndoFile);
 		Part("json", Json);
 		Part("shape", Shape);
+		Part("exact", Exact);
 		Part("paste", Paste);
+		Part("again", Again);
 		Part("small", Small);
 		Part("colours", Colours);
 		Part("large", Large);
