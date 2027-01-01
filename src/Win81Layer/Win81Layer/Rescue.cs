@@ -572,6 +572,7 @@ internal static class Rescue
 		}
 		NativeShell.ResumeAll();
 		AppBar.ShowNativeTaskbar();
+		SnapNative.Follow(false);
 		if (FindWindowW("Progman", null) == 0)
 		{
 			Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true })?.Dispose();

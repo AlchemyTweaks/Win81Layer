@@ -63,6 +63,8 @@ internal sealed class SnapLayouts : IDisposable
 		_poll.Tick += delegate { Follow(); };
 	}
 
+	internal bool Running => _hook != IntPtr.Zero;
+
 	internal void Start()
 	{
 		if (_hook == IntPtr.Zero)
@@ -257,7 +259,7 @@ internal sealed class SnapLayouts : IDisposable
 		if (!up)
 		{
 			// Windows brings its own in the first moments of a drag
-			if (QaArea == null && (Environment.TickCount64 - _began < 150 || NativeChoiceIsUp(60)))
+			if (QaArea == null && (Environment.TickCount64 - _began < 150 || (!SnapNative.Silent && NativeChoiceIsUp(60))))
 			{
 				return;   // Windows shows its own today
 			}

@@ -647,7 +647,7 @@ public sealed partial class PcSettingsWindow
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SnapLayouts = on; });
 			HostApp?.ApplySnapLayouts(on);
-		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard.", secondary: "Choose places at the screen edges, or with Win+Z"));
+		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard. While this is on, the bar that Windows itself shows at the top edge is off; it comes back when you turn this off or leave the launcher.", secondary: "Choose places at the screen edges, or with Win+Z"));
 		pg.Header("Widgets");
 		pg.Add(ToggleRow("taskbar.widgets", s.DesktopWidgets, delegate(bool on)
 		{

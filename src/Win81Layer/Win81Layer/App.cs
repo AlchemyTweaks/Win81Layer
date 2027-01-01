@@ -2088,6 +2088,7 @@ public partial class App : System.Windows.Application
 					}
 					FilesOnly.Remove();
 					OwnOutside.Leave();
+					SnapNative.Follow(false);
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -5423,8 +5424,13 @@ public partial class App : System.Windows.Application
 
 	internal void ApplySnapLayouts(bool on)
 	{
-		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics)
+		if (!_isPrimary || SettingsStore.ReadOnlyDiagnostics)
 		{
+			return;
+		}
+		if (_safeMode)
+		{
+			SnapNative.Follow(false);   // (ours does not run, and the last run may have ended without a word)
 			return;
 		}
 		on &= !ShellProfileManager.StandsBack(SettingsStore.FastSnapshot);
@@ -5438,6 +5444,7 @@ public partial class App : System.Windows.Application
 			SnapLayouts.Instance?.Dispose();
 			SnapLayouts.Instance = null;
 		}
+		Task.Run(() => SnapNative.Follow(SnapLayouts.Instance is { Running: true }));   // (asked there: the last of several has the last word)
 	}
 
 	private static void SnapSide(bool left)
@@ -6054,6 +6061,10 @@ public partial class App : System.Windows.Application
 		// a note still being written goes to the file with the card
 		try { Widgets.Apply(false); } catch { }
 		try { SnapLayouts.Instance?.Dispose(); } catch { }
+		if (!_restarting && !_sessionEnding)   // (at the end of a session it stays off: ours comes back with the next sign-in, and Explorer reads it before us)
+		{
+			SnapNative.Follow(false);
+		}
 		try { _shellClock?.Dispose(); } catch { }
 		try { Slipstream.Stop(); } catch { }
 		try { WorkModes.Stop(_restarting); } catch { }
