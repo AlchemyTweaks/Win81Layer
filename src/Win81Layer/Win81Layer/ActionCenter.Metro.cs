@@ -1611,8 +1611,7 @@ public sealed partial class ActionCenter
 		Logger.Log($"Action Center: show via {_via} edge={_edge} {_placedPx.Width}x{_placedPx.Height}@{_placedPx.Left},{_placedPx.Top} active={base.IsActive} fg={ForegroundDescription()} took={(long)tookMs}ms precise={tookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}ms");
 		if (bloom)
 		{
-			// (out of the corner it stands in, where its sign is)
-			Bloom.Open(_frame, new Point(_frame.ActualWidth - 40.0 - _toward.X * _frame.ActualWidth * 0.5, _frame.ActualHeight * (0.5 + _toward.Y * 0.5) + _toward.Y * 20.0), 0.88);
+			Grow();
 		}
 		else if (!Motion.Enabled)
 		{
@@ -1642,6 +1641,9 @@ public sealed partial class ActionCenter
 		}
 		StartMetroRefresh();
 	}
+
+	// (out of the corner it stands in, where its sign is)
+	private void Grow() => Bloom.Open(_frame, new Point(_frame.ActualWidth - 40.0 - _toward.X * _frame.ActualWidth * 0.5, _frame.ActualHeight * (0.5 + _toward.Y * 0.5) + _toward.Y * 20.0), 0.88);
 
 	// One idempotent "hide and fully reset" primitive. The window's only real Hide() used to live SOLELY
 	// inside the close animation's Completed callback; if that clock was ever abandoned (a dual-monitor focus

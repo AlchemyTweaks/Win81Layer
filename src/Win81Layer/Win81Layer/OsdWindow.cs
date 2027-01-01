@@ -460,6 +460,10 @@ public sealed class OsdWindow : Window
 		card.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
 		card.Arrange(new Rect(card.DesiredSize));
 		card.UpdateLayout();
+		if (QaShot.Taken(card, card.ActualWidth, card.ActualHeight))
+		{
+			return;
+		}
 		int w = Math.Max(1, (int)Math.Ceiling(card.ActualWidth));
 		int h = Math.Max(1, (int)Math.Ceiling(card.ActualHeight));
 		RenderTargetBitmap rtb = new RenderTargetBitmap(w, h, 96.0, 96.0, PixelFormats.Pbgra32);

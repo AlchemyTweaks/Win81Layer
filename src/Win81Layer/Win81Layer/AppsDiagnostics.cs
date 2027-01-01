@@ -137,6 +137,8 @@ internal static partial class AppsDiagnostics
 	private static readonly Dictionary<string, Action<Test>> All = new Dictionary<string, Action<Test>>(StringComparer.OrdinalIgnoreCase)
 	{
 		["art"] = Art,
+		["styles"] = SeasonalDiagnostics.StyleSheets,
+		["pace"] = PaceDiagnostics.Run,
 		["notes"] = NotesDiagnostics.Run,
 		["photos"] = PhotosDiagnostics.Run,
 		["calc"] = CalcDiagnostics.Run,

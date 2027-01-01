@@ -10173,6 +10173,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		el.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
 		el.Arrange(new Rect(el.DesiredSize));
 		el.UpdateLayout();
+		if (QaShot.Taken(el, el.DesiredSize.Width, el.DesiredSize.Height))
+		{
+			return;
+		}
 		PresentationSource src = PresentationSource.FromVisual(this);
 		double? num;
 		if (src == null)

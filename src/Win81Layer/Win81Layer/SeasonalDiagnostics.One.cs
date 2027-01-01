@@ -271,6 +271,10 @@ public partial class TaskbarWindow
 			lit[0].Background = (Brush)panel.FindResource("TB.GlyphHover");
 			lit[1].Background = (Brush)panel.FindResource("TB.GlyphPressed");
 			panel.UpdateLayout();
+			if (QaShot.Taken(panel, panel.ActualWidth, panel.ActualHeight))
+			{
+				return (true, "");
+			}
 			DrawingVisual v = new DrawingVisual();
 			using (DrawingContext d = v.RenderOpen())
 			{

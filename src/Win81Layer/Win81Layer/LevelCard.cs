@@ -83,9 +83,11 @@ internal sealed class LevelCard : Window
 
 	internal void ShowBrightness(int pct)
 	{
-		Put("Brightness", pct.ToString(), pct, false, "sun", ink => new TextBlock { Text = "\uE706", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 24.0, Foreground = ink, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+		Put("Brightness", pct.ToString(), pct, false, "sun", Sun);
 		Come();
 	}
+
+	private static FrameworkElement Sun(Brush ink) => new TextBlock { Text = "\uE706", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 24.0, Foreground = ink, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
 	private void Put(string name, string value, int pct, bool quiet, string picture, Func<Brush, FrameworkElement> draw)
 	{
@@ -171,11 +173,13 @@ internal sealed class LevelCard : Window
 		BeginAnimation(OpacityProperty, a);
 	}
 
+	internal void QaLeave() => Leave();
+
 	// Offscreen, for the pictures.
 	internal FrameworkElement QaCard(string name, string kind, int pct, bool muted)
 	{
 		SoundNow.Take(name, kind);
-		Put(kind == "sun" ? "Brightness" : name, muted ? "Muted" : pct.ToString(), pct, muted, kind, ink => SoundIcons.Draw(kind, 34.0, ink));
+		Put(kind == "sun" ? "Brightness" : name, muted ? "Muted" : pct.ToString(), pct, muted, kind, kind == "sun" ? Sun : ink => SoundIcons.Draw(kind, 34.0, ink));
 		Content = null;
 		_card.Measure(new Size(400.0, 200.0));
 		_card.Arrange(new Rect(_card.DesiredSize));

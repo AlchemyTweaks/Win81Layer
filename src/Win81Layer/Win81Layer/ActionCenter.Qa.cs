@@ -152,11 +152,14 @@ public sealed partial class ActionCenter
 		root.Measure(new Size(width, height));
 		root.Arrange(new Rect(0.0, 0.0, width, height));
 		root.UpdateLayout();
-		RenderTargetBitmap bitmap = new RenderTargetBitmap((int)Math.Ceiling(width), (int)Math.Ceiling(height), 96.0, 96.0, PixelFormats.Pbgra32);
-		bitmap.Render(root);
-		PngBitmapEncoder encoder = new PngBitmapEncoder();
-		encoder.Frames.Add(BitmapFrame.Create(bitmap));
-		using (FileStream stream = File.Create(outPath)) encoder.Save(stream);
+		if (!QaShot.Taken(root, width, height))
+		{
+			RenderTargetBitmap bitmap = new RenderTargetBitmap((int)Math.Ceiling(width), (int)Math.Ceiling(height), 96.0, 96.0, PixelFormats.Pbgra32);
+			bitmap.Render(root);
+			PngBitmapEncoder encoder = new PngBitmapEncoder();
+			encoder.Frames.Add(BitmapFrame.Create(bitmap));
+			using (FileStream stream = File.Create(outPath)) encoder.Save(stream);
+		}
 
 		Rect RectOf(FrameworkElement e)
 		{

@@ -601,10 +601,17 @@ public sealed partial class Win7StartMenu
     }
 
     // QA (--looktest): the menu in one of its views with sample pins, on a transparent bitmap.
+    // (a name and a picture that are nobody's, for pictures that are compared with each other)
+    internal static (string Name, ImageSource Picture)? QaWho;
+
     internal BitmapSource QaLook(string view)
     {
         QaInit();
         QaReset();
+        if (QaWho is { } who)
+        {
+            (_qaName, _qaPicture) = (who.Name, who.Picture);
+        }
         EnsurePalette();
         EnsureShortcutIndex(synchronous: true);
         QaInjectDefault();
@@ -627,7 +634,17 @@ public sealed partial class Win7StartMenu
             _search.Text = "s";
         }
         QaEnsureShown();
-        return SnapBitmap(backdrop: false);
+        if (QaShot.Take == null)
+        {
+            return SnapBitmap(backdrop: false);
+        }
+        if (Look.Premium)
+        {
+            QaTakeGlass();
+        }
+        BitmapSource shot = SnapBitmap(backdrop: false);   // (only then everything stands where it belongs)
+        QaShot.Taken((Visual)Content, ActualWidth, ActualHeight);
+        return shot;
     }
 
     // QA (--looktest): walks the arrow keys over the main view and says what was highlighted at every step.

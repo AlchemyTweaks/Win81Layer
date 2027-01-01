@@ -387,6 +387,20 @@ internal sealed class SwitchPanel : Window
 
 	// ----- tests
 
+	internal static (Window Of, Action Open, Action Close) QaPace(List<App> apps)
+	{
+		SwitchPanel p = new SwitchPanel();
+		return (p, () =>
+		{
+			(p._apps, p._at, p._up) = (apps, 1, true);
+			p.Come();
+		}, () =>
+		{
+			p._up = false;
+			p.Go();
+		});
+	}
+
 	internal static FrameworkElement QaCard(List<App> apps, int at, double room)
 	{
 		SwitchPanel p = new SwitchPanel { _apps = apps };

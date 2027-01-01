@@ -1471,6 +1471,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		root.Measure(new System.Windows.Size(width, height));
 		root.Arrange(new Rect(0.0, 0.0, width, height));
 		root.UpdateLayout();
+		bool taken = QaShot.Taken(root, width, height);
 		RenderTargetBitmap bitmap = new RenderTargetBitmap((int)width, (int)height, 96.0, 96.0, PixelFormats.Pbgra32);
 		bitmap.Render(root);
 		if (allApps)
@@ -1478,6 +1479,10 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			// the search field without its button, for the colour checks
 			QaLastSearchField = SearchGroup.TransformToAncestor(root).TransformBounds(new Rect(0.0, 0.0, Math.Max(0.0, SearchGroup.ActualWidth - 38.0), SearchGroup.ActualHeight));
 			SwitchView(showAllApps: false, animate: false);
+		}
+		if (taken)
+		{
+			return;
 		}
 		PngBitmapEncoder encoder = new PngBitmapEncoder();
 		encoder.Frames.Add(BitmapFrame.Create(bitmap));

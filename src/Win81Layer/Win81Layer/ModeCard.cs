@@ -201,6 +201,13 @@ internal sealed class ModeCard : Window
 		BeginAnimation(OpacityProperty, a);
 	}
 
+	internal static (Window Of, Action Open, Action Close) QaPace(WorkModes.Word w)
+	{
+		ModeCard c = new ModeCard();
+		c.Put(w);
+		return (c, () => c.Come(60000), c.Leave);
+	}
+
 	// Offscreen, for the pictures.
 	internal static FrameworkElement QaCard(WorkModes.Word w)
 	{

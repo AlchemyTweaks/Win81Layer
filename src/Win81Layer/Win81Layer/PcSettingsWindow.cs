@@ -2380,6 +2380,10 @@ public sealed partial class PcSettingsWindow : Window
 
 	internal static void SavePng(Visual v, int w, int h, string path)
 	{
+		if (QaShot.Taken(v, w, h))
+		{
+			return;
+		}
 		RenderTargetBitmap rtb = new RenderTargetBitmap(Math.Max(1, w), Math.Max(1, h), 96.0, 96.0, PixelFormats.Pbgra32);
 		rtb.Render(v);
 		PngBitmapEncoder enc = new PngBitmapEncoder();
