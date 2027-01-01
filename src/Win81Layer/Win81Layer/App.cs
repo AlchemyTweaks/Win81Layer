@@ -5042,6 +5042,7 @@ public partial class App : System.Windows.Application
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
 		try { OtherFrames.Tick(); } catch (Exception ex) { ShellClock.LogFailure("title bars of other programs", ex); }
 		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
+		try { ShowTools.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("keys for presentations", ex); }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
 		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }

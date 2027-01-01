@@ -152,6 +152,7 @@ internal static partial class AppsDiagnostics
 		["outside"] = OwnOutsideDiagnostics.Run,
 		["ask"] = AskDiagnostics.Run,
 		["defender"] = DefendDiagnostics.Run,
+		["show"] = ShowDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 

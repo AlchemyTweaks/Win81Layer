@@ -388,6 +388,10 @@ public partial class TaskbarWindow
 		m.Items.Add(TaskbarContextMenu.Leaf("Task Manager", 0xE9D9, ActivityWindow.OpenTaskManager));
 		m.Items.Add(TaskbarContextMenu.Leaf(Joined(SettingsStore.FastSnapshot) ? "Bar settings\u2026" : "Bar and dock settings\u2026", 0xE90F, delegate { TaskbarContextMenu.OpenTaskbarProperties?.Invoke(); }));
 		m.Items.Add(TaskbarContextMenu.Sub("Focus and modes", 0xE7B3, ModeMenu.Items().ToArray()));
+		if (ShowTools.Menu() is { } show)
+		{
+			m.Items.Add(show);
+		}
 		m.Items.Add(TaskbarContextMenu.Sep());
 		m.Items.Add(TaskbarContextMenu.Leaf("Sleep", 0xE708, PowerActions.Sleep));
 		m.Items.Add(TaskbarContextMenu.Leaf("Restart", 0xE777, PowerActions.Restart));

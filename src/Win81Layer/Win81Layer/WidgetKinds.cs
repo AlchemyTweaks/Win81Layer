@@ -42,6 +42,7 @@ internal sealed record WidgetKind(string Id, string Name, string About, int Glyp
 		new WidgetKind("chatgpt", "ChatGPT", "Write to ChatGPT, Gemini or Perplexity from the desktop. It opens as a new chat in the browser you choose.", 0xE8F2, "SM", () => new AskView("chatgpt"), Bar: true, Group: Work, Hue: WidgetHue.Green, Tile: 0x1E7145),
 		new WidgetKind("drive", "Google Drive", "A new document, sheet or slides with one click, your latest files and the room that is left.", 0xE753, "SML", () => new DriveView(), Group: Work, Hue: WidgetHue.Green, Tile: 0x1E7145),
 		new WidgetKind("sites", "Sites", "The sites you open every day. Drop a link on it to add one.", 0xE774, "SML", () => new SitesView(), Group: Work, Tile: 0x3A5FC4),
+		new WidgetKind(ShowCard.Id, ShowCard.Name, ShowCard.About, ShowCard.Glyph, ShowCard.Sizes, () => new ShowToolsView(), Group: Work, Hue: WidgetHue.Indigo, Tile: 0x4C6A92),
 		new WidgetKind("music", "Now playing", "What is playing in any app, with its buttons.", 0xE8D6, "SML", () => new MusicView(), Group: Media, Hue: WidgetHue.Pink, Tile: 0xD24726),
 		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView(), Group: Media, Tile: 0x4A5459, Object: WidgetShape.Frame),
 		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView(), Group: ThisPc, Hue: WidgetHue.Green, Tile: 0x3F6B4F, Object: WidgetShape.Gauges),

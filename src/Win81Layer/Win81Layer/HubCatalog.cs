@@ -235,6 +235,7 @@ internal static class HubCatalog
 			new HubPage("start", "Start & search", "Έναρξη και αναζήτηση", 4, '', "#00897B", "start menu tiles live tiles search weather|μενού έναρξη πλακίδια αναζήτηση καιρός"),
 			new HubPage("files", "Files", "Αρχεία", 4, '\uE8B7', "#2F6FA8", "file explorer folders finder windows own native tabs explorer|αρχεία φάκελοι εξερεύνηση αρχείων παράθυρα καρτέλες"),
 			new HubPage("programs", "Built-in programs", "Ενσωματωμένα προγράμματα", 4, '\uE7B8', "#4C6A92", "own apps notepad calculator photos media player registry group policy run winver task manager tools|δικά μας προγράμματα σημειωματάριο αριθμομηχανή φωτογραφίες αναπαραγωγή μητρώο πολιτικές εκτέλεση εργαλεία"),
+			new HubPage("programs/show", "For presentations", "Για παρουσιάσεις", 0, '\uE786', "#4C6A92", "presentation zoom magnify draw annotate pen arrow screen break timer countdown whiteboard board spotlight zoomit|παρουσίαση μεγέθυνση σχεδίαση στην οθόνη διάλειμμα χρονόμετρο πίνακας", "programs"),
 			new HubPage("habits", "Adapts to you", "Προσαρμογή σε εσάς", 4, '\uE945', "#8A5A2B", "learn habits usage suggestions arrange pins by use personal smart|συνήθειες χρήση προτάσεις τακτοποίηση μαθαίνει προσαρμογή"),
 			new HubPage("modes", "Focus and modes", "Συγκέντρωση και λειτουργίες", 4, '\uE7B3', "#6852C4", "focus study pomodoro sleep bedtime wind down recording do not disturb dim timer|συγκέντρωση μελέτη διάβασμα ύπνος εγγραφή μην ενοχλείτε χρονόμετρο"),
 			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
@@ -367,6 +368,7 @@ internal static class HubCatalog
 			"safety" => "launcher/safety",
 			"defender" => "privacy/defender",
 			"evening" => "displays/evening",
+			"show" => "programs/show",
 			"access" => "accessibility",
 			_ => page
 		};
@@ -754,6 +756,7 @@ internal static class HubCatalog
 			R("programs.seek", "For the PC", "Find files", "Εύρεση αρχείων", "everything voidtools search all files folders name size date duplicates drives|αναζήτηση αρχείων φακέλων όνομα μέγεθος διπλά δίσκοι", Tg),
 			R("programs.ask", "Ask an assistant", "Ask about a file or picked words", "Ερώτηση για αρχείο ή επιλεγμένο κείμενο", "ask claude chatgpt gemini perplexity copilot ai assistant right click context menu|ερώτηση τεχνητή νοημοσύνη βοηθός δεξί κλικ", Ch),
 			R("programs.askapp", "Ask an assistant", "In its own program", "Στο δικό του πρόγραμμα", "claude app desktop browser assistant|εφαρμογή claude βοηθός περιηγητής", Tg),
+			R("programs.show", "For the PC", "For presentations", "Για παρουσιάσεις", "presentation zoom magnify draw annotate break timer board zoomit|παρουσίαση μεγέθυνση σχεδίαση διάλειμμα πίνακας", Dr),
 			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
 			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
 			R("programs.svc", "Advanced", "Services", "Υπηρεσίες", "services.msc windows services start stop automatic disabled replace|υπηρεσίες εκκίνηση διακοπή αντικατάσταση", Tg),
@@ -761,6 +764,15 @@ internal static class HubCatalog
 			R("programs.outside", "Outside the launcher", "Ours there too", "Τα δικά μας και εκτός launcher", "edit with notepad default replace system wide calculator key|επεξεργασία με σημειωματάριο αντικατάσταση παντού", Tg),
 			R("programs.notepad", "Outside the launcher", "Every Notepad", "Κάθε Σημειωματάριο", "notepad.exe replace other programs editor system wide|αντικατάσταση notepad σε όλα τα προγράμματα", Tg),
 			R("programs.kinds", "Outside the launcher", "What opens a kind of file", "Τι ανοίγει κάθε είδος αρχείου", "default apps file types associations txt jpg mp4|προεπιλεγμένες εφαρμογές τύποι αρχείων", Bt),
+			R("show.on", "For presentations", "Tools for presentations", "Εργαλεία παρουσίασης", "presentation keys hotkeys shortcuts switch on|παρουσίαση πλήκτρα συντομεύσεις", Tg),
+			R("show.zoom", "Tools and keys", "Zoom", "Μεγέθυνση", "magnify larger screen presentation key|μεγέθυνση οθόνης πλήκτρο", Cu),
+			R("show.draw", "Tools and keys", "Draw on the screen", "Σχεδίαση στην οθόνη", "annotate pen arrow marker highlight text blur|σημειώσεις βέλος μαρκαδόρος κείμενο θόλωμα", Cu),
+			R("show.timer", "Tools and keys", "Break timer", "Χρονόμετρο διαλείμματος", "countdown pause minutes|αντίστροφη μέτρηση διάλειμμα", Cu),
+			R("show.live", "Tools and keys", "Live zoom", "Ζωντανή μεγέθυνση", "magnifier magnify live|μεγεθυντικός φακός", Cu),
+			R("show.board", "Tools and keys", "Board", "Πίνακας", "whiteboard blackboard draw|λευκός πίνακας μαυροπίνακας", Cu),
+			R("show.level", "How they begin", "Zoom begins at", "Αρχική μεγέθυνση", "zoom level size factor|επίπεδο μεγέθυνσης", Ch),
+			R("show.minutes", "How they begin", "A break takes", "Διάρκεια διαλείμματος", "break timer minutes length|λεπτά διαλείμματος", Ch),
+			R("show.sound", "How they begin", "Sound at the end of a break", "Ήχος στο τέλος του διαλείμματος", "ring bell break timer|ήχος κουδούνι διάλειμμα", Tg),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),

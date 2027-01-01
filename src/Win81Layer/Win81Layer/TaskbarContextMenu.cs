@@ -88,6 +88,10 @@ public static class TaskbarContextMenu
 			ctx.Items.Add(Sep());
 		}
 		ctx.Items.Add(SystemToolsSub());
+		if (ShowTools.Menu() is { } show)
+		{
+			ctx.Items.Add(show);
+		}
 		ctx.Items.Add(Leaf("Settings", 0xE713, delegate
 		{
 			OpenUri("ms-settings:");
