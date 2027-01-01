@@ -155,10 +155,39 @@ internal sealed class NotesEditor : TextEditor
 		{
 			_numbers.SetValue(Control.ForegroundProperty, look.Ink2);
 		}
-		if (SyntaxHighlighting is { } d)
+		if (_tongue.Length > 0)
 		{
-			SyntaxHighlighting = null;
-			SyntaxHighlighting = d;
+			string tongue = _tongue;
+			Tongue = "";
+			Tongue = tongue;
+		}
+	}
+
+	private string _tongue = "";
+
+	private NotesTongues? _own;
+
+	// Whose colours the text has: one of NotesColours.Names, or none.
+	internal string Tongue
+	{
+		get => _tongue;
+		set
+		{
+			if (_tongue == value)
+			{
+				return;
+			}
+			_tongue = value;
+			SyntaxHighlighting = value.Length == 0 || NotesTongues.Names.Contains(value) ? null : HighlightingManager.Instance.GetDefinition(value);
+			if (_own != null)
+			{
+				TextArea.TextView.LineTransformers.Remove(_own);
+				_own = null;
+			}
+			if (NotesTongues.Names.Contains(value))
+			{
+				TextArea.TextView.LineTransformers.Insert(0, _own = new NotesTongues(value, _look));
+			}
 		}
 	}
 
@@ -358,8 +387,26 @@ internal sealed class NotesEditor : TextEditor
 		{
 			return;
 		}
+		PutRaw(NotesEnds.Made(text, Ending() switch { "\n" => NotesEnding.Lf, "\r" => NotesEnding.Cr, _ => NotesEnding.Crlf }));
+	}
+
+	// The window's own way with what was pasted; true: it is in the text already.
+	internal Func<string, bool>? Pasting;
+
+	// What the clipboard gives, and what the tests give without it.
+	internal void Pasted(string text)
+	{
+		if (!IsReadOnly && text.Length > 0 && Pasting?.Invoke(text) != true)
+		{
+			Put(text);
+		}
+	}
+
+	// In the place of what is selected, letter for letter.
+	internal void PutRaw(string text)
+	{
 		_typedTo = -1;
-		TextArea.Selection.ReplaceSelectionWithText(NotesEnds.Made(text, Ending() switch { "\n" => NotesEnding.Lf, "\r" => NotesEnding.Cr, _ => NotesEnding.Crlf }));
+		TextArea.Selection.ReplaceSelectionWithText(text);
 		TextArea.Caret.BringCaretToView();
 	}
 
@@ -381,7 +428,7 @@ internal sealed class NotesEditor : TextEditor
 			e.Handled = true;
 			if (data.GetData(DataFormats.UnicodeText) is string s || (s = (data.GetData(DataFormats.Text) as string)!) != null)
 			{
-				Put(s);
+				Pasted(s);
 			}
 		}
 		catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or OutOfMemoryException)
@@ -468,6 +515,96 @@ internal sealed class NotesEditor : TextEditor
 		CaretOffset = backwards ? from : to;
 	}
 
+	// The same sign on both sides of what is selected, or of the word the caret is in; away again when it is there.
+	internal void Around(string sign)
+	{
+		TextDocument d = Document;
+		int from = SelectionStart, to = from + SelectionLength, n = sign.Length;
+		if (from == to)
+		{
+			while (from > 0 && char.IsLetterOrDigit(d.GetCharAt(from - 1)))
+			{
+				from--;
+			}
+			while (to < d.TextLength && char.IsLetterOrDigit(d.GetCharAt(to)))
+			{
+				to++;
+			}
+		}
+		string text = d.GetText(from, to - from);
+		// (one * is not the half of two)
+		bool Is(int at) => at >= 0 && at + n <= d.TextLength && d.GetText(at, n) == sign && (n > 1 || !(at > 0 && d.GetCharAt(at - 1) == sign[0]) && !(at + 1 < d.TextLength && d.GetCharAt(at + 1) == sign[0]));
+		_typedTo = -1;
+		if (to > from && Is(from - n) && Is(to))
+		{
+			d.Replace(from - n, to - from + 2 * n, text);
+			Choose(from - n, text.Length);
+		}
+		else if (text.Length > 2 * n && Is(from) && Is(to - n))
+		{
+			d.Replace(from, to - from, text.Substring(n, text.Length - 2 * n));
+			Choose(from, text.Length - 2 * n);
+		}
+		else
+		{
+			d.Replace(from, to - from, sign + text + sign);
+			if (text.Length == 0)
+			{
+				CaretOffset = from + n;
+			}
+			else
+			{
+				Choose(from + n, text.Length);
+			}
+		}
+	}
+
+	// A list of the lines, with a dash or with numbers; away again when all of them have it.
+	internal void Listed(bool numbers)
+	{
+		(DocumentLine a, DocumentLine b) = Lines;
+		List<DocumentLine> full = new List<DocumentLine>();
+		for (DocumentLine? l = a; l != null && l.LineNumber <= b.LineNumber; l = l.NextLine)
+		{
+			if (a == b || Document.GetText(l.Offset, l.Length).AsSpan().Trim().Length > 0)
+			{
+				full.Add(l);
+			}
+		}
+		List<(int At, int Dash, int Number)> has = full.Select(l => Has(l)).ToList();
+		bool off = has.All(h => (numbers ? h.Number : h.Dash) > 0);
+		_typedTo = -1;
+		using (Document.RunUpdate())
+		{
+			for (int i = full.Count - 1; i >= 0; i--)
+			{
+				Document.Replace(has[i].At, Math.Max(has[i].Dash, has[i].Number), off ? "" : numbers ? (i + 1).ToString(CultureInfo.InvariantCulture) + ". " : "- ");
+			}
+		}
+
+		(int At, int Dash, int Number) Has(DocumentLine l)
+		{
+			string s = Document.GetText(l.Offset, l.Length);
+			int i = s.Length - s.AsSpan().TrimStart().Length, n = i;
+			bool dash = i + 1 < s.Length && s[i] is '-' or '*' or '+' && s[i + 1] == ' ';
+			while (n < s.Length && char.IsAsciiDigit(s[n]))
+			{
+				n++;
+			}
+			return (l.Offset + i, dash ? 2 : 0, n > i && n + 1 < s.Length && s[n] is '.' or ')' && s[n + 1] == ' ' ? n + 2 - i : 0);
+		}
+	}
+
+	// The lines a selection touches, whole: what is done with lines is not done with half a one.
+	internal (int From, int To) Whole
+	{
+		get
+		{
+			(DocumentLine a, DocumentLine b) = Lines;
+			return (a.Offset, b.EndOffset);
+		}
+	}
+
 	// Puts the sign of a comment before the lines, or takes it away when all of them have one.
 	internal void Comment(string open, string close)
 	{
@@ -515,6 +652,7 @@ internal sealed class NotesEditor : TextEditor
 	// The whole text becomes another one: only what differs is changed, so that the place one reads at stays and it can be undone.
 	internal void Become(string text)
 	{
+		_typedTo = -1;
 		TextDocument d = Document;
 		string old = d.Text;
 		int front = old.AsSpan().CommonPrefixLength(text), back = 0, most = Math.Min(old.Length, text.Length) - front;
@@ -530,6 +668,11 @@ internal sealed class NotesEditor : TextEditor
 		while (back > 0 && (Half(old, old.Length - back) || Half(text, text.Length - back)))
 		{
 			back--;
+		}
+		// (very many lines: the engine makes them all at once only when nothing at all stays, and that is ten times as quick)
+		if (text.AsSpan(front, text.Length - front - back).Count('\n') + text.AsSpan(front, text.Length - front - back).Count('\r') > 20_000)
+		{
+			(front, back) = (0, 0);
 		}
 		if (front + back < old.Length || front + back < text.Length)
 		{
@@ -762,13 +905,21 @@ internal sealed class NotesColours : HighlightingColorizer
 
 	// ----- which one for which file
 
-	internal static readonly string[] Names = { "C#", "C++", "CSS", "HTML", "Java", "JavaScript", "Json", "MarkDown", "PHP", "PowerShell", "Python", "TSQL", "VB", "XML" };
+	internal static readonly string[] Names = { "Batch", "C#", "C++", "CSS", "CSV", "Patch", "HTML", "INI", "Java", "JavaScript", "Json", "Log", "MarkDown", "PHP", "PowerShell", "Python", "Registry", "TSQL", "TOML", "VB", "XML", "YAML" };
 
-	internal static string Shown(string name) => name switch { "Json" => "JSON", "MarkDown" => "Markdown", "TSQL" => "SQL", "VB" => "Visual Basic", _ => name };
+	internal static string Shown(string name) => name switch { "Json" => "JSON", "MarkDown" => "Markdown", "TSQL" => "SQL", "VB" => "Visual Basic", "Patch" => "Diff", _ => name };
 
 	// "": none
 	internal static string NameFor(string? path) => Ext(path) switch
 	{
+		".reg" => "Registry",
+		".bat" or ".cmd" => "Batch",
+		".ini" or ".inf" or ".cfg" or ".conf" => "INI",
+		".log" => "Log",
+		".csv" or ".tsv" => "CSV",
+		".yaml" or ".yml" => "YAML",
+		".toml" => "TOML",
+		".diff" or ".patch" => "Patch",
 		".cs" or ".csx" => "C#",
 		".c" or ".h" or ".cc" or ".cpp" or ".cxx" or ".hpp" or ".hxx" or ".ino" => "C++",
 		".css" or ".scss" or ".less" => "CSS",
@@ -789,21 +940,23 @@ internal sealed class NotesColours : HighlightingColorizer
 	private static string Ext(string? path) => path == null ? "" : System.IO.Path.GetExtension(path).ToLowerInvariant();
 
 	// A file for a machine: line numbers, no wrapping, with or without colours.
-	internal static bool IsCode(string? path, string language) => language is not ("" or "MarkDown") || Ext(path) is ".bat" or ".cmd" or ".ini" or ".reg" or ".sh" or ".yaml" or ".yml" or ".toml" or ".cfg" or ".conf" or ".inf" or ".csv" or ".rs" or ".go" or ".rb" or ".lua" or ".pl" or ".r" or ".swift" or ".asm" or ".cmake" or ".gradle" or ".sln";
+	internal static bool IsCode(string? path, string language) => language is not ("" or "MarkDown") || Ext(path) is ".sh" or ".rs" or ".go" or ".rb" or ".lua" or ".pl" or ".r" or ".swift" or ".asm" or ".cmake" or ".gradle" or ".sln";
 
 	internal static (string Open, string Close) CommentOf(string? path, string language) => language switch
 	{
 		"C#" or "C++" or "Java" or "JavaScript" or "Json" or "PHP" => ("//", ""),
 		"CSS" => ("/*", "*/"),
 		"HTML" or "XML" or "MarkDown" => ("<!--", "-->"),
-		"PowerShell" or "Python" => ("#", ""),
+		"PowerShell" or "Python" or "YAML" or "TOML" => ("#", ""),
+		"Batch" => ("REM", ""),
+		"INI" when Ext(path) is ".cfg" or ".conf" => ("#", ""),
+		"Registry" or "INI" => (";", ""),
 		"TSQL" => ("--", ""),
 		"VB" => ("'", ""),
 		_ => Ext(path) switch
 		{
-			".bat" or ".cmd" => ("REM", ""),
-			".ini" or ".reg" or ".inf" or ".asm" => (";", ""),
-			".sh" or ".yaml" or ".yml" or ".toml" or ".cfg" or ".conf" or ".rb" or ".pl" or ".r" or ".cmake" => ("#", ""),
+			".asm" => (";", ""),
+			".sh" or ".rb" or ".pl" or ".r" or ".cmake" => ("#", ""),
 			".rs" or ".go" or ".swift" or ".gradle" => ("//", ""),
 			".lua" => ("--", ""),
 			_ => ("", "")

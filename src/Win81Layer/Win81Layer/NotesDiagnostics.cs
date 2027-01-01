@@ -21,9 +21,13 @@ namespace Win81Layer;
 
 // The notepad: bytes and endings back exactly, a long random session against a plain text, saving in all its cases, what is kept
 // after a crash, finding, large files, and pictures.
-internal static class NotesDiagnostics
+internal static partial class NotesDiagnostics
 {
 	private static string _dir = "";
+
+	private static readonly string[] Many = { "disk", "kept", "rough", "window", "session", "losses", "large", "pictures" };
+
+	private static bool _draws;   // pictures are kept
 
 	internal static void Run(AppsDiagnostics.Test t)
 	{
@@ -38,10 +42,13 @@ internal static class NotesDiagnostics
 		}
 		Directory.CreateDirectory(_dir);
 		NotesWindow.AnsiForTest = 1252;
+		// Without a word only what makes fewer than ten small files: a virus scanner takes a program that writes and removes many of
+		// them for one that holds files to ransom. The parts of Many, by their name or with "all", are for a virtual machine.
 		string only = t.More.FirstOrDefault() ?? "";
+		_draws = only.Length > 0;
 		void Part(string name, Action<AppsDiagnostics.Test> run)
 		{
-			if (only.Length > 0 && only != name)
+			if (only.Length == 0 ? Many.Contains(name) : only != "all" && only != name)
 			{
 				return;
 			}
@@ -65,10 +72,18 @@ internal static class NotesDiagnostics
 		Part("window", Window_);
 		Part("session", Session);
 		Part("losses", Losses);
+		Part("kinds", Kinds);
+		Part("reg", Reg);
+		Part("undo", UndoFile);
+		Part("json", Json);
+		Part("shape", Shape);
+		Part("paste", Paste);
+		Part("small", Small);
 		Part("colours", Colours);
 		Part("large", Large);
 		Part("leak", Leak);
 		Part("pictures", Pictures);
+		Part("forms", Forms);
 	}
 
 	private static byte[] B(string s) => Encoding.Latin1.GetBytes(s);
@@ -956,8 +971,8 @@ internal static class NotesDiagnostics
 		}
 		ShellTheme.ForceForTest(true);
 		t.Check("colours: all readable on every page", bad.Count == 0, $"least {least:0.0}:1 {string.Join(", ", bad)}");
-		t.Check("colours: every kind of code is known", NotesColours.Names.All(n => HighlightingManager.Instance.GetDefinition(n) != null));
-		t.Note("     " + string.Join(" ", NotesColours.Names.SelectMany(n => HighlightingManager.Instance.GetDefinition(n).NamedHighlightingColors).GroupBy(c => c.Name).Select(g => g.Key + "=" + NotesColours.Of(g.First()))));
+		t.Check("colours: every kind of code is known", NotesColours.Names.All(n => NotesTongues.Names.Contains(n) || HighlightingManager.Instance.GetDefinition(n) != null));
+		t.Note("     " + string.Join(" ", NotesColours.Names.Except(NotesTongues.Names).SelectMany(n => HighlightingManager.Instance.GetDefinition(n).NamedHighlightingColors).GroupBy(c => c.Name).Select(g => g.Key + "=" + NotesColours.Of(g.First()))));
 	}
 
 	// ----- large files
@@ -1082,31 +1097,62 @@ internal static class NotesDiagnostics
 
 	private static void Leak(AppsDiagnostics.Test t)
 	{
-		List<WeakReference> all = new List<WeakReference>();
-		for (int i = 0; i < 3; i++)
+		foreach ((string what, Action<NotesWindow> with) in new (string, Action<NotesWindow>)[]
 		{
-			all.AddRange(One(t));
-		}
-		for (int i = 0; i < 12 && all.Any(r => r.IsAlive); i++)
+			("typed into, searched, its menus opened", w =>
+			{
+				w.NewTab("class A { }");
+				w.QaPage.Type("x");
+				w.QaFind("class");
+				t.Rest(60);
+				w.QaMenus();
+			}),
+			("pasted into, with the line there", w => w.QaPage.Pasted(RegFull)),
+			("pasted into, checked and tidied", w =>
+			{
+				w.QaPage.Pasted("{\"a\": [1, 2]}");
+				w.Tidy();
+				w.Check();
+				w.QaPage.Undo();
+				w.QaKindMenu();
+			})
+		})
 		{
-			t.Rest(60);
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			GC.Collect();
+			List<WeakReference> all = new List<WeakReference>();
+			for (int i = 0; i < 4; i++)
+			{
+				all.AddRange(One(t, with));
+			}
+			for (int i = 0; i < 12 && all.Any(r => r.IsAlive); i++)
+			{
+				t.Rest(60);
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				GC.Collect();
+			}
+			// (the last one that had the keyboard may still be held by WPF's own input)
+			int alive = all.Count(r => r.IsAlive);
+			t.Check("memory: closed windows, pages and texts are let go, " + what, alive <= 3, $"{alive} of {all.Count} still there: {string.Join(", ", all.Where(r => r.IsAlive).Select(r => r.Target?.GetType().Name))}");
 		}
-		// (the last one that had the keyboard may still be held by WPF's own input)
-		int alive = all.Count(r => r.IsAlive);
-		t.Check("memory: closed windows, pages and texts are let go", alive <= 3, $"{alive} of {all.Count} still there: {string.Join(", ", all.Where(r => r.IsAlive).Select(r => r.Target?.GetType().Name))}");
+
+		// other colours make the frame anew: the light behind the line of before no longer listens to the page (it held the old frame)
+		NotesWindow o = t.Show(NotesWindow.ForTest(StyleKind.Mac, false, restore: false));
+		int Ears() => (typeof(ICSharpCode.AvalonEdit.Editing.Caret).GetField("PositionChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(o.QaPage.TextArea.Caret) as Delegate)?.GetInvocationList().Length ?? -1;
+		int before = Ears();
+		for (int i = 0; i < 6; i++)
+		{
+			ShellTheme.ForceForTest(i % 2 != 0);
+			t.Rest(30);
+		}
+		t.Check("memory: other colours leave nothing behind on the page", before > 0 && Ears() == before, $"{before} listen, then {Ears()}");
+		o.QaCrash();
 
 		[MethodImpl(MethodImplOptions.NoInlining)]
-		static WeakReference[] One(AppsDiagnostics.Test t)
+		static WeakReference[] One(AppsDiagnostics.Test t, Action<NotesWindow> with)
 		{
 			NotesWindow w = t.Show(NotesWindow.ForTest(StyleKind.Mac, false, restore: false));
-			w.NewTab("class A { }");
-			w.QaPage.Type("x");
-			w.QaFind("class");
+			with(w);
 			t.Rest(60);
-			w.QaMenus();
 			WeakReference[] r = { new WeakReference(w), new WeakReference(w.QaPage), new WeakReference(w.QaPage.Document) };
 			w.QaCrash();
 			return r;
@@ -1157,6 +1203,11 @@ internal static class NotesDiagnostics
 			((NotesWindow)w).CloseTab(((NotesWindow)w).QaTab);
 			t.Rest(60);
 		}, 760.0, 520.0, "code");
-		t.Check("pictures", true);
+		// (they have unsaved text, so that closing them only asked)
+		foreach (NotesWindow w in SmallApp.All<NotesWindow>().ToArray())
+		{
+			w.QaCrash();
+		}
+		t.Check("pictures", !SmallApp.All<NotesWindow>().Any());
 	}
 }

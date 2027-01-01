@@ -36,7 +36,7 @@ internal sealed partial class NotesWindow
 		{
 			return Task.FromResult(false);
 		}
-		string name = t.Path != null ? Path.GetFileName(t.Path) : string.Concat((t.Title.Length > 0 ? t.Title : "Untitled").Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim().TrimEnd('.') + ".txt";
+		(string name, string filter) = t.Path != null ? (Path.GetFileName(t.Path), "Text files (*.txt)|*.txt|All files (*.*)|*.*") : Named(t);
 		string? to;
 		if (AskPathForTest != null)
 		{
@@ -44,14 +44,30 @@ internal sealed partial class NotesWindow
 		}
 		else
 		{
-			Microsoft.Win32.SaveFileDialog d = new Microsoft.Win32.SaveFileDialog { Title = "Save as", FileName = name, Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*", FilterIndex = t.Path == null || Path.GetExtension(t.Path).Equals(".txt", StringComparison.OrdinalIgnoreCase) ? 1 : 2, AddExtension = t.Path == null, OverwritePrompt = true };
+			Microsoft.Win32.SaveFileDialog d = new Microsoft.Win32.SaveFileDialog { Title = "Save as", FileName = name, Filter = filter, FilterIndex = t.Path == null || Path.GetExtension(t.Path).Equals(".txt", StringComparison.OrdinalIgnoreCase) ? 1 : 2, AddExtension = t.Path == null, OverwritePrompt = true };
 			if (t.Path != null)
 			{
 				d.InitialDirectory = Path.GetDirectoryName(t.Path);
 			}
 			to = d.ShowDialog(this) == true ? d.FileName : null;
 		}
-		return to == null ? Task.FromResult(false) : Save(t, Path.GetFullPath(to), t.Coding, force: true);
+		if (to == null)
+		{
+			return Task.FromResult(false);
+		}
+		to = Path.GetFullPath(to);
+		NotesCoding fit = Fitting(t, to);
+		return fit == t.Coding ? Save(t, to, fit, force: true) : Fits();
+
+		async Task<bool> Fits()
+		{
+			bool done = await Save(t, to, fit, force: true);
+			if (done)
+			{
+				Say($"Saved as {fit.Name}: Windows reads the letters in such a file only so.", 6.0);
+			}
+			return done;
+		}
 	}
 
 	// force: whatever lies on the disk there is written over (the user has been asked).
@@ -465,15 +481,6 @@ internal sealed partial class NotesWindow
 			Keep("letters", s == 14.0 ? null : s.ToString(CultureInfo.InvariantCulture));
 			EachPage();
 		});
-		MenuItem Colours(string shown, string name) => TaskbarContextMenu.Choice(shown, _tab.Language == name, delegate
-		{
-			_tab.Language = name;
-			Comfort(_tab);
-			Footing();
-			KeepLater();
-		});
-		List<object> tongues = new List<object> { Colours("By the file's name", ""), Colours("None", "-"), Sep() };
-		tongues.AddRange(NotesColours.Names.Select(n => (object)Colours(NotesColours.Shown(n), n)));
 		string[] fonts = { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console", "Segoe UI", "Georgia" };
 		List<object> faces = fonts.Concat(fonts.Contains(font) ? Array.Empty<string>() : new[] { font }).Select(f => (object)Font(f)).ToList();
 		faces.Add(Sep());
@@ -497,7 +504,7 @@ internal sealed partial class NotesWindow
 			Sep(),
 			TaskbarContextMenu.Sub("Font", faces.ToArray()),
 			TaskbarContextMenu.Sub("Size", new[] { 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 24.0 }.Select(s => (object)Letters(s)).ToArray()),
-			TaskbarContextMenu.Sub("Colours for code", tongues.ToArray()),
+			TaskbarContextMenu.Sub("Kind of text", Languages()),
 			Sep(),
 			Leaf("Larger", "Ctrl++", () => Zoom(1)),
 			Leaf("Smaller", "Ctrl+-", () => Zoom(-1)),
@@ -529,6 +536,7 @@ internal sealed partial class NotesWindow
 		List<object> rows = FileRows().Where(r => r is not MenuItem { Header: "Open\u2026" or "Save" }).ToList();
 		rows.Insert(rows.Count - 3, TaskbarContextMenu.Sub("Edit", EditRows()));
 		rows.Insert(rows.Count - 3, TaskbarContextMenu.Sub("View", ViewRows()));
+		rows.Insert(rows.Count - 3, TaskbarContextMenu.Sub(KindWord, KindRows()));
 		rows.Insert(rows.Count - 3, Sep());
 		return Menu(rows.ToArray());
 	}
@@ -547,7 +555,9 @@ internal sealed partial class NotesWindow
 			Leaf("Delete", "Del", () => ApplicationCommands.Delete.Execute(null, _shown?.TextArea), picked),
 			Sep(),
 			Leaf("Select all", "Ctrl+A", () => _shown?.SelectAll()),
-			Leaf("Find", "Ctrl+F", () => Find(false)));
+			Leaf("Find", "Ctrl+F", () => Find(false)),
+			Sep(),
+			TaskbarContextMenu.Sub(KindWord, KindRows()));
 	}
 
 	private ContextMenu TabMenu(NotesTab? t)
@@ -657,13 +667,14 @@ internal sealed partial class NotesWindow
 			return Save(_tab, _tab.Path, c, force: false);
 		}
 		_tab.Coding = _tab.DiskCoding = c;
+		_tab.Coded = true;
 		Footing();
 		return Task.FromResult(true);
 	}
 
 	// ----- small things
 
-	private void Now() => _shown?.Put(DateTime.Now.ToString("g", CultureInfo.CurrentCulture));
+	internal void Now() => _shown?.Put(DateTime.Now.ToString("g", CultureInfo.CurrentCulture));
 
 	private void Comment()
 	{
@@ -775,7 +786,7 @@ internal sealed partial class NotesWindow
 			g.Children.Add(x);
 			return g;
 		}
-		_findRow = Closes(Line(field, Flip("Aa", "Same case", () => _sameCase, () => _sameCase = !_sameCase), Flip("Word", "Whole words only", () => _word, () => _word = !_word), Flip(".*", "Pattern (regular expression)", () => _pattern, () => _pattern = !_pattern), Act(0xE70E, "", "The one before (Shift+F3)", () => Step(-1)), Act(0xE70D, "", "The next one (F3)", () => Step(1))));
+		_findRow = Closes(Line(field, Flip("Aa", "Same case", () => _sameCase, () => _sameCase = !_sameCase), Flip("Word", "Whole words only", () => _word, () => _word = !_word), Flip(".*", "Pattern (regular expression)", () => _pattern, () => _pattern = !_pattern), Act(0xE70E, "", "The one before (Shift+F3)", () => Step(-1)), Act(0xE70D, "", "The next one (F3)", () => Step(1)), Act(0, "Lines", "Only the lines with it, in a new tab", OnlyLines)));
 		_withRow = Line(other, Act(0, "Replace", "Replace this one (Enter)", ReplaceOne), Act(0, "Replace all", "Replace all (Ctrl+Enter)", () => _ = ReplaceAll()));
 		((Grid)_withRow).Margin = new Thickness(0.0, 6.0, 0.0, 0.0);
 		_lineRow = Closes(Line(number, Act(0, "Go", "Go to this line", TakeLine)));
@@ -1165,6 +1176,10 @@ internal sealed partial class NotesWindow
 
 	protected override bool Pressed(Key key, bool ctrl, bool shift, bool alt)
 	{
+		if (Hears(key))
+		{
+			return true;
+		}
 		if (ctrl && alt)
 		{
 			return false;   // (AltGr: letters of other keyboards)
@@ -1195,6 +1210,8 @@ internal sealed partial class NotesWindow
 		case Key.H when ctrl: Find(true); return true;
 		case Key.G when ctrl: GoTo(); return true;
 		case Key.F3: Step(shift ? -1 : 1); return true;
+		case Key.F when shift && alt: Tidy(); return true;
+		case Key.F8: Check(); return true;
 		case Key.Escape when _bar is { Visibility: Visibility.Visible }: CloseBar(); return true;
 		case Key.OemPlus or Key.Add when ctrl: Zoom(1); return true;
 		case Key.OemMinus or Key.Subtract when ctrl: Zoom(-1); return true;
@@ -1218,6 +1235,10 @@ internal sealed partial class NotesWindow
 		case Key.Down when alt: e!.MoveLines(false); return true;
 		case Key.OemQuestion or Key.Divide when ctrl: Comment(); return true;
 		case Key.F5: Now(); return true;
+		case Key.B when ctrl && _tab.Kind == "MarkDown": e!.Around("**"); return true;
+		case Key.I when ctrl && _tab.Kind == "MarkDown": e!.Around("*"); return true;
+		case Key.D8 when ctrl && shift && _tab.Kind == "MarkDown": e!.Listed(false); return true;
+		case Key.D7 when ctrl && shift && _tab.Kind == "MarkDown": e!.Listed(true); return true;
 		}
 		return false;
 	}

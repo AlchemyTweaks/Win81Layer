@@ -185,7 +185,7 @@ internal abstract class SmallApp : Window
 		(Middle, Host, Foot) = (new Grid(), new Grid(), new DockPanel { LastChildFill = true });
 		Heading = Text(Title, Kind switch { StyleKind.Mac => 14.5, StyleKind.Windows11 => 13.0, StyleKind.Windows81 => 14.5, _ => 12.5 }, L.Ink, strong: Kind == StyleKind.Mac);
 		Heading.IsHitTestVisible = false;
-		_card = new Border { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16.0), Padding = new Thickness(16.0, 11.0, 12.0, 11.0), MaxWidth = 640.0, Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Mac ? 12.0 : Kind == StyleKind.Windows11 ? 8.0 : Kind == StyleKind.Windows7 ? 3.0 : 0.0) };
+		_card = new Border { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16.0), Padding = new Thickness(Mac ? 20.0 : 16.0, 11.0, Mac ? 11.0 : 12.0, 11.0), MaxWidth = 640.0, Background = L.Pal.Card, BorderBrush = Mac && !L.Pal.HighContrast ? L.Rim : L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Mac ? 26.0 : Kind == StyleKind.Windows11 ? 8.0 : Kind == StyleKind.Windows7 ? 3.0 : 0.0) };
 		Panel.SetZIndex(_card, 50);
 		_keys = new WindowButtons(this, canMinimize: CanShrink, canEnlarge: CanEnlarge);
 		_keys.Dress(Kind, L.Dark, L.Ink);

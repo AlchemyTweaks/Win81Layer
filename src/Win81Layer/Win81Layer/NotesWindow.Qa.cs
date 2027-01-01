@@ -3,6 +3,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace Win81Layer;
@@ -57,6 +59,22 @@ internal sealed partial class NotesWindow
 	}
 
 	internal double QaZoom => _zoom;
+
+	internal string QaTell => Tells ? AutomationProperties.GetName(_tell!) : "";
+
+	private List<FilesButton> TellButtons => _tell?.Child is DockPanel p ? p.Children.OfType<StackPanel>().First().Children.OfType<FilesButton>().ToList() : new List<FilesButton>();
+
+	internal string[] QaTellActs => TellButtons.Select(b => AutomationProperties.GetName(b)).ToArray();
+
+	internal void QaTellDo(int i) => TellButtons[i].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+	internal string QaKindSign => _tab.Kind;
+
+	internal object[] QaKindRows() => KindRows();
+
+	internal ContextMenu QaKindMenu() => Menu(KindRows());
+
+	internal string QaName => Named(_tab).Name;
 
 	internal void QaCloseBar() => CloseBar();
 

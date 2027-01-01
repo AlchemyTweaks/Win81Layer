@@ -41,7 +41,9 @@ internal sealed class NotesTab
 
 	internal NotesStamp Stamp, Asked;   // Asked: the state on the disk the user has already been asked about
 
-	internal string Language = "";      // as the user chose it: "" by the name, "-" none
+	internal string Language = "";      // as the user chose it: "" by itself, "-" none; "?Json": as it was recognised when it was pasted
+
+	internal bool Coded;                // the user chose the encoding before it had a file
 
 	internal bool LongLines;
 
@@ -71,7 +73,9 @@ internal sealed class NotesTab
 
 	internal bool Large => Length > 20_000_000;
 
-	internal string Kind => Language == "-" ? "" : Language.Length > 0 ? Language : NotesColours.NameFor(Path);
+	internal bool Known => Language.StartsWith('?');
+
+	internal string Kind => Language == "-" ? "" : Language.Length > 0 && !Known ? Language : NotesColours.NameFor(Path) is { Length: > 0 } own ? own : Known ? Language.Substring(1) : "";
 
 	internal bool Code => NotesColours.IsCode(Path, Kind);
 }
@@ -92,7 +96,7 @@ internal sealed partial class NotesWindow : SmallApp
 
 	private TextBlock _where = null!, _count = null!, _wait = null!;
 
-	private FilesButton _zoomSign = null!, _endSign = null!, _codeSign = null!;
+	private FilesButton _kindSign = null!, _zoomSign = null!, _endSign = null!, _codeSign = null!;
 
 	private readonly DispatcherTimer _keepSoon;
 
@@ -450,7 +454,7 @@ internal sealed partial class NotesWindow : SmallApp
 		NotesEditor e = t.Editor ?? Page(t);
 		t.Editor = e;
 		d ??= new TextDocument();
-		e.SyntaxHighlighting = null;
+		e.Tongue = "";
 		e.Wraps = false;
 		Letters(e);
 		e.Document = d;
@@ -497,8 +501,9 @@ internal sealed partial class NotesWindow : SmallApp
 
 	private NotesEditor Page(NotesTab t)
 	{
-		NotesEditor e = new NotesEditor { Ending = () => NotesEnds.Sign(t.Ending) };
+		NotesEditor e = new NotesEditor { Ending = () => NotesEnds.Sign(t.Ending), Pasting = s => Pastes(t, s) };
 		e.Dress(L);
+		Hints(t, e);
 		e.TextArea.Caret.PositionChanged += delegate { FootingSoon(t); };
 		e.TextArea.SelectionChanged += delegate { FootingSoon(t); };
 		e.ContextMenuOpening += delegate(object _, ContextMenuEventArgs c)
@@ -523,12 +528,7 @@ internal sealed partial class NotesWindow : SmallApp
 		Letters(e);
 		e.Wraps = !large && Kept(code ? "wrapcode" : "wrap") is var wrap && (code ? wrap == "1" : wrap != "0");
 		e.Numbers = Kept(code ? "linescode" : "lines") is var lines && (code ? lines != "0" : lines == "1");
-		string kind = large || t.LongLines ? "" : t.Kind;
-		IHighlightingDefinition? d = kind.Length == 0 ? null : HighlightingManager.Instance.GetDefinition(kind);
-		if (e.SyntaxHighlighting != d)
-		{
-			e.SyntaxHighlighting = d;
-		}
+		e.Tongue = large || t.LongLines ? "" : t.Kind;
 	}
 
 	// Set on the view itself as well: before it stands in a window it would reckon with the letters of Windows, and then go through
@@ -620,6 +620,9 @@ internal sealed partial class NotesWindow : SmallApp
 				_page.Children.Remove(_shown);
 			}
 			_shown = e;
+			_faults = null;
+			Drop_();
+			EndHint();
 			if (e != null)
 			{
 				Loose(e);
@@ -730,7 +733,7 @@ internal sealed partial class NotesWindow : SmallApp
 			}
 			e.StopGlide();
 			e.Mark(NotesHits.None, -1);
-			e.SyntaxHighlighting = null;
+			e.Tongue = "";
 			e.Document = new TextDocument();
 			t.Editor = null;
 			if (large)
@@ -775,7 +778,7 @@ internal sealed partial class NotesWindow : SmallApp
 		{
 			if (t.Path == null && t.Editor?.Document is { } d && t.Waiting == null && t.TitleAt != t.Changes)
 			{
-				(t.Title, t.TitleAt) = (TitleOf(d), t.Changes);
+				(t.Title, t.TitleAt) = (NotesKind.Title(t.Kind, t.Kind.Length == 0 ? "" : Start(d)) is { Length: > 0 } named ? named : TitleOf(d), t.Changes);
 			}
 		}
 		string name = _tab.Name;
@@ -792,7 +795,7 @@ internal sealed partial class NotesWindow : SmallApp
 		{
 			DocumentLine l = d.GetLineByNumber(i);
 			string s = d.GetText(l.Offset, Math.Min(l.Length, 80)).Trim().TrimStart('#', '-', '*', '=').Trim();
-			if (s.Length > 0)
+			if (s.Any(char.IsLetterOrDigit))   // (a bracket says nothing)
 			{
 				s = string.Concat(s.Select(c => char.IsControl(c) ? ' ' : c));
 				if (s.Length > 32)
@@ -807,6 +810,8 @@ internal sealed partial class NotesWindow : SmallApp
 	}
 
 	// ----- the line at the foot
+
+	private FilesButton? _kindWord;   // the fourth word of the bar, which has the name of the kind
 
 	private bool _toFoot;
 
@@ -830,7 +835,7 @@ internal sealed partial class NotesWindow : SmallApp
 			return;
 		}
 		bool there = _shown?.Document != null;
-		foreach (FilesButton b in new[] { _zoomSign, _endSign, _codeSign })
+		foreach (FilesButton b in new[] { _kindSign, _zoomSign, _endSign, _codeSign })
 		{
 			b.Visibility = there ? Visibility.Visible : Visibility.Hidden;
 		}
@@ -854,6 +859,8 @@ internal sealed partial class NotesWindow : SmallApp
 			long n = All(e);
 			_count.Text = n == 1 ? "1 character" : n.ToString("N0", c) + " characters";
 		}
+		_kindSign.Shows(0, _tab.Kind.Length == 0 ? "Plain text" : KindWord);
+		_kindWord?.Shows(0, KindWord);
 		_zoomSign.Shows(0, _zoom.ToString("0", c) + " %");
 		_endSign.Shows(0, _tab.Mixed ? "Mixed line endings" : NotesEnds.Name(_tab.Ending));
 		_codeSign.Shows(0, _tab.Coding.Name);
@@ -891,7 +898,11 @@ internal sealed partial class NotesWindow : SmallApp
 		{
 			_strip.HorizontalAlignment = HorizontalAlignment.Left;
 		}
-		UIElement[] words = { ActMenu(0, "File", "File", () => Menu(FileRows())), ActMenu(0, "Edit", "Edit", () => Menu(EditRows())), ActMenu(0, "View", "View", () => Menu(ViewRows())) };
+		UIElement[] words = { ActMenu(0, "File", "File", () => Menu(FileRows())), ActMenu(0, "Edit", "Edit", () => Menu(EditRows())), ActMenu(0, "View", "View", () => Menu(ViewRows())), _kindWord = Mac ? null! : ActMenu(0, KindWord, "What can be done with this text", () => Menu(KindRows())) };
+		if (_kindWord != null && Kind is StyleKind.Windows81 or StyleKind.Windows7)
+		{
+			_kindWord.MinWidth = 84.0;   // (the tabs stand behind it and are to stay where they are)
+		}
 		Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		Host.RowDefinitions.Add(new RowDefinition());
@@ -929,6 +940,7 @@ internal sealed partial class NotesWindow : SmallApp
 		Host.Children.Add(_bar!);
 
 		_page = new Grid { ClipToBounds = true };
+		_line?.Follow(null);   // (the page would hold the old one, and with it the whole old frame)
 		_line = new NotesLine(L);
 		_wait = Text("", 13.0, L.Ink2);
 		(_wait.HorizontalAlignment, _wait.Visibility, _wait.IsHitTestVisible) = (HorizontalAlignment.Center, Visibility.Collapsed, false);
@@ -943,10 +955,11 @@ internal sealed partial class NotesWindow : SmallApp
 		double lift = Kind == StyleKind.Windows11 ? 3.0 : 0.0;   // (on one line with the words of the buttons)
 		_count.Margin = new Thickness(18.0, 0.0, 12.0, lift);
 		_where.Margin = new Thickness(NotesEditor.Side - (Mac ? 14.0 : 12.0), 0.0, 0.0, lift);   // (in line with the text above)
+		_kindSign = Sign("What kind of text this is", () => Menu(Languages()));
 		_zoomSign = Sign("Zoom (Ctrl+0 for 100 %)", ZoomMenu);
 		_endSign = Sign("Line endings", EndingMenu);
 		_codeSign = Sign("Encoding", CodingMenu);
-		StackPanel signs = Row(_zoomSign, _endSign, _codeSign);
+		StackPanel signs = Row(_kindSign, _zoomSign, _endSign, _codeSign);
 		DockPanel.SetDock(signs, Dock.Right);
 		DockPanel.SetDock(_where, Dock.Left);
 		Foot.Children.Add(signs);
