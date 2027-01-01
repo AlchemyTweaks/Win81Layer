@@ -414,14 +414,31 @@ internal sealed class CalcWords
 		StringBuilder b = new StringBuilder(text);
 		for (int i = all.Count - 1; i >= 0; i--)
 		{
-			if (all[i].Number)
+			if (!all[i].Number)
 			{
-				BigInteger n = was.Word.Wrap(all[i].Value);
-				string s = now.Word.Text(n, now.Base);
-				b.Remove(all[i].At, all[i].Long).Insert(all[i].At, s);
+				continue;
 			}
+			// (the smallest number of a word is only one together with its minus: 128 alone is none of 8 bits, and would come out as a
+			// second minus)
+			if (was.Word.Signed && i > 0 && all[i].Value == -was.Word.Least && all[i - 1] is { Number: false, Sign: "-" } && (i == 1 || all[i - 2] is { Number: false, Sign: not (")" or "ANS") }))
+			{
+				int from = all[i - 1].At;
+				b.Remove(from, all[i].At + all[i].Long - from).Insert(from, now.Word.Text(was.Word.Least, now.Base));
+				i--;
+				continue;
+			}
+			b.Remove(all[i].At, all[i].Long).Insert(all[i].At, now.Word.Text(was.Word.Wrap(all[i].Value), now.Base));
 		}
 		return b.ToString();
+	}
+
+	// Are the points or commas in it signs between thousands? One and the same each time, and three digits behind it. A single one that is
+	// the user's own decimal sign is that: 1.234 is a little more than one where the point stands for that.
+	private static bool Thousands(string s)
+	{
+		int first = s.AsSpan().IndexOfAny(',', '.');
+		string[] parts = s.Split(s[first]);
+		return s.Length > 0 && s[0] != '0' && first <= 3 && parts.All(p => p.Length is > 0 and <= 3 && p.All(char.IsAsciiDigit)) && parts.Skip(1).All(p => p.Length == 3) && (parts.Length > 2 || s[first].ToString() != CalcNumber.Point(CultureInfo.CurrentCulture));
 	}
 
 	// A single number that comes from somewhere else: 0xFF, 0b1010, &HFF, $FF, FFh, 1111 0000, 1_000. Null: it is none in any way.
@@ -460,6 +477,10 @@ internal sealed class CalcWords
 			sure = false;
 		}
 		s = s.TrimEnd('u', 'U', 'l', 'L');   // (as it is written in C)
+		if (of == 10 && s.AsSpan().IndexOfAny(',', '.') >= 0 && !Thousands(s))
+		{
+			return null;
+		}
 		BigInteger n = BigInteger.Zero;
 		int digits = 0;
 		foreach (char c in s)

@@ -39,11 +39,11 @@ internal sealed partial class CalcWindow
 		{
 			if (_mode == CalcMode.Programmer)
 			{
-				_wordWas = (_box.Text, _done);
+				_wordWas = (_box.Text, _done, _value);
 			}
 			else if (_mode != CalcMode.Convert)
 			{
-				_calcWas = (_box.Text, _done);
+				_calcWas = (_box.Text, _done, _now);
 			}
 		}
 		_paint = new CalcPaint(L);
@@ -163,44 +163,32 @@ internal sealed partial class CalcWindow
 			break;
 		}
 		PutPast();
-		(string _, bool done) = _mode == CalcMode.Programmer ? _wordWas : _calcWas;
 		if (_mode == CalcMode.Convert)
 		{
 			Across();
 		}
 		else
 		{
-			Changed();
-			if (done)
+			// (a result that stood there stands there again as it was)
+			if (_mode == CalcMode.Programmer && _wordWas is { Done: true, Value: { } word })
 			{
-				Again();
+				StaysWord(word);
+			}
+			else if (_mode != CalcMode.Programmer && _calcWas is { Done: true, Value: { } n })
+			{
+				(_now, _done) = (n, true);
+				_figure!.Show(n.Text(Culture, groups: true), words: false, done: true);
+				Fewer();
+			}
+			else
+			{
+				Changed();
 			}
 			_box.CaretIndex = _box.Text.Length;
 		}
 		_pastButton.Shows(_mode == CalcMode.Convert ? 0xEA37 : 0xE81C, "");
 		_pastButton.Named(_mode == CalcMode.Convert ? "In all units (Ctrl+H)" : "History (Ctrl+H)");
 		Marks();
-	}
-
-	// The result stood there before the window was made anew: it does so again, without being added to the history a second time.
-	private void Again()
-	{
-		try
-		{
-			if (_mode == CalcMode.Programmer)
-			{
-				(_value, _done) = (_words.Read(_box.Text), true);
-			}
-			else
-			{
-				(_now, _done) = (_reader.Read(_box.Text), true);
-			}
-			_figure!.Show(_figure.Text, words: false, done: true);
-		}
-		catch (CalcTrouble)
-		{
-			_done = false;
-		}
 	}
 
 	private readonly List<UIElement> _coming = new List<UIElement>();
@@ -289,6 +277,15 @@ internal sealed partial class CalcWindow
 			}
 		};
 		box.TextChanged += delegate { Changed(); };
+		// (a click into the finished line is there to put it right, as the arrow keys do. One that only brings the window to the front or
+		// the other field of the converter into use is not: this comes before the keyboard goes there.)
+		box.PreviewMouseLeftButtonDown += delegate
+		{
+			if (QaHolds ?? box.IsKeyboardFocused)
+			{
+				_done = false;
+			}
+		};
 		box.ContextMenuOpening += delegate(object _, ContextMenuEventArgs e) { e.Handled = true; };
 		DataObject.AddPastingHandler(box, delegate(object _, DataObjectPastingEventArgs e)
 		{

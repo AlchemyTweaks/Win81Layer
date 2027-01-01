@@ -142,7 +142,36 @@ internal sealed partial class CalcWindow : SmallApp
 
 	// ----- the modes
 
-	private (string Text, bool Done) _calcWas = ("", false), _wordWas = ("", false);
+	// What stood there when the mode was left or the window was made anew. A result is kept as the number it is: read again, "ans" in its
+	// line would be the result itself.
+	private (string Text, bool Done, CalcNumber? Value) _calcWas = ("", false, null);
+
+	private (string Text, bool Done, System.Numerics.BigInteger? Value) _wordWas = ("", false, null);
+
+	private CalcNumber? _last;   // the last answer
+
+	private System.Numerics.BigInteger? _lastWord;
+
+	// What "ans" means in the line that stands there, when that is not the last answer any more: the line was finished with it, and its own
+	// result is the last answer now. Read again (degrees to radians, or put right) it still means the one before.
+	private (bool Has, CalcNumber? Is) _ansHere;
+
+	private (bool Has, System.Numerics.BigInteger? Is) _ansWord;
+
+	// (another line begins; in the converter that of the calculator stays as it was)
+	private void NewLine()
+	{
+		if (_mode == CalcMode.Programmer)
+		{
+			_ansWord = default;
+		}
+		else if (_mode != CalcMode.Convert)
+		{
+			_ansHere = default;
+		}
+	}
+
+	private static bool AsksLast(string text) => text.Contains("ans", StringComparison.OrdinalIgnoreCase);
 
 	private void Go(CalcMode to)
 	{
@@ -157,18 +186,18 @@ internal sealed partial class CalcWindow : SmallApp
 		bool words = _mode == CalcMode.Programmer;
 		if (words)
 		{
-			_wordWas = (_box.Text, _done);
+			_wordWas = (_box.Text, _done, _value);
 			if (to != CalcMode.Convert && _box.Text.Length > 0 && _value is { } v)
 			{
-				_calcWas = (Plain(CalcNumber.Of(v)), false);   // (the number goes along into the other mode)
+				_calcWas = (Plain(CalcNumber.Of(v)), false, null);   // (the number goes along into the other mode)
 			}
 		}
 		else if (_mode != CalcMode.Convert)
 		{
-			_calcWas = (_box.Text, _done);
+			_calcWas = (_box.Text, _done, _now);
 			if (to == CalcMode.Programmer && _box.Text.Length > 0 && _now is { Whole: true } n && n.Up >= Word.Least && n.Up <= Word.Most)
 			{
-				_wordWas = (Word.Text(n.Up, _base), false);
+				_wordWas = (Word.Text(n.Up, _base), false, null);
 			}
 		}
 		_mode = to;
@@ -285,12 +314,24 @@ internal sealed partial class CalcWindow : SmallApp
 
 	// ----- typing
 
-	// The letter on the same key of a Greek keyboard: FF and sin are typed without changing the language.
+	// The letter on the same key of a Greek keyboard: FF and sin are typed without changing the language. (The P key gives the pi sign,
+	// which is meant as often.)
 	private static char Latin(char c)
 	{
+		if (c == '\u03A0')
+		{
+			return '\u03C0';
+		}
 		const string greek = "\u03B1\u03B2\u03C8\u03B4\u03B5\u03C6\u03B3\u03B7\u03B9\u03BE\u03BA\u03BB\u03BC\u03BD\u03BF\u03C1\u03C3\u03C4\u03B8\u03C9\u03C2\u03C7\u03C5\u03B6", latin = "abcdefghijklmnorstuvwxyz";
 		int at = greek.IndexOf(char.ToLowerInvariant(c));
-		return at < 0 ? c : latin[at];
+		return at < 0 ? c : char.IsUpper(c) ? char.ToUpperInvariant(latin[at]) : latin[at];
+	}
+
+	// What is missing of a name on such a keyboard: its Q key gives a semicolon (sqrt), and pi is there with its first letter.
+	private char Named(char c)
+	{
+		string before = _done ? "" : _box.Text.Substring(0, _box.SelectionStart);
+		return c == ';' && before.EndsWith('s') ? 'q' : c == ';' && before.EndsWith('S') ? 'Q' : c is 'i' or 'I' && before.EndsWith('\u03C0') ? '\0' : c;
 	}
 
 	private void Typed(char c)
@@ -301,6 +342,7 @@ internal sealed partial class CalcWindow : SmallApp
 			TypedWord(c);
 			return;
 		}
+		c = Named(c);
 		switch (c)
 		{
 		case '=' or '\r' or '\n':
@@ -365,6 +407,7 @@ internal sealed partial class CalcWindow : SmallApp
 				}
 			}
 			_done = false;
+			NewLine();
 			_own = true;
 			_box.Text = begins;
 			_own = false;
@@ -479,6 +522,11 @@ internal sealed partial class CalcWindow : SmallApp
 			return;
 		}
 		string text = _box.Text;
+		if (!AsksLast(text))
+		{
+			_ansHere = default;
+		}
+		_reader.Last = _ansHere.Has ? _ansHere.Is : _last;
 		try
 		{
 			_now = _reader.Read(text, unfinished: true);
@@ -510,11 +558,13 @@ internal sealed partial class CalcWindow : SmallApp
 			case CalcMode.Convert:
 				return EqualUnit(text);
 			}
+			_reader.Last = _ansHere.Has ? _ansHere.Is : _last;
 			if (_reader.Read(text) is not { } n)
 			{
 				return false;
 			}
-			(_now, _reader.Last, _done, _recall) = (n, n, true, -1);
+			_ansHere = AsksLast(text) ? (true, _reader.Last) : default;
+			(_now, _last, _done, _recall) = (n, n, true, -1);
 			string shown = n.Text(Culture, groups: true);
 			_figure!.Show(shown, words: false, done: true);
 			Rise();
@@ -649,7 +699,8 @@ internal sealed partial class CalcWindow : SmallApp
 		}
 	}
 
-	// A number in the user's own format is taken as that (1,234 is more than a thousand where the comma stands between thousands).
+	// Numbers in the user's own format are taken as that, each of them (1,234 is more than a thousand where the comma stands between
+	// thousands; 0,125 is not, for no number with thousands begins with a zero). A sign of money is left out.
 	private void Paste(string? s)
 	{
 		s = s?.Trim();
@@ -662,13 +713,19 @@ internal sealed partial class CalcWindow : SmallApp
 			PasteWord(s);
 			return;
 		}
-		string plain = s.Trim().TrimEnd('=').Trim();
+		string plain = string.Concat(s.Trim().TrimEnd('=').Where(c => char.GetUnicodeCategory(c) != UnicodeCategory.CurrencySymbol)).Trim();
+		if (plain.Length == 0)
+		{
+			return;
+		}
 		string group = Culture.NumberFormat.NumberGroupSeparator, point = Culture.NumberFormat.NumberDecimalSeparator;
 		string one = plain.Replace('\u2212', '-').Replace('\u00A0', ' ').Replace('\u202F', ' ');
 		string apart = group.Replace('\u00A0', ' ').Replace('\u202F', ' ').Replace('\u2019', '\'');
-		if (apart.Length == 1 && System.Text.RegularExpressions.Regex.IsMatch(one, @"^-?\d{1,3}(" + System.Text.RegularExpressions.Regex.Escape(apart) + @"\d{3})+(" + System.Text.RegularExpressions.Regex.Escape(point) + @"\d*)?$"))
+		if (apart.Length == 1)
 		{
-			plain = one.Replace(apart, "");
+			// (one with a power of ten behind it has no thousands: 1.234E+5 comes from a program and not from a hand)
+			(string g, string p) = (System.Text.RegularExpressions.Regex.Escape(apart), System.Text.RegularExpressions.Regex.Escape(point));
+			plain = System.Text.RegularExpressions.Regex.Replace(one, @"(?<![\d.,])[1-9]\d{0,2}(?:" + g + @"\d{3})+(?:" + p + @"\d*)?(?![\d.,]|[eE][+-]?\d)", m => m.Value.Replace(apart, ""));
 		}
 		bool number = System.Text.RegularExpressions.Regex.IsMatch(plain.Replace('\u2212', '-'), @"^-?[\d.,]+$");
 		Insert(string.Concat(plain.Select(c => c switch { '-' => '\u2212', '*' => '\u00D7', '/' => '\u00F7', '\r' or '\n' or '\t' => ' ', _ => c })), number);
@@ -761,6 +818,8 @@ internal sealed partial class CalcWindow : SmallApp
 	}
 
 	// ----- for the tests
+
+	internal bool? QaHolds;   // (as if the line had the keyboard: no test takes it)
 
 	internal string QaTyped => _box.Text;
 

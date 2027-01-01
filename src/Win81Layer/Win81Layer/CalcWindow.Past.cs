@@ -246,6 +246,7 @@ internal sealed partial class CalcWindow
 	private void Put(string typed)
 	{
 		_done = false;
+		NewLine();
 		_box.Text = typed;
 		_box.CaretIndex = typed.Length;
 	}

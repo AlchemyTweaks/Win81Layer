@@ -143,6 +143,7 @@ internal sealed partial class CalcWindow
 		bool plain = _box.Text.Trim().TrimStart('\u2212').All(c => char.IsAsciiDigit(c) || c is '.' or ',');
 		CalcNumber? n = null;
 		_across = null;
+		_reader.Last = _last;
 		try
 		{
 			n = _reader.Read(_box.Text, unfinished: true);
@@ -177,11 +178,12 @@ internal sealed partial class CalcWindow
 
 	private bool EqualUnit(string text)
 	{
+		_reader.Last = _last;
 		if (_reader.Read(text) is not { } n)
 		{
 			return false;
 		}
-		_reader.Last = n;
+		_last = n;
 		_own = true;
 		_box.Text = Plain(n);
 		_own = false;

@@ -249,16 +249,32 @@ internal sealed partial class CalcWindow
 		_box.Text = text.Length == 0 ? "" : single && !done && value is { } v ? Word.Text(Word.Wrap(v), of) : CalcWords.Again(text, before, _words);
 		_own = false;
 		_box.CaretIndex = _box.Text.Length;
-		Changed();
-		if (done)
+		if (done && value is { } had)
 		{
-			Again();
+			StaysWord(had);
+			return;
 		}
+		Changed();
+	}
+
+	// A result that stands there, in the base and the word that are on now. It is not worked out again: "ans" in its line means the one
+	// before it.
+	private void StaysWord(BigInteger n)
+	{
+		n = Word.Wrap(n);
+		(_value, _done) = (n, true);
+		_figure!.Show(Word.Text(n, _base, Culture), words: false, done: true);
+		ShowForms(n);
 	}
 
 	private void ChangedWord()
 	{
 		string text = _box.Text;
+		if (!AsksLast(text))
+		{
+			_ansWord = default;
+		}
+		_words.Last = _ansWord.Has ? _ansWord.Is : _lastWord;
 		try
 		{
 			_value = _words.Read(text, unfinished: true);
@@ -283,11 +299,13 @@ internal sealed partial class CalcWindow
 
 	private bool EqualWord(string text)
 	{
+		_words.Last = _ansWord.Has ? _ansWord.Is : _lastWord;
 		if (_words.Read(text) is not { } n)
 		{
 			return false;
 		}
-		(_value, _words.Last, _done, _recall) = (n, n, true, -1);
+		_ansWord = AsksLast(text) ? (true, _words.Last) : default;
+		(_value, _lastWord, _done, _recall) = (n, n, true, -1);
 		string shown = Word.Text(n, _base, Culture);
 		_figure!.Show(shown, words: false, done: true);
 		ShowForms(n);
@@ -351,7 +369,7 @@ internal sealed partial class CalcWindow
 		}
 		catch (CalcTrouble trouble)
 		{
-			Tell(trouble.Words);
+			Tell(s.Any(char.IsAsciiDigit) && s.All(c => char.IsAsciiDigit(c) || c is '.' or ',' or '-' or '\u2212' or ' ') ? "Only whole numbers" : trouble.Words);
 		}
 	}
 

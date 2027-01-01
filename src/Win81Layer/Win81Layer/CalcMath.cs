@@ -281,10 +281,15 @@ internal readonly struct CalcNumber
 		return t.Length == 0 ? "0" : t;
 	}
 
-	// The same number with no more than so many digits.
+	// The same number with no more than so many digits; those before the decimal sign all stay (16 GiB are 17179869184 bytes and not
+	// 17179869180). What is shown as a power of ten has none of them.
 	internal CalcNumber Short(int most)
 	{
 		(string d, int ten) = Digits();
+		if (ten < 32)
+		{
+			most = Math.Max(most, ten + 1);
+		}
 		if (d.Length <= most)
 		{
 			return this;
@@ -408,6 +413,13 @@ internal sealed class CalcReader
 			if (char.IsLetter(c) && c != 'ª' && c != 'º')
 			{
 				string? name = Names.FirstOrDefault(n => string.Compare(s, i, n, 0, n.Length, StringComparison.OrdinalIgnoreCase) == 0);
+				// (exp( typed on a Greek keyboard, whose P key gives the pi sign; without the bracket it is e times pi)
+				if (string.Compare(s, i, "ex\u03C0(", 0, 4, StringComparison.OrdinalIgnoreCase) == 0)
+				{
+					all.Add(new Piece(Kind.Name, "exp", default));
+					i += 3;
+					continue;
+				}
 				if (name == null)
 				{
 					int end = i;

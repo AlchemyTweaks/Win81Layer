@@ -304,7 +304,8 @@ internal sealed class CalcSwitch : Panel
 				}
 				dc.DrawRoundedRectangle(_of._paint.L.SideHover, null, new Rect(0.0, 0.0, w, h), r, r);
 			}
-			OneLine l = _of.Shape == Form.Words ? Word(on) : Sign(on);
+			// (in high contrast the sign of the chosen one has the colour for the thumb; alone it has one only under the pointer)
+			OneLine l = _of.Shape == Form.Words ? Word(on) : Sign(on && !(one && _of._paint.Plain && !IsMouseOver));
 			double room = one ? w - 11.0 : w;
 			l.Draw(dc, Math.Round((room - l.Width) / 2.0 * dpi) / dpi, Math.Round((h - l.Height) / 2.0 * dpi) / dpi - (_of._paint.Kind == StyleKind.Windows11 ? 1.0 : 0.0));
 			if (one)
