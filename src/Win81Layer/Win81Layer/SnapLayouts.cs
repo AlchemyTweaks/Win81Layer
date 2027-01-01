@@ -94,6 +94,10 @@ internal sealed class SnapLayouts : IDisposable
 	{
 		try
 		{
+			if (ev == EVENT_SYSTEM_MOVESIZEEND)
+			{
+				Widgets.Uncovered();   // what was under the window may be in sight now
+			}
 			if (ev == EVENT_SYSTEM_MOVESIZESTART)
 			{
 				Begin(hwnd);

@@ -211,7 +211,14 @@ internal static class Widgets
 
 	private static void ShowAll()
 	{
-		Tone = WidgetTone.Now();
+		if (Open.Count > 0)
+		{
+			LooksChanged();   // the style may be another one: the open cards change too
+		}
+		else
+		{
+			Tone = WidgetTone.Now();
+		}
 		foreach (WidgetItem i in _book.Items.ToArray())
 		{
 			_ui?.BeginInvoke(DispatcherPriority.Background, (Action)delegate
@@ -233,6 +240,7 @@ internal static class Widgets
 			Watch(true);
 			w.Put(PixelsOf(i));
 			w.Glass(GlassFor(ScreenOf(i)));
+			w.Calm(Calm);
 			w.Appear(fresh);
 			MakeGlass();
 			Plan();
@@ -522,7 +530,7 @@ internal static class Widgets
 
 	private static readonly Dictionary<string, (string Key, BitmapSource? Image)> Glasses = new Dictionary<string, (string, BitmapSource?)>(StringComparer.Ordinal);
 
-	private static bool _making;
+	private static bool _making, _again;
 
 	internal static BitmapSource? GlassFor(Screen s) => Glasses.TryGetValue(s.DeviceName, out (string Key, BitmapSource? Image) g) ? g.Image : null;
 
@@ -534,7 +542,7 @@ internal static class Widgets
 			return;
 		}
 		WidgetTone tone = WidgetTone.Now();
-		if (tone != Tone)
+		if (!tone.Same(Tone))
 		{
 			Tone = tone;
 			foreach (WidgetWindow w in Open)
@@ -547,12 +555,30 @@ internal static class Widgets
 
 	private static void MakeGlass()
 	{
-		if (_making || _ui == null || SettingsStore.ReadOnlyDiagnostics)
+		if (_ui == null || SettingsStore.ReadOnlyDiagnostics)
 		{
 			return;
 		}
-		_making = true;
+		if (_making)
+		{
+			_again = true;   // the colours changed while the picture was being made
+			return;
+		}
 		WidgetTone tone = Tone;
+		if (!tone.Glassy)
+		{
+			// tiles and the objects of Windows 7 need no picture of what is behind them
+			if (Glasses.Count > 0)
+			{
+				Glasses.Clear();
+				foreach (WidgetWindow w in Open)
+				{
+					w.Glass(null);
+				}
+			}
+			return;
+		}
+		_making = true;
 		string kind = GlassBack.Kind;
 		(string Name, Rectangle Bounds)[] on = Open.Select(w => ScreenOf(w.Item)).DistinctBy(s => s.DeviceName).Select(s => (s.DeviceName, s.Bounds)).ToArray();
 		Dictionary<string, string> have = Glasses.ToDictionary(g => g.Key, g => g.Value.Key);
@@ -581,12 +607,18 @@ internal static class Widgets
 				{
 					Glasses[name] = (key, image);
 				}
-				if (made.Count > 0)
+				foreach (WidgetWindow w in Open)
 				{
-					foreach (WidgetWindow w in Open)
+					// (one that still waits comes now, even when there is no picture for it)
+					if ((made.Count > 0 && Tone.Glassy) || w.Waits)
 					{
-						w.Glass(GlassFor(ScreenOf(w.Item)));
+						w.Glass(Tone.Glassy ? GlassFor(ScreenOf(w.Item)) : null);
 					}
+				}
+				if (_again)
+				{
+					_again = false;
+					MakeGlass();
 				}
 			});
 		});
@@ -668,6 +700,57 @@ internal static class Widgets
 	{
 		Choosing = on;
 		Order();
+		foreach (WidgetWindow w in Open)
+		{
+			w.Calm(Calm);
+		}
+	}
+
+	// The user works in a window: on a Mac the cards are quiet then.
+	internal static bool Calm { get; private set; }
+
+	private static void InFront(nint hwnd)
+	{
+		bool on;
+		if (IsDesktop(hwnd) || Open.Any(w => w.Handle == hwnd))
+		{
+			on = false;
+		}
+		else
+		{
+			GetWindowThreadProcessId(hwnd, out int pid);
+			if (pid == Environment.ProcessId && !OwnWindows.Has(hwnd) || !IsWindowVisible(hwnd))
+			{
+				return;   // a bar, a menu, Start: what is under it has not changed
+			}
+			on = true;
+		}
+		if (Calm != on)
+		{
+			Calm = on;
+			foreach (WidgetWindow w in Open)
+			{
+				w.Calm(on);
+			}
+		}
+	}
+
+	// A window has moved, gone or come: cards that had something new while they were covered look again, once it has settled.
+	internal static void Uncovered()
+	{
+		bool any = false;
+		foreach (WidgetWindow w in Open)
+		{
+			if (w.Late && w.View.OnlyWhenSeen && !IsFull(w.Item))
+			{
+				w.Due = Math.Min(w.Due, Environment.TickCount64 + 300);
+				any = true;
+			}
+		}
+		if (any)
+		{
+			Plan();
+		}
 	}
 
 	internal static bool Raised => _desktopShown || Choosing;
@@ -731,6 +814,11 @@ internal static class Widgets
 			_hooked = OnFront;
 			_hook = SetWinEventHook(3u, 3u, 0, _hooked, 0u, 0u, 0u);
 			_look ??= Looker();
+			nint now = GetForegroundWindow();
+			if (now != 0)
+			{
+				InFront(now);
+			}
 		}
 		else
 		{
@@ -742,7 +830,7 @@ internal static class Widgets
 			_look?.Stop();
 			_marker?.Dispose();
 			_marker = null;
-			_desktopShown = false;
+			_desktopShown = Calm = false;
 		}
 	}
 
@@ -773,6 +861,11 @@ internal static class Widgets
 		{
 			return;
 		}
+		if (hwnd != 0)
+		{
+			InFront(hwnd);
+		}
+		Uncovered();
 		// only the desktop itself coming forward, or anything while it is shown, can change the answer
 		if (_desktopShown || IsDesktop(hwnd))
 		{
@@ -839,30 +932,11 @@ internal static class Widgets
 
 	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
 
+	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint h, out int pid);
+
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string? cls, string? name);
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint h, char[] name, int max);
-}
-
-// The colours of the cards: dark glass with light ink, or the other way round.
-internal sealed record WidgetTone(bool IsDark, Color Body, Brush Fill, Brush Ink, Brush Ink2, Brush Accent, Brush Lift, Brush Lift2, Brush Track)
-{
-	internal static readonly WidgetTone Dark = Make(true, DarkRestPalette.PopupColor, DarkRestPalette.InkColor, DarkRestPalette.Ink2Color, DarkRestPalette.AccentInkColor);
-
-	internal static readonly WidgetTone Light = Make(false, Color.FromRgb(0xFB, 0xF9, 0xF7), Color.FromRgb(0x1F, 0x1A, 0x16), Color.FromRgb(0x5F, 0x57, 0x50), Color.FromRgb(0xA8, 0x55, 0x24));
-
-	internal static WidgetTone Now() => DarkRest.Visuals || ShellTheme.IsDark ? Dark : Light;
-
-	private static WidgetTone Make(bool dark, Color body, Color ink, Color ink2, Color accent)
-	{
-		Color lift = dark ? Look.Wash(255) : Color.FromRgb(0x2A, 0x1C, 0x10);
-		return new WidgetTone(dark, body, B(Color.FromArgb(0xF6, body.R, body.G, body.B)), B(ink), B(ink2), B(accent), B(Color.FromArgb((byte)(dark ? 0x14 : 0x0C), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x26 : 0x18), lift.R, lift.G, lift.B)), B(Color.FromArgb((byte)(dark ? 0x24 : 0x1C), lift.R, lift.G, lift.B)));
-	}
-
-	internal static Brush B(Color c)
-	{
-		SolidColorBrush b = new SolidColorBrush(c);
-		b.Freeze();
-		return b;
-	}
 }

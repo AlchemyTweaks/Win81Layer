@@ -17,33 +17,44 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace Win81Layer;
 
-// The body of a card: rounded glass with a light edge and a soft shade under it. The glass is a part of one picture of the
-// whole screen, so while the card is dragged only the part changes and the glass follows at no cost.
+// The body of a card, as its tone wants it: glass with a light edge and a soft shade under it, a flat tile, or one of the objects of
+// Windows 7. The glass is a part of one picture of the whole screen that all cards share, so while a card is dragged only the part
+// changes and the glass follows at no cost.
 internal sealed class WidgetCard : Decorator
 {
 	// Room around the body for the shade.
 	internal const double Shade = 10.0;
 
-	internal static double Radius => Look.Premium ? 22.0 : 0.0;
+	// The border of a photo in Windows 7.
+	internal const double FrameWide = 13.0;
 
-	// A bar has fully round ends.
-	internal static double RadiusFor(double high) => Look.Premium && high < 60.0 ? high / 2.0 : Radius;
+	// Windows 7 keeps its small column of buttons beside the object: this much of the card's width is left free for it.
+	internal static double SpareFor(WidgetTone t) => t.Seven ? 8.0 : 0.0;
 
-	private WidgetTone _tone;
+	// The coloured band of a page of a calendar.
+	internal static double BandOf(string size) => size == "L" ? 46.0 : 34.0;
+
+	// A bar has fully round ends on a Mac.
+	internal static double RadiusFor(WidgetTone t, double high) => t.Contrast ? 0.0 : t.Mac && high < 60.0 ? high / 2.0 : t.Corner;
+
+	internal WidgetTone Tone { get; private set; }
 
 	private ImageSource? _glass;
 
 	private Rect _part;
 
+	private bool _over;
+
 	internal WidgetCard(WidgetTone tone)
 	{
-		_tone = tone;
+		Tone = tone;
 		SnapsToDevicePixels = true;
 	}
 
 	internal void Dress(WidgetTone tone)
 	{
-		_tone = tone;
+		Tone = tone;
+		InvalidateArrange();
 		InvalidateVisual();
 	}
 
@@ -54,13 +65,31 @@ internal sealed class WidgetCard : Decorator
 		{
 			_glass = glass;
 			_part = part;
-			InvalidateVisual();
+			if (Tone.Mac || Tone.Eleven)
+			{
+				InvalidateVisual();
+			}
 		}
 	}
 
+	// A tile of 8.1 is outlined under the pointer.
+	internal void Over(bool on)
+	{
+		if (_over != on)
+		{
+			_over = on;
+			if (Tone.Tiles)
+			{
+				InvalidateVisual();
+			}
+		}
+	}
+
+	private Rect Body(Size size) => new Rect(Shade, Shade, Math.Max(0.0, size.Width - 2.0 * Shade - SpareFor(Tone)), Math.Max(0.0, size.Height - 2.0 * Shade));
+
 	protected override Size MeasureOverride(Size room)
 	{
-		Child?.Measure(new Size(Math.Max(0.0, room.Width - 2.0 * Shade), Math.Max(0.0, room.Height - 2.0 * Shade)));
+		Child?.Measure(Body(room).Size);
 		return room;
 	}
 
@@ -68,10 +97,11 @@ internal sealed class WidgetCard : Decorator
 	{
 		if (Child is FrameworkElement c)
 		{
-			Rect body = new Rect(Shade, Shade, Math.Max(0.0, size.Width - 2.0 * Shade), Math.Max(0.0, size.Height - 2.0 * Shade));
+			Rect body = Body(size);
 			c.Arrange(body);
-			RectangleGeometry clip = new RectangleGeometry(new Rect(-c.Margin.Left, -c.Margin.Top, body.Width, body.Height), RadiusFor(body.Height), RadiusFor(body.Height));   // counted from inside its margin
-			clip.Freeze();
+			double r = RadiusFor(Tone, body.Height);
+			RectangleGeometry? clip = Tone.Shape is WidgetShape.Dial or WidgetShape.Gauges ? null : new RectangleGeometry(new Rect(0.0, 0.0, body.Width, body.Height), r, r);
+			clip?.Freeze();
 			c.Clip = clip;
 		}
 		return size;
@@ -79,23 +109,44 @@ internal sealed class WidgetCard : Decorator
 
 	protected override void OnRender(DrawingContext dc)
 	{
-		double w = ActualWidth - 2.0 * Shade, h = ActualHeight - 2.0 * Shade;
-		if (w <= 4.0 || h <= 4.0)
+		Rect body = Body(RenderSize);
+		if (body.Width <= 4.0 || body.Height <= 4.0)
 		{
 			return;
 		}
-		Rect body = new Rect(Shade, Shade, w, h);
-		double r = RadiusFor(h);
-		if (Look.Premium)
+		double r = RadiusFor(Tone, body.Height);
+		if (Tone.Contrast)
 		{
-			// a few faint rounded shapes, each a little larger: a soft shade without an effect
-			for (int i = 8; i >= 1; i--)
+			dc.DrawRectangle(Tone.Fill, WidgetTone.Stroke(Tone.Ink, 2.0), Rect.Inflate(body, -1.0, -1.0));
+		}
+		else if (Tone.Tiles)
+		{
+			dc.DrawRectangle(Tone.Fill, null, body);
+			if (_over)
 			{
-				double by = 8.0 * Math.Pow(i / 8.0, 1.7);   // close together at the body, further apart outwards: it fades out instead of ending
-				dc.DrawRoundedRectangle(Shadow, null, new Rect(body.X - by, body.Y - by + 2.0, w + 2.0 * by, h + 2.0 * by), r + by, r + by);
+				dc.DrawRectangle(null, TileOver, Rect.Inflate(body, -1.5, -1.5));
 			}
 		}
-		Brush fill = _tone.Fill;
+		else if (Tone.Seven)
+		{
+			Object(dc, body, r);
+		}
+		else
+		{
+			Pane(dc, body, r);
+		}
+	}
+
+	private void Pane(DrawingContext dc, Rect body, double r)
+	{
+		// a few faint rounded shapes, each a little larger: a soft shade without an effect
+		double wide = Tone.Mac ? 8.0 : 5.0;
+		for (int i = Tone.Mac ? 8 : 4; i >= 1; i--)
+		{
+			double by = wide * Math.Pow(i / (Tone.Mac ? 8.0 : 4.0), 1.7);   // close together at the body, further apart outwards: it fades out instead of ending
+			dc.DrawRoundedRectangle(Shadow, null, new Rect(body.X - by, body.Y - by + 2.0, body.Width + 2.0 * by, body.Height + 2.0 * by), r + by, r + by);
+		}
+		Brush fill = Tone.Fill;
 		if (_glass != null && _part.Width > 0.0 && _part.Height > 0.0)
 		{
 			ImageBrush b = new ImageBrush(_glass) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = _part };
@@ -103,19 +154,176 @@ internal sealed class WidgetCard : Decorator
 			fill = b;
 		}
 		dc.DrawRoundedRectangle(fill, null, body, r, r);
-		if (_glass != null)
+		if (Tone.Mac && _glass != null)
 		{
-			Look.GlassEdge(dc, body, r, _tone.IsDark);
+			Look.GlassEdge(dc, body, r, Tone.IsDark);
 			return;
 		}
-		Pen rim = new Pen(_tone.IsDark ? Look.Rim : LightRim, 1.0);
-		rim.Freeze();
-		dc.DrawRoundedRectangle(null, rim, new Rect(body.X + 0.5, body.Y + 0.5, w - 1.0, h - 1.0), Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
+		Rect line = Rect.Inflate(body, -0.5, -0.5);
+		if (Tone.Eleven)
+		{
+			// one thin line, and in the dark a second of light at the top
+			dc.DrawRoundedRectangle(null, Tone.IsDark ? LineDark : LineLight, line, r - 0.5, r - 0.5);
+			dc.DrawRoundedRectangle(null, Tone.IsDark ? TopDark : TopLight, Rect.Inflate(body, -1.5, -1.5), r - 1.5, r - 1.5);
+			return;
+		}
+		dc.DrawRoundedRectangle(null, WidgetTone.Stroke(Tone.IsDark ? Look.Rim : LightRim, 1.0), line, Math.Max(0.0, r - 0.5), Math.Max(0.0, r - 0.5));
 	}
 
-	private static readonly Brush Shadow = WidgetTone.B(Color.FromArgb(0x07, 0x00, 0x00, 0x00));
+	// ----- the objects of Windows 7
 
-	private static readonly Brush LightRim = WidgetTone.B(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF));
+	private void Object(DrawingContext dc, Rect body, double r)
+	{
+		if (Tone.Shape is WidgetShape.Dial or WidgetShape.Gauges)
+		{
+			return;   // they stand on nothing
+		}
+		for (int i = 4; i >= 1; i--)
+		{
+			dc.DrawRoundedRectangle(Shadow2, null, new Rect(body.X - i * 1.2, body.Y - i * 1.2 + 2.0, body.Width + i * 2.4, body.Height + i * 2.4), r + i, r + i);
+		}
+		switch (Tone.Shape)
+		{
+		case WidgetShape.Page: Page(dc, body); break;
+		case WidgetShape.Note: Note(dc, body); break;
+		case WidgetShape.Frame: Frame(dc, body); break;
+		default: WidgetPlate.Draw(dc, body, r, Tone); break;
+		}
+	}
+
+	// A block of days: the sheets that are still to come, the one of today with its coloured band, two rings that hold it.
+	private void Page(DrawingContext dc, Rect b)
+	{
+		Color paper = Tone.Body, sign = ((SolidColorBrush)Tone.Sign).Color;
+		Brush under = WidgetTone.B(WidgetTone.Mix(paper, Colors.Black, 0.10));
+		for (int i = 2; i >= 1; i--)
+		{
+			dc.DrawRoundedRectangle(under, Thin, new Rect(b.X + 1.5, b.Y + 10.5, b.Width - 3.0, b.Height - 15.0 + i * 2.0), 3.0, 3.0);
+		}
+		Rect sheet = new Rect(b.X + 0.5, b.Y + 3.5, b.Width - 1.0, b.Height - 8.0);
+		dc.DrawRoundedRectangle(Fall(WidgetTone.Mix(paper, Colors.White, 0.5), WidgetTone.Mix(paper, Colors.Black, 0.045)), Edge, sheet, 4.0, 4.0);
+		double band = BandOf(Height(b) > 200.0 ? "L" : "S");
+		dc.PushClip(new RectangleGeometry(new Rect(b.X, b.Y, b.Width, band)));
+		dc.DrawRoundedRectangle(Fall(WidgetTone.Mix(sign, Colors.White, 0.26), WidgetTone.Mix(sign, Colors.Black, 0.14)), Edge, sheet, 4.0, 4.0);
+		dc.DrawRectangle(WidgetTone.Fall((0x50FFFFFF, 0.0), (0x0CFFFFFF, 1.0)), null, new Rect(sheet.X + 1.0, sheet.Y + 1.0, sheet.Width - 2.0, band * 0.42));
+		dc.Pop();
+		dc.DrawLine(Thin, new Point(b.X + 1.0, b.Y + band), new Point(b.Right - 1.0, b.Y + band));
+		foreach (double x in new[] { b.X + Math.Min(30.0, b.Width * 0.18), b.Right - Math.Min(30.0, b.Width * 0.18) })
+		{
+			dc.DrawEllipse(Hole, null, new Point(x, b.Y + 11.0), 3.4, 3.0);
+			dc.DrawRoundedRectangle(Ring, Edge, new Rect(x - 2.0, b.Y - 2.5, 4.0, 13.0), 2.0, 2.0);
+		}
+		Corner(dc, new Point(sheet.Right, sheet.Bottom), Height(b) > 200.0 ? 26.0 : 17.0, paper);
+	}
+
+	// A yellow note: a little darker where it sticks, one corner coming up.
+	private void Note(DrawingContext dc, Rect b)
+	{
+		Color paper = Tone.Body;
+		dc.DrawRectangle(Fall(WidgetTone.Mix(paper, Colors.White, 0.18), WidgetTone.Mix(paper, Colors.Black, 0.035)), Soft, Rect.Inflate(b, -0.5, -0.5));
+		dc.DrawRectangle(WidgetTone.Fall((0x1A5A4300, 0.0), (0x0C5A4300, 1.0)), null, new Rect(b.X + 1.0, b.Y + 1.0, b.Width - 2.0, 15.0));
+		Corner(dc, new Point(b.Right - 0.5, b.Bottom - 0.5), 20.0, paper);
+	}
+
+	// A corner of paper that is folded up: what is under it, and the back of the sheet.
+	private static void Corner(DrawingContext dc, Point at, double side, Color paper)
+	{
+		StreamGeometry gone = new StreamGeometry(), back = new StreamGeometry();
+		using (StreamGeometryContext g = gone.Open(), f = back.Open())
+		{
+			g.BeginFigure(new Point(at.X + 0.5, at.Y - side), true, true);
+			g.LineTo(new Point(at.X + 0.5, at.Y + 0.5), false, false);
+			g.LineTo(new Point(at.X - side, at.Y + 0.5), false, false);
+			f.BeginFigure(new Point(at.X, at.Y - side), true, true);
+			f.QuadraticBezierTo(new Point(at.X - side * 0.62, at.Y - side * 0.86), new Point(at.X - side * 0.80, at.Y - side * 0.80), false, true);
+			f.QuadraticBezierTo(new Point(at.X - side * 0.86, at.Y - side * 0.62), new Point(at.X - side, at.Y), false, true);
+		}
+		gone.Freeze();
+		back.Freeze();
+		dc.DrawGeometry(WidgetTone.B(WidgetTone.Mix(paper, Colors.Black, 0.22)), null, gone);
+		LinearGradientBrush b = new LinearGradientBrush(WidgetTone.Mix(paper, Colors.White, 0.55), WidgetTone.Mix(paper, Colors.Black, 0.16), new Point(0.1, 0.1), new Point(0.75, 0.75));
+		b.Freeze();
+		dc.DrawGeometry(b, Thin, back);
+	}
+
+	// A frame of wood in the dark and of white wood in the light, with a bevel; the picture lies in it.
+	private void Frame(DrawingContext dc, Rect b)
+	{
+		bool dark = Tone.IsDark;
+		dc.DrawRoundedRectangle(dark ? Wood : White, Edge, Rect.Inflate(b, -0.5, -0.5), 3.0, 3.0);
+		dc.DrawRoundedRectangle(null, dark ? BevelDark : BevelLight, Rect.Inflate(b, -1.5, -1.5), 2.0, 2.0);
+		Rect hole = Rect.Inflate(b, -FrameWide + 1.0, -FrameWide + 1.0);
+		dc.DrawRectangle(Hole, null, hole);
+		dc.DrawLine(dark ? BevelDark : Thin, new Point(hole.X, hole.Bottom + 0.5), new Point(hole.Right, hole.Bottom + 0.5));
+	}
+
+	private static double Height(Rect r) => r.Height;
+
+	private static Brush Fall(Color top, Color foot)
+	{
+		LinearGradientBrush b = new LinearGradientBrush(top, foot, 90.0);
+		b.Freeze();
+		return b;
+	}
+
+	// ----- the answer to a press: the card gives way a little under the finger, a tile of 8.1 also leans to it
+
+	private Spring? _give;
+
+	private MatrixTransform? _lean;
+
+	private Point _at;
+
+	internal void Press(Point? at)
+	{
+		if (Tone.Seven || !Motion.Enabled || !Motion.AllowPress || (at == null && _give == null))
+		{
+			return;
+		}
+		_give ??= new Spring(0.0, 0.24, 0.82, 0.003);
+		if (at is Point p)
+		{
+			_at = new Point(Math.Clamp(p.X / Math.Max(1.0, ActualWidth) * 2.0 - 1.0, -1.0, 1.0), Math.Clamp(p.Y / Math.Max(1.0, ActualHeight) * 2.0 - 1.0, -1.0, 1.0));
+			RenderTransform = _lean ??= new MatrixTransform();
+			RenderTransformOrigin = new Point(0.5, 0.5);
+		}
+		_give.Target = at == null ? 0.0 : 1.0;
+		Frames.Run(Give);
+	}
+
+	private bool Give(double dt)
+	{
+		if (_give == null || _lean == null)
+		{
+			return false;
+		}
+		bool more = _give.Step(dt);
+		_lean.Matrix = Lean(_give.Value, _at, Tone.Tiles, ActualHeight > 0.0 ? ActualWidth / ActualHeight : 1.0);
+		if (!more && _give.Value == 0.0)
+		{
+			RenderTransform = null;   // at rest nothing is left of it
+			(_lean, _give) = (null, null);
+		}
+		return more;
+	}
+
+	internal static Matrix Lean(double much, Point at, bool tile, double wide)
+	{
+		double s = 1.0 - much * (tile ? 0.035 : 0.014), a = tile ? much * 0.030 * at.X * at.Y : 0.0;
+		return new Matrix(s, a / Math.Max(1.0, wide), a * Math.Min(1.0, wide), s, tile ? much * 1.6 * at.X : 0.0, tile ? much * 1.6 * at.Y : 0.0);
+	}
+
+	// ----- brushes and pens all cards share
+
+	private static readonly Brush Shadow = WidgetTone.B(Color.FromArgb(0x07, 0x00, 0x00, 0x00)), Shadow2 = WidgetTone.B(Color.FromArgb(0x12, 0x00, 0x00, 0x00)), LightRim = WidgetTone.B(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)),
+		Hole = WidgetTone.B(Color.FromArgb(0xC0, 0x14, 0x10, 0x0D)), Ring = WidgetTone.Fall((unchecked((int)0xFFF4F1ED), 0.0), (unchecked((int)0xFF8C857E), 1.0)),
+		Wood = WidgetTone.Fall((unchecked((int)0xFF6B4A30), 0.0), (unchecked((int)0xFF3B2517), 0.5), (unchecked((int)0xFF4C321F), 1.0)), White = WidgetTone.Fall((unchecked((int)0xFFFFFFFF), 0.0), (unchecked((int)0xFFE6E0D8), 1.0));
+
+	private static readonly Pen TileOver = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF)), 3.0),
+		LineDark = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x66, 0x00, 0x00, 0x00)), 1.0), LineLight = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x22, 0x00, 0x00, 0x00)), 1.0),
+		TopDark = WidgetTone.Stroke(WidgetTone.Fall((0x26FFFAF4, 0.0), (0x12FFFAF4, 1.0)), 1.0), TopLight = WidgetTone.Stroke(WidgetTone.Fall((unchecked((int)0xA0FFFFFF), 0.0), (0x50FFFFFF, 1.0)), 1.0),
+		Edge = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x96, 0x1E, 0x17, 0x12)), 1.0), Thin = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x46, 0x1E, 0x17, 0x12)), 1.0), Soft = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x50, 0x5A, 0x43, 0x00)), 1.0),
+		BevelDark = WidgetTone.Stroke(WidgetTone.B(Color.FromArgb(0x50, 0xFF, 0xE8, 0xCC)), 1.0), BevelLight = WidgetTone.Stroke(WidgetTone.B(Colors.White), 1.0);
 }
 
 // One card's window: under every other window, not in the taskbar or Alt+Tab, never taking the focus (but for a note that
@@ -136,8 +344,12 @@ internal sealed class WidgetWindow : Window
 	// Skipped a refresh while the screen was off.
 	internal bool Late;
 
-	private readonly Button _close;
+	// What comes over the mouse: a small button that takes the card away, or the column of Windows 7.
+	private FrameworkElement? _tools;
 
+	private readonly Grid _all = new Grid();
+
+	// The tone of all cards, and this card's own (Card.Tone).
 	private WidgetTone _tone;
 
 	private Rectangle _at;
@@ -162,15 +374,15 @@ internal sealed class WidgetWindow : Window
 		ShowInTaskbar = false;
 		ShowActivated = false;
 		Focusable = false;
-		AllowDrop = Kind.Id is "apps" or "photo";
 		UseLayoutRounding = true;
 		WindowStartupLocation = WindowStartupLocation.Manual;
 		FontFamily = new FontFamily("Segoe UI");
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
-		Card = new WidgetCard(tone);
-		_close = CloseButton();
+		Card = new WidgetCard(tone.For(Kind, item.Size));
+		_all.Children.Add(Card);
 		View = Make();
-		Content = Card;
+		AllowDrop = View.Drops;
+		Content = _all;
 		SourceInitialized += delegate
 		{
 			HwndSource src = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)!;
@@ -187,39 +399,39 @@ internal sealed class WidgetWindow : Window
 	{
 		WidgetView v = Kind.Make();
 		v.Item = Item;
-		v.Tone = _tone;
+		v.Tone = Card.Tone;
 		v.Owner = this;
 		v.Changed = delegate { Widgets.Save(); };
-		Grid g = new Grid { Background = Look.HitOnly };
 		FrameworkElement body;
 		try
 		{
-			body = v.Build();
-			v.Refresh();
+			body = WidgetFrame.Around(v, Kind);
 		}
 		catch (Exception ex)
 		{
 			Logger.Log("Widgets: " + Kind.Id + ": " + ex.Message);
 			body = new TextBlock();
 		}
-		g.Children.Add(body);
-		(_close.Parent as Panel)?.Children.Remove(_close);
-		_close.VerticalAlignment = v.CrossAt == null ? VerticalAlignment.Top : VerticalAlignment.Center;
-		_close.Margin = v.CrossAt is double right ? new Thickness(0.0, 0.0, right, 0.0) : new Thickness(0.0, 8.0, 8.0, 0.0);
-		g.Children.Add(_close);
-		Card.Child = g;
+		Card.Child = new Grid { Background = Look.HitOnly, Children = { body } };
+		View = v;
+		MakeTools();
+		Calm(_calm);
 		Due = v.Next(Environment.TickCount64);
 		return v;
 	}
 
-	// Another size or other colours: the content is built again.
+	// Another size, another style or other colours: the content is built again, its place and what it knows stay.
 	internal void Rebuild(WidgetTone tone)
 	{
 		_tone = tone;
 		View.Dispose();
-		Card.Dress(tone);
-		StyleClose();
+		Card.Dress(tone.For(Kind, Item.Size));
 		View = Make();
+		if (_waits && !Card.Tone.Glassy)
+		{
+			_waits = false;
+			FadeIn(false);
+		}
 	}
 
 	// The card's own buttons changed when it has something new to show.
@@ -239,6 +451,10 @@ internal sealed class WidgetWindow : Window
 				View.Refresh();
 				Late = false;
 			}
+			else
+			{
+				Late = true;
+			}
 			Due = View.Next(now);
 			if (idle && Due != long.MaxValue && Due - now < 10000)
 			{
@@ -256,7 +472,7 @@ internal sealed class WidgetWindow : Window
 
 	internal Rectangle Place => _at;
 
-	private nint Handle => new WindowInteropHelper(this).EnsureHandle();
+	internal nint Handle => new WindowInteropHelper(this).EnsureHandle();
 
 	internal void Put(Rectangle px)
 	{
@@ -312,7 +528,7 @@ internal sealed class WidgetWindow : Window
 		{
 			Visibility = Visibility.Hidden;
 		}
-		if (_glass == null && GlassBack.On && !fresh)
+		if (WaitsFor(Card.Tone, _glass != null, GlassBack.On) && !fresh)
 		{
 			_waits = true;   // it comes with its glass, not before
 			Card.Opacity = 0.0;
@@ -320,6 +536,12 @@ internal sealed class WidgetWindow : Window
 		}
 		FadeIn(fresh);
 	}
+
+	// A flat tile and the objects of Windows 7 have no glass to wait for.
+	internal static bool WaitsFor(WidgetTone tone, bool has, bool glassOn) => !has && glassOn && tone.Glassy;
+
+	// It stands there unseen until its glass is made.
+	internal bool Waits => _waits;
 
 	private void FadeIn(bool fresh)
 	{
@@ -440,7 +662,7 @@ internal sealed class WidgetWindow : Window
 	{
 		for (DependencyObject? d = source as DependencyObject; d != null && d != this; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
 		{
-			if (d == _close || d is TextBoxBase || d is Thumb)
+			if (d == _tools && !Card.Tone.Seven || d is TextBoxBase or Thumb or ButtonBase)
 			{
 				return true;
 			}
@@ -450,10 +672,15 @@ internal sealed class WidgetWindow : Window
 
 	protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
 	{
-		if (!Widgets.Locked && !Inner(e.OriginalSource))
+		bool inner = Inner(e.OriginalSource);
+		if (!Widgets.Locked && !inner)
 		{
 			_down = SnapLayouts.Cursor();
 			_from = _at;
+		}
+		if (!inner)
+		{
+			Card.Press(e.GetPosition(Card));
 		}
 		if (_writes && !Inner(e.OriginalSource))
 		{
@@ -476,7 +703,8 @@ internal sealed class WidgetWindow : Window
 				if (!_dragging && Math.Abs(now.X - down.X) + Math.Abs(now.Y - down.Y) > 6 * _scale)
 				{
 					_dragging = Mouse.Capture(this, CaptureMode.Element);
-					ShowClose(false);
+					ShowTools(false);
+					Card.Press(null);
 				}
 				if (_dragging)
 				{
@@ -492,6 +720,7 @@ internal sealed class WidgetWindow : Window
 	protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
 	{
 		_down = null;
+		Card.Press(null);
 		if (_dragging)
 		{
 			e.Handled = true;
@@ -513,21 +742,33 @@ internal sealed class WidgetWindow : Window
 
 	protected override void OnMouseEnter(MouseEventArgs e)
 	{
-		ShowClose(!Widgets.Locked);
+		ShowTools(!Widgets.Locked);
+		Card.Over(true);
+		Calm(false);
+		if (Late)
+		{
+			Due = 0;   // it was covered when it had something new
+			Widgets.Plan();
+		}
 		base.OnMouseEnter(e);
 	}
 
 	protected override void OnMouseLeave(MouseEventArgs e)
 	{
-		ShowClose(false);
+		ShowTools(false);
+		Card.Over(false);
+		Card.Press(null);
+		Calm(Widgets.Calm);
 		base.OnMouseLeave(e);
 	}
 
 	protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
 	{
 		e.Handled = true;
-		TaskbarWindow.OpenMenu(BuildMenu());
+		OpenMenu();
 	}
+
+	internal void OpenMenu() => TaskbarWindow.OpenMenu(BuildMenu());
 
 	protected override void OnDragEnter(DragEventArgs e)
 	{
@@ -549,70 +790,199 @@ internal sealed class WidgetWindow : Window
 		}
 	}
 
-	// ----- the small round button that closes the card
+	// ----- what comes over the mouse
 
-	private Button CloseButton()
+	private static readonly Geometry Cross = Geometry.Parse("M7,7 L15,15 M15,7 L7,15"), Minus = Geometry.Parse("M6.5,11 L15.5,11"), More = Geometry.Parse("M6,11 L6.1,11 M11,11 L11.1,11 M16,11 L16.1,11"), Grow2 = Geometry.Parse("M7,15 L15,7 M10.5,7 L15,7 L15,11.5");
+
+	private void MakeTools()
 	{
-		Button b = new Button
+		if (_tools != null)
 		{
-			Width = 22.0,
-			Height = 22.0,
-			Margin = new Thickness(0.0, 8.0, 8.0, 0.0),
-			HorizontalAlignment = HorizontalAlignment.Right,
-			VerticalAlignment = VerticalAlignment.Top,
-			Focusable = false,
-			Opacity = 0.0,
-			IsHitTestVisible = false,
-			ToolTip = "Remove",
-			Cursor = Cursors.Arrow
-		};
-		AutomationProperties.SetName(b, "Remove " + Kind.Name + " widget");
-		b.Click += delegate { Widgets.Remove(this); };
-		_closeStyled = b;
-		StyleClose();
+			_all.Children.Remove(_tools);
+			_tools = null;
+		}
+		WidgetTone t = Card.Tone;
+		double edge = WidgetCard.Shade;
+		if (t.Seven)
+		{
+			_tools = Column(t);
+		}
+		else if (View.CrossAt is double right)
+		{
+			_tools = Tool(t, Cross, "Remove", 22.0, delegate { Widgets.Remove(this); });
+			(_tools.VerticalAlignment, _tools.Margin) = (VerticalAlignment.Center, new Thickness(0.0, 0.0, edge + right, 0.0));
+		}
+		else if (t.Mac)
+		{
+			// half over the corner, where it covers nothing
+			_tools = Tool(t, Minus, "Remove", 22.0, delegate { Widgets.Remove(this); });
+			_tools.Margin = new Thickness(0.0, edge - 5.0, edge - 5.0, 0.0);
+		}
+		else if (t.Tiles)
+		{
+			_tools = Tool(t, Cross, "Remove", 22.0, delegate { Widgets.Remove(this); });
+			_tools.Margin = new Thickness(0.0, edge, edge, 0.0);
+		}
+		if (_tools == null)
+		{
+			return;   // (Windows 11 has "..." in the title row)
+		}
+		_tools.Opacity = 0.0;
+		_tools.IsHitTestVisible = false;
+		_tools.HorizontalAlignment = HorizontalAlignment.Right;
+		if (View.CrossAt == null || t.Seven)
+		{
+			_tools.VerticalAlignment = VerticalAlignment.Top;
+		}
+		_all.Children.Add(_tools);
+		if (IsMouseOver)
+		{
+			ShowTools(!Widgets.Locked);
+		}
+	}
+
+	private Button Tool(WidgetTone t, Geometry sign, string name, double side, Action click)
+	{
+		FrameworkElementFactory back = new FrameworkElementFactory(typeof(Border)) { Name = "back" };
+		bool dark = t.Seven || t.Tiles || t.IsDark;
+		back.SetValue(Border.CornerRadiusProperty, new CornerRadius(t.Tiles ? 0.0 : t.Seven ? 2.0 : t.Eleven ? 4.0 : side / 2.0));
+		back.SetValue(Border.BackgroundProperty, t.Seven ? Column7 : t.Tiles ? WidgetTone.B(Color.FromArgb(0x66, 0x00, 0x00, 0x00)) : dark ? WidgetTone.B(Color.FromRgb(0x5A, 0x53, 0x4C)) : WidgetTone.B(Color.FromRgb(0xE2, 0xDC, 0xD6)));
+		if (t.Seven || t.Mac)
+		{
+			back.SetValue(Border.BorderThicknessProperty, new Thickness(1.0));
+			back.SetValue(Border.BorderBrushProperty, t.Seven ? WidgetTone.B(Color.FromArgb(0xC0, 0x0A, 0x08, 0x07)) : WidgetTone.B(Color.FromArgb(0x40, 0x00, 0x00, 0x00)));
+		}
+		FrameworkElementFactory line = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path)) { Name = "line" };
+		line.SetValue(System.Windows.Shapes.Path.DataProperty, sign);
+		line.SetValue(System.Windows.Shapes.Shape.StrokeProperty, dark ? WidgetTone.B(Color.FromRgb(0xF6, 0xF1, 0xEA)) : WidgetTone.B(Color.FromRgb(0x2A, 0x24, 0x1E)));
+		line.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, sign == More ? 2.2 : t.Mac ? 1.8 : 1.4);
+		line.SetValue(System.Windows.Shapes.Shape.StrokeStartLineCapProperty, PenLineCap.Round);
+		line.SetValue(System.Windows.Shapes.Shape.StrokeEndLineCapProperty, PenLineCap.Round);
+		line.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+		line.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+		line.SetValue(WidthProperty, 22.0);
+		line.SetValue(HeightProperty, 22.0);
+		line.SetValue(MarginProperty, new Thickness((side - 22.0) / 2.0 - (t.Seven || t.Mac ? 1.0 : 0.0)));
+		back.AppendChild(line);
+		ControlTemplate p = new ControlTemplate(typeof(Button)) { VisualTree = back };
+		Trigger over = new Trigger { Property = IsMouseOverProperty, Value = true };
+		over.Setters.Add(new Setter(Border.BackgroundProperty, sign == Cross || sign == Minus ? WidgetTone.B(Color.FromRgb(0xC4, 0x4B, 0x3C)) : WidgetTone.B(Color.FromRgb(0x6E, 0x66, 0x5E)), "back"));
+		p.Triggers.Add(over);
+		Trigger down = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+		down.Setters.Add(new Setter(OpacityProperty, 0.6, "line"));
+		p.Triggers.Add(down);
+		Button b = new Button { Width = side, Height = side, Focusable = false, ToolTip = name, Cursor = Cursors.Arrow, Template = p };
+		AutomationProperties.SetName(b, name + ": " + Kind.Name);
+		b.Click += delegate { click(); };
 		return b;
 	}
 
-	private Button? _closeStyled;
+	private static readonly Brush Column7 = WidgetTone.Fall((unchecked((int)0xE6655F59), 0.0), (unchecked((int)0xE6302C29), 0.5), (unchecked((int)0xE61C1917), 1.0));
 
-	private void StyleClose()
+	// Beside an object of Windows 7: close, the next size, its menu, and dots to take it by.
+	private FrameworkElement Column(WidgetTone t)
 	{
-		if (_closeStyled is not Button b)
+		StackPanel s = new StackPanel { Width = 17.0, Margin = new Thickness(0.0, WidgetCard.Shade, 1.0, 0.0), Background = Look.HitOnly };
+		s.Children.Add(Tool(t, Cross, "Close", 17.0, delegate { Widgets.Remove(this); }));
+		bool low = Kind.Bar && Item.Size == "S";
+		if (Kind.Sizes.Length > 1 && !low)
+		{
+			string next = Kind.Sizes[(Kind.Sizes.IndexOf(Item.Size, StringComparison.Ordinal) + 1) % Kind.Sizes.Length].ToString();
+			s.Children.Add(Tool(t, Grow2, next switch { "S" => "Small size", "M" => "Medium size", _ => "Large size" }, 17.0, delegate { Widgets.Resize(this, next); }));
+		}
+		s.Children.Add(Tool(t, More, "Options", 17.0, OpenMenu));
+		System.Windows.Shapes.Path dots = new System.Windows.Shapes.Path { Data = Dots, Fill = WidgetTone.B(Color.FromRgb(0xD8, 0xD1, 0xC8)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+		s.Children.Add(new Border { Height = low ? 18.0 : 26.0, Background = Column7, BorderBrush = WidgetTone.B(Color.FromArgb(0xC0, 0x0A, 0x08, 0x07)), BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(2.0), Cursor = Cursors.SizeAll, Child = dots, ToolTip = "Drag to move" });
+		return s;
+	}
+
+	private static readonly Geometry Dots = Grip();
+
+	private static Geometry Grip()
+	{
+		GeometryGroup g = new GeometryGroup();
+		for (int i = 0; i < 8; i++)
+		{
+			g.Children.Add(new RectangleGeometry(new Rect(i % 2 * 4.0, i / 2 * 4.0, 2.0, 2.0)));
+		}
+		g.Freeze();
+		return g;
+	}
+
+	internal void QaOver()
+	{
+		Card.Over(true);
+		if (_tools != null)
+		{
+			_tools.Opacity = 1.0;
+		}
+	}
+
+	internal void CrossAgain() => ShowTools(IsMouseOver && !Widgets.Locked);
+
+	private void ShowTools(bool on)
+	{
+		if (_tools == null)
 		{
 			return;
 		}
-		FrameworkElementFactory back = new FrameworkElementFactory(typeof(Border));
-		back.Name = "back";
-		back.SetValue(Border.CornerRadiusProperty, new CornerRadius(11.0));
-		back.SetValue(Border.BackgroundProperty, _tone.IsDark ? WidgetTone.B(Color.FromArgb(0xE0, 0x3A, 0x33, 0x2D)) : WidgetTone.B(Color.FromArgb(0xF0, 0xE4, 0xDE, 0xD8)));
-		FrameworkElementFactory cross = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
-		cross.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M7,7 L15,15 M15,7 L7,15"));
-		cross.SetValue(System.Windows.Shapes.Shape.StrokeProperty, _tone.Ink);
-		cross.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, 1.4);
-		cross.SetValue(System.Windows.Shapes.Shape.StrokeStartLineCapProperty, PenLineCap.Round);
-		cross.SetValue(System.Windows.Shapes.Shape.StrokeEndLineCapProperty, PenLineCap.Round);
-		back.AppendChild(cross);
-		ControlTemplate t = new ControlTemplate(typeof(Button)) { VisualTree = back };
-		Trigger over = new Trigger { Property = IsMouseOverProperty, Value = true };
-		over.Setters.Add(new Setter(Border.BackgroundProperty, WidgetTone.B(Color.FromRgb(0xC4, 0x4B, 0x3C)), "back"));
-		t.Triggers.Add(over);
-		b.Template = t;
-	}
-
-	internal void CrossAgain() => ShowClose(IsMouseOver && !Widgets.Locked);
-
-	private void ShowClose(bool on)
-	{
 		if (_dragging || !View.Closable)
 		{
 			on = false;
 		}
-		_close.IsHitTestVisible = on;
-		double from = _close.Opacity, to = on ? 1.0 : 0.0;
-		_close.Opacity = to;
+		_tools.IsHitTestVisible = on;
+		double from = _tools.Opacity, to = on ? 1.0 : 0.0;
+		_tools.Opacity = to;
 		if (from != to && Motion.Enabled)
 		{
-			_close.BeginAnimation(OpacityProperty, Motion.Anim(from, to, Motion.Tok.FadeIn));
+			_tools.BeginAnimation(OpacityProperty, Motion.Anim(from, to, Motion.Tok.FadeIn));
+		}
+	}
+
+	// ----- a Mac's cards are quiet while the user works in a window: less colour and a little less weight
+
+	private bool _calm;
+
+	private double _quiet;
+
+	internal void Calm(bool on)
+	{
+		if (!Card.Tone.Mac || Card.Tone.Contrast || Widgets.Choosing || (on && IsMouseOver))
+		{
+			on = false;
+		}
+		_calm = on;
+		if (!Motion.Enabled || !IsVisible)
+		{
+			_quiet = on ? 1.0 : 0.0;
+			ShowCalm();
+		}
+		else if (_quiet != (on ? 1.0 : 0.0))
+		{
+			Frames.Run(Calmer);
+		}
+		else
+		{
+			ShowCalm();
+		}
+	}
+
+	private bool Calmer(double dt)
+	{
+		double to = _calm ? 1.0 : 0.0, by = dt / (_calm ? 0.35 : 0.16);
+		_quiet = Math.Abs(to - _quiet) <= by ? to : _quiet + Math.Sign(to - _quiet) * by;
+		ShowCalm();
+		return _quiet != to;
+	}
+
+	private void ShowCalm() => Quiet(Card, _quiet);
+
+	internal static void Quiet(WidgetCard card, double share)
+	{
+		card.Tone.Quiet(share);
+		if (card.Child != null)
+		{
+			card.Child.Opacity = 1.0 - 0.20 * share;
 		}
 	}
 

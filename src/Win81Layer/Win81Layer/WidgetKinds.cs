@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,453 +19,45 @@ using System.Windows.Threading;
 namespace Win81Layer;
 
 // What there is to choose from.
-// Bar: its small size is one line, as wide as a medium card.
-internal sealed record WidgetKind(string Id, string Name, string About, int Glyph, string Sizes, Func<WidgetView> Make, bool Bar = false)
+// Bar: its small size is one line, as wide as a medium card. Group: where the gallery shows it (Groups). Hue: the colour of its signs
+// on a Mac. Tile: its tile in Windows 8.1, one of the launcher's own tile colours. Object: what it is in Windows 7, in these sizes.
+internal sealed record WidgetKind(string Id, string Name, string About, int Glyph, string Sizes, Func<WidgetView> Make, bool Bar = false, string Group = "Work", WidgetHue Hue = WidgetHue.Accent, int Tile = 0x4A5459, WidgetShape Object = WidgetShape.Pane, string ObjectIn = "SML")
 {
+	internal const string Time = "Time and plans", Work = "Work", Media = "Media", ThisPc = "This PC", Online = "Online", ForIt = "For IT";
+
+	// In this order; one without kinds is not shown.
+	internal static readonly string[] Groups = { Time, Work, Media, ThisPc, Online, ForIt };
+
 	internal static readonly WidgetKind[] All =
 	{
-		new WidgetKind("clock", "Clock", "The time, as a round clock or in large figures.", 0xE823, "SML", () => new ClockView()),
-		new WidgetKind("calendar", "Calendar", "Today and the month. Turn the wheel over it for other months.", 0xE787, "SML", () => new CalendarView()),
-		new WidgetKind("weather", "Weather", "Now and the days ahead, for your city or another one.", 0xE706, "SML", () => new WeatherView()),
-		new WidgetKind("search", "Search", "Searches the web, or opens the address you type, in the browser you choose.", 0xE721, "SM", () => new SearchView(), Bar: true),
-		new WidgetKind("claude", "Claude", "Write to Claude from the desktop: it opens as a new chat, in the browser you choose or in Claude's own app.", 0xE8BD, "SM", () => new AskView("claude"), Bar: true),
-		new WidgetKind("chatgpt", "ChatGPT", "Write to ChatGPT, Gemini or Perplexity from the desktop. It opens as a new chat in the browser you choose.", 0xE8F2, "SM", () => new AskView("chatgpt"), Bar: true),
-		new WidgetKind("drive", "Google Drive", "A new document, sheet or slides with one click, your latest files and the room that is left.", 0xE753, "SML", () => new DriveView()),
-		new WidgetKind("sites", "Sites", "The sites you open every day. Drop a link on it to add one.", 0xE774, "SML", () => new SitesView()),
-		new WidgetKind("focus", "Focus timer", "A stretch of work, then a short rest. 25 and 5 minutes, or longer.", 0xE916, "SML", () => new FocusTimerView()),
-		new WidgetKind("music", "Now playing", "What is playing in any app, with its buttons.", 0xE8D6, "SML", () => new MusicView()),
-		new WidgetKind("apps", "Apps", "The apps you use at this hour, or the ones you choose. Drop an app on it to add it.", 0xE71D, "SML", () => new AppsView()),
-		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView()),
-		new WidgetKind("drives", "Drives", "How full each drive is. Click one to open it.", 0xEDA2, "SML", () => new DrivesView()),
-		new WidgetKind("notes", "Notes", "A sheet to write on. It is saved as you type.", 0xE70B, "SML", () => new NotesView()),
-		new WidgetKind("battery", "Batteries", "This laptop's battery and those of your wireless headphones, mouse and keyboard.", 0xE83F, "SML", () => new BatteryView()),
-		new WidgetKind("world", "World clock", "The time in other cities.", 0xE909, "SML", () => new WorldView()),
-		new WidgetKind("countdown", "Countdown", "The days left to New Year, to summer, or to a day of your own.", 0xEC92, "SML", () => new CountdownView()),
-		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView()),
-		new WidgetKind("github", "GitHub", "Reviews you are asked for, your issues and pull requests. Uses GitHub's own program (gh) if it is signed in, or a key of yours.", 0xE943, "SML", () => new GitHubView()),
-		new WidgetKind("linear", "Linear", "The issues assigned to you, with a key of yours.", 0xE9D5, "SML", () => new LinearView()),
-		new WidgetKind("slack", "Slack", "The latest messages Slack has told Windows about. No sign-in is needed.", 0xE8BD, "SML", () => new NewsView("slack")),
-		new WidgetKind("news", "Notifications", "The latest from every app, or only from those you choose: chats, mail, reminders.", 0xEA8F, "SML", () => new NewsView()),
-		new WidgetKind("map", "Map", "A place of your choice. The wheel brings it closer, a click opens the way there. The map comes from OpenStreetMap.", 0xE707, "SML", () => new MapView())
+		new WidgetKind("clock", "Clock", "The time, as a round clock or in large figures.", 0xE823, "SML", () => new ClockView(), Group: Time, Hue: WidgetHue.Orange, Tile: 0xAC193D, Object: WidgetShape.Dial),
+		new WidgetKind("calendar", "Calendar", "Today and the month. Turn the wheel over it for other months.", 0xE787, "SML", () => new CalendarView(), Group: Time, Hue: WidgetHue.Red, Tile: 0x5133AB, Object: WidgetShape.Page),
+		new WidgetKind("world", "World clock", "The time in other cities.", 0xE909, "SML", () => new WorldView(), Group: Time, Hue: WidgetHue.Orange, Tile: 0xA20025, Object: WidgetShape.Dial, ObjectIn: "S"),
+		new WidgetKind("focus", "Focus timer", "A stretch of work, then a short rest. 25 and 5 minutes, or longer.", 0xE916, "SML", () => new FocusTimerView(), Group: Time, Hue: WidgetHue.Orange, Tile: 0x6852C4),
+		new WidgetKind("countdown", "Countdown", "The days left to New Year, to summer, or to a day of your own.", 0xEC92, "SML", () => new CountdownView(), Group: Time, Hue: WidgetHue.Pink, Tile: 0xC72382),
+		new WidgetKind("notes", "Notes", "A sheet to write on. It is saved as you type.", 0xE70B, "SML", () => new NotesView(), Group: Work, Hue: WidgetHue.Yellow, Tile: 0x8A5A2B, Object: WidgetShape.Note),
+		new WidgetKind("apps", "Apps", "The apps you use at this hour, or the ones you choose. Drop an app on it to add it.", 0xE71D, "SML", () => new AppsView(), Group: Work, Tile: 0x4C6A92),
+		new WidgetKind("search", "Search", "Searches the web, or opens the address you type, in the browser you choose.", 0xE721, "SM", () => new SearchView(), Bar: true, Group: Work, Tile: 0x0072C6),
+		new WidgetKind("claude", "Claude", "Write to Claude from the desktop: it opens as a new chat, in the browser you choose or in Claude's own app.", 0xE8BD, "SM", () => new AskView("claude"), Bar: true, Group: Work, Hue: WidgetHue.Orange, Tile: 0xB4532A),
+		new WidgetKind("chatgpt", "ChatGPT", "Write to ChatGPT, Gemini or Perplexity from the desktop. It opens as a new chat in the browser you choose.", 0xE8F2, "SM", () => new AskView("chatgpt"), Bar: true, Group: Work, Hue: WidgetHue.Green, Tile: 0x1E7145),
+		new WidgetKind("drive", "Google Drive", "A new document, sheet or slides with one click, your latest files and the room that is left.", 0xE753, "SML", () => new DriveView(), Group: Work, Hue: WidgetHue.Green, Tile: 0x1E7145),
+		new WidgetKind("sites", "Sites", "The sites you open every day. Drop a link on it to add one.", 0xE774, "SML", () => new SitesView(), Group: Work, Tile: 0x3A5FC4),
+		new WidgetKind("music", "Now playing", "What is playing in any app, with its buttons.", 0xE8D6, "SML", () => new MusicView(), Group: Media, Hue: WidgetHue.Pink, Tile: 0xD24726),
+		new WidgetKind("photo", "Photo", "A picture of your own.", 0xE91B, "SML", () => new PhotoView(), Group: Media, Tile: 0x4A5459, Object: WidgetShape.Frame),
+		new WidgetKind("system", "System", "Processor, memory and network.", 0xE9D9, "SML", () => new SystemView(), Group: ThisPc, Hue: WidgetHue.Green, Tile: 0x3F6B4F, Object: WidgetShape.Gauges),
+		new WidgetKind("drives", "Drives", "How full each drive is. Click one to open it.", 0xEDA2, "SML", () => new DrivesView(), Group: ThisPc, Hue: WidgetHue.Purple, Tile: 0x2F6FA8),
+		new WidgetKind("battery", "Batteries", "This laptop's battery and those of your wireless headphones, mouse and keyboard.", 0xE83F, "SML", () => new BatteryView(), Group: ThisPc, Hue: WidgetHue.Green, Tile: 0x008A17),
+		new WidgetKind("weather", "Weather", "Now and the days ahead, for your city or another one.", 0xE706, "SML", () => new WeatherView(), Group: Online, Hue: WidgetHue.Yellow, Tile: 0x2671EC),
+		new WidgetKind("map", "Map", "A place of your choice. The wheel brings it closer, a click opens the way there. The map comes from OpenStreetMap.", 0xE707, "SML", () => new MapView(), Group: Online, Hue: WidgetHue.Red, Tile: 0x2D7D2C),
+		new WidgetKind("news", "Notifications", "The latest from every app, or only from those you choose: chats, mail, reminders.", 0xEA8F, "SML", () => new NewsView(), Group: Online, Hue: WidgetHue.Red, Tile: 0xCF2056),
+		new WidgetKind("slack", "Slack", "The latest messages Slack has told Windows about. No sign-in is needed.", 0xE8BD, "SML", () => new NewsView("slack"), Group: Online, Hue: WidgetHue.Purple, Tile: 0x7436D6),
+		new WidgetKind("github", "GitHub", "Reviews you are asked for, your issues and pull requests. Uses GitHub's own program (gh) if it is signed in, or a key of yours.", 0xE943, "SML", () => new GitHubView(), Group: Online, Hue: WidgetHue.Grey, Tile: 0x2E3B4E),
+		new WidgetKind("linear", "Linear", "The issues assigned to you, with a key of yours.", 0xE9D5, "SML", () => new LinearView(), Group: Online, Hue: WidgetHue.Indigo, Tile: 0x6430D2)
 	};
 
 	internal static WidgetKind? Find(string? id) => Array.Find(All, k => k.Id == id);
 
 	internal string Fit(string? size) => size != null && size.Length == 1 && Sizes.Contains(size, StringComparison.Ordinal) ? size : Sizes.Contains('S') ? "S" : Sizes.Substring(0, 1);
-}
-
-// The content of one card. Built once for a size and the colours; Refresh puts what is new into it.
-internal abstract class WidgetView
-{
-	internal WidgetItem Item = new WidgetItem();
-
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	internal WidgetWindow? Owner;
-
-	internal Action? Changed;
-
-	// The gallery and the tests: nothing is asked from the system or the network, pretended readings are shown.
-	internal bool Sample;
-
-	protected string Size => Item.Size;
-
-	internal virtual bool OnlyWhenSeen => false;
-
-	// How far from the right edge the cross that closes the card stands, in the middle of its height; null: in the corner.
-	internal virtual double? CrossAt => null;
-
-	internal virtual bool Closable => true;
-
-	internal abstract FrameworkElement Build();
-
-	internal virtual void Refresh()
-	{
-	}
-
-	// The moment of the next refresh.
-	internal virtual long Next(long now) => long.MaxValue;
-
-	internal virtual void Menu(ContextMenu m)
-	{
-	}
-
-	internal virtual bool Takes(IDataObject data) => false;
-
-	internal virtual void Take(IDataObject data)
-	{
-	}
-
-	internal virtual void Dispose()
-	{
-	}
-
-	protected static long NextMinute(long now)
-	{
-		DateTime t = DateTime.Now;
-		return now + 60000 - (t.Second * 1000 + t.Millisecond) + 20;
-	}
-
-	protected static CultureInfo Local => CultureInfo.CurrentCulture;
-
-	protected static string Cap(string s) => s.Length == 0 ? s : char.ToUpper(s[0], CultureInfo.CurrentCulture) + s.Substring(1);
-
-	protected TextBlock Text(string text, double size, Brush? ink = null, FontWeight? weight = null, HorizontalAlignment at = HorizontalAlignment.Left)
-	{
-		return new TextBlock
-		{
-			Text = text,
-			FontSize = size,
-			FontWeight = weight ?? FontWeights.Normal,
-			Foreground = ink ?? Tone.Ink,
-			TextTrimming = TextTrimming.CharacterEllipsis,
-			HorizontalAlignment = at,
-			TextAlignment = at == HorizontalAlignment.Center ? TextAlignment.Center : TextAlignment.Left
-		};
-	}
-
-	protected static readonly FontFamily Thin = new FontFamily("Segoe UI Light"), Semi = new FontFamily("Segoe UI Semilight"), Symbols = new FontFamily("Segoe MDL2 Assets");
-
-	protected Button Round(int glyph, double size, string name, Action click, double font = 14.0, bool plain = false)
-	{
-		FrameworkElementFactory back = new FrameworkElementFactory(typeof(Border)) { Name = "back" };
-		back.SetValue(Border.CornerRadiusProperty, new CornerRadius(size / 2.0));
-		back.SetValue(Border.BackgroundProperty, plain ? Look.HitOnly : Tone.Lift);
-		FrameworkElementFactory inner = new FrameworkElementFactory(typeof(ContentPresenter));
-		inner.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-		inner.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-		back.AppendChild(inner);
-		ControlTemplate t = new ControlTemplate(typeof(Button)) { VisualTree = back };
-		Trigger over = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-		over.Setters.Add(new Setter(Border.BackgroundProperty, Tone.Lift2, "back"));
-		t.Triggers.Add(over);
-		Button b = new Button
-		{
-			Width = size,
-			Height = size,
-			Focusable = false,
-			Template = t,
-			ToolTip = name,
-			Content = new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Symbols, FontSize = font, Foreground = Tone.Ink }
-		};
-		System.Windows.Automation.AutomationProperties.SetName(b, name);
-		b.Click += delegate { click(); };
-		return b;
-	}
-
-	protected static void Glyph(Button b, int glyph) => ((TextBlock)b.Content).Text = ((char)glyph).ToString();
-}
-
-// ===== drawing parts
-
-internal sealed class WidgetDial : FrameworkElement
-{
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	internal DateTime Time;
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double r = Math.Min(ActualWidth, ActualHeight) / 2.0;
-		if (r < 10.0)
-		{
-			return;
-		}
-		Point c = new Point(ActualWidth / 2.0, ActualHeight / 2.0);
-		dc.DrawEllipse(Tone.Lift, null, c, r, r);
-		double font = r * 0.225;
-		Typeface face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-		for (int i = 1; i <= 60; i++)
-		{
-			double a = i * Math.PI / 30.0;
-			bool hour = i % 5 == 0;
-			Pen tick = new Pen(hour ? Tone.Ink : Tone.Ink2, hour ? Math.Max(1.2, r * 0.022) : Math.Max(0.7, r * 0.010));
-			Vector d = new Vector(Math.Sin(a), -Math.Cos(a));
-			dc.PushOpacity(hour ? 0.9 : 0.5);
-			dc.DrawLine(tick, c + d * r * 0.95, c + d * r * (hour ? 0.88 : 0.91));
-			dc.Pop();
-			if (hour)
-			{
-				FormattedText t = new FormattedText((i / 5).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, font, Tone.Ink, 1.0);
-				Point at = c + d * r * 0.72;
-				dc.DrawText(t, new Point(at.X - t.Width / 2.0, at.Y - t.Height / 2.0));
-			}
-		}
-		double min = Time.Minute / 60.0, hr = (Time.Hour % 12 + min) / 12.0;
-		Hand(hr, 0.50, r * 0.075, Tone.Ink);
-		Hand(min, 0.80, r * 0.055, Tone.Ink);
-		dc.DrawEllipse(Tone.Accent, null, c, r * 0.055, r * 0.055);
-
-		void Hand(double turn, double length, double thick, Brush ink)
-		{
-			double a = turn * 2.0 * Math.PI;
-			Vector d = new Vector(Math.Sin(a), -Math.Cos(a));
-			dc.DrawLine(new Pen(ink, thick * 0.45), c, c + d * r * 0.16);
-			dc.DrawLine(new Pen(ink, thick) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, c + d * r * 0.17, c + d * r * length);
-			dc.DrawEllipse(ink, null, c, thick * 0.6, thick * 0.6);
-		}
-	}
-}
-
-// A ring that fills with a share, its number in the middle.
-internal sealed class WidgetRing : FrameworkElement
-{
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	internal string Label = "";
-
-	internal string? Middle;
-
-	// A share that is not a warning when it is nearly full.
-	internal bool Calm;
-
-	private double _share;
-
-	internal double Share
-	{
-		get => _share;
-		set
-		{
-			double v = double.IsFinite(value) ? Math.Clamp(value, 0.0, 1.0) : 0.0;
-			if (Math.Abs(v - _share) >= 0.004)
-			{
-				_share = v;
-				InvalidateVisual();
-			}
-		}
-	}
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double side = Math.Min(ActualWidth, ActualHeight), thick = Math.Max(4.0, side * 0.095), r = side / 2.0 - thick / 2.0;
-		if (r < 6.0)
-		{
-			return;
-		}
-		Point c = new Point(ActualWidth / 2.0, ActualHeight / 2.0);
-		dc.DrawEllipse(null, new Pen(Tone.Track, thick), c, r, r);
-		Brush ink = _share >= 0.9 && !Calm ? Hot : Tone.Accent;
-		if (_share >= 0.999)
-		{
-			dc.DrawEllipse(null, new Pen(ink, thick), c, r, r);
-		}
-		else if (_share > 0.001)
-		{
-			double a = _share * 2.0 * Math.PI;
-			StreamGeometry g = new StreamGeometry();
-			using (StreamGeometryContext s = g.Open())
-			{
-				s.BeginFigure(new Point(c.X, c.Y - r), false, false);
-				s.ArcTo(new Point(c.X + r * Math.Sin(a), c.Y - r * Math.Cos(a)), new Size(r, r), 0.0, _share > 0.5, SweepDirection.Clockwise, true, true);
-			}
-			g.Freeze();
-			dc.DrawGeometry(null, new Pen(ink, thick) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, g);
-		}
-		FormattedText n = Write(Middle ?? Math.Round(_share * 100.0).ToString("0", CultureInfo.InvariantCulture) + "%", side * 0.235, FontWeights.SemiBold, Tone.Ink);
-		FormattedText l = Write(Label, Math.Max(9.5, side * 0.135), FontWeights.Normal, Tone.Ink2);
-		double all = n.Height + l.Height - side * 0.03;
-		dc.DrawText(n, new Point(c.X - n.Width / 2.0, c.Y - all / 2.0));
-		dc.DrawText(l, new Point(c.X - l.Width / 2.0, c.Y + all / 2.0 - l.Height));
-	}
-
-	private static readonly Brush Hot = WidgetTone.B(Color.FromRgb(0xE0, 0x6C, 0x55));
-
-	private static FormattedText Write(string text, double size, FontWeight weight, Brush ink) => new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal), size, ink, 1.0);
-}
-
-internal sealed class WidgetMonth : FrameworkElement
-{
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	internal DateTime Month = DateTime.Today;
-
-	internal DateTime Today = DateTime.Today;
-
-	internal double Font = 11.0;
-
-	// The six weeks a month can touch, from the first day of the week it starts in.
-	internal static DateTime FirstShown(DateTime month, DayOfWeek first)
-	{
-		DateTime d = new DateTime(month.Year, month.Month, 1);
-		return d.AddDays(-(((int)d.DayOfWeek - (int)first + 7) % 7));
-	}
-
-	internal static int Weeks(DateTime month, DayOfWeek first)
-	{
-		DateTime start = FirstShown(month, first), end = new DateTime(month.Year, month.Month, DateTime.DaysInMonth(month.Year, month.Month));
-		return ((end - start).Days + 7) / 7;
-	}
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		CultureInfo c = CultureInfo.CurrentCulture;
-		DayOfWeek first = c.DateTimeFormat.FirstDayOfWeek;
-		int weeks = Weeks(Month, first);
-		double w = ActualWidth / 7.0, h = ActualHeight / (weeks + 1);
-		DateTime d = FirstShown(Month, first);
-		for (int i = 0; i < 7; i++)
-		{
-			string name = c.DateTimeFormat.GetShortestDayName((DayOfWeek)(((int)first + i) % 7));
-			Put(name.Length > 1 ? name.Substring(0, 1).ToUpper(c) : name, i, 0, Tone.Ink2, FontWeights.SemiBold, Font * 0.92);
-		}
-		for (int k = 0; k < weeks * 7; k++, d = d.AddDays(1.0))
-		{
-			if (d.Month != Month.Month)
-			{
-				continue;
-			}
-			int col = k % 7, row = k / 7 + 1;
-			bool today = d == Today;
-			if (today)
-			{
-				double r = Math.Min(Math.Min(w, h) * 0.5, Font * 0.98);
-				dc.DrawEllipse(Tone.Accent, null, new Point((col + 0.5) * w, (row + 0.5) * h), r, r);
-			}
-			bool rest = d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
-			Put(d.Day.ToString(CultureInfo.InvariantCulture), col, row, today ? (Tone.IsDark ? Dark : Brushes.White) : rest ? Tone.Ink2 : Tone.Ink, today ? FontWeights.Bold : FontWeights.SemiBold, Font);
-		}
-
-		void Put(string text, int col, int row, Brush ink, FontWeight weight, double size)
-		{
-			FormattedText t = new FormattedText(text, c, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, weight, FontStretches.Normal), size, ink, 1.0);
-			dc.DrawText(t, new Point((col + 0.5) * w - t.Width / 2.0, (row + 0.5) * h - t.Height / 2.0));
-		}
-	}
-
-	private static readonly Brush Dark = WidgetTone.B(Color.FromRgb(0x1C, 0x14, 0x0E));
-}
-
-// Weather signs drawn in a few shapes: sun or moon, cloud, drops, flakes, a bolt, mist.
-internal sealed class WidgetSky : FrameworkElement
-{
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	private string _key = "clear";
-
-	private bool _night;
-
-	internal void Show(string? key, bool night)
-	{
-		if (_key != (key ?? "clear") || _night != night)
-		{
-			_key = key ?? "clear";
-			_night = night;
-			InvalidateVisual();
-		}
-	}
-
-	private static readonly Brush Sun = WidgetTone.B(Color.FromRgb(0xF6, 0xB9, 0x4A)), Moon = WidgetTone.B(Color.FromRgb(0xE9, 0xDC, 0xB8)), Rain = WidgetTone.B(Color.FromRgb(0x8F, 0xA9, 0xC4)), Bolt = WidgetTone.B(Color.FromRgb(0xF2, 0xA4, 0x3A));
-
-	private static readonly Brush CloudDark = WidgetTone.B(Color.FromRgb(0xD9, 0xD2, 0xCA)), CloudLight = WidgetTone.B(Color.FromRgb(0x8E, 0x88, 0x82));
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double s = Math.Min(ActualWidth, ActualHeight) / 24.0;
-		if (s <= 0.0)
-		{
-			return;
-		}
-		dc.PushTransform(new MatrixTransform(s, 0.0, 0.0, s, (ActualWidth - 24.0 * s) / 2.0, (ActualHeight - 24.0 * s) / 2.0));
-		Brush cloud = Tone.IsDark ? CloudDark : CloudLight;
-		switch (_key)
-		{
-			case "clear":
-				Light(new Point(12.0, 12.0), 5.0, true);
-				break;
-			case "partly":
-				Light(new Point(9.0, 8.5), 3.9, true);
-				Cloud(0.0, 1.5);
-				break;
-			case "rain":
-				Cloud(0.0, -2.5);
-				Lines(Rain, 0.0);
-				break;
-			case "snow":
-				Cloud(0.0, -2.5);
-				for (int i = 0; i < 3; i++)
-				{
-					dc.DrawEllipse(Moon, null, new Point(8.0 + i * 4.2, 19.0 + (i % 2) * 2.2), 1.15, 1.15);
-				}
-				break;
-			case "thunder":
-				Cloud(0.0, -2.5);
-				dc.DrawGeometry(Bolt, null, Flash);
-				break;
-			case "fog":
-				Cloud(0.0, -3.5);
-				Pen mist = new Pen(cloud, 1.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-				dc.DrawLine(mist, new Point(5.0, 18.0), new Point(19.0, 18.0));
-				dc.DrawLine(mist, new Point(7.5, 21.0), new Point(16.5, 21.0));
-				break;
-			default:
-				Cloud(0.0, 0.0);
-				break;
-		}
-		dc.Pop();
-
-		void Light(Point c, double r, bool rays)
-		{
-			if (_night)
-			{
-				Geometry full = new EllipseGeometry(c, r + 1.0, r + 1.0), bite = new EllipseGeometry(new Point(c.X + r * 0.62, c.Y - r * 0.45), r * 0.95, r * 0.95);
-				dc.DrawGeometry(Moon, null, Geometry.Combine(full, bite, GeometryCombineMode.Exclude, null));
-				return;
-			}
-			dc.DrawEllipse(Sun, null, c, r, r);
-			Pen ray = new Pen(Sun, 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-			for (int i = 0; rays && i < 8; i++)
-			{
-				Vector d = new Vector(Math.Cos(i * Math.PI / 4.0), Math.Sin(i * Math.PI / 4.0));
-				dc.DrawLine(ray, c + d * (r + 2.4), c + d * (r + 4.2));
-			}
-		}
-
-		void Cloud(double x, double y)
-		{
-			dc.PushTransform(new TranslateTransform(x, y));
-			dc.DrawGeometry(cloud, null, Puff);
-			dc.Pop();
-		}
-
-		void Lines(Brush ink, double y)
-		{
-			Pen p = new Pen(ink, 1.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-			for (int i = 0; i < 3; i++)
-			{
-				dc.DrawLine(p, new Point(8.6 + i * 4.0, 18.2 + y), new Point(7.4 + i * 4.0, 21.6 + y));
-			}
-		}
-	}
-
-	private static readonly Geometry Puff = Frozen("M7,19 A4.2,4.2 0 0 1 6.3,10.7 A6,6 0 0 1 17.6,9.6 A4.8,4.8 0 0 1 17.8,19 Z"), Flash = Frozen("M12.8,14.8 L8.8,19.6 L11.6,19.6 L10.4,23.4 L15,18.2 L12.2,18.2 Z");
-
-	private static Geometry Frozen(string path)
-	{
-		Geometry g = Geometry.Parse(path);
-		g.Freeze();
-		return g;
-	}
-}
-
-// A thin rounded bar that fills with a share.
-internal sealed class WidgetBar : FrameworkElement
-{
-	internal WidgetTone Tone = WidgetTone.Dark;
-
-	internal double From, To;
-
-	internal Brush? Ink;
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double r = ActualHeight / 2.0;
-		dc.DrawRoundedRectangle(Tone.Track, null, new Rect(0.0, 0.0, ActualWidth, ActualHeight), r, r);
-		double a = Math.Clamp(From, 0.0, 1.0) * ActualWidth, b = Math.Clamp(To, 0.0, 1.0) * ActualWidth;
-		if (b > a)
-		{
-			dc.DrawRoundedRectangle(Ink ?? Tone.Accent, null, new Rect(Math.Min(a, ActualWidth - ActualHeight), 0.0, Math.Max(ActualHeight, b - a), ActualHeight), r, r);
-		}
-	}
 }
 
 // ===== clock
@@ -473,37 +66,72 @@ internal sealed class ClockView : WidgetView
 {
 	private WidgetDial? _dial;
 
-	private TextBlock? _time, _date;
+	private TextBlock? _time, _date, _day;
+
+	private double _large;
 
 	private static DateTime Now(bool sample) => sample ? new DateTime(2026, 12, 27, 10, 9, 0) : DateTime.Now;
+
+	internal override bool OnlyWhenSeen => true;
 
 	internal override FrameworkElement Build()
 	{
 		_dial = null;
-		_time = _date = null;
-		if (Size == "S")
+		_time = _date = _day = null;
+		double w = Room.Width, h = Room.Height;
+		if (Tone.Shape == WidgetShape.Dial)
 		{
-			return _dial = new WidgetDial { Tone = Tone, Margin = new Thickness(13.0) };
+			return Object(w, h);
 		}
+		if (Size == "S" && !Tone.Tiles)
+		{
+			_dial = new WidgetDial { Tone = Tone };
+			return Tone.Mac ? Put(_dial, -5.0, -5.0, -5.0, -5.0) : _dial;
+		}
+		if (Size == "L" && !Tone.Tiles)
+		{
+			DockPanel d = new DockPanel();
+			_date = Text("", Tone.Large, Tone.Ink2, Strong, HorizontalAlignment.Center);
+			d.Children.Add(To(Put(_date, 0.0, 10.0), Dock.Bottom));
+			d.Children.Add(_dial = new WidgetDial { Tone = Tone });
+			return d;
+		}
+		// large figures; on a tile always, as its clock had them
+		HorizontalAlignment at = Tone.Mac ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+		_large = Size == "S" ? 54.0 : Size == "M" ? Tone.Eleven ? 66.0 : 78.0 : 118.0;
+		StackPanel s = new StackPanel { VerticalAlignment = Tone.Tiles ? VerticalAlignment.Top : VerticalAlignment.Center };
+		s.Children.Add(_time = Put(Figure("", _large, at), at == HorizontalAlignment.Left ? -_large * 0.04 : 0.0, Tone.Tiles ? -6.0 : 0.0));
 		if (Size == "M")
 		{
-			StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 6.0) };
-			_time = Text("", 76.0, at: HorizontalAlignment.Center);
-			_time.FontFamily = Thin;
-			_time.LineHeight = 82.0;
-			_time.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-			_date = Text("", 15.0, Tone.Ink2, at: HorizontalAlignment.Center);
-			s.Children.Add(_time);
-			s.Children.Add(_date);
+			s.Children.Add(_date = Text("", Tone.Tiles ? Tone.Large : 15.0, Tone.Tiles ? Tone.Ink : Tone.Ink2, at: at));
 			return s;
 		}
-		DockPanel d = new DockPanel { Margin = new Thickness(18.0, 18.0, 18.0, 14.0) };
-		_date = Text("", 16.0, Tone.Ink2, FontWeights.SemiBold, HorizontalAlignment.Center);
-		_date.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
-		DockPanel.SetDock(_date, Dock.Bottom);
-		d.Children.Add(_date);
-		d.Children.Add(_dial = new WidgetDial { Tone = Tone });
-		return d;
+		_day = Text("", Size == "S" ? 15.0 : Tone.Large, Tone.Ink, at: at);
+		_date = Text("", Size == "S" ? 13.0 : Tone.Large, Tone.Ink2, at: at);
+		s.Children.Add(Put(_day, 0.0, 4.0));
+		s.Children.Add(_date);
+		return s;
+	}
+
+	// Windows 7: the clock itself; the medium one with a plate of glass behind it for the time in figures.
+	private FrameworkElement Object(double w, double h)
+	{
+		_dial = new WidgetDial { Tone = Tone };
+		if (Size != "M")
+		{
+			return _dial;
+		}
+		Grid g = new Grid();
+		g.Children.Add(Put(new WidgetPlate { Tone = Tone }, h * 0.5, 26.0, 0.0, 26.0));
+		g.Children.Add(Put(_dial, across: HorizontalAlignment.Left));
+		_dial.Width = h;
+		_large = 46.0;
+		StackPanel s = new StackPanel { Width = w - h - 12.0, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+		s.Children.Add(_time = Figure("", _large));
+		s.Children.Add(_day = Text("", Tone.Normal + 1.0, Tone.Ink, FontWeights.SemiBold));
+		s.Children.Add(_date = Text("", Tone.Normal + 1.0, Tone.Ink2));
+		g.Children.Add(s);
+		return g;
 	}
 
 	internal override void Refresh()
@@ -512,13 +140,26 @@ internal sealed class ClockView : WidgetView
 		if (_dial != null)
 		{
 			_dial.Time = now;
+			_dial.Says = Size == "L" && Tone.Shape == WidgetShape.Dial ? Cap(now.ToString("ddd d MMMM", Local)) : "";
 			_dial.InvalidateVisual();
 		}
 		if (_time != null)
 		{
-			_time.Text = now.ToString("t", Local);
+			string t = now.ToString("t", Local);
+			_time.Text = t;
+			double size = t.Length > 5 ? Math.Round(_large * 5.4 / t.Length) : _large;   // ("10:09 AM" is longer)
+			if (_time.FontSize != size)
+			{
+				_time.FontSize = size;
+				_time.LineHeight = Math.Round(size * 1.06);
+			}
 		}
-		if (_date != null)
+		if (_day != null)
+		{
+			_day.Text = Cap(now.ToString("dddd", Local));
+			_date!.Text = Cap(now.ToString("d MMMM", Local));
+		}
+		else if (_date != null)
 		{
 			_date.Text = Cap(now.ToString("dddd d MMMM", Local));
 		}
@@ -539,47 +180,83 @@ internal sealed class CalendarView : WidgetView
 
 	private int _away;
 
+	private DateTime _last;
+
 	private DateTime Today => Sample ? new DateTime(2026, 12, 27) : DateTime.Today;
 
 	internal override FrameworkElement Build()
 	{
 		_away = 0;
+		_last = Today;
 		_events = null;
 		_grid = null;
 		_day = _name = _month = null;
+		bool page = Tone.Shape == WidgetShape.Page;
+		double band = page ? WidgetCard.BandOf(Size) : 0.0;
 		if (Size == "L")
 		{
-			DockPanel d = new DockPanel { Margin = new Thickness(18.0, 14.0, 18.0, 14.0) };
-			_month = Text("", 17.0, Tone.Accent, FontWeights.SemiBold);
-			_month.Margin = new Thickness(6.0, 0.0, 0.0, 8.0);
+			DockPanel d = new DockPanel();
+			_month = page ? Band(18.0) : Text("", Tone.Large, Tone.Sign, Strong);
 			_month.MouseLeftButtonUp += delegate { Turn(-_away); };
-			DockPanel.SetDock(_month, Dock.Top);
-			d.Children.Add(_month);
+			d.Children.Add(To(page ? new Grid { Height = band, Children = { _month } } : (FrameworkElement)Put(_month, Tone.Mac ? 4.0 : 0.0, Tone.Tiles ? -4.0 : 0.0, 0.0, 6.0), Dock.Top));
 			_events = new StackPanel();
-			DockPanel.SetDock(_events, Dock.Bottom);
-			d.Children.Add(_events);
+			d.Children.Add(To(page ? Put(_events, 16.0, 0.0, 16.0, 12.0) : _events, Dock.Bottom));
 			d.Children.Add(_grid = new WidgetMonth { Tone = Tone, Font = 14.0 });
-			return Wheel(d);
+			return Wheel(page ? Inside(d, band) : d);
 		}
-		StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 132.0, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(18.0, 0.0, 0.0, 4.0) };
-		_name = Text("", 14.0, Tone.Accent, FontWeights.SemiBold);
-		_day = Text("", 62.0);
-		_day.FontFamily = Thin;
-		_day.LineHeight = 66.0;
-		_day.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-		_day.Margin = new Thickness(-3.0, 0.0, 0.0, 0.0);
-		_month = Text("", 14.0, Tone.Ink2);
-		s.Children.Add(_name);
-		s.Children.Add(_day);
-		s.Children.Add(_month);
-		if (Size == "S")
+		// the day: its name, a large number, the month
+		double high = page ? Room.Height - band : Room.Height, size = Tone.Tiles ? 64.0 : Math.Min(Tone.Mac ? 80.0 : 62.0, high - 46.0);
+		StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+		_name = Text("", Tone.Tiles ? 15.0 : Tone.Normal + 1.0, page ? Tone.Ink2 : Tone.Sign, Strong);
+		_day = Figure("", size);
+		_month = page ? Band(Size == "M" ? 14.0 : 13.0) : Text("", Tone.Tiles ? 13.0 : Tone.Normal + 1.0, Tone.Ink2);
+		if (page)
 		{
-			return s;
+			_name.HorizontalAlignment = _day.HorizontalAlignment = HorizontalAlignment.Center;
+			_day.FontWeight = FontWeights.SemiBold;
+			s.Children.Add(_day);
+			s.Children.Add(_name);
+		}
+		else
+		{
+			s.Children.Add(_name);
+			s.Children.Add(Put(_day, -size * 0.05));
+			s.Children.Add(_month);
+			if (Tone.Mac || Tone.Tiles)
+			{
+				s.VerticalAlignment = VerticalAlignment.Top;
+				s.Margin = new Thickness(0.0, Tone.Tiles ? -4.0 : 0.0, 0.0, 0.0);
+			}
 		}
 		Grid g = new Grid();
+		if (page)
+		{
+			g.Children.Add(new Grid { Height = band, VerticalAlignment = VerticalAlignment.Top, Children = { _month } });
+			Put(s, 0.0, band, Size == "S" ? 0.0 : 196.0);
+		}
 		g.Children.Add(s);
-		g.Children.Add(_grid = new WidgetMonth { Tone = Tone, Font = 11.0, Width = 176.0, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0.0, 12.0, 14.0, 12.0) });
+		if (Size == "S")
+		{
+			return g;
+		}
+		_grid = new WidgetMonth { Tone = Tone, Font = 11.0, Width = 176.0, HorizontalAlignment = HorizontalAlignment.Right };
+		g.Children.Add(page ? Put(_grid, 0.0, band + 4.0, 14.0, 12.0) : Put(_grid, 0.0, -4.0, -4.0, -4.0));
 		return Wheel(g);
+	}
+
+	// The month on the coloured band of a page.
+	private TextBlock Band(double size)
+	{
+		TextBlock t = Text("", size, Tone.OnSign, FontWeights.SemiBold, HorizontalAlignment.Center);
+		t.VerticalAlignment = VerticalAlignment.Center;
+		t.Margin = new Thickness(8.0, 3.0, 8.0, 0.0);
+		return t;
+	}
+
+	private static Grid Inside(DockPanel d, double band)
+	{
+		((FrameworkElement)d.Children[2]).Margin = new Thickness(14.0, 4.0, 14.0, 12.0);
+		return new Grid { Children = { d } };
 	}
 
 	private FrameworkElement Wheel(Panel p)
@@ -596,31 +273,44 @@ internal sealed class CalendarView : WidgetView
 	private void Turn(int by)
 	{
 		_away = Math.Clamp(_away + by, -1200, 1200);
-		Refresh();
+		Fill();
 	}
 
 	internal override void Refresh()
+	{
+		if (_last != Today)
+		{
+			_last = Today;
+			Change(Fill);   // a new day
+		}
+		else
+		{
+			Fill();
+		}
+		if (_events != null && !Sample && GoogleAuth.HasCalendarAccess)
+		{
+			Agenda();
+		}
+	}
+
+	private void Fill()
 	{
 		DateTime t = Today, m = new DateTime(t.Year, t.Month, 1).AddMonths(_away);
 		if (_name != null)
 		{
 			_name.Text = Cap(t.ToString("dddd", Local));
 			_day!.Text = t.Day.ToString(Local);
-			_month!.Text = Cap(m.ToString(_away == 0 ? "MMMM" : "MMMM yyyy", Local));
+			_month!.Text = Cap(m.ToString(_away == 0 && !(Tone.Shape == WidgetShape.Page && Size == "M") ? "MMMM" : "MMMM yyyy", Local));
 		}
 		else if (_month != null)
 		{
 			_month.Text = Cap(m.ToString("MMMM yyyy", Local));
 		}
-		if (_grid != null)
+		if (_grid != null && (_grid.Month != m || _grid.Today != t))
 		{
 			_grid.Month = m;
 			_grid.Today = t;
 			_grid.InvalidateVisual();
-		}
-		if (_events != null && !Sample && GoogleAuth.HasCalendarAccess)
-		{
-			Agenda();
 		}
 	}
 
@@ -741,55 +431,57 @@ internal sealed class WeatherView : WidgetView
 
 	private Panel? _days;
 
+	private string _shown = "";
+
 	private string City => Item.Get("city") ?? SettingsStore.FastSnapshot.WeatherCity;
 
 	internal override FrameworkElement Build()
 	{
+		_shown = "";
 		_days = null;
-		_city = Text("", 14.0, weight: FontWeights.SemiBold);
-		_now = Text("", Size == "L" ? 56.0 : 46.0);
-		_now.FontFamily = Thin;
-		_now.LineHeight = Size == "L" ? 62.0 : 50.0;
-		_now.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-		_now.Margin = new Thickness(-2.0, 0.0, 0.0, 0.0);
-		_says = Text("", 12.5);
-		_range = Text("", 12.5, Tone.Ink2);
-		_sky = new WidgetSky { Tone = Tone, Width = 26.0, Height = 26.0 };
+		double figure = Size == "L" ? 58.0 : Size == "M" ? Tone.Eleven ? 40.0 : 44.0 : Tone.Tiles ? 54.0 : 46.0;
+		_city = Text("", Tone.Normal + 1.0, weight: Strong);
+		_now = Put(Figure("", figure), -figure * 0.05);
+		_says = Text("", Tone.Small + 1.0);
+		_range = Text("", Tone.Small + 1.0, Tone.Ink2);
+		_sky = new WidgetSky { Tone = Tone };
+		if (Tone.Eleven)
+		{
+			_city.Visibility = Visibility.Collapsed;   // (its title row says the city)
+		}
 		if (Size == "S")
 		{
-			DockPanel s = new DockPanel { Margin = new Thickness(16.0, 13.0, 14.0, 13.0), LastChildFill = false };
-			foreach (FrameworkElement top in new FrameworkElement[] { _city, _now })
+			bool own = Room.Height > 126.0;   // the sign on a line of its own, or beside the number
+			Grid s = new Grid();
+			StackPanel top = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0.0, Tone.Tiles ? -3.0 : -1.0, 0.0, 0.0), Children = { _city, _now } };
+			StackPanel low = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+			_sky.Width = _sky.Height = own ? 24.0 : 38.0;
+			if (own)
 			{
-				DockPanel.SetDock(top, Dock.Top);
-				s.Children.Add(top);
+				low.Children.Add(Put(_sky, -2.0, 0.0, 0.0, 2.0, across: HorizontalAlignment.Left));
 			}
-			foreach (FrameworkElement low in new FrameworkElement[] { _range, _says, _sky })
+			else
 			{
-				DockPanel.SetDock(low, Dock.Bottom);
-				s.Children.Add(low);
+				s.Children.Add(Put(_sky, 0.0, Tone.Tiles ? 18.0 : 4.0, 0.0, 0.0, VerticalAlignment.Top, HorizontalAlignment.Right));
 			}
-			_sky.HorizontalAlignment = HorizontalAlignment.Left;
-			_sky.Margin = new Thickness(-2.0, 0.0, 0.0, 2.0);
+			low.Children.Add(_says);
+			low.Children.Add(_range);
+			s.Children.Add(top);
+			s.Children.Add(low);
 			return s;
 		}
-		DockPanel all = new DockPanel { Margin = new Thickness(18.0, 13.0, 18.0, 13.0) };
+		DockPanel all = new DockPanel { Margin = new Thickness(0.0, Tone.Eleven ? -2.0 : -3.0, 0.0, 0.0) };
 		Grid head = new Grid();
-		StackPanel left = new StackPanel();
-		left.Children.Add(_city);
-		left.Children.Add(_now);
-		StackPanel right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
-		_sky.HorizontalAlignment = HorizontalAlignment.Right;
+		StackPanel left = new StackPanel { Children = { _city, _now } };
+		StackPanel right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { _says, _range } };
 		_says.HorizontalAlignment = _range.HorizontalAlignment = HorizontalAlignment.Right;
-		_says.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
-		_sky.Width = _sky.Height = Size == "L" ? 34.0 : 26.0;
-		right.Children.Add(_sky);
-		right.Children.Add(_says);
-		right.Children.Add(_range);
+		_sky.Width = _sky.Height = Size == "L" ? 44.0 : Tone.Eleven ? 32.0 : 34.0;
+		DockPanel sign = new DockPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0.0, Tone.Eleven ? 4.0 : 6.0, 0.0, 0.0), Children = { To(Put(_sky, 10.0), Dock.Right), right } };
+		right.VerticalAlignment = VerticalAlignment.Center;
 		head.Children.Add(left);
-		head.Children.Add(right);
-		DockPanel.SetDock(head, Dock.Top);
-		all.Children.Add(head);
-		_days = Size == "L" ? new System.Windows.Controls.Primitives.UniformGrid { Columns = 1, Margin = new Thickness(0.0, 10.0, 0.0, 0.0) } : new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-8.0, 0.0, -8.0, 0.0) };
+		head.Children.Add(sign);
+		all.Children.Add(To(head, Dock.Top));
+		_days = Size == "L" ? new UniformGrid { Columns = 1, Margin = new Thickness(0.0, 8.0, 0.0, 0.0) } : new UniformGrid { Rows = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-8.0, 0.0, -8.0, 0.0) };
 		all.Children.Add(_days);
 		return all;
 	}
@@ -813,15 +505,36 @@ internal sealed class WeatherView : WidgetView
 			_now!.Text = "–";
 			_says!.Text = "Looking for the weather";
 			_range!.Text = "";
+			Aside(Tone.Eleven ? City : "");
 			return;
 		}
 		bool f = !Sample && string.Equals(SettingsStore.FastSnapshot.WeatherUnits, "F", StringComparison.OrdinalIgnoreCase);
-		_city.Text = string.IsNullOrWhiteSpace(r.City) ? City : r.City;
+		DateTime day = Sample ? new DateTime(2026, 12, 27) : DateTime.Today;
+		bool night = !Sample && r.SunriseLocal is DateTimeOffset up && r.SunsetLocal is DateTimeOffset down && (DateTime.Now.TimeOfDay < up.TimeOfDay || DateTime.Now.TimeOfDay > down.TimeOfDay);
+		string key = string.Join("|", r.City, Deg(r.TempC, f), r.Description, r.HiC, r.LoC, r.ConditionKey, night, day.Day, string.Join(";", (r.Days ?? Array.Empty<WeatherService.Day>()).Select(d => d.Date.Day + d.Key + Deg(d.Hi, f) + Deg(d.Lo, f))));
+		if (key == _shown)
+		{
+			return;
+		}
+		bool first = _shown.Length == 0;
+		_shown = key;
+		if (first)
+		{
+			Fill(r, f, day, night);
+		}
+		else
+		{
+			Change(delegate { Fill(r, f, day, night); });
+		}
+	}
+
+	private void Fill(WeatherService.Result r, bool f, DateTime day, bool night)
+	{
+		_city!.Text = string.IsNullOrWhiteSpace(r.City) ? City : r.City;
+		Aside(Tone.Eleven ? _city.Text : "");
 		_now!.Text = Deg(r.TempC, f);
 		_says!.Text = r.Description;
 		_range!.Text = r.HiC is double hi && r.LoC is double lo ? "↑ " + Deg(hi, f) + "  ↓ " + Deg(lo, f) : "";
-		DateTime day = Sample ? new DateTime(2026, 12, 27) : DateTime.Today;
-		bool night = !Sample && r.SunriseLocal is DateTimeOffset up && r.SunsetLocal is DateTimeOffset down && (DateTime.Now.TimeOfDay < up.TimeOfDay || DateTime.Now.TimeOfDay > down.TimeOfDay);
 		_sky!.Show(r.ConditionKey, night);
 		if (_days == null)
 		{
@@ -833,27 +546,26 @@ internal sealed class WeatherView : WidgetView
 		foreach (WeatherService.Day d in ahead)
 		{
 			string name = d.Date == day ? "Today" : Cap(d.Date.ToString("ddd", Local)).TrimEnd('.');
-			WidgetSky sky = new WidgetSky { Tone = Tone, Width = 22.0, Height = 22.0 };
+			WidgetSky sky = new WidgetSky { Tone = Tone, Width = 21.0, Height = 21.0 };
 			sky.Show(d.Key, false);
 			if (Size == "M")
 			{
 				StackPanel c = new StackPanel();
-				c.Children.Add(Text(name, 11.0, Tone.Ink2, FontWeights.SemiBold, HorizontalAlignment.Center));
-				sky.Margin = new Thickness(0.0, 3.0, 0.0, 3.0);
-				c.Children.Add(sky);
-				TextBlock both = Text(Deg(d.Hi, f), 12.0, weight: FontWeights.SemiBold, at: HorizontalAlignment.Center);
+				c.Children.Add(Text(name, 11.0, Tone.Ink2, at: HorizontalAlignment.Center));
+				c.Children.Add(Put(sky, 0.0, 2.0, 0.0, 2.0));
+				TextBlock both = Text(Deg(d.Hi, f), 12.0, weight: Strong, at: HorizontalAlignment.Center);
 				both.Inlines.Add(new System.Windows.Documents.Run(" " + Deg(d.Lo, f)) { Foreground = Tone.Ink2, FontWeight = FontWeights.Normal });
 				c.Children.Add(both);
 				_days.Children.Add(c);
 				continue;
 			}
 			Grid row = new Grid { VerticalAlignment = VerticalAlignment.Center };
-			foreach (double w in new[] { 62.0, 34.0, 38.0, 0.0, 38.0 })
+			foreach (double w in new[] { 58.0, 34.0, 38.0, 0.0, 36.0 })
 			{
 				row.ColumnDefinitions.Add(new ColumnDefinition { Width = w == 0.0 ? new GridLength(1.0, GridUnitType.Star) : new GridLength(w) });
 			}
-			TextBlock when = Text(name, 13.5, weight: FontWeights.SemiBold), low = Text(Deg(d.Lo, f), 13.5, Tone.Ink2, at: HorizontalAlignment.Right), high = Text(Deg(d.Hi, f), 13.5, weight: FontWeights.SemiBold, at: HorizontalAlignment.Right);
-			WidgetBar bar = new WidgetBar { Tone = Tone, Height = 5.0, From = (d.Lo - least) / (most - least), To = (d.Hi - least) / (most - least), Margin = new Thickness(10.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
+			TextBlock when = Text(name, Tone.Normal, weight: Strong), low = Even(Text(Deg(d.Lo, f), Tone.Normal, Tone.Ink2, at: HorizontalAlignment.Right)), high = Even(Text(Deg(d.Hi, f), Tone.Normal, weight: Strong, at: HorizontalAlignment.Right));
+			WidgetBar bar = new WidgetBar { Tone = Tone, Height = Tone.Seven ? 8.0 : 5.0, From = (d.Lo - least) / (most - least), To = (d.Hi - least) / (most - least), Margin = new Thickness(10.0, 0.0, 0.0, 0.0) };
 			FrameworkElement[] cells = { when, sky, low, bar, high };
 			for (int i = 0; i < cells.Length; i++)
 			{
@@ -904,73 +616,117 @@ internal sealed class SystemView : WidgetView
 
 	private WidgetRing? _cpu, _ram, _disk;
 
-	private TextBlock? _down, _up, _on;
+	private WidgetGraph? _graph;
+
+	private TextBlock? _down, _up, _on, _room;
 
 	internal override bool OnlyWhenSeen => true;
+
+	private WidgetRing Ring(string label, double wide, double high) => new WidgetRing { Tone = Tone, Label = label, Width = wide, Height = high };
+
+	private static string Drive => Path.GetPathRoot(Environment.SystemDirectory)!.TrimEnd('\\');
 
 	internal override FrameworkElement Build()
 	{
 		_disk = null;
-		_on = null;
-		double side = Size == "S" ? 62.0 : Size == "M" ? 84.0 : 92.0;
-		_cpu = Ring("CPU", side);
-		_ram = Ring("Memory", side);
-		_down = Text("", 12.5, Tone.Ink2);
-		_up = Text("", 12.5, Tone.Ink2);
+		_graph = null;
+		_on = _room = null;
+		_down = Text("", Tone.Small + 1.0, Tone.Ink2);
+		_up = Text("", Tone.Small + 1.0, Tone.Ink2);
+		double w = Room.Width, h = Room.Height;
+		if (Tone.Shape == WidgetShape.Gauges)
+		{
+			return Object(w, h);
+		}
 		if (Size == "S")
 		{
-			_ram.Label = "RAM";
-			StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-			System.Windows.Controls.Primitives.UniformGrid two = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(10.0, 0.0, 10.0, 10.0) };
-			two.Children.Add(_cpu);
-			two.Children.Add(_ram);
-			s.Children.Add(two);
-			_down.Margin = _up.Margin = new Thickness(20.0, 0.0, 0.0, 0.0);
-			s.Children.Add(_down);
-			s.Children.Add(_up);
-			return s;
+			if (Tone.Tiles)
+			{
+				_cpu = Ring("Processor", w, 50.0);
+				_ram = Ring("Memory", w, 50.0);
+				return new StackPanel { Children = { _cpu, Put(_ram, 0.0, 12.0) } };
+			}
+			double side = Math.Min(62.0, (w - 8.0) / 2.0);
+			_cpu = Ring("CPU", side, side);
+			_ram = Ring("RAM", side, side);
+			Grid two = new Grid { Children = { Put(_cpu, across: HorizontalAlignment.Left), Put(_ram, across: HorizontalAlignment.Right) } };
+			return new DockPanel { LastChildFill = false, Children = { To(two, Dock.Top), To(_up, Dock.Bottom), To(_down, Dock.Bottom) } };
 		}
-		_disk = Ring(Path.GetPathRoot(Environment.SystemDirectory)!.TrimEnd('\\'), side);
-		System.Windows.Controls.Primitives.UniformGrid three = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 };
-		three.Children.Add(_cpu);
-		three.Children.Add(_ram);
-		three.Children.Add(_disk);
-		DockPanel all = new DockPanel { Margin = new Thickness(14.0, Size == "M" ? 16.0 : 22.0, 14.0, 14.0) };
-		DockPanel.SetDock(three, Dock.Top);
-		all.Children.Add(three);
+		double one = Tone.Tiles ? (w - 32.0) / 3.0 : Math.Min(92.0, Size == "M" ? h - 26.0 : 92.0), high = Tone.Tiles ? 82.0 : one;
+		_cpu = Ring(Tone.Tiles ? "Processor" : "CPU", one, high);
+		_ram = Ring("Memory", one, high);
+		_disk = Ring(Drive, one, high);
+		Grid three = new Grid { Children = { Put(_cpu, across: HorizontalAlignment.Left), Put(_ram, across: HorizontalAlignment.Center), Put(_disk, across: HorizontalAlignment.Right) } };
 		if (Size == "M")
 		{
-			System.Windows.Controls.Primitives.UniformGrid net = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0.0, 0.0, 0.0, 2.0) };
-			_down.HorizontalAlignment = _up.HorizontalAlignment = HorizontalAlignment.Center;
-			net.Children.Add(_down);
-			net.Children.Add(_up);
-			all.Children.Add(net);
-			return all;
+			Grid net = new Grid { VerticalAlignment = VerticalAlignment.Bottom };
+			StackPanel line = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = Tone.Tiles ? HorizontalAlignment.Left : HorizontalAlignment.Center, Children = { _down, Put(_up, 20.0) } };
+			net.Children.Add(line);
+			return new DockPanel { Children = { To(three, Dock.Top), net } };
 		}
-		StackPanel rows = new StackPanel { Margin = new Thickness(8.0, 22.0, 8.0, 0.0) };
-		_on = Text("", 13.5, Tone.Ink, FontWeights.SemiBold);
-		_down.FontSize = _up.FontSize = 13.5;
-		_down.Foreground = _up.Foreground = Tone.Ink;
-		_down.FontWeight = _up.FontWeight = FontWeights.SemiBold;
-		rows.Children.Add(Row("Download", _down));
-		rows.Children.Add(Row("Upload", _up));
-		rows.Children.Add(Row("On for", _on));
-		rows.Children.Add(Row("Processor", Text(ProcessorName(), 13.5, Tone.Ink, FontWeights.SemiBold)));
-		all.Children.Add(rows);
-		return all;
+		return new DockPanel { Children = { To(three, Dock.Top), To(Facts(30.0), Dock.Bottom), Put(_graph = Graph(), 0.0, 12.0, 0.0, 6.0) } };
 	}
 
-	private FrameworkElement Row(string name, TextBlock value)
+	private WidgetGraph Graph()
 	{
-		DockPanel d = new DockPanel { Height = 36.0 };
-		TextBlock n = Text(name, 13.5, Tone.Ink2);
-		n.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
-		value.HorizontalAlignment = HorizontalAlignment.Right;
-		value.Margin = new Thickness(16.0, 0.0, 0.0, 0.0);
-		DockPanel.SetDock(n, Dock.Left);
-		d.Children.Add(n);
-		d.Children.Add(value);
-		return new Border { BorderBrush = Tone.Lift2, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Child = d };
+		WidgetGraph g = new WidgetGraph(60) { Tone = Tone };
+		g.ToolTip = "Processor, the last two minutes";
+		if (Sample)
+		{
+			Random r = new Random(7);
+			double v = 0.2;
+			g.Set(Enumerable.Range(0, 60).Select(i => v = Math.Clamp(v + (r.NextDouble() - 0.5) * 0.22 + (0.26 - v) * 0.2, 0.03, 0.9)));
+		}
+		return g;
+	}
+
+	private StackPanel Facts(double high)
+	{
+		foreach (TextBlock t in new[] { _down!, _up! })
+		{
+			(t.FontSize, t.Foreground, t.FontWeight) = (Tone.Normal, Tone.Ink, Strong);
+		}
+		_on = Text("", Tone.Normal, weight: Strong);
+		StackPanel rows = new StackPanel();
+		foreach ((string name, TextBlock value) in new[] { ("Download", _down!), ("Upload", _up!), ("On for", _on), ("Processor", Text(ProcessorName(), Tone.Normal, weight: Strong)) })
+		{
+			FrameworkElement f = Fact(name, value);
+			f.Height = high;
+			rows.Children.Add(f);
+		}
+		return rows;
+	}
+
+	// Windows 7: two gauges of metal, the one for the processor the larger; what else there is stands on glass behind them.
+	private FrameworkElement Object(double w, double h)
+	{
+		Grid g = new Grid();
+		WidgetPlate plate = new WidgetPlate { Tone = Tone };
+		if (Size == "S")
+		{
+			g.Children.Add(Put(_ram = Ring("RAM", 86.0, 86.0), down: VerticalAlignment.Top, across: HorizontalAlignment.Right));
+			g.Children.Add(Put(_cpu = Ring("CPU", 116.0, 116.0), down: VerticalAlignment.Bottom, across: HorizontalAlignment.Left));
+			return g;
+		}
+		if (Size == "M")
+		{
+			g.Children.Add(Put(plate, 76.0, 20.0, 0.0, 14.0));
+			g.Children.Add(Put(_ram = Ring("Memory", 112.0, 112.0), 128.0, down: VerticalAlignment.Center, across: HorizontalAlignment.Left));
+			g.Children.Add(Put(_cpu = Ring("CPU", 152.0, 152.0), down: VerticalAlignment.Center, across: HorizontalAlignment.Left));
+			_room = Text("", Tone.Small, Tone.Ink2);
+			_down!.FontSize = _up!.FontSize = Tone.Small;
+			StackPanel side = new StackPanel { Width = w - 248.0, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Children = { _down, Put(_up, 0.0, 6.0), Put(_room, 0.0, 6.0) } };
+			g.Children.Add(side);
+			return g;
+		}
+		g.Children.Add(Put(plate, 0.0, 84.0));
+		g.Children.Add(Put(_cpu = Ring("CPU", 168.0, 168.0), 10.0, down: VerticalAlignment.Top, across: HorizontalAlignment.Left));
+		g.Children.Add(Put(_ram = Ring("Memory", 136.0, 136.0), 0.0, 22.0, 12.0, down: VerticalAlignment.Top, across: HorizontalAlignment.Right));
+		StackPanel facts = Facts(27.0);
+		((Border)facts.Children[0]).BorderThickness = default;
+		DockPanel low = new DockPanel { Margin = new Thickness(Tone.Edge, 174.0, Tone.Edge, 8.0), Children = { To(facts, Dock.Bottom), Put(_graph = Graph(), 0.0, 0.0, 0.0, 4.0) } };
+		g.Children.Add(low);
+		return g;
 	}
 
 	private string ProcessorName()
@@ -993,9 +749,6 @@ internal sealed class SystemView : WidgetView
 			return Environment.ProcessorCount + " threads";
 		}
 	}
-
-	private WidgetRing Ring(string label, double side) => new WidgetRing { Tone = Tone, Label = label, Width = side, Height = side };
-
 	internal override void Refresh()
 	{
 		if (Sample)
@@ -1004,6 +757,7 @@ internal sealed class SystemView : WidgetView
 			return;
 		}
 		Show(Meter.CpuPercent / 100.0, Meter.RamPercent / 100.0, _full, Meter.DownBytesPerSec, Meter.UpBytesPerSec);
+		_graph?.Add(Meter.CpuPercent / 100.0);
 		long now = Environment.TickCount64;
 		if (now - _measured < 1500 || Interlocked.Exchange(ref _measuring, 1) != 0)
 		{
@@ -1044,6 +798,10 @@ internal sealed class SystemView : WidgetView
 		if (_disk != null)
 		{
 			_disk.Share = disk;
+		}
+		if (_room != null)
+		{
+			_room.Text = Drive + " " + Math.Round(disk * 100.0).ToString("0", CultureInfo.InvariantCulture) + "% full";
 		}
 		_down!.Text = (_on != null ? "" : "↓ ") + PerfMonitor.Rate(down);
 		_up!.Text = (_on != null ? "" : "↑ ") + PerfMonitor.Rate(up);
@@ -1121,40 +879,38 @@ internal sealed class DrivesView : WidgetView
 		if (Size == "S")
 		{
 			Drive d = drives.FirstOrDefault(x => x.Letter == Item.Get("drive"), drives[0]);
-			StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-			s.Children.Add(new WidgetRing { Tone = Tone, Label = d.Letter, Share = 1.0 - (double)d.Free / d.All, Width = 92.0, Height = 92.0 });
-			TextBlock free = Text(Space(d.Free) + " free", 12.5, Tone.Ink2, at: HorizontalAlignment.Center);
-			free.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
-			s.Children.Add(free);
-			_host.Children.Add(Click(s, d.Letter));
+			double share = 1.0 - (double)d.Free / d.All, side = Math.Min(104.0, Room.Height - 26.0);
+			StackPanel s = new StackPanel { VerticalAlignment = Tone.Tiles ? VerticalAlignment.Top : VerticalAlignment.Center };
+			WidgetRing ring = new WidgetRing { Tone = Tone, Label = Tone.Tiles ? d.Letter + " " + d.Name : d.Letter, Share = share, Height = side, Width = Tone.Tiles ? Room.Width : side };
+			s.Children.Add(Tone.Tiles ? Put(ring, 0.0, -10.0) : ring);
+			s.Children.Add(Put(Text(Space(d.Free) + " free", Tone.Small + 1.0, Tone.Ink2, at: Tone.Tiles ? HorizontalAlignment.Left : HorizontalAlignment.Center), 0.0, 6.0));
+			_host.Children.Add(Open(s, d));
 			return;
 		}
-		System.Windows.Controls.Primitives.UniformGrid list = new System.Windows.Controls.Primitives.UniformGrid { Columns = 1, Margin = new Thickness(18.0, 10.0, 18.0, 10.0), VerticalAlignment = Size == "L" && drives.Length < 6 ? VerticalAlignment.Top : VerticalAlignment.Stretch };
-		foreach (Drive d in drives.Take(Size == "L" ? 7 : 3))
+		int room = Size == "L" ? Math.Clamp(drives.Length, 3, 6) : 3;
+		double high = Room.Height / room;
+		bool more = high > 66.0;   // room to say how much is used
+		UniformGrid list = Rows(drives.Take(room).Select(d =>
 		{
-			DockPanel row = new DockPanel();
-			TextBlock name = Text(d.Letter + "  " + d.Name, 13.0, weight: FontWeights.SemiBold), free = Text(Space(d.Free) + " free", 12.5, Tone.Ink2);
-			free.HorizontalAlignment = HorizontalAlignment.Right;
-			DockPanel.SetDock(free, Dock.Right);
-			row.Children.Add(free);
-			row.Children.Add(name);
 			double full = 1.0 - (double)d.Free / d.All;
-			StackPanel two = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, Size == "L" ? 5.0 : 0.0, 0.0, Size == "L" ? 5.0 : 0.0) };
-			two.Children.Add(row);
-			two.Children.Add(new WidgetBar { Tone = Tone, Height = 6.0, To = full, Ink = full >= 0.9 ? Full : null, Margin = new Thickness(0.0, 6.0, 0.0, 0.0) });
-			list.Children.Add(Click(two, d.Letter));
-		}
+			DockPanel row = new DockPanel { Children = { To(Even(Text(Space(d.Free) + " free", Tone.Small + 1.0, Tone.Ink2)), Dock.Right), Text(d.Letter + "  " + d.Name, Tone.Normal, weight: Strong) } };
+			StackPanel two = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { row, Put(new WidgetBar { Tone = Tone, Height = Tone.Seven ? 11.0 : Tone.Mac ? 6.0 : 4.0, To = full, Ink = full >= 0.9 ? Tone.Hot : null }, 0.0, high > 42.0 ? 7.0 : 4.0) } };
+			if (more)
+			{
+				two.Children.Add(Put(Text(Space(d.All - d.Free) + " of " + Space(d.All) + " used", Tone.Small + 1.0, Tone.Ink2), 0.0, 6.0));
+			}
+			return (UIElement)Open(two, d);
+		}), room);
 		_host.Children.Add(list);
 	}
 
-	private static readonly Brush Full = WidgetTone.B(Color.FromRgb(0xE0, 0x6C, 0x55));
-
-	private FrameworkElement Click(FrameworkElement inner, string letter)
+	private FrameworkElement Open(FrameworkElement inner, Drive d) => Press(inner, "Open " + d.Letter, delegate
 	{
-		Border b = new Border { Background = Look.HitOnly, Child = inner, ToolTip = "Open " + letter };
-		b.MouseLeftButtonUp += delegate { ShellLaunch.Run(delegate { AppLauncher.TryLaunch(letter + "\\", null, null, false, out _); }); };
-		return b;
-	}
+		if (!Sample)
+		{
+			ShellLaunch.Run(delegate { AppLauncher.TryLaunch(d.Letter + "\\", null, null, false, out _); });
+		}
+	}, back: null);
 
 	internal override long Next(long now) => now + 60000;
 
@@ -1189,7 +945,7 @@ internal sealed class AppsView : WidgetView
 
 	private readonly List<(string? Key, UIElement Dot)> _dots = new List<(string?, UIElement)>();
 
-	private int Room => Size == "L" ? 16 : Size == "M" ? 8 : 4;
+	private int Most => Size == "L" ? 16 : Size == "M" ? 8 : 4;
 
 	// The user's own choice, or null: the ones in use at this hour.
 	private List<PinnedApp>? Own()
@@ -1264,7 +1020,7 @@ internal sealed class AppsView : WidgetView
 				.Select(x => new PinnedApp { Name = x.Item1, LaunchPath = Path.Combine(win, x.Item2), ExePath = Path.Combine(win, x.Item2) }).Where(x => File.Exists(x.LaunchPath)).ToList());
 			return;
 		}
-		Show((Own() ?? Automatic(Room)).Take(Room).ToList());
+		Show((Own() ?? Automatic(Most)).Take(Most).ToList());
 		foreach ((string? key, UIElement dot) in _dots)
 		{
 			dot.Visibility = key != null && Habits.IsOpen(key) ? Visibility.Visible : Visibility.Hidden;
@@ -1283,25 +1039,32 @@ internal sealed class AppsView : WidgetView
 		_dots.Clear();
 		if (apps.Count == 0)
 		{
-			TextBlock t = Text("Drop an app here", 13.0, Tone.Ink2, at: HorizontalAlignment.Center);
-			t.VerticalAlignment = VerticalAlignment.Center;
-			_host.Children.Add(t);
+			_host.Children.Add(Empty(0xE71D, "Drop an app here"));
 			return;
 		}
 		if (Size == "S" && apps.Count == 1)
 		{
-			_host.Children.Add(Tile(apps[0], 72.0, true, 13.0));
+			_host.Children.Add(Tile(apps[0], 72.0, true));
 			return;
 		}
-		System.Windows.Controls.Primitives.UniformGrid g = new System.Windows.Controls.Primitives.UniformGrid { Columns = Size == "S" ? 2 : 4, Rows = Size == "S" ? 2 : Size == "M" ? 2 : 4, Margin = Size == "S" ? new Thickness(10.0) : new Thickness(8.0, 6.0, 8.0, 4.0) };
-		foreach (PinnedApp a in apps)
+		(int across, int down) = Places(Size, apps.Count);
+		double high = Room.Height / down, side = Math.Min(Size == "S" ? 46.0 : Size == "M" ? 40.0 : down == 2 ? 84.0 : down == 3 ? 58.0 : 44.0, high - (Size == "S" ? 12.0 : 28.0));
+		UniformGrid g = new UniformGrid { Columns = across, Rows = down };
+		foreach (PinnedApp a in apps.Take(Most))
 		{
-			g.Children.Add(Tile(a, Size == "S" ? 46.0 : 40.0, Size != "S", 11.0));
+			g.Children.Add(Tile(a, Math.Floor(side), Size != "S"));
 		}
-		_host.Children.Add(g);
+		_host.Children.Add(Put(g, -4.0, -4.0, -4.0, -4.0));
 	}
 
-	private FrameworkElement Tile(PinnedApp a, double side, bool named, double font)
+	// How many beside and under each other. The large card has as few and as large ones as there are, so it is never half empty.
+	internal static (int Across, int Down) Places(string size, int count)
+	{
+		int n = count <= 4 ? 2 : count <= 9 ? 3 : 4;
+		return size == "L" ? (n, n) : (size == "S" ? 2 : 4, 2);
+	}
+
+	private FrameworkElement Tile(PinnedApp a, double side, bool named)
 	{
 		StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 		Image icon = new Image { Width = side, Height = side, HorizontalAlignment = HorizontalAlignment.Center };
@@ -1310,24 +1073,14 @@ internal sealed class AppsView : WidgetView
 		s.Children.Add(icon);
 		if (named)
 		{
-			TextBlock n = Text(a.Name, font, Tone.Ink, at: HorizontalAlignment.Center);
-			n.Margin = new Thickness(3.0, 3.0, 3.0, 0.0);
-			s.Children.Add(n);
+			s.Children.Add(Put(Text(a.Name, 11.0, at: HorizontalAlignment.Center), 2.0, 2.0, 2.0));
 		}
-		Border dot = new Border { Width = 4.0, Height = 4.0, CornerRadius = new CornerRadius(2.0), Background = Tone.Ink2, Margin = new Thickness(0.0, 2.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Hidden };
-		s.Children.Add(dot);
+		// (open: a small mark under it, where a Mac's dock has it)
+		Border dot = new Border { Width = Tone.Mac ? 4.0 : 14.0, Height = Tone.Mac ? 4.0 : 2.0, CornerRadius = new CornerRadius(Tone.Tiles ? 0.0 : 2.0), Background = Tone.Mac ? Tone.Ink2 : Tone.Accent, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Hidden };
+		s.Children.Add(Put(dot, 0.0, 1.0));
 		string? key = Sample ? null : Habits.KeyFor(a);
 		_dots.Add((key, dot));
-		Border b = new Border { Background = Look.HitOnly, CornerRadius = new CornerRadius(12.0), Child = s, ToolTip = named ? null : a.Name, RenderTransformOrigin = new Point(0.5, 0.5) };
-		System.Windows.Automation.AutomationProperties.SetName(b, a.Name);
-		b.MouseEnter += delegate { b.Background = Tone.Lift; };
-		b.MouseLeave += delegate { b.Background = Look.HitOnly; };
-		b.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
-		{
-			e.Handled = true;
-			Start(a, key);
-		};
-		return b;
+		return Press(s, a.Name, delegate { Start(a, key); }, Tone.Mac ? 12.0 : null, tip: !named);
 	}
 
 	// Its window comes forward when there is one; otherwise it is started.
@@ -1385,8 +1138,8 @@ internal sealed class AppsView : WidgetView
 	internal override void Menu(ContextMenu m)
 	{
 		List<PinnedApp>? own = Own();
-		m.Items.Add(TaskbarContextMenu.Check("Choose by itself, from my use", own == null, delegate(bool on) { Keep(on ? null : Automatic(Room)); }));
-		List<PinnedApp> all = Automatic(Room);
+		m.Items.Add(TaskbarContextMenu.Check("Choose by itself, from my use", own == null, delegate(bool on) { Keep(on ? null : Automatic(Most)); }));
+		List<PinnedApp> all = Automatic(Most);
 		foreach (PinnedApp o in own ?? new List<PinnedApp>())
 		{
 			if (all.All(x => x.LaunchPath != o.LaunchPath || x.Args != o.Args))
@@ -1401,13 +1154,13 @@ internal sealed class AppsView : WidgetView
 				all.Add(p);
 			}
 		}
-		MenuItem[] rows = all.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).Select(p => TaskbarContextMenu.Check(p.Name, (own ?? Automatic(Room)).Any(x => x.LaunchPath == p.LaunchPath && x.Args == p.Args), delegate(bool on)
+		MenuItem[] rows = all.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).Select(p => TaskbarContextMenu.Check(p.Name, (own ?? Automatic(Most)).Any(x => x.LaunchPath == p.LaunchPath && x.Args == p.Args), delegate(bool on)
 		{
-			List<PinnedApp> list = Own() ?? Automatic(Room);
+			List<PinnedApp> list = Own() ?? Automatic(Most);
 			list.RemoveAll(x => x.LaunchPath == p.LaunchPath && x.Args == p.Args);
 			if (on)
 			{
-				if (list.Count >= Room)
+				if (list.Count >= Most)
 				{
 					list.RemoveAt(list.Count - 1);
 				}
@@ -1418,16 +1171,18 @@ internal sealed class AppsView : WidgetView
 		m.Items.Add(TaskbarContextMenu.Sub("Apps", 0xE71D, rows.Cast<object>().ToArray()));
 	}
 
+	internal override bool Drops => true;
+
 	internal override bool Takes(IDataObject data) => ShellDropResolver.CanPin(data);
 
 	internal override void Take(IDataObject data)
 	{
-		List<PinnedApp> list = Own() ?? Automatic(Room);
-		foreach (PinnedApp p in ShellDropResolver.Resolve(data).Take(Room))
+		List<PinnedApp> list = Own() ?? Automatic(Most);
+		foreach (PinnedApp p in ShellDropResolver.Resolve(data).Take(Most))
 		{
 			if (list.All(x => x.LaunchPath != p.LaunchPath || x.Args != p.Args))
 			{
-				if (list.Count >= Room)
+				if (list.Count >= Most)
 				{
 					list.RemoveAt(list.Count - 1);
 				}
@@ -1446,20 +1201,17 @@ internal sealed class NotesView : WidgetView
 
 	private DispatcherTimer? _save;
 
+	internal override bool Titled => true;
+
 	internal override FrameworkElement Build()
 	{
-		DockPanel d = new DockPanel { Margin = new Thickness(16.0, 12.0, 10.0, 10.0) };
-		TextBlock head = Text("Notes", 13.0, Tone.Accent, FontWeights.SemiBold);
-		head.Margin = new Thickness(0.0, 0.0, 0.0, 4.0);
-		DockPanel.SetDock(head, Dock.Top);
-		d.Children.Add(head);
 		string text = Sample ? "Call Maria about Sunday\nMilk, coffee, bread\nVideo at 18:30" : Item.Get("text") ?? "";
+		double size = Tone.Shape == WidgetShape.Note ? 13.0 : 14.0;
 		if (Sample)
 		{
-			TextBlock still = Text(text, 14.0);
+			TextBlock still = Text(text, size);
 			still.TextWrapping = TextWrapping.Wrap;
-			d.Children.Add(still);
-			return d;
+			return new Border { ClipToBounds = true, Child = still };
 		}
 		FrameworkElementFactory inner = new FrameworkElementFactory(typeof(ScrollViewer)) { Name = "PART_ContentHost" };
 		_text = new TextBox
@@ -1473,10 +1225,12 @@ internal sealed class NotesView : WidgetView
 			Foreground = Tone.Ink,
 			CaretBrush = Tone.Ink,
 			SelectionBrush = Tone.Accent,
-			FontSize = 14.0,
+			FontFamily = Tone.Words,
+			FontSize = size,
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			ContextMenu = null,
-			MaxLength = 20000
+			MaxLength = 20000,
+			Margin = new Thickness(-2.0, 0.0, -6.0, 0.0)
 		};
 		System.Windows.Automation.AutomationProperties.SetName(_text, "Notes");
 		_text.PreviewMouseDown += delegate
@@ -1491,17 +1245,12 @@ internal sealed class NotesView : WidgetView
 			_save.Stop();
 			_save.Start();
 		};
-		TextBlock hint = Text("Click to write", 14.0, Tone.Ink2);
+		TextBlock hint = Text("Click to write", size, Tone.Ink2);
 		hint.IsHitTestVisible = false;
-		hint.Margin = new Thickness(2.0, 0.0, 0.0, 0.0);
 		hint.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 		_text.GotKeyboardFocus += delegate { hint.Visibility = Visibility.Collapsed; };
 		_text.LostKeyboardFocus += delegate { hint.Visibility = _text.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
-		Grid g = new Grid();
-		g.Children.Add(hint);
-		g.Children.Add(_text);
-		d.Children.Add(g);
-		return d;
+		return new Grid { Children = { hint, _text } };
 	}
 
 	private DispatcherTimer Later()
@@ -1531,7 +1280,19 @@ internal sealed class PhotoView : WidgetView
 {
 	private Grid? _host;
 
-	internal override FrameworkElement Build() => _host = new Grid { Background = Look.HitOnly };
+	internal override bool Bleeds => true;
+
+	internal override bool Drops => true;
+
+	internal override FrameworkElement Build()
+	{
+		_host = new Grid { Background = Look.HitOnly };
+		if (Tone.Eleven)
+		{
+			_host.Clip = new RectangleGeometry(new Rect(0.0, 0.0, Room.Width, Room.Height), Tone.Inner, Tone.Inner);
+		}
+		return _host;
+	}
 
 	internal override void Refresh()
 	{
@@ -1543,17 +1304,10 @@ internal sealed class PhotoView : WidgetView
 		string? path = Sample ? TaskbarTheme.DiagnosticsWallpaperPath : Item.Get("path");
 		if (path == null)
 		{
-			StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-			s.Children.Add(new TextBlock { Text = ((char)0xE91B).ToString(), FontFamily = Symbols, FontSize = 30.0, Foreground = Tone.Ink2, HorizontalAlignment = HorizontalAlignment.Center });
-			TextBlock t = Text("Choose a picture", 13.0, Tone.Ink2, at: HorizontalAlignment.Center);
-			t.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
-			s.Children.Add(t);
-			Border b = new Border { Background = Look.HitOnly, Child = s };
-			b.MouseLeftButtonUp += delegate { Choose(); };
-			_host.Children.Add(b);
+			_host.Children.Add(Put(Empty(0xE91B, "A picture of your own", button: "Choose", click: Choose), Tone.Edge, 0.0, Tone.Edge, Tone.Tiles ? 22.0 : 0.0));
 			return;
 		}
-		(double w, double h) = Widgets.SizeOf(Size);
+		(double w, double h) = (Room.Width, Room.Height);
 		Image into = new Image { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 		RenderOptions.SetBitmapScalingMode(into, BitmapScalingMode.HighQuality);
 		_host.Children.Add(into);
@@ -1579,11 +1333,7 @@ internal sealed class PhotoView : WidgetView
 				into.Source = made;
 				if (made == null && _host != null)
 				{
-					TextBlock gone = Text("The picture is not there any more", 12.5, Tone.Ink2, at: HorizontalAlignment.Center);
-					gone.TextWrapping = TextWrapping.Wrap;
-					gone.VerticalAlignment = VerticalAlignment.Center;
-					gone.Margin = new Thickness(16.0);
-					_host.Children.Add(gone);
+					_host.Children.Add(Put(Empty(0xE91B, "The picture is not there any more", button: "Choose another", click: Choose), Tone.Edge, 0.0, Tone.Edge));
 				}
 			});
 		});

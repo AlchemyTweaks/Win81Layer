@@ -193,6 +193,11 @@ internal class SearchView : WidgetView
 		};
 	}
 
+	// The sign before the field.
+	protected virtual int SignOf => 0xE721;
+
+	private static readonly Brush PaperInk = WidgetTone.B(WidgetTone.Hex(0x1A1A1A)), PaperInk2 = WidgetTone.B(WidgetTone.Hex(0x5E5E5E));
+
 	// What the empty field says.
 	protected virtual string Says => "Search " + Engines[Engine].Name;
 
@@ -232,78 +237,33 @@ internal class SearchView : WidgetView
 		Owner?.EndWriting();
 	}
 
-	internal override FrameworkElement Build()
-	{
-		if (Size == "S")
-		{
-			return Bar();
-		}
-		DockPanel all = new DockPanel { Margin = new Thickness(16.0, 12.0, 16.0, 14.0), LastChildFill = false };
-		FrameworkElement head = Head("Search");
-		DockPanel.SetDock(head, Dock.Top);
-		all.Children.Add(head);
-		FrameworkElement line = Field(42.0, Says);
-		line.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
-		DockPanel.SetDock(line, Dock.Top);
-		all.Children.Add(line);
-		FrameworkElement places = Places(new[] { ("images", "Images", 0xE8B9), ("youtube", "YouTube", 0xE714), ("maps", "Maps", 0xE707) });
-		DockPanel.SetDock(places, Dock.Bottom);
-		all.Children.Add(places);
-		return all;
-	}
+	internal override bool Titled => Size != "S";
 
-	// The card's name and, at the end, the browser it opens in.
-	protected FrameworkElement Head(string says)
-	{
-		Browsers.Browser? b = Chosen;
-		DockPanel head = new DockPanel { LastChildFill = false, Height = 26.0 };
-		TextBlock title = Text(says, 13.0, Tone.Accent, FontWeights.SemiBold);
-		title.VerticalAlignment = VerticalAlignment.Center;
-		head.Children.Add(title);
-		StackPanel who = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8.0, 0.0, 8.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
-		who.Children.Add(Icon(b, 16.0));
-		TextBlock label = Text(b?.Name ?? "Browser", 12.0, Tone.Ink2);
-		label.MaxWidth = 130.0;
-		label.Margin = new Thickness(6.0, 0.0, 6.0, 1.0);
-		label.VerticalAlignment = VerticalAlignment.Center;
-		who.Children.Add(label);
-		who.Children.Add(new TextBlock { Text = "\uE70D", FontFamily = Symbols, FontSize = 8.0, Foreground = Tone.Ink2, VerticalAlignment = VerticalAlignment.Center });
-		Border browser = Press(who, "Choose the browser", ChooseBrowser, 13.0);
-		browser.Margin = new Thickness(0.0, 0.0, 16.0, 0.0);   // (the cross that closes the card comes beside it)
-		DockPanel.SetDock(browser, Dock.Right);
-		head.Children.Add(browser);
-		return head;
-	}
+	internal override FrameworkElement Build() => Size == "S" ? Bar() : Wide(new[] { ("images", "Images", 0xE8B9), ("youtube", "YouTube", 0xE714), ("maps", "Maps", 0xE707) });
 
-	// The three small buttons at the foot.
-	protected FrameworkElement Places(IEnumerable<(string Id, string Says, int Glyph)> buttons)
+	// The medium card: the line to write on, and three places under it.
+	protected FrameworkElement Wide(IEnumerable<(string Id, string Says, int Glyph)> places)
 	{
-		UniformGrid places = new UniformGrid { Rows = 1, Height = 32.0, Margin = new Thickness(-3.0, 0.0, -3.0, 0.0) };
-		foreach ((string id, string says, int glyph) in buttons)
+		double line = Math.Min(44.0, Room.Height * 0.42);
+		UniformGrid three = new UniformGrid { Rows = 1, Margin = new Thickness(-4.0, 12.0, -4.0, 0.0) };
+		foreach ((string id, string says, int glyph) in places)
 		{
-			StackPanel s = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-			s.Children.Add(new TextBlock { Text = ((char)glyph).ToString(), FontFamily = Symbols, FontSize = 13.0, Foreground = Tone.Accent, VerticalAlignment = VerticalAlignment.Center });
-			TextBlock t = Text(says, 12.5);
-			t.Margin = new Thickness(7.0, 0.0, 0.0, 1.0);
-			t.VerticalAlignment = VerticalAlignment.Center;
-			s.Children.Add(t);
-			Border one = Press(s, says, delegate { Go(id); }, 16.0);
-			one.Margin = new Thickness(3.0, 0.0, 3.0, 0.0);
-			places.Children.Add(one);
+			three.Children.Add(Put(Chip(glyph, says, says, delegate { Go(id); }), 4.0, 0.0, 4.0));
 		}
-		return places;
+		return new DockPanel { Children = { To(Field(line, Says, Other(line - 12.0, 18.0), false), Dock.Top), three } };
 	}
 
 	// The small card is the field itself: a line to write on, and the browser it opens in.
-	protected FrameworkElement Bar()
+	protected FrameworkElement Bar() => Field(52.0, Says, Other(36.0, 22.0), true);
+
+	// The browser it opens in; a click chooses another one.
+	private FrameworkElement Other(double side, double icon)
 	{
 		Browsers.Browser? b = Chosen;
-		FrameworkElement icon = Icon(b, 22.0);
-		icon.HorizontalAlignment = HorizontalAlignment.Center;
-		Border browser = Press(icon, b == null ? "Choose the browser" : "Opens in " + b.Name + ". Click for another browser", ChooseBrowser, 18.0);
-		browser.Width = browser.Height = 36.0;
+		FrameworkElement sign = Icon(b, icon), browser = Press(sign, b == null ? "Choose the browser" : "Opens in " + b.Name + ". Click for another browser", ChooseBrowser, Tone.Mac ? side / 2.0 : null);
+		browser.Width = browser.Height = side;
 		browser.Cursor = Cursors.Arrow;
-		return Field(52.0, Says, browser);
+		return browser;
 	}
 
 	internal override double? CrossAt => Size == "S" ? 48.0 : null;
@@ -311,55 +271,59 @@ internal class SearchView : WidgetView
 	// (the arrow stands where the cross would be while something is written)
 	internal override bool Closable => Size != "S" || string.IsNullOrEmpty(_text?.Text);
 
-	private Border Press(UIElement inside, string name, Action click, double round)
-	{
-		Border b = new Border { Background = Look.HitOnly, CornerRadius = new CornerRadius(Look.Premium ? round : 0.0), Child = inside, ToolTip = name };
-		AutomationProperties.SetName(b, name);
-		b.MouseEnter += delegate { b.Background = Tone.Lift; };
-		b.MouseLeave += delegate { b.Background = Look.HitOnly; };
-		b.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
-		{
-			e.Handled = true;
-			click();
-		};
-		return b;
-	}
-
 	private FrameworkElement Icon(Browsers.Browser? b, double side)
 	{
 		if (b == null)
 		{
-			return new TextBlock { Text = "\uE774", FontFamily = Symbols, FontSize = side, Foreground = Tone.Accent, VerticalAlignment = VerticalAlignment.Center };
+			return Glyph(0xE774, side * 0.9, !Tone.Tiles || Tone.Contrast ? null : Size == "S" ? Tone.Ink2 : PaperInk2);
 		}
-		Image i = new Image { Width = side, Height = side, VerticalAlignment = VerticalAlignment.Center };
+		Image i = new Image { Width = side, Height = side, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 		RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality);
 		AppsView.IconLater(new PinnedApp { Name = b.Name, LaunchPath = b.Exe, ExePath = b.Exe }, i, (int)Math.Ceiling(side * 1.5));
 		return i;
 	}
 
-	// With something at its end it is the whole card, which draws the glass; otherwise a field in a card.
-	protected FrameworkElement Field(double high, string says, FrameworkElement? end = null)
+	// Whole: it is the whole card, which draws the body; otherwise a field in a card.
+	protected FrameworkElement Field(double high, string says, FrameworkElement end, bool whole)
 	{
+		// (on a tile of 8.1 one writes on paper)
+		bool paper = Tone.Tiles && !whole && !Tone.Contrast;
+		Brush ink = paper ? PaperInk : Tone.Ink, soft = paper ? PaperInk2 : Tone.Ink2;
+		double font = whole ? 15.0 : 14.0;
 		Grid g = new Grid();
-		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(high * 0.9) });
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Tone.Tiles && whole ? high : Math.Round(high * 0.86)) });
 		g.ColumnDefinitions.Add(new ColumnDefinition());
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		double font = end == null ? 14.0 : 15.0;
-		if (end != null)
+		end.Margin = new Thickness(0.0, 0.0, whole ? 8.0 : 5.0, 0.0);
+		Grid.SetColumn(end, 3);
+		g.Children.Add(end);
+		if (Tone.Tiles && whole && !Tone.Contrast)
 		{
-			end.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
-			Grid.SetColumn(end, 3);
-			g.Children.Add(end);
+			g.Children.Add(new System.Windows.Shapes.Rectangle { Fill = Tone.Sign });
+			g.Children.Add(Glyph(SignOf, 18.0, Tone.OnSign));
 		}
-		g.Children.Add(new TextBlock { Text = "\uE721", FontFamily = Symbols, FontSize = 14.0, Foreground = Tone.Ink2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-		TextBlock hint = Text(says, font, Tone.Ink2);
+		else
+		{
+			g.Children.Add(Glyph(SignOf, whole ? 16.0 : 14.0, paper ? soft : whole ? Tone.Sign : Tone.Ink2));
+		}
+		TextBlock hint = Text(says, font, soft);
 		hint.IsHitTestVisible = false;
 		hint.VerticalAlignment = VerticalAlignment.Center;
-		hint.Margin = new Thickness(2.0, 0.0, 8.0, 1.0);
+		hint.Margin = new Thickness(Tone.Tiles && whole ? 12.0 : 2.0, 0.0, 8.0, 1.0);
 		Grid.SetColumn(hint, 1);
 		g.Children.Add(hint);
-		Border pill = new Border { Height = high, CornerRadius = new CornerRadius(Look.Premium ? high / 2.0 : 0.0), Background = end == null ? Tone.Lift : Look.HitOnly, BorderThickness = new Thickness(1.0), BorderBrush = Brushes.Transparent, Child = g };
+		double round = Tone.Contrast || Tone.Tiles ? 0.0 : whole ? WidgetCard.RadiusFor(Tone, high) : Tone.Mac ? high / 2.0 : Tone.Inner;
+		Brush edge = whole ? Brushes.Transparent : paper ? Brushes.Transparent : Tone.Eleven || Tone.Seven || Tone.Contrast ? Tone.Line : Brushes.Transparent;
+		// Windows 11 marks the line one writes on at its foot, the others all around
+		System.Windows.Shapes.Rectangle foot = new System.Windows.Shapes.Rectangle { Height = 2.0, Fill = Tone.Accent, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0.0, IsHitTestVisible = false };
+		Grid.SetColumnSpan(foot, 4);
+		g.Children.Add(foot);
+		if (Tone.Eleven)
+		{
+			g.Clip = new RectangleGeometry(new Rect(0.0, 0.0, (whole ? Widgets.SizeOf(Size, WidgetKind.Find("search")).W : Room.Width) - 2.0, high - 2.0), Math.Max(0.0, round - 1.0), Math.Max(0.0, round - 1.0));
+		}
+		Border pill = new Border { Height = high, CornerRadius = new CornerRadius(round), Background = whole ? Look.HitOnly : paper ? Brushes.White : Tone.Lift, BorderThickness = new Thickness(1.0), BorderBrush = edge, Child = g };
 		if (Sample)
 		{
 			return pill;
@@ -370,20 +334,22 @@ internal class SearchView : WidgetView
 			Template = new ControlTemplate(typeof(TextBox)) { VisualTree = inner },
 			Background = Look.HitOnly,
 			BorderThickness = default,
-			Foreground = Tone.Ink,
-			CaretBrush = Tone.Ink,
-			SelectionBrush = Tone.Accent,
+			Foreground = ink,
+			CaretBrush = ink,
+			SelectionBrush = paper ? PaperInk2 : Tone.Accent,
+			FontFamily = Tone.Words,
 			FontSize = font,
 			IsHitTestVisible = false,
 			VerticalAlignment = VerticalAlignment.Center,
-			Margin = new Thickness(0.0, 0.0, 6.0, 1.0),
+			Margin = new Thickness(Tone.Tiles && whole ? 10.0 : 0.0, 0.0, 6.0, 1.0),
 			ContextMenu = null,
 			MaxLength = 1500
 		};
 		AutomationProperties.SetName(text, says);
 		Grid.SetColumn(text, 1);
 		g.Children.Add(text);
-		Button go = Round(0xE72A, Math.Min(32.0, high - 10.0), "Go", delegate { Go(); }, 12.0);
+		Button go = Round(0xE72A, Math.Min(32.0, high - 10.0), "Go", delegate { Go(); }, 12.0, plain: Tone.Tiles);
+		((TextBlock)go.Content).Foreground = ink;
 		go.Margin = new Thickness(0.0, 0.0, 5.0, 0.0);
 		go.Visibility = Visibility.Collapsed;
 		Grid.SetColumn(go, 2);
@@ -404,10 +370,21 @@ internal class SearchView : WidgetView
 			go.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
 			Owner?.CrossAgain();
 		};
-		text.GotKeyboardFocus += delegate { pill.BorderBrush = Tone.Accent; };
+		text.GotKeyboardFocus += delegate
+		{
+			if (Tone.Eleven)
+			{
+				foot.Opacity = 1.0;
+			}
+			else
+			{
+				pill.BorderBrush = Tone.Accent;
+			}
+		};
 		text.LostKeyboardFocus += delegate
 		{
-			pill.BorderBrush = Brushes.Transparent;
+			pill.BorderBrush = edge;
+			foot.Opacity = 0.0;
 			text.IsHitTestVisible = false;
 		};
 		text.KeyDown += delegate(object sender, KeyEventArgs e)

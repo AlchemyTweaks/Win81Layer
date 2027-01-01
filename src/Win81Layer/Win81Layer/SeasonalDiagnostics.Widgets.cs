@@ -151,49 +151,41 @@ internal static partial class SeasonalDiagnostics
 			BitmapSource? glass = GlassBack.ForDesktop(screen, tone.Body, GlassBack.GlassId, scene);
 			double glassMs = sw.Elapsed.TotalMilliseconds;
 			Check("glass-" + (tone.IsDark ? "dark" : "light"), glass is { PixelWidth: 240, PixelHeight: 135, IsFrozen: true }, $"{glassMs:0} ms, {glass?.PixelWidth}x{glass?.PixelHeight}");
-			foreach ((string part, string[] kinds) in new[] { ("a", new[] { "clock", "calendar", "weather" }), ("b", new[] { "music", "apps", "system" }), ("c", new[] { "drives", "notes", "photo" }), ("d", new[] { "github", "linear", "slack" }), ("e", new[] { "news", "map", "search" }), ("f", new[] { "slack", "slack", "slack" }), ("g", new[] { "slack", "slack" }), ("h", new[] { "claude", "drive", "sites" }), ("i", new[] { "focus", "world", "countdown" }), ("j", new[] { "battery", "chatgpt" }) })
+		}
+		WidgetDiagnostics.Sheets(outDir, scene, LoadPng(scene), SavePng, Overflow, Check);
+		// what Slack's card says without a message, in each of its five cases
+		StyleKind usual = StyleKind.Mac;
+		Canvas quiet = new Canvas { Width = 5.0 * 352.0 + 12.0, Height = 364.0, Background = Brushes.DimGray };
+		for (int i = 0; i < pulses.Length; i++)
+		{
+			WidgetDiagnostics.Dress((StyleKind)(i % 4), i % 2 == 0);
+			WidgetPulse.Qa = pulses[i];
+			foreach ((string size, double y) in new[] { ("S", 8.0), ("M", 184.0) })
 			{
-				Canvas desk = new Canvas { Width = 1920.0, Height = 1080.0, Background = new ImageBrush(LoadPng(scene)) };
-				double left = 60.0;
-				int turn = part == "g" ? 3 : 0;
-				foreach (string kind in kinds)
+				WidgetCard card = WidgetGallery.Card(WidgetKind.Find("slack")!, size, WidgetTone.Now());
+				Canvas.SetLeft(card, 2.0 + i * 352.0);
+				Canvas.SetTop(card, y - WidgetCard.Shade);
+				quiet.Children.Add(card);
+				(double w, double h) = Widgets.SizeOf(size);
+				card.Measure(new Size(card.Width, card.Height));
+				card.Arrange(new Rect(0.0, 0.0, card.Width, card.Height));
+				card.UpdateLayout();
+				if (Overflow(card, w, h) is string over)
 				{
-					WidgetPulse.Qa = part is "f" or "g" ? pulses[turn++] : null;
-					WidgetKind k = WidgetKind.Find(kind)!;
-					foreach ((string size, double x, double y) in new[] { ("S", 0.0, 0.0), ("M", 0.0, 176.0), ("L", 0.0, 352.0) }.Where(z => k.Sizes.Contains(z.Item1)))
-					{
-						(double w, double h) = Widgets.SizeOf(size, k);
-						sw.Restart();
-						WidgetView v = k.Make();
-						v.Item = new WidgetItem { Kind = kind, Size = size };
-						v.Tone = tone;
-						v.Sample = true;
-						FrameworkElement body = v.Build();
-						v.Refresh();
-						WidgetCard card = new WidgetCard(tone) { Width = w + 2.0 * WidgetCard.Shade, Height = h + 2.0 * WidgetCard.Shade, Child = body };
-						Rect at = new Rect(left + x, 100.0 + y, w, h);
-						card.SetGlass(glass, new Rect(at.X / 8.0, at.Y / 8.0, w / 8.0, h / 8.0));
-						Canvas.SetLeft(card, at.X - WidgetCard.Shade);
-						Canvas.SetTop(card, at.Y - WidgetCard.Shade);
-						desk.Children.Add(card);
-						desk.Measure(new Size(1920.0, 1080.0));
-						desk.Arrange(new Rect(0.0, 0.0, 1920.0, 1080.0));
-						desk.UpdateLayout();
-						string? over = Overflow(card, w, h);
-						if (over != null)
-						{
-							wrong.Add(kind + " " + size + ": " + over);
-						}
-					}
-					left += 480.0;
+					wrong.Add($"slack {i} {size}: {over}");
 				}
-				RenderTargetBitmap shot = new RenderTargetBitmap(1920, 1080, 96.0, 96.0, PixelFormats.Pbgra32);
-				shot.Render(desk);
-				SavePng(new CroppedBitmap(shot, new Int32Rect(0, 60, 1500, 860)), Path.Combine(outDir, "cards-" + part + (tone.IsDark ? "-dark.png" : "-light.png")));
 			}
 		}
 		WidgetPulse.Qa = null;
-		Check("cards-fit", wrong.Count == 0, string.Join(" | ", wrong));
+		quiet.Measure(new Size(quiet.Width, quiet.Height));
+		quiet.Arrange(new Rect(0.0, 0.0, quiet.Width, quiet.Height));
+		quiet.UpdateLayout();
+		RenderTargetBitmap quietShot = new RenderTargetBitmap((int)quiet.Width, (int)quiet.Height, 96.0, 96.0, PixelFormats.Pbgra32);
+		quietShot.Render(quiet);
+		SavePng(quietShot, Path.Combine(outDir, "slack.png"));
+		Check("slack-fits", wrong.Count == 0, string.Join(" | ", wrong));
+		WidgetDiagnostics.Dress(usual, true);
+		WidgetDiagnostics.Behaviour(outDir, LoadPng(scene), SavePng, Check);
 
 		// live content, menus, and the windows themselves, beyond the edge of every screen
 		// a set that came without places: every card gets its own
@@ -204,6 +196,7 @@ internal static partial class SeasonalDiagnostics
 			string.Join(" ", brought.Items.Select(i => $"{i.Kind}@{i.X:0},{i.Y:0}")));
 		Widgets.QaUse(new WidgetBook(), WidgetTone.Dark);
 		nint front = GetForegroundWindow();
+		bool cardInFront = WidgetDiagnostics.OursInFront();
 		List<double> cost = new List<double>();
 		foreach (WidgetKind k in WidgetKind.All)
 		{
@@ -225,6 +218,7 @@ internal static partial class SeasonalDiagnostics
 				w.Rebuild(WidgetTone.Light);
 				w.Refresh(Environment.TickCount64, false);
 				Check("window-" + k.Id, (ex & 0x08000088) == 0x08000080 && r.Right - r.Left == 360 && r.Bottom - r.Top == 184 && heads && w.Due > Environment.TickCount64, $"ex={ex:X8} {r.Right - r.Left}x{r.Bottom - r.Top} menu={menu.Items.Count} {cost[^1]:0} ms");
+				cardInFront |= WidgetDiagnostics.OursInFront();
 				w.Leave(false);
 			}
 			catch (Exception ex)
@@ -232,7 +226,8 @@ internal static partial class SeasonalDiagnostics
 				Check("window-" + k.Id, false, ex.GetType().Name + ": " + ex.Message + " " + ex.StackTrace?.Split('\n').FirstOrDefault());
 			}
 		}
-		Check("focus-untouched", GetForegroundWindow() == front);
+		Check("no-card-in-front", !cardInFront, "asked while each card was open");
+		Check("focus-untouched", GetForegroundWindow() == front, WidgetDiagnostics.Front());
 		// words, Enter, and they go once to the chosen browser; the field is empty again. A browser that is gone: the usual one
 		List<string> opened = new List<string>();
 		SearchView.OpenForTest = (b, link) => opened.Add((b?.Name ?? "-") + " " + link);
@@ -295,6 +290,11 @@ internal static partial class SeasonalDiagnostics
 			w.Leave(false);
 		}
 		Check("window-cost", sum / WidgetKind.All.Length < 60.0, $"first round {cost.Average():0} ms each, second {sum / WidgetKind.All.Length:0} ms: " + string.Join(", ", parts));
+
+		// eight cards, as they stand on a desktop (two turns a second are the counter's own clock)
+		string eight = WidgetDiagnostics.Cost(WidgetTone.Dark, GlassBack.ForDesktop(screen, WidgetTone.Dark.Body, GlassBack.GlassId, scene), out double busy);
+		Check("eight-cards", busy < 3.0, eight);
+		WidgetDiagnostics.Dress(null, true);
 
 		// the macOS style pointers: every role on light, grey and dark, large and at their real size
 		AlchemyPalette mac = AlchemyPalettes.Find("mac")!;
@@ -375,15 +375,8 @@ internal static partial class SeasonalDiagnostics
 		Mods.TestFolder = null;
 
 		// the gallery
-		foreach (string kind in new[] { "clock", "search" })
-		{
-			WidgetGallery g = new WidgetGallery(System.Windows.Forms.Screen.PrimaryScreen!);
-			g.Pick(WidgetKind.Find(kind)!);
-			FrameworkElement content = (FrameworkElement)g.Content;
-			g.Content = null;
-			SavePng(SnapSurface.Picture(content, g.Background, WidgetGallery.WideDip, WidgetGallery.HighDip), Path.Combine(outDir, "gallery-" + kind + ".png"));
-			g.Close();
-		}
+		WidgetDiagnostics.Galleries(outDir, SavePng, Check);
+		WidgetDiagnostics.Dress(null, true);
 		TaskbarTheme.DiagnosticsWallpaperPath = null;
 		lines.Add(bad == 0 ? "ALL PASS" : bad + " FAILED");
 		File.WriteAllLines(Path.Combine(outDir, "widget-checks.txt"), lines);

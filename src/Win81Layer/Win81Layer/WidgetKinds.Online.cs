@@ -201,11 +201,11 @@ internal abstract class ListCard : WidgetView
 
 	protected abstract string? Home { get; }
 
-	protected virtual string Unit => "";
-
 	protected virtual void Connect()
 	{
 	}
+
+	internal override bool Titled => Size != "S";
 
 	internal override FrameworkElement Build()
 	{
@@ -226,9 +226,24 @@ internal abstract class ListCard : WidgetView
 		{
 			return;
 		}
+		bool first = _shown.Length == 0;
 		_shown = key;
-		_host.Children.Clear();
-		_host.Children.Add(all.Says != null && all.Lines.Length == 0 ? Message(all) : Size == "S" ? Small(all, now) : List(all, now));
+		if (first)
+		{
+			Fill();
+		}
+		else
+		{
+			Change(Fill);
+		}
+
+		void Fill()
+		{
+			bool says = all.Says != null && all.Lines.Length == 0;
+			Aside(says || (Size == "S" && !Tone.Tiles) ? "" : all.Count.ToString(CultureInfo.InvariantCulture));
+			_host.Children.Clear();
+			_host.Children.Add(says ? Message(all) : Size == "S" ? Small(all) : List(all, now));
+		}
 	}
 
 	internal static string Ago(DateTime? when, DateTime now)
@@ -241,144 +256,72 @@ internal abstract class ListCard : WidgetView
 		return t.TotalMinutes < 1.0 ? "now" : t.TotalHours < 1.0 ? (int)t.TotalMinutes + " min" : t.TotalDays < 1.0 ? (int)t.TotalHours + " h" : (int)t.TotalDays + " d";
 	}
 
-	private TextBlock Icon(double size) => new TextBlock { Text = ((char)Sign).ToString(), FontFamily = Symbols, FontSize = size, Foreground = Tone.Accent, VerticalAlignment = VerticalAlignment.Center };
-
-	private FrameworkElement Click(FrameworkElement inner, string? link, string? tip = null)
+	private FrameworkElement Click(FrameworkElement inner, string? link, string name) => Press(inner, name, delegate
 	{
-		Border b = new Border { Background = Look.HitOnly, Child = inner, ToolTip = tip };
-		b.MouseLeftButtonUp += delegate
+		if (!Sample)
 		{
-			if (!Sample)
-			{
-				WidgetFeeds.Open(link ?? Home);
-			}
-		};
-		return b;
-	}
+			WidgetFeeds.Open(link ?? Home);
+		}
+	});
 
 	private FrameworkElement Message(WidgetLines all)
 	{
-		StackPanel s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14.0) };
-		TextBlock sign = Icon(Size == "S" ? 22.0 : 26.0), says = Text(all.Says!, Size == "S" ? 11.5 : 12.5, Tone.Ink2, at: HorizontalAlignment.Center);
-		sign.HorizontalAlignment = HorizontalAlignment.Center;
-		says.TextWrapping = TextWrapping.Wrap;
-		says.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
-		s.Children.Add(sign);
-		s.Children.Add(says);
-		if (all.Button != null)
-		{
-			says.FontSize = 13.0;
-			says.FontWeight = FontWeights.SemiBold;
-			says.Foreground = Tone.Ink;
-			says.TextAlignment = TextAlignment.Center;
-		}
-		if (all.More.Length > 0)
-		{
-			TextBlock more = Text(all.More, Size == "S" ? 11.0 : 12.0, Tone.Ink2, at: HorizontalAlignment.Center);
-			more.TextWrapping = TextWrapping.Wrap;
-			more.TextAlignment = TextAlignment.Center;
-			more.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
-			s.Children.Add(more);
-		}
 		if (all.Connect || (all.Button != null && Size != "S"))   // (the small card opens it wherever it is clicked)
 		{
-			Border b = new Border { Background = Tone.Lift2, CornerRadius = new CornerRadius(Look.Premium ? 13.0 : 0.0), Padding = new Thickness(14.0, 4.0, 14.0, 5.0), Margin = new Thickness(0.0, 10.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Center, Cursor = Cursors.Hand, Child = Text(all.Button ?? "Connect", 12.5, weight: FontWeights.SemiBold) };
-			b.MouseLeftButtonUp += delegate(object _, MouseButtonEventArgs e)
+			return Empty(Sign, all.Says!, Size == "S" ? "" : all.More, all.Button ?? "Connect", delegate
 			{
-				e.Handled = true;
-				if (!Sample && all.Button != null)
+				if (Sample)
+				{
+					return;
+				}
+				if (all.Button != null)
 				{
 					WidgetFeeds.Open(all.Link);
 				}
-				else if (!Sample)
+				else
 				{
 					Connect();
 				}
-			};
-			s.Children.Add(b);
-			return s;
+			});
 		}
-		return Click(s, all.Link);
+		return Click(Empty(Sign, all.Says!, all.More), all.Link, all.Says!);
 	}
 
-	private FrameworkElement Small(WidgetLines all, DateTime now)
+	// A number and the newest line; on a tile the line alone, large, and the number at the foot.
+	private FrameworkElement Small(WidgetLines all)
 	{
-		DockPanel p = new DockPanel { Margin = new Thickness(16.0, 12.0, 14.0, 13.0), LastChildFill = false };
-		DockPanel head = new DockPanel();
-		TextBlock count = Text(all.Count.ToString(CultureInfo.InvariantCulture), 34.0), sign = Icon(19.0);
-		count.FontFamily = Thin;
-		DockPanel.SetDock(sign, Dock.Right);
-		head.Children.Add(sign);
-		head.Children.Add(count);
-		DockPanel.SetDock(head, Dock.Top);
-		p.Children.Add(head);
 		WidgetLine l = all.Lines[0];
-		StackPanel low = new StackPanel();
-		TextBlock title = Text(l.Title, 12.5, weight: FontWeights.SemiBold);
+		TextBlock title = Text(l.Title, Tone.Tiles ? 15.0 : Tone.Normal, weight: Strong), under = Text(l.Under, Tone.Tiles ? 13.0 : Tone.Small, Tone.Ink2);
 		title.TextWrapping = TextWrapping.Wrap;
-		title.MaxHeight = 34.0;
-		low.Children.Add(title);
-		low.Children.Add(Text(l.Under, 11.5, Tone.Ink2));
-		DockPanel.SetDock(low, Dock.Bottom);
-		p.Children.Add(low);
-		return Click(p, all.Count == 1 ? l.Link : null, l.Title);
+		string? link = all.Count == 1 ? l.Link : null;
+		if (Tone.Tiles)
+		{
+			title.MaxHeight = 62.0;
+			under.TextWrapping = TextWrapping.Wrap;
+			return Click(Put(new StackPanel { Children = { title, under } }, 0.0, -4.0), link, l.Title);
+		}
+		title.MaxHeight = Room.Height > 122.0 ? 36.0 : 19.0;
+		Grid g = new Grid();
+		g.Children.Add(Put(Figure(all.Count.ToString(CultureInfo.InvariantCulture), 38.0), -1.0, -3.0, down: VerticalAlignment.Top));
+		if (!Tone.Eleven)
+		{
+			g.Children.Add(Put(Glyph(Sign, 20.0), 0.0, 4.0, down: VerticalAlignment.Top, across: HorizontalAlignment.Right));
+		}
+		g.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { title, under } });
+		return Click(g, link, l.Title);
 	}
 
 	private FrameworkElement List(WidgetLines all, DateTime now)
 	{
-		DockPanel p = new DockPanel { Margin = new Thickness(16.0, 12.0, 16.0, 10.0) };
-		DockPanel head = new DockPanel { Margin = new Thickness(0.0, 0.0, 0.0, 4.0) };
-		TextBlock sign = Icon(14.0), name = Text(Title, 13.0, Tone.Accent, FontWeights.SemiBold), count = Text(all.Count + Unit, 12.0, Tone.Ink2);
-		sign.Margin = new Thickness(0.0, 1.0, 8.0, 0.0);
-		count.VerticalAlignment = VerticalAlignment.Center;
-		count.Margin = new Thickness(0.0, 0.0, 26.0, 0.0);   // the card's cross comes there
-		DockPanel.SetDock(sign, Dock.Left);
-		DockPanel.SetDock(count, Dock.Right);
-		head.Children.Add(sign);
-		head.Children.Add(count);
-		head.Children.Add(name);
-		FrameworkElement top = Click(head, null);
-		DockPanel.SetDock(top, Dock.Top);
-		p.Children.Add(top);
 		int room = Size == "L" ? 7 : 3;
-		System.Windows.Controls.Primitives.UniformGrid rows = new System.Windows.Controls.Primitives.UniformGrid { Columns = 1, Rows = room };
-		foreach (WidgetLine l in all.Lines.Take(room))
-		{
-			rows.Children.Add(Click(Row(l, now), l.Link, l.Title));
-		}
-		p.Children.Add(rows);
-		return p;
+		return Rows(all.Lines.Take(room).Select(l => (UIElement)Click(Row(Dot(ColorOf(l.Color)), l.Title, l.Under, Ago(l.When, now)), l.Link, l.Title)), room);
 	}
 
-	private FrameworkElement Row(WidgetLine l, DateTime now)
-	{
-		DockPanel d = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
-		System.Windows.Shapes.Ellipse dot = new System.Windows.Shapes.Ellipse { Width = 7.0, Height = 7.0, Fill = ColorOf(l.Color) ?? Tone.Accent, Margin = new Thickness(0.0, 0.0, 10.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
-		DockPanel.SetDock(dot, Dock.Left);
-		d.Children.Add(dot);
-		string ago = Ago(l.When, now);
-		if (ago.Length > 0)
-		{
-			TextBlock t = Text(ago, 11.0, Tone.Ink2);
-			t.Margin = new Thickness(10.0, 1.0, 0.0, 0.0);
-			DockPanel.SetDock(t, Dock.Right);
-			d.Children.Add(t);
-		}
-		StackPanel two = new StackPanel();
-		two.Children.Add(Text(l.Title, 12.5, weight: FontWeights.SemiBold));
-		if (l.Under.Length > 0)
-		{
-			two.Children.Add(Text(l.Under, 11.0, Tone.Ink2));
-		}
-		d.Children.Add(two);
-		return d;
-	}
-
-	private static Brush? ColorOf(string? color)
+	private Brush? ColorOf(string? color)
 	{
 		try
 		{
-			return color is { Length: 7 } && color[0] == '#' ? WidgetTone.B((Color)ColorConverter.ConvertFromString(color)) : null;
+			return color is { Length: 7 } && color[0] == '#' ? Tone.Paint((Color)ColorConverter.ConvertFromString(color)) : null;
 		}
 		catch
 		{
@@ -409,6 +352,7 @@ internal abstract class ListCard : WidgetView
 
 	protected void KeyMenu(ContextMenu m, string service, string kind, string page)
 	{
+		m.Items.Add(TaskbarContextMenu.Leaf("Open " + service, 0xE8A7, delegate { WidgetFeeds.Open(Home); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Connect with a key", 0xE8D7, Connect));
 		m.Items.Add(TaskbarContextMenu.Leaf("Get a key from " + service, 0xE8A7, delegate { WidgetFeeds.Open(page); }));
 		if (WidgetKeys.Get(kind) != null)
@@ -829,6 +773,7 @@ internal sealed class NewsView : ListCard
 	{
 		if (_service != null)
 		{
+			m.Items.Add(TaskbarContextMenu.Leaf("Open Slack", 0xE8A7, delegate { WidgetFeeds.Open(Home); }));
 			if (Kept.Count > 0)
 			{
 				m.Items.Add(TaskbarContextMenu.Leaf("Clear read messages", 0xE74D, delegate
@@ -918,23 +863,38 @@ internal sealed class MapView : WidgetView
 		Cities.Remove(city);
 	}
 
+	internal override bool Bleeds => true;
+
 	internal override FrameworkElement Build()
 	{
 		_shown = "";
 		_host = new Grid { Background = Tone.Lift };
+		if (!Tone.Mac && !Tone.Tiles)
+		{
+			_host.Clip = new RectangleGeometry(new Rect(0.0, 0.0, Room.Width, Room.Height), Tone.Inner, Tone.Inner);
+		}
 		_picture = new Image { Stretch = Stretch.UniformToFill };
 		_host.Children.Add(Sample ? new WidgetRoads { IsDark = Tone.IsDark } : _picture);
-		System.Windows.Shapes.Ellipse pin = new System.Windows.Shapes.Ellipse { Width = 16.0, Height = 16.0, Fill = Tone.Accent, Stroke = Brushes.White, StrokeThickness = 2.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-		_host.Children.Add(pin);
-		_name = Text("", 13.0, weight: FontWeights.SemiBold);
-		StackPanel two = new StackPanel { Margin = new Thickness(16.0, 26.0, 16.0, 11.0) };
-		two.Children.Add(_name);
-		two.Children.Add(Text("© OpenStreetMap", 9.5, Tone.Ink2));
-		Color shade = Tone.IsDark ? Color.FromRgb(0x17, 0x13, 0x10) : Color.FromRgb(0xF7, 0xF3, 0xEE);
-		LinearGradientBrush fade = new LinearGradientBrush(Color.FromArgb(0x00, shade.R, shade.G, shade.B), Color.FromArgb(0xE6, shade.R, shade.G, shade.B), 90.0);
-		fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xB4, shade.R, shade.G, shade.B), 0.45));
-		fade.Freeze();
-		_host.Children.Add(new Border { Background = fade, VerticalAlignment = VerticalAlignment.Bottom, Child = two });
+		_host.Children.Add(Put(new WidgetPin { Tone = Tone, Width = 30.0, Height = 38.0 }, 0.0, 0.0, 0.0, 34.0, VerticalAlignment.Center, HorizontalAlignment.Center));
+		_name = Text("", Tone.Normal, weight: Strong);
+		if (Tone.Tiles)
+		{
+			// the name stands at the foot of the tile, where every tile has it
+			if (AsideText != null)
+			{
+				(AsideText.FontSize, AsideText.FontWeight) = (10.0, FontWeights.Normal);
+			}
+			Aside("\u00A9 OpenStreetMap");
+		}
+		else
+		{
+			StackPanel two = new StackPanel { Margin = new Thickness(Tone.Mac ? 16.0 : 10.0, 26.0, 16.0, Tone.Mac ? 11.0 : 6.0), Children = { _name, Text("\u00A9 OpenStreetMap", 10.0, Tone.Ink2) } };
+			Color shade = Tone.IsDark ? Color.FromRgb(0x17, 0x13, 0x10) : Color.FromRgb(0xF7, 0xF3, 0xEE);
+			LinearGradientBrush fade = new LinearGradientBrush(Color.FromArgb(0x00, shade.R, shade.G, shade.B), Color.FromArgb(0xE6, shade.R, shade.G, shade.B), 90.0);
+			fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xB4, shade.R, shade.G, shade.B), 0.45));
+			fade.Freeze();
+			_host.Children.Add(new Border { Background = fade, VerticalAlignment = VerticalAlignment.Bottom, Child = two });
+		}
 		_host.MouseWheel += delegate(object _, MouseWheelEventArgs e)
 		{
 			e.Handled = true;
@@ -949,6 +909,15 @@ internal sealed class MapView : WidgetView
 			}
 		};
 		return _host;
+	}
+
+	private void Say(string name)
+	{
+		_name!.Text = name;
+		if (Tone.Tiles)
+		{
+			Name(name);
+		}
 	}
 
 	private static string Number(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
@@ -972,15 +941,15 @@ internal sealed class MapView : WidgetView
 		}
 		if (Sample)
 		{
-			_name.Text = "Athens";
+			Say("Athens");
 			return;
 		}
 		if (Place() is not { } p)
 		{
-			_name.Text = "Looking for the place";
+			Say("Looking for the place");
 			return;
 		}
-		_name.Text = p.Name;
+		Say(p.Name);
 		int zoom = Zoom;
 		string key = Number(p.Lat) + " " + Number(p.Lon) + " " + zoom;
 		if (key != _shown && !SettingsStore.ReadOnlyDiagnostics)
@@ -992,7 +961,7 @@ internal sealed class MapView : WidgetView
 
 	private async void Draw(double lat, double lon, int zoom, int turn)
 	{
-		(double w, double h) = Widgets.SizeOf(Size);
+		(double w, double h) = (Room.Width, Room.Height);
 		bool dark = Tone.IsDark;
 		try
 		{
@@ -1183,7 +1152,7 @@ internal sealed class MapView : WidgetView
 		}
 		if (_name != null)
 		{
-			_name.Text = "Looking for the place";
+			Say("Looking for the place");
 		}
 		(double Lat, double Lon, string Name, int Zoom)? found = null;
 		try
@@ -1206,7 +1175,7 @@ internal sealed class MapView : WidgetView
 		}
 		else if (_name != null)
 		{
-			_name.Text = "Not found: " + said.Trim();
+			Say("Not found: " + said.Trim());
 		}
 	}
 
@@ -1223,6 +1192,30 @@ internal sealed class MapView : WidgetView
 		int rank = first.TryGetProperty("place_rank", out JsonElement r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : 30;
 		return (lat, lon, string.IsNullOrWhiteSpace(name) ? said : name, rank <= 4 ? 5 : rank <= 10 ? 8 : rank <= 16 ? 12 : 15);
 	}
+}
+
+// A drop that stands on a place.
+internal sealed class WidgetPin : WidgetPart
+{
+	protected override void OnRender(DrawingContext dc)
+	{
+		double w = ActualWidth, r = w * 0.36, x = w / 2.0;
+		Point c = new Point(x, r + 2.0);
+		dc.DrawEllipse(Shade, null, new Point(x, ActualHeight - 2.0), 5.0, 2.0);
+		StreamGeometry g = new StreamGeometry();
+		using (StreamGeometryContext s = g.Open())
+		{
+			s.BeginFigure(new Point(x, ActualHeight - 3.0), true, true);
+			s.QuadraticBezierTo(new Point(c.X - r * 0.25, c.Y + r * 1.25), new Point(c.X - r * 0.82, c.Y + r * 0.57), true, true);
+			s.ArcTo(new Point(c.X + r * 0.82, c.Y + r * 0.57), new Size(r, r), 0.0, true, SweepDirection.Clockwise, true, true);
+			s.QuadraticBezierTo(new Point(c.X + r * 0.25, c.Y + r * 1.25), new Point(x, ActualHeight - 3.0), true, true);
+		}
+		g.Freeze();
+		dc.DrawGeometry(Tone.Tiles ? Tone.Fill : Tone.Sign, WidgetTone.Stroke(Brushes.White, 2.0), g);
+		dc.DrawEllipse(Brushes.White, null, c, r * 0.34, r * 0.34);
+	}
+
+	private static readonly Brush Shade = WidgetTone.B(Color.FromArgb(0x50, 0x00, 0x00, 0x00));
 }
 
 // A town that is not there, for the gallery: nothing is asked from the network before a card is chosen.
