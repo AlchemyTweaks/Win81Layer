@@ -13,7 +13,7 @@ namespace Win81Layer;
 // change for the whole PC is refused. The process shows its window, writes none of the launcher's settings and ends with it.
 internal static class ToolRun
 {
-	internal const string Switch = "--tool", Policy = "policy", Registry = "registry", Services = "Services", Svc = "svc", Tsk = "tsk";
+	internal const string Switch = "--tool", Policy = "policy", Registry = "registry", Services = "Services", Svc = "svc", Tsk = "tsk", Auto = "auto";
 
 	internal static bool On { get; private set; }
 
@@ -77,6 +77,7 @@ internal static class ToolRun
 			case Services: ActivityWindow.Show(Services); break;
 			case Svc: SvcWindow.Open(where); break;
 			case Tsk: TskWindow.Open(where); break;
+			case Auto: ActivityWindow.Show(AutoPage.Title); break;
 			default: app.Shutdown(2); break;
 		}
 	}

@@ -147,6 +147,7 @@ internal static partial class AppsDiagnostics
 		["svc"] = SvcDiagnostics.Run,
 		["tsk"] = TskDiagnostics.Run,
 		["seek"] = SeekDiagnostics.Run,
+		["auto"] = AutoDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,

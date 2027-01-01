@@ -133,6 +133,7 @@ internal sealed class ActivityWindow : Window
 		new PageKind("At sign-in", 0xE7E8, "What starts together with Windows", w => new SignInPage(w)),
 		new PageKind("Processes", 0xE8FD, "Every process, who started it and what is inside", w => new ProcessesPage(w), true),
 		new PageKind("Services", 0xE90F, "The programs and drivers behind the scenes", w => new ServicesPage(w), true),
+		new PageKind(AutoPage.Title, 0xE7B5, "Everything Windows starts without being asked, with a switch for each", w => new AutoPage(w), true),
 		new PageKind("Connections", 0xE774, "Who talks to whom", w => new ConnectionsPage(w), true),
 		new PageKind("Live events", 0xE945, "What programs do with files, the registry and the network, as it happens", w => new LivePage(w), true),
 		new PageKind("Users", 0xE716, "Who is signed in", w => new UsersPage(w), true),
@@ -1202,9 +1203,13 @@ internal sealed class ActivityWindow : Window
 			_search.Focus();
 			_search.SelectAll();
 		}
-		else if (ctrl && e.Key >= Key.D1 && e.Key < Key.D1 + Shown)
+		else if (ctrl && e.Key >= Key.D1 && e.Key < Key.D1 + Math.Min(9, Shown))
 		{
 			Choose(e.Key - Key.D1);
+		}
+		else if (ctrl && e.Key == Key.D0 && Shown > 9)
+		{
+			Choose(9);
 		}
 		else if (ctrl && e.Key == Key.Tab)
 		{
@@ -1228,6 +1233,15 @@ internal sealed class ActivityWindow : Window
 	internal string QaFoot => _foot.Text;
 
 	internal static void QaForget() => _kept = null;
+
+	internal string QaAsked => (_ask.Child as DockPanel)?.Children.OfType<TextBlock>().FirstOrDefault()?.Text ?? "";
+
+	internal bool QaAnswer(string with)
+	{
+		Button? b = (_ask.Child as DockPanel)?.Children.OfType<Button>().FirstOrDefault(x => (x.Content as TextBlock)?.Text == with);
+		b?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, b));
+		return b != null;
+	}
 
 	internal string QaSearch(string text)
 	{

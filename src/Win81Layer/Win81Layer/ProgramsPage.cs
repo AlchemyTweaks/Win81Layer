@@ -735,6 +735,9 @@ internal sealed class SignInPage : ActivityPage
 			all.Children.Add(Sheet(last));
 		}
 		all.Children.Add(Sheet(card));
+		Button more = W.Soft(W.Text("Everything that starts by itself", 12.5, Pal.Ink), "Everything that starts by itself", () => W.Open(AutoPage.Title), wide: true);
+		(more.Height, more.HorizontalAlignment, more.Margin, more.Padding, more.ToolTip) = (30.0, HorizontalAlignment.Left, new Thickness(4.0, 0.0, 0.0, 12.0), new Thickness(12.0, 0.0, 12.0, 0.0), "Tasks, services, drivers, parts of Explorer and all other places");
+		all.Children.Add(more);
 		return new ScrollViewer
 		{
 			Template = PcSettingsWindow.HubScrollViewerTemplate,

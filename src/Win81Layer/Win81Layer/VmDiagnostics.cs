@@ -48,6 +48,7 @@ internal static class VmDiagnostics
 		}
 		Services(t);
 		Tasks(t);
+		AutoVm.Run(t, (exe, line) => Tool(exe, line));
 	}
 
 	// What Defender leaves out, with the real one: its state, one folder in, read back, out again, read back.

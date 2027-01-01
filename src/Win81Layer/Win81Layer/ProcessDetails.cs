@@ -365,7 +365,7 @@ internal static unsafe class ProcessFacts
 	// A program can be replaced by a newer one while we run: what is kept belongs to the file of that moment.
 	internal static string Stamp(string path)
 	{
-		try { return path + "|" + File.GetLastWriteTimeUtc(path).Ticks; }
+		try { return new FileInfo(path) is { Exists: true } f ? path + "|" + f.LastWriteTimeUtc.Ticks + "|" + f.Length : path + "|"; }
 		catch { return path + "|"; }
 	}
 

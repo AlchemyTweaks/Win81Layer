@@ -742,7 +742,7 @@ internal static class HubCatalog
 			R("slipstream.minimized", "Out of sight", "Minimized programs take less", "Τα ελαχιστοποιημένα προγράμματα παίρνουν λιγότερα", "minimized background efficiency mode battery memory quiet|ελαχιστοποίηση παρασκήνιο μπαταρία μνήμη", Tg),
 			R("slipstream.savers", "Memory", "Windows' own memory savers", "Εξοικονόμηση μνήμης των Windows", "sysmain superfetch compression page combining ram memory less|συμπίεση μνήμης ram λιγότερη", Bt),
 			R("slipstream.lite", "Light mode", "Light mode", "Ελαφριά λειτουργία", "lite battery laptop weak slow pc memory|μπαταρία φορητός αδύναμος υπολογιστής μνήμη", Ch),
-			R("slipstream.activity", "Activity", "Activity", "Δραστηριότητα", "task manager processes memory cpu startup apps end program|διαχείριση εργασιών διεργασίες μνήμη εκκίνηση τερματισμός", Bt),
+			R("slipstream.activity", "Activity", "Activity", "Δραστηριότητα", "task manager processes memory cpu startup apps end program autostart autoruns starts by itself|διαχείριση εργασιών διεργασίες μνήμη εκκίνηση τερματισμός αυτόματη εκκίνηση", Bt),
 			R("slipstream.taskmgr", "Activity", "Open Activity as the Task Manager", "Η Δραστηριότητα ως Διαχείριση Εργασιών", "ctrl shift esc task manager|διαχείριση εργασιών", Tg),
 
 			// ---- Built-in programs
@@ -752,7 +752,7 @@ internal static class HubCatalog
 			R("programs.calc", "For every day", "Calculator", "Αριθμομηχανή", "calc calculate scientific|υπολογισμοί αριθμομηχανή", Tg),
 			R("programs.run", "For the PC", "Run", "Εκτέλεση", "win+r run dialog command open program|εκτέλεση εντολή άνοιγμα προγράμματος", Tg),
 			R("programs.about", "For the PC", "About Windows", "Πληροφορίες για τα Windows", "winver version about build|έκδοση πληροφορίες", Tg),
-			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
+			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes autoruns autostart startup starts by itself run keys context menu handlers add-ins|διαχείριση εργασιών υπηρεσίες οδηγοί αυτόματη εκκίνηση τι ξεκινά μόνο του πρόσθετα", Bt),
 			R("programs.seek", "For the PC", "Find files", "Εύρεση αρχείων", "everything voidtools search all files folders name size date duplicates drives|αναζήτηση αρχείων φακέλων όνομα μέγεθος διπλά δίσκοι", Tg),
 			R("programs.ask", "Ask an assistant", "Ask about a file or picked words", "Ερώτηση για αρχείο ή επιλεγμένο κείμενο", "ask claude chatgpt gemini perplexity copilot ai assistant right click context menu|ερώτηση τεχνητή νοημοσύνη βοηθός δεξί κλικ", Ch),
 			R("programs.askapp", "Ask an assistant", "In its own program", "Στο δικό του πρόγραμμα", "claude app desktop browser assistant|εφαρμογή claude βοηθός περιηγητής", Tg),
