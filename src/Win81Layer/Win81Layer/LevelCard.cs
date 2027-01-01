@@ -104,7 +104,7 @@ internal sealed class LevelCard : Window
 		Typography.SetNumeralAlignment(_value, t.New ? FontNumeralAlignment.Tabular : FontNumeralAlignment.Normal);
 		_track.Background = t.Wash3;
 		_level.Background = quiet ? (t.Rest ? DarkRestPalette.OsdMuted : t.Wash3) : ink;
-		_level.Width = Math.Round(LevelWidth * Math.Clamp(pct, 0, 100) / 100.0);
+		To(Math.Round(LevelWidth * Math.Clamp(pct, 0, 100) / 100.0), picture.StartsWith("sun"));
 		picture += t.Ink.Color;   // (drawn in the ink: once more when that is another)
 		if (picture != _drawn)
 		{
@@ -113,6 +113,33 @@ internal sealed class LevelCard : Window
 		}
 		_picture.Opacity = quiet ? 0.45 : 1.0;
 	}
+
+	// The new design: while the card stands there the level runs to its new place, ten keys in a row are one run.
+	private readonly Spring _wide = new Spring(0.0, MacSprings.Of27.Control, 0.3);
+
+	private bool _sun;
+
+	private void To(double wide, bool sun)
+	{
+		if (!MacTokens.NewNow || !Motion.Enabled || Motion.Still || !IsVisible || _leaving || sun != _sun)
+		{
+			_sun = sun;
+			_wide.Jump(wide);
+			_level.Width = wide;
+			return;
+		}
+		_wide.To(wide, MacSprings.Of27.Control);
+		Frames.Run(Runs);
+	}
+
+	private bool Runs(double dt)
+	{
+		bool more = _wide.Step(dt);
+		_level.Width = Math.Clamp(_wide.Value, 0.0, LevelWidth);
+		return more;
+	}
+
+	internal double QaLevel => _level.Width;
 
 	private void Come()
 	{

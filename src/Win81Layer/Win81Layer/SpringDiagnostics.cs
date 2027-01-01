@@ -41,7 +41,7 @@ internal static class SpringDiagnostics
 			t.Check("the new design is on", MacTokens.NewNow && Motion.Mode == MotionMode.Fast && Motion.AllowScale);
 			Engine(t);
 			t.Note($"{"",-34}{"way",16}{"comes",8}{"goes",8}   speed and place where it turned");
-			foreach (Func<IEnumerable<Way>> some in new Func<IEnumerable<Way>>[] { () => Panels(t), () => Start(t), () => Bar(t), () => Settings(t), () => Search(t), () => Tile(t) })
+			foreach (Func<IEnumerable<Way>> some in new Func<IEnumerable<Way>>[] { () => Panels(t), () => Start(t), () => Bar(t), () => Settings(t), () => Search(t), () => Tile(t), () => Card(t) })
 			{
 				try
 				{
@@ -294,6 +294,14 @@ internal static class SpringDiagnostics
 			}
 			s.Close();
 			Finish();
+			if (s.Of is LevelCard level)
+			{
+				s.Open();
+				Finish();
+				yield return new Way("the level, set by a key", () => level.ShowVolume(90, false), () => level.ShowVolume(62, false), () => level.QaLevel);
+				s.Close();
+				Finish();
+			}
 			yield return new Way("panel: " + name, s.Open, s.Close, () => Bloom.Around(root, null)!.Value.Wide, () => root.Opacity) { Shut = s.Of.Close };
 		}
 	}
@@ -386,6 +394,45 @@ internal static class SpringDiagnostics
 	}
 
 	// ----- the engine itself
+
+	// A widget: pressed, and let go of by a hand that still moves.
+	private static IEnumerable<Way> Card(AppsDiagnostics.Test t)
+	{
+		WidgetWindow w = new WidgetWindow(new WidgetItem { Kind = "calendar", Size = "M", Screen = "none" }, WidgetTone.Of(StyleKind.Mac, true));
+		System.Drawing.Rectangle home = new System.Drawing.Rectangle(-9000, -9000, 340, 164), there = new System.Drawing.Rectangle(-8700, -8900, 340, 164);
+		w.Put(home);
+		w.Appear(true);
+		t.Rest(60);
+		double small = ((ScaleTransform)w.Card.RenderTransform).ScaleX, seen = w.Card.Opacity;
+		Finish();
+		t.Check("a widget comes", small == 0.90 && seen == 0.0 && w.Card.Opacity == 1.0 && ((ScaleTransform)w.Card.RenderTransform).ScaleX == 1.0, $"from {small:0.00} and {seen:0.00} of its light");
+		yield return new Way("a widget that is pressed", () => w.Card.Press(new Point(170.0, 80.0)), () => w.Card.Press(null), () => w.Card.RenderTransform?.Value.M11 ?? 1.0);
+		w.QaThrow(1400.0, 0.0);
+		w.Slide(there);
+		double fast = w.QaOnWay.Fast, most = -9000.0;
+		for (int i = 0; i < 1500 && Frames.QaMoving > 0; i++)
+		{
+			Frames.QaTurn(Tick);
+			most = Math.Max(most, w.QaOnWay.X);
+		}
+		bool settled = w.QaAt == there;
+		Motion.QaWindows = false;
+		w.Slide(home);
+		bool once = w.QaAt == home && Frames.QaMoving == 0;
+		Plain();
+		t.Check("a widget that is let go of", fast is > 1250.0 and < 1550.0 && settled && most < -8660.0 && once, $"goes on with {fast:0} of 1400 a second, {most + 8700.0:0.0} past its place, rests there {settled}; less motion: at once {once}");
+		w.Leave(true);
+		Frames.QaTurn(0.05);
+		double half = w.Card.Opacity;
+		Finish();
+		SnapStrip strip = new SnapStrip(SnapPlaces.For(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.0));
+		bool comes = SnapBar.Comes(strip, new Point(0.0, 0.5));
+		ScaleTransform grows = (ScaleTransform)strip.RenderTransform;
+		(double first, double light) = (grows.ScaleX, strip.Opacity);
+		Finish();
+		t.Check("the snap bar comes", comes && first == 0.96 && light == 0.0 && grows.ScaleX == 1.0 && strip.Opacity == 1.0 && strip.RenderTransformOrigin.X == 0.0, $"from {first:0.00} and {light:0.00} of its light, from its edge");
+		t.Check("a widget goes", half is > 0.3 and < 0.7 && !w.IsVisible, $"half way {half:0.00} of its light");
+	}
 
 	private static void Engine(AppsDiagnostics.Test t)
 	{
@@ -518,8 +565,9 @@ internal static class SpringDiagnostics
 		page.ScrollToVerticalOffset(200.0);   // (the bar was taken by hand meanwhile)
 		t.Rest(300);
 		double hand = page.VerticalOffset;
-		SmoothScroll.ToVertical(page, 0.0);
+		page.ScrollToVerticalOffset(0.0);
 		t.Until(() => page.VerticalOffset == 0.0, 1500);
+		t.Rest(60);
 		Motion.QaWindows = false;
 		SmoothScroll.ByVertical(page, 90.0);
 		t.Until(() => page.VerticalOffset > 0.0, 400);
