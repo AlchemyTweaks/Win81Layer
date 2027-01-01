@@ -234,7 +234,7 @@ internal sealed class PerformancePage : ActivityPage
 		_bar.Visibility = p.Id == "memory" ? Visibility.Visible : Visibility.Collapsed;
 		_title.Text = p.Id.StartsWith("disk", StringComparison.Ordinal) || p.Id.StartsWith("net", StringComparison.Ordinal) ? p.Title.Text : p.Name;
 		PcMeter pc = _pc;
-		string layout = p.Id + (p.Id == "cpu" && _each.IsChecked == true ? "each" : "") + (p.Id.StartsWith("gpu", StringComparison.Ordinal) ? p.Curves.Count : 0);
+		string layout = p.Id + (p.Id == "cpu" && _each.IsChecked == true ? "each" + pc.Cores.Length : "") + (p.Id.StartsWith("gpu", StringComparison.Ordinal) ? p.Curves.Count : 0);
 		if (layout != _built)
 		{
 			_built = layout;
@@ -282,7 +282,7 @@ internal sealed class PerformancePage : ActivityPage
 		{
 			if (_each.IsChecked == true)
 			{
-				int n = p.Curves.Keys.Count(k => k.StartsWith("core", StringComparison.Ordinal));
+				int n = _pc?.Cores.Length ?? 0;   // (the curves themselves come with the second reading)
 				_curves.Columns = n <= 4 ? 2 : n <= 16 ? 4 : n <= 36 ? 6 : 8;
 				for (int i = 0; i < n; i++)
 				{
