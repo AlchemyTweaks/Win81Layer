@@ -17,7 +17,7 @@ namespace Win81Layer;
 // one sheet for each style, light and size. Nothing on them comes from this moment: the clock, the names, the apps, the drives
 // and the settings are the test's own, so two runs of one build give the same pictures and a difference is a change of the code.
 // parts.txt says what stands where (compare.py reads it). 8.1 and 7 need a run of their own, for the look is read once:
-// WIN81LAYER_LOOK=classic. At 150 % each surface is laid out again for that size, as on such a screen.
+// WIN81LAYER_LOOK=classic. "before" draws the macOS style with its design of before. At 150 % each surface is laid out again for that size, as on such a screen.
 internal static partial class SeasonalDiagnostics
 {
 	private sealed record Piece(string Name, BitmapSource Picture, double W, double H, ImageSource Ground);
@@ -75,6 +75,10 @@ internal static partial class SeasonalDiagnostics
 						_pieces.Clear();
 						string name = $"{id}-{mode}-{(scale == 1.0 ? "100" : "150")}";
 						SheetDress(id, mode, scene);
+						if (t.More.Contains("before"))
+						{
+							SettingsStore.DiagnosticsOverride!.MacDesign = MacTokens.BeforeId;
+						}
 						SheetSurfaces(t, id, metro);
 						SheetPut(t, name, parts);
 						t.Note($"     {name}: {_pieces.Count} surfaces, {System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalSeconds:0} s");
@@ -300,6 +304,15 @@ internal static partial class SeasonalDiagnostics
 						t.Check("pictures of files", t.Until(() => f.QaList.Data.All.Length > 3 && f.QaList.Data.All.All(e => e.Picture is BitmapSource p && p.PixelWidth * 5 > p.PixelHeight * 6 && (view != FileView.Icons || Math.Max(p.PixelWidth, p.PixelHeight) >= 90)), 9000));
 						f.QaList.Pick("img102.jpg", show: true);
 						t.Rest(450);
+						// (a list without the keys, and a window that is not the one in front, have quieter colours)
+						t.Check("keys of files", t.Until(() =>
+						{
+							if (!f.QaList.HasKeys || !f.IsActive)
+							{
+								f.QaList.TakeKeys();
+							}
+							return f.QaList.HasKeys && f.IsActive;
+						}, 2000));
 					});
 				});
 			}

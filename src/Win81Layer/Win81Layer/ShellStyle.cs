@@ -119,6 +119,8 @@ internal static class ShellStyle
 		case "frames.buttonsize":
 		case "files.signs":
 			return dock;
+		case "appearance.design":
+			return dock && Look.Premium;
 		case "taskbar.combine":
 			return !dock || s.TaskbarCombine != "Always";
 		case "taskbar.lock":

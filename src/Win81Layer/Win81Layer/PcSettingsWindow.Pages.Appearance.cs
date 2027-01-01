@@ -174,6 +174,12 @@ public sealed partial class PcSettingsWindow
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
 		pg.Add(ShellLookRow(s));
+		string[] designs = { MacTokens.NewId, MacTokens.BeforeId };
+		pg.Add(SegmentedRow("appearance.design", designs, s.MacDesign == MacTokens.BeforeId ? 1 : 0, delegate(int i)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.MacDesign = designs[i]; });
+			MacTokens.Follow();
+		}, "The new design of the macOS style: warm colours, calmer rows and letters. \"Before\" brings back the look it had until now, at once and without a restart. The other styles are not touched by it."));
 		if (Look.Premium)
 		{
 			string[] glassVals = { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId };

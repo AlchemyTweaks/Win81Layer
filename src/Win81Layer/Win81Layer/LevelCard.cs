@@ -3,6 +3,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -91,18 +92,20 @@ internal sealed class LevelCard : Window
 
 	private void Put(string name, string value, int pct, bool quiet, string picture, Func<Brush, FrameworkElement> draw)
 	{
-		bool rest = DarkRest.Visuals;
-		Brush ink = rest ? DarkRestPalette.Ink : Brushes.White;
-		_card.Background = OsdWindow.CardBackground();
+		MacSet t = MacTokens.Cards;
+		Brush ink = t.Ink;
+		_card.Background = t.PanelBody;
+		_card.BorderBrush = t.Rim;
 		_name.Text = name;
 		_name.Foreground = ink;
 		_value.Text = value;
-		_value.Foreground = ink;
-		_value.Opacity = 0.75;
-		_track.Background = Look.Lift3;
-		_level.Background = quiet ? (rest ? DarkRestPalette.OsdMuted : Look.Lift3) : ink;
+		_value.Foreground = t.New ? t.Ink2 : ink;
+		_value.Opacity = t.New ? 1.0 : 0.75;
+		Typography.SetNumeralAlignment(_value, t.New ? FontNumeralAlignment.Tabular : FontNumeralAlignment.Normal);
+		_track.Background = t.Wash3;
+		_level.Background = quiet ? (t.Rest ? DarkRestPalette.OsdMuted : t.Wash3) : ink;
 		_level.Width = Math.Round(LevelWidth * Math.Clamp(pct, 0, 100) / 100.0);
-		picture += rest;
+		picture += t.Ink.Color;   // (drawn in the ink: once more when that is another)
 		if (picture != _drawn)
 		{
 			_drawn = picture;

@@ -139,6 +139,7 @@ internal static partial class AppsDiagnostics
 		["art"] = Art,
 		["styles"] = SeasonalDiagnostics.StyleSheets,
 		["pace"] = PaceDiagnostics.Run,
+		["tokens"] = TokenDiagnostics.Run,
 		["notes"] = NotesDiagnostics.Run,
 		["photos"] = PhotosDiagnostics.Run,
 		["calc"] = CalcDiagnostics.Run,

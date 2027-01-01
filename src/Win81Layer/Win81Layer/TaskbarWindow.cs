@@ -1162,6 +1162,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ApplyBarSurface();
 		ApplyTaskbarInk();
 		ApplyDaylight();
+		ApplyTitles();
 		ShowOwnSign();
 		ApplyClockCalendarTheme();
 		ApplySoundFlyoutTheme();
@@ -8205,8 +8206,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// labels whole in every tier (Auto label row); the tile icons take the rest (26 / 24 / 20 DIP)
 		NetworkFooterRow.Height = new GridLength(veryCompact ? 96.0 : (compact ? 100.0 : 106.0));
 		NetworkBodyScroll.Padding = veryCompact ? new Thickness(9.0, 4.0, 6.0, 4.0) : (compact ? new Thickness(11.0, 5.0, 8.0, 4.0) : new Thickness(13.0, 7.0, 9.0, 6.0));
-		NetTitle.FontSize = veryCompact ? 22.0 : (compact ? 24.0 : 26.0);
-		NetConnectionStatus.FontSize = veryCompact ? 13.0 : (compact ? 14.0 : 15.0);
+		if (_lettersBefore == null)   // (the new design has one size for every panel)
+		{
+			NetTitle.FontSize = veryCompact ? 22.0 : (compact ? 24.0 : 26.0);
+			NetConnectionStatus.FontSize = veryCompact ? 13.0 : (compact ? 14.0 : 15.0);
+		}
 	}
 
 	private CustomPopupPlacement[] PlaceNetworkPopup(System.Windows.Size popupSize, System.Windows.Size targetSize, System.Windows.Point offset)
@@ -10015,7 +10019,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		Rect footerRect = QaRectIn(ClockFooterBar, root);
 		Rect gearRect = QaRectIn(ClockSettingsGear, root);
 		Rect labelRect = QaRectIn(ClockSettingsLabel, root);
-		bool baselinesShared = ClockBig.LineHeight == 40.0 && ClockSeconds.LineHeight == 40.0
+		(double timeSize, double timeLine) = _lettersBefore == null ? (32.0, 40.0) : (MacTokens.Now.TextLarge.Size, MacTokens.Now.TextLarge.Line);
+		bool baselinesShared = ClockBig.LineHeight == timeLine && ClockSeconds.LineHeight == timeLine
 			&& ClockBig.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && ClockSeconds.LineStackingStrategy == LineStackingStrategy.BlockLineHeight
 			&& ClockBig.FontFamily.Source == ClockSeconds.FontFamily.Source && !bigRect.IsEmpty && !secondsRect.IsEmpty
 			&& Math.Abs(bigRect.Top - secondsRect.Top) < 0.5 && Math.Abs(bigRect.Height - secondsRect.Height) < 0.5;
@@ -10081,7 +10086,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ClockText = ClockBig.Text + ":" + ClockSeconds.Text,
 			TimeBaselinesShared = baselinesShared,
 			TypographyTwelve = QaTextIsTwelve(clockContent, ClockBig, ClockSeconds) && _calendarDayButtons.All(b => Math.Abs(b.FontSize - 12.0) < 0.01)
-				&& ClockBig.FontSize == 32.0 && ClockSeconds.FontSize == 15.0,
+				&& ClockBig.FontSize == timeSize && ClockSeconds.FontSize == 15.0,
 			HeaderLeftDiu = bigRect.IsEmpty ? 0.0 : bigRect.Left,
 			HeaderRightDiu = headerRect.IsEmpty ? 0.0 : headerRect.Right,
 			NavLeftDiu = monthRect.IsEmpty ? 0.0 : monthRect.Left,
@@ -11421,6 +11426,28 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 
 	private Border BuildGroupFlyout(GroupTile group, Action? onClose)
 	{
+		void Open(PinnedTile member)
+		{
+			onClose?.Invoke();
+			ActivateOrLaunch(member);
+		}
+		void Menu(PinnedTile member)
+		{
+			// The app's own menu, with "Remove from group" in it: a bare right-click never changes the group.
+			onClose?.Invoke();
+			System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
+			{
+				Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]
+			};
+			TaskbarContextMenu.ApplyTheme(menu);
+			AppendPinnedTileItems(menu, member, inGroupFlyout: true);
+			menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+			OpenTrackedMenu(menu);
+		}
+		if (MacTokens.Now.New)
+		{
+			return NewGroupPanel(group, Open, Menu);
+		}
 		StackPanel panel = new StackPanel
 		{
 			MinWidth = 170.0
@@ -11463,24 +11490,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				Style = (Style)base.Resources["DeviceRow"]
 			};
 			PinnedTile member = m;
-			btn.Click += delegate
-			{
-				onClose?.Invoke();
-				ActivateOrLaunch(member);
-			};
+			btn.Click += delegate { Open(member); };
 			btn.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs ev)
 			{
-				// The app's own menu, with "Remove from group" in it: a bare right-click never changes the group.
 				ev.Handled = true;
-				onClose?.Invoke();
-				System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
-				{
-					Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]
-				};
-				TaskbarContextMenu.ApplyTheme(menu);
-				AppendPinnedTileItems(menu, member, inGroupFlyout: true);
-				menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-				OpenTrackedMenu(menu);
+				Menu(member);
 			};
 			panel.Children.Add(btn);
 		}

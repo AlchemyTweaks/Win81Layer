@@ -93,50 +93,58 @@ internal sealed class ModeCard : Window
 
 	private void Put(WorkModes.Word w)
 	{
-		bool rest = DarkRest.Visuals;
-		Brush ink = rest ? DarkRestPalette.Ink : Brushes.White;
+		MacSet t = MacTokens.Cards;
 		bool round = ShellStyle.Now is StyleKind.Mac or StyleKind.Windows11 && Look.Premium;
 		_card.CornerRadius = round ? new CornerRadius(27.0) : Look.PanelRadius;
-		_card.Background = OsdWindow.CardBackground();
-		_disc.Fill = Look.Lift3;
+		_card.Background = t.PanelBody;
+		_card.BorderBrush = t.Rim;
+		_disc.Fill = t.Wash3;
 		_disc.Visibility = round ? Visibility.Visible : Visibility.Hidden;
 		_glyph.Text = w.Glyph.ToString();
 		_title.Text = w.Title;
 		_text.Text = w.Text;
 		_text.Visibility = w.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-		_glyph.Foreground = _title.Foreground = _text.Foreground = ink;
-		_text.Opacity = 0.72;
+		_glyph.Foreground = _title.Foreground = t.Ink;
+		_text.Foreground = t.New ? t.Ink2 : t.Ink;
+		_text.Opacity = t.New ? 1.0 : 0.72;
+		_title.FontSize = t.New ? t.TextBodyStrong.Size : 13.5;
+		_text.FontSize = t.New ? t.TextNote.Size : 12.5;
 		_buttons.Children.Clear();
 		if (w.Later)
 		{
-			_buttons.Children.Add(Pill("Not yet", ink, round, delegate { WorkModes.More(15); }));
+			_buttons.Children.Add(Pill("Not yet", t, round, delegate { WorkModes.More(15); }));
 		}
 		if (w.Skip)
 		{
-			_buttons.Children.Add(Pill("Skip", ink, round, delegate { WorkModes.Turn(byHand: true); }));
+			_buttons.Children.Add(Pill("Skip", t, round, delegate { WorkModes.Turn(byHand: true); }));
 		}
 		if (w.End)
 		{
-			_buttons.Children.Add(Pill("End", ink, round, delegate { WorkModes.End(); }));
+			_buttons.Children.Add(Pill("End", t, round, delegate { WorkModes.End(); }));
 		}
 		_buttons.Visibility = _buttons.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 		AutomationProperties.SetName(this, w.Title + (w.Text.Length > 0 ? ", " + w.Text : ""));
 	}
 
-	private Border Pill(string word, Brush ink, bool round, Action click)
+	private Border Pill(string word, MacSet t, bool round, Action click)
 	{
+		(Brush rest, Brush over) = t.New ? (t.Wash1, t.Wash2) : (t.Wash2, t.Wash3);
 		Border b = new Border
 		{
-			Background = Look.Lift2,
+			Background = rest,
 			CornerRadius = round ? new CornerRadius(14.0) : Look.SmallRadius,
 			Height = 28.0,
 			Padding = new Thickness(13.0, 0.0, 13.0, 1.0),
 			Margin = new Thickness(_buttons.Children.Count > 0 ? 6.0 : 0.0, 0.0, 0.0, 0.0),
-			Child = new TextBlock { Text = word, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ink, VerticalAlignment = VerticalAlignment.Center }
+			Child = new TextBlock { Text = word, FontSize = t.New ? t.TextBodyStrong.Size : 12.5, FontWeight = FontWeights.SemiBold, Foreground = t.Ink, VerticalAlignment = VerticalAlignment.Center }
 		};
 		AutomationProperties.SetName(b, word);
-		b.MouseEnter += delegate { b.Background = Look.Lift3; };
-		b.MouseLeave += delegate { b.Background = Look.Lift2; };
+		b.MouseEnter += delegate { b.Background = over; };
+		b.MouseLeave += delegate { b.Background = rest; };
+		if (t.New)
+		{
+			b.MouseLeftButtonDown += delegate { b.Background = t.Wash3; };
+		}
 		b.MouseLeftButtonUp += delegate(object _, System.Windows.Input.MouseButtonEventArgs e)
 		{
 			e.Handled = true;

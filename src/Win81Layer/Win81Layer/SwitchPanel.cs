@@ -233,19 +233,21 @@ internal sealed class SwitchPanel : Window
 	{
 		_cell = Math.Min(Cell, Math.Floor(Math.Max(300.0, room) / Math.Max(1, apps.Count)));
 		double icon = Math.Round(_cell * IconSize / Cell);
-		Brush ink = DarkRest.Visuals ? DarkRestPalette.Ink : Brushes.White;
-		_card.Background = OsdWindow.CardBackground();
+		MacSet t = MacTokens.Cards;
+		Brush ink = t.Ink;
+		_card.Background = t.PanelBody;
+		_card.BorderBrush = t.Rim;
 		_name.Foreground = ink;
 		_row.Children.Clear();
 		_row.Width = _cell * apps.Count;
 		_row.Height = _cell;
 		_mark.Width = _mark.Height = _cell;
-		_mark.Background = Look.Lift3;
+		_mark.Background = t.Wash3;
 		_row.Children.Add(_mark);
 		for (int i = 0; i < apps.Count; i++)
 		{
 			FrameworkElement picture = apps[i].Icon is ImageSource source
-				? new Image { Source = source, Width = icon, Height = icon, Stretch = Stretch.Uniform }
+				? new Image { Source = t.New && t.Light ? Daylight.Visible(source) : source, Width = icon, Height = icon, Stretch = Stretch.Uniform }
 				: new TextBlock { Text = apps[i].Name.Length > 0 ? apps[i].Name.Substring(0, 1).ToUpperInvariant() : "?", Width = icon, FontSize = icon * 0.6, TextAlignment = TextAlignment.Center, Foreground = ink };
 			RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
 			Canvas.SetLeft(picture, Math.Round(i * _cell + (_cell - icon) / 2.0));
