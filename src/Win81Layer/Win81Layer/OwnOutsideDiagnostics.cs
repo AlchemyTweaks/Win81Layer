@@ -63,6 +63,32 @@ internal static class OwnOutsideDiagnostics
 			t.Check("notepad: another editor there stays", !OwnNotepad.Write(exe) && !OwnNotepad.IsSet && Dump(place) == other);
 			OwnNotepad.Remove();
 			t.Check("notepad: and is not taken away", Dump(place) == other);
+			Registry.CurrentUser.DeleteSubKeyTree(key);
+			As11();
+			OwnNotepad.Write(exe);
+			using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key))
+			{
+				k.SetValue("Debugger", "\"C:\\Editor\\other.exe\" -z");
+			}
+			t.Check("notepad: ours is still seen below another editor's", OwnNotepad.IsSet && !OwnNotepad.Write(exe));
+			OwnNotepad.Remove();
+			t.Check("notepad: and only ours goes", !OwnNotepad.IsSet && Value(key, "Debugger") is string left && left.Contains("other.exe") && Value(key + @"\0", "Debugger") == null && Value(key + @"\0", "AppExecutionAliasRedirect") is 1, Dump(place));
+			// the folder of the launcher, which the other accounts of this PC have to be able to read
+			string home = Path.Combine(t.Out, "launcher");
+			Directory.CreateDirectory(home);
+			File.WriteAllText(Path.Combine(home, "x.dll"), "x");
+			System.Security.AccessControl.DirectorySecurity only = new System.Security.AccessControl.DirectorySecurity();
+			only.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+			only.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+			new DirectoryInfo(home).SetAccessControl(only);
+			string Rights(string at) => (Directory.Exists(at) ? (System.Security.AccessControl.FileSystemSecurity)new DirectoryInfo(at).GetAccessControl() : new FileInfo(at).GetAccessControl()).GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+			string mine = Rights(home), inside = Rights(Path.Combine(home, "x.dll"));
+			Registry.CurrentUser.DeleteSubKeyTree(key);
+			As11();
+			bool closed = !OwnNotepad.Open(home), written = OwnNotepad.Write(Path.Combine(home, "AlchemyLauncher.exe"));
+			t.Check("notepad: the others may read the launcher's folder", closed && written && OwnNotepad.Open(home) && Rights(Path.Combine(home, "x.dll")).Contains(";BU)"), Rights(Path.Combine(home, "x.dll")));
+			OwnNotepad.Remove();
+			t.Check("notepad: and no longer", Rights(home) == mine && Rights(Path.Combine(home, "x.dll")) == inside && Dump(place) == before, Rights(home) + " " + Dump(place));
 		}
 		finally
 		{

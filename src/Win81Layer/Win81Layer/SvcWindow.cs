@@ -443,7 +443,7 @@ internal sealed partial class SvcWindow : SvcTool
 		Filter();
 		_list.Top();
 		Choose();
-		Look(anew: true);
+		Look(anew: true, then: static delegate { });   // (also when another one is on its way: that one reads the other list)
 	}
 
 	// ----- the parts of the window
@@ -545,7 +545,7 @@ internal sealed partial class SvcWindow : SvcTool
 				_find.SelectAll();
 				return true;
 			case Key.F5 when !ctrl && !alt:
-				Look(anew: true);
+				Look(anew: true, then: static delegate { });
 				Forgotten();
 				return true;
 			case Key.Escape when Covered:
@@ -600,7 +600,7 @@ internal sealed partial class SvcWindow : SvcTool
 	private ContextMenu MoreMenu()
 	{
 		HashSet<C> shown = Shown;
-		return Menu(TaskbarContextMenu.Leaf("Refresh", 0xE72C, delegate { Look(anew: true); Forgotten(); }),
+		return Menu(TaskbarContextMenu.Leaf("Refresh", 0xE72C, delegate { Look(anew: true, then: static delegate { }); Forgotten(); }),
 			TaskbarContextMenu.Sub("Columns", Cols.Where(c => c.Is != C.Title).Select(c => (object)TaskbarContextMenu.Check(c.Word, shown.Contains(c.Is), on => Column(c.Is, on))).ToArray()),
 			TaskbarContextMenu.Leaf("Export the list…", 0xEDE1, AskExport), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Leaf("Put everything changed here back…", PutAllBack, Mine.Any(r => In(r, G.Changed))), TaskbarContextMenu.Sep(),

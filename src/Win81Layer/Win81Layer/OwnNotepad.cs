@@ -7,6 +7,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -272,7 +274,18 @@ internal static class OwnNotepad
 		}).FirstOrDefault(d => d != null);
 	}
 
-	internal static bool IsSet => IsOurs(Stands());
+	// A line of ours that stands anywhere there, also below one of somebody else: it has to go again.
+	private static string? Ours()
+	{
+		using RegistryKey? k = Root.OpenSubKey(At);
+		return k == null ? null : IsOurs(k.GetValue("Debugger")) ? (string)k.GetValue("Debugger")! : k.GetSubKeyNames().Select(n =>
+		{
+			using RegistryKey? f = k.OpenSubKey(n);
+			return f?.GetValue("Debugger") as string;
+		}).FirstOrDefault(IsOurs);
+	}
+
+	internal static bool IsSet => Ours() != null;
 
 	// The user's own click. done: on the UI thread, whether it went well.
 	internal static void Set(bool on, Action<bool> done)
@@ -344,10 +357,22 @@ internal static class OwnNotepad
 	// The launcher stands in another folder than when it was switched on. Quiet: only where it has the rights for it.
 	internal static void Renew()
 	{
-		if (Stands() is string line && IsOurs(line) && line != Line(Environment.ProcessPath!) && Environment.IsPrivilegedProcess)
+		if (Ours() is not string line || !Environment.IsPrivilegedProcess)
 		{
-			Write(Environment.ProcessPath!);
-			Logger.Log("Notes in the place of Notepad: from this folder now");
+			return;
+		}
+		string exe = Environment.ProcessPath!;
+		if (line != Line(exe) || !Open(Path.GetDirectoryName(exe)!))
+		{
+			if (Write(exe))
+			{
+				Logger.Log("Notes in the place of Notepad: from this folder now");
+			}
+			else
+			{
+				Remove();
+				Logger.Log("Notes in the place of Notepad: another editor has taken it over, ours is gone");
+			}
 		}
 	}
 
@@ -357,6 +382,12 @@ internal static class OwnNotepad
 		if (Stands() is string other && !IsOurs(other))
 		{
 			return false;
+		}
+		string folderOf = Path.GetDirectoryName(exe)!;
+		bool opened = !Open(folderOf);
+		if (opened)
+		{
+			Let(folderOf, true);
 		}
 		string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 		bool fresh;
@@ -368,6 +399,10 @@ internal static class OwnNotepad
 		if (fresh)
 		{
 			key.SetValue(Made, 1, RegistryValueKind.DWord);
+		}
+		if (opened)
+		{
+			key.SetValue(Folder, folderOf, RegistryValueKind.String);
 		}
 		foreach (string folder in new[] { "System32", "SysWOW64" })
 		{
@@ -389,6 +424,43 @@ internal static class OwnNotepad
 		}
 		Change(key, "UseFilter", 1, onlyIfThere: false);   // (last: from now on it counts)
 		return true;
+	}
+
+	// The line counts for everybody who uses this PC, and the launcher lies in the folder of one of them: the others may read and start
+	// it there, or Notepad would not open for them at all. (It finds no launcher of theirs then, and opens Windows' own.)
+	private const string Folder = "AlchemyLauncher.Folder";
+
+	private static readonly SecurityIdentifier Users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+
+	internal static bool Open(string folder)
+	{
+		if (!Directory.Exists(folder))
+		{
+			return true;   // (a test)
+		}
+		SecurityIdentifier all = new SecurityIdentifier(WellKnownSidType.WorldSid, null), signedIn = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+		return new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access).GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+			.Any(r => r.AccessControlType == AccessControlType.Allow && (r.FileSystemRights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute && (r.InheritanceFlags & InheritanceFlags.ObjectInherit) != 0 && (r.IdentityReference.Equals(Users) || r.IdentityReference.Equals(all) || r.IdentityReference.Equals(signedIn)));
+	}
+
+	internal static void Let(string folder, bool on)
+	{
+		if (!Directory.Exists(folder))
+		{
+			return;
+		}
+		DirectoryInfo d = new DirectoryInfo(folder);
+		DirectorySecurity s = d.GetAccessControl(AccessControlSections.Access);
+		FileSystemAccessRule rule = new FileSystemAccessRule(Users, FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow);
+		if (on)
+		{
+			s.AddAccessRule(rule);
+		}
+		else
+		{
+			s.RemoveAccessRuleSpecific(rule);
+		}
+		d.SetAccessControl(s);
 	}
 
 	private static void Change(RegistryKey k, string name, int to, bool onlyIfThere)
@@ -429,6 +501,11 @@ internal static class OwnNotepad
 				{
 					key.DeleteSubKeyTree(n, throwOnMissingSubKey: false);
 				}
+			}
+			if (key.GetValue(Folder) is string folder)
+			{
+				try { Let(folder, false); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Logger.Log("The folder of the launcher stays readable for the others: " + ex.Message); }
+				key.DeleteValue(Folder);
 			}
 			Return(key, "UseFilter");
 			if (key.GetValue(Made) != null && key.SubKeyCount == 0)

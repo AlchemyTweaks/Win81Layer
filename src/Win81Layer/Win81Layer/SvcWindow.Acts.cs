@@ -33,9 +33,15 @@ internal sealed partial class SvcWindow
 		return true;
 	}
 
-	internal void Orders(SvcOrder order)
+	// which: those of the page whose key was pressed. They may have left the list by now, a stopped one that of the running ones.
+	internal void Orders(SvcOrder order, List<Svc>? which = null)
 	{
-		List<Svc> picked = Picked(), all = picked.Where(order switch { SvcOrder.Start => CanStart, SvcOrder.GoOn => r => r.Doing == null && r.S.State == SvcFacts.Paused, SvcOrder.Pause => CanPause, _ => CanStop }).ToList();
+		List<Svc> picked = which ?? Picked();
+		if (picked.Count == 0 && _shownFor != null && _all[_drivers ? 1 : 0].TryGetValue(_shownFor, out Svc? shown))
+		{
+			picked.Add(shown);
+		}
+		List<Svc> all = picked.Where(order switch { SvcOrder.Start => CanStart, SvcOrder.GoOn => r => r.Doing == null && r.S.State == SvcFacts.Paused, SvcOrder.Pause => CanPause, _ => CanStop }).ToList();
 		if (all.Count == 0)
 		{
 			if (picked.Count > 0)
@@ -63,9 +69,25 @@ internal sealed partial class SvcWindow
 			Give(all, order);
 			return;
 		}
-		// what hangs on them is asked for now, not when they were chosen
-		Off(() => order == SvcOrder.Pause ? new List<string>() : all.SelectMany(r => _host.More(r.S).NeededBy).Where(n => n.State != SvcFacts.Stopped && !all.Any(r => r.S.Name == n.Name)).Select(n => n.Title).Distinct().ToList(), others =>
+		if (order == SvcOrder.Restart)
 		{
+			// one that is off would only stop
+			List<Svc> off = all.Where(r => r.S.Start == ServiceTable.StartWords[3]).ToList();
+			if (off.Find(r => SvcCare.Left(r.S) != null) is Svc never)
+			{
+				Say("\"" + never.S.Title + "\" is off and would not start again, so nothing was done.", 7.0);
+				return;
+			}
+			if (off.Count > 0)
+			{
+				Ask((off.Count == 1 ? "\"" + off[0].S.Title + "\" is" : Names(off.Select(r => "\"" + r.S.Title + "\"").ToList(), 4) + " are") + " off and would not start again. Let " + (off.Count == 1 ? "it" : "them") + " be started by hand from now on?", ("By hand, and restart", delegate { SetStarts(off.Select(r => (r, ServiceTable.Starts.ByHand)).ToList(), 0, wrong => { if (wrong != null) { Say(wrong, 9.0); } else { Orders(order, all); } }); }));
+				return;
+			}
+		}
+		// what hangs on them is asked for now, not when they were chosen
+		Off(() => order == SvcOrder.Pause ? new List<(string Name, string Title)>() : all.SelectMany(r => _host.More(r.S).NeededBy).Where(n => n.State != SvcFacts.Stopped && !all.Any(r => r.S.Name == n.Name)).Select(n => (n.Name, n.Title)).Distinct().ToList(), hang =>
+		{
+			List<string> others = hang.Select(n => n.Title).ToList(), lost = order != SvcOrder.Restart ? new List<string>() : hang.Where(n => _all[0].TryGetValue(n.Name, out Svc? r) && r.S.Start == ServiceTable.StartWords[3]).Select(n => n.Title).ToList();
 			List<string> say = new List<string>();
 			List<Svc> care = all.Where(r => r.Needed).ToList();
 			string them = all.Count == 1 ? "it" : "them";
@@ -84,6 +106,10 @@ internal sealed partial class SvcWindow
 			if (others.Count > 0)
 			{
 				say.Add(Names(others) + (others.Count == 1 ? " needs " : " need ") + (say.Count > 0 ? them : name) + " and " + (order == SvcOrder.Restart ? (others.Count == 1 ? "is" : "are") + " stopped and started again with " + them : (others.Count == 1 ? "is" : "are") + " stopped too") + ".");
+			}
+			if (lost.Count > 0)
+			{
+				say.Add(Names(lost) + (lost.Count == 1 ? " is" : " are") + " off and would not start again afterwards.");
 			}
 			if (say.Count == 0)
 			{
@@ -157,18 +183,19 @@ internal sealed partial class SvcWindow
 		SetStarts(all.Select(r => (r, to)).ToList(), left);
 	}
 
-	private void SetStarts(List<(Svc R, ServiceTable.Starts To)> all, int left, Action? then = null) => Off(() => all.Select(a => (a.R, a.To, Wrong: _host.SetStart(a.R.S, a.To))).ToList(), done => Look(anew: true, then: delegate
+	private void SetStarts(List<(Svc R, ServiceTable.Starts To)> all, int left, Action<string?>? then = null) => Off(() => all.Select(a => (a.R, a.To, Wrong: _host.SetStart(a.R.S, a.To))).ToList(), done => Look(anew: true, then: delegate
 	{
 		Forgotten();
 		(Svc R, ServiceTable.Starts To, string? Wrong) bad = done.FirstOrDefault(d => d.Wrong != null);
-		if (bad.Wrong != null)
-		{
-			Say("How \"" + bad.R.S.Title + "\" starts was not changed: " + bad.Wrong.TrimEnd('.') + ".", 9.0);
-			return;
-		}
+		string? wrong = bad.Wrong != null ? "How \"" + bad.R.S.Title + "\" starts was not changed: " + bad.Wrong.TrimEnd('.') + "." : null;
 		if (then != null)
 		{
-			then();
+			then(wrong);
+			return;
+		}
+		if (wrong != null)
+		{
+			Say(wrong, 9.0);
 			return;
 		}
 		bool runs = done.Count == 1 && done[0].To == ServiceTable.Starts.Off && done[0].R.S.State == SvcFacts.Running;
@@ -203,11 +230,13 @@ internal sealed partial class SvcWindow
 	{
 		List<(Svc R, ServiceTable.Starts To)> starts = all.Where(r => _before.ContainsKey(r.S.Name)).Select(r => (r, _before[r.S.Name])).ToList();
 		List<(Svc R, SvcRecovery To)> fails = all.Where(r => _beforeFail.ContainsKey(r.S.Name)).Select(r => (r, _beforeFail[r.S.Name])).ToList();
-		void Rest() => Off(() => fails.Select(f => SvcBook.Set(_host, f.R.S.Name, f.To)).FirstOrDefault(w => w != null), wrong => Look(anew: true, then: delegate
+		// (the one half also when the other did not go)
+		void Rest(string? first = null) => Off(() => fails.Select(f => SvcBook.Set(_host, f.R.S.Name, f.To)).FirstOrDefault(w => w != null), wrong => Look(anew: true, then: delegate
 		{
 			Forgotten();
 			int n = starts.Select(s => s.R).Concat(fails.Select(f => f.R)).Distinct().Count();
-			Say(wrong != null ? "Not everything was put back: " + wrong + "." : RegText.Many(n, "is", "are") + " as " + (n == 1 ? "it was" : "they were") + " before.", wrong != null ? 9.0 : 3.0);
+			wrong = first ?? (wrong != null ? "Not everything was put back: " + wrong + "." : null);
+			Say(wrong ?? RegText.Many(n, "is", "are") + " as " + (n == 1 ? "it was" : "they were") + " before.", wrong != null ? 9.0 : 3.0);
 		}));
 		if (starts.Count > 0)
 		{
@@ -337,7 +366,9 @@ internal sealed partial class SvcWindow
 			Say("This is not a list that was exported here.", 6.0);
 			return;
 		}
-		bool drivers = then.Count(e => _all[1].ContainsKey(e.Name)) > then.Count(e => _all[0].ContainsKey(e.Name));
+		// (told by the files: the drivers of this PC are perhaps not read yet. A list without them is told by its names.)
+		int sys = then.Count(e => e.Command.Contains(".sys", StringComparison.OrdinalIgnoreCase)), exe = then.Count(e => e.Command.Contains(".exe", StringComparison.OrdinalIgnoreCase));
+		bool drivers = sys != exe ? sys > exe : then.Count(e => _all[1].ContainsKey(e.Name)) > then.Count(e => _all[0].ContainsKey(e.Name));
 		if (drivers != _drivers)
 		{
 			Say("This is a list of " + (drivers ? "drivers" : "services") + ". Show the " + (drivers ? "drivers" : "services") + " first.", 6.0);

@@ -133,6 +133,20 @@ internal static class SvcBook
 			}
 			if (now.Line == to.Line)
 			{
+				// (somebody else has put it back already: then there is nothing to remember either)
+				try
+				{
+					Dictionary<string, SvcRecovery> noted = Exactly();
+					if (noted.TryGetValue(name, out SvcRecovery? first) && first.Line == now.Line)
+					{
+						noted.Remove(name);
+						Write(noted);
+					}
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Logger.Log("Services: " + ex.Message);
+				}
 				return null;
 			}
 			Dictionary<string, SvcRecovery> before;
@@ -173,13 +187,26 @@ internal static class SvcOrders
 		string? wrong = order switch
 		{
 			SvcOrder.Start => Started(host, s.Name, stop),
-			SvcOrder.Stop => StoppedWithAll(host, s, out _, stop),
+			SvcOrder.Stop => Stopped(host, s, stop),
 			SvcOrder.Pause => Told(host, s.Name, 2, SvcFacts.Paused, stop),
 			SvcOrder.GoOn => Told(host, s.Name, 3, SvcFacts.Running, stop),
 			_ => Again(host, s, stop)
 		};
 		Logger.Log($"Services: {s.Name}: {order}: {wrong ?? "done"}");
 		return wrong;
+	}
+
+	// When it stays after all, what was stopped for it runs again.
+	private static string? Stopped(ISvcHost host, ServiceTable.Service s, CancellationToken stop)
+	{
+		string? wrong = StoppedWithAll(host, s, out List<(string Name, string Title)> others, stop);
+		if (wrong == null || host.State(s.Name)?.State is null or SvcFacts.Stopped or SvcFacts.Stopping)
+		{
+			return wrong;
+		}
+		others.Reverse();
+		List<string> down = others.Where(o => Started(host, o.Name, stop) != null).Select(o => o.Title).ToList();
+		return wrong + (down.Count > 0 ? ". " + string.Join(", ", down) + (down.Count == 1 ? " was stopped for it and did not start again" : " were stopped for it and did not start again") : "");
 	}
 
 	private static string? Again(ISvcHost host, ServiceTable.Service s, CancellationToken stop)
@@ -227,7 +254,7 @@ internal static class SvcOrders
 
 	private static string? Wait(ISvcHost host, string name, int wanted, CancellationToken stop)
 	{
-		long end = Environment.TickCount64 + Patience;
+		long limit = Patience, began = Environment.TickCount64;
 		for (int pause = 10; ; pause = Math.Min(250, pause * 2))
 		{
 			if (host.State(name) is not { } now)
@@ -242,9 +269,14 @@ internal static class SvcOrders
 			{
 				return host.Exits(false).GetValueOrDefault(name) is uint exit and > 0u ? SvcFacts.Why((int)exit) : null;   // (it had nothing to do and went again)
 			}
-			if (Environment.TickCount64 > end)
+			if (Environment.TickCount64 - began > limit)
 			{
-				return "it has not got there in " + Patience / 1000 + " seconds. Look at its state again in a moment";
+				if (wanted == SvcFacts.Stopped && now.State == SvcFacts.Stopping && limit == Patience)
+				{
+					limit = 6L * Patience;   // (it is on its way, and is down for good if nobody waits for it to start it again)
+					continue;
+				}
+				return "it has not got there in " + limit / 1000 + " seconds. Look at its state again in a moment";
 			}
 			if (stop.WaitHandle.WaitOne(pause))
 			{

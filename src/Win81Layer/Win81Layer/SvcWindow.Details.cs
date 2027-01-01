@@ -40,9 +40,12 @@ internal sealed partial class SvcWindow
 
 	private bool _unsaid;   // nothing was there to choose from yet
 
+	private bool _several;   // a page for several is shown
+
 	private void Choose()
 	{
 		List<Svc> all = Picked();
+		_several = false;
 		if (all.Count == 1 && all[0].S.Name == _shownFor && _page != null)
 		{
 			Follow();
@@ -110,6 +113,11 @@ internal sealed partial class SvcWindow
 				Several(all);
 				Scrolled = at;
 			}
+			return;
+		}
+		if (_several)
+		{
+			Choose();   // (they have left the list, or all but one)
 			return;
 		}
 		if (_shownFor == null || _all[_drivers ? 1 : 0].GetValueOrDefault(_shownFor) is not Svc r)
@@ -185,9 +193,9 @@ internal sealed partial class SvcWindow
 		_uses.Margin = new Thickness(10.0, 0.0, 0.0, 0.0);
 		line.Children.Add(_uses);
 		p.Children.Add(line);
-		FilesButton go = r.S.State == SvcFacts.Paused ? Push(0xE768, "Go on", "Let it go on", delegate { Orders(SvcOrder.GoOn); }, r.Doing == null) : Push(0xE768, "Start", "Start it (Ctrl+Shift+S)", delegate { Orders(SvcOrder.Start); }, CanStart(r));
-		FilesButton stop = Push(0xE71A, "Stop", "Stop it (Ctrl+Shift+X)", delegate { Orders(SvcOrder.Stop); }, CanStop(r)), again = Push(0xE72C, "Restart", "Stop it and start it again (Ctrl+Shift+R)", delegate { Orders(SvcOrder.Restart); }, CanStop(r));
-		p.Children.Add(Keys(go, stop, again, (r.S.Accepts & SvcFacts.TakesPause) != 0 && r.S.State == SvcFacts.Running ? Push(0xE769, "Pause", "Let it wait", delegate { Orders(SvcOrder.Pause); }, r.Doing == null) : null));
+		FilesButton go = r.S.State == SvcFacts.Paused ? Push(0xE768, "Go on", "Let it go on", delegate { Orders(SvcOrder.GoOn, new List<Svc> { r }); }, r.Doing == null) : Push(0xE768, "Start", "Start it (Ctrl+Shift+S)", delegate { Orders(SvcOrder.Start, new List<Svc> { r }); }, CanStart(r));
+		FilesButton stop = Push(0xE71A, "Stop", "Stop it (Ctrl+Shift+X)", delegate { Orders(SvcOrder.Stop, new List<Svc> { r }); }, CanStop(r)), again = Push(0xE72C, "Restart", "Stop it and start it again (Ctrl+Shift+R)", delegate { Orders(SvcOrder.Restart, new List<Svc> { r }); }, CanStop(r));
+		p.Children.Add(Keys(go, stop, again, (r.S.Accepts & SvcFacts.TakesPause) != 0 && r.S.State == SvcFacts.Running ? Push(0xE769, "Pause", "Let it wait", delegate { Orders(SvcOrder.Pause, new List<Svc> { r }); }, r.Doing == null) : null));
 		_firstKey = go.IsEnabled ? go : stop.IsEnabled ? stop : null;
 
 		if (r.Failed)
@@ -411,13 +419,13 @@ internal sealed partial class SvcWindow
 
 	private void Several(List<Svc> all)
 	{
-		_drawn = string.Join(';', all.Select(Drawn));
+		(_drawn, _several) = (string.Join(';', all.Select(Drawn)), true);
 		StackPanel p = new StackPanel();
 		int run = all.Count(r => r.S.State == SvcFacts.Running), failed = all.Count(r => r.Failed);
 		p.Children.Add(Para(all.Count.ToString(CultureInfo.CurrentCulture) + (_drivers ? " drivers" : " services"), 17.0, L.Ink, strong: true));
 		p.Children.Add(Para(run + " running, " + (all.Count - run) + " not" + (failed > 0 ? ", " + failed + " of them failed" : ""), 12.5, L.Ink2, above: 3.0));
-		FilesButton start = Push(0xE768, "Start", "Start those that do not run (Ctrl+Shift+S)", delegate { Orders(SvcOrder.Start); }, all.Any(CanStart)), stop = Push(0xE71A, "Stop", "Stop those that run (Ctrl+Shift+X)", delegate { Orders(SvcOrder.Stop); }, all.Any(CanStop));
-		p.Children.Add(Keys(start, stop, Push(0xE72C, "Restart", "Stop those that run and start them again (Ctrl+Shift+R)", delegate { Orders(SvcOrder.Restart); }, all.Any(CanStop))));
+		FilesButton start = Push(0xE768, "Start", "Start those that do not run (Ctrl+Shift+S)", delegate { Orders(SvcOrder.Start, all); }, all.Any(CanStart)), stop = Push(0xE71A, "Stop", "Stop those that run (Ctrl+Shift+X)", delegate { Orders(SvcOrder.Stop, all); }, all.Any(CanStop));
+		p.Children.Add(Keys(start, stop, Push(0xE72C, "Restart", "Stop those that run and start them again (Ctrl+Shift+R)", delegate { Orders(SvcOrder.Restart, all); }, all.Any(CanStop))));
 		_firstKey = start.IsEnabled ? start : stop;
 		int needed = all.Count(r => r.Needed), others = all.Count(r => !r.S.OfWindows);
 		if (needed > 0)
