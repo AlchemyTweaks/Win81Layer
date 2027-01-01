@@ -2641,6 +2641,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			FrontWatch.Follow(fg);
 			UpdateForegroundOnly();
 		}
+		Widgets.FrontAt(fg);
 		// Throttle the fullscreen check (6 P/Invokes per monitor) to ~400ms wall-clock so the fast auto-hide cadence
 		// (150ms) doesn't run it at 6.7Hz. Fullscreen enter/exit is also caught by ShellHookProc + the 2s Refresh.
 		long now = Environment.TickCount64;
@@ -2942,6 +2943,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 			case 5:   // HSHELL_GETMINRECT: a window is minimized or comes back; its program waits for the answer
 			{
+				if (_isPrimary)
+				{
+					Widgets.Uncovered();   // (also one behind the window in front; the cards look once it is down)
+				}
 				nint answer = Genie.Answer(lParam);
 				handled = answer != IntPtr.Zero;
 				return answer;
@@ -2954,6 +2959,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					if ((nint)wParam == 1)
 					{
 						OtherFrames.Came(lParam);   // (before it is drawn for the first time)
+					}
+					else
+					{
+						Widgets.Uncovered();   // (one behind the window in front may have closed)
 					}
 					QueueTrayScan();
 					Habits.WindowsChanged();
@@ -3074,7 +3083,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
-			if (!_stopped)
+			if (!_stopped && !_hiddenForFullscreen)   // (not over a talk, a film or a drawing that fills the screen: it comes when that has gone)
 			{
 				try
 				{
@@ -3314,6 +3323,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				pop.VerticalOffset = vOff;
 			}
 		}
+		// the arrows point where their lists open: away from the edge the bar lies on
+		TaskOverflowButton.Content = OverflowChevron.Content = mode switch
+		{
+			PlacementMode.Bottom => "\uE70D",
+			PlacementMode.Right => "\uE76C",
+			PlacementMode.Left => "\uE76B",
+			_ => "\uE70E"
+		};
 		if (ClockPopup != null)
 		{
 			ClockPopup.Placement = PlacementMode.Custom;

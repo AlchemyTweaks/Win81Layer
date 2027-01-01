@@ -104,6 +104,8 @@ internal static partial class SeasonalDiagnostics
 					double all = side ? 1080.0 : 1920.0;
 					(Rect island, _, bool shown) = bar.QaIslands();
 					(double a, double b) = side ? (island.Top, island.Bottom) : (island.Left, island.Right);
+					string arrow = edge switch { "Top" => "\uE70D", "Left" => "\uE76C", "Right" => "\uE76B", _ => "\uE70E" };
+					Check(n + "-arrow", bar.OverflowChevron.Content as string == arrow && bar.TaskOverflowButton.Content as string == arrow, "points away from the edge");
 					Check(n + "-middle", shown && Math.Abs((a + b) / 2.0 - all / 2.0) <= 1.0 && b - a > 300.0, $"{a:0.#} to {b:0.#} of {all:0}, {(side ? island.Width : island.Height):0.#} thick, the window {bar.QaThick:0.#}");
 					(double Lo, double Hi, double Mid) Along(FrameworkElement e)
 					{

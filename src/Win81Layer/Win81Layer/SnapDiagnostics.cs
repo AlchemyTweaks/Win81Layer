@@ -161,6 +161,15 @@ internal static class SnapDiagnostics
 			{
 				bad.Add("placed at " + f + " instead of " + half);
 			}
+			// moved or pulled by an edge: told by the window itself (taken at 300,200 with 800 x 600)
+			Rectangle was = new Rectangle(300, 200, 800, 600);
+			(string What, Rectangle Now, bool? Moves)[] told =
+			{
+				("nothing yet", was, null), ("a pixel of a rounding", was with { Width = 801 }, null), ("up", was with { Y = 180 }, true), ("to the side", was with { X = 250 }, true),
+				("out of a half, with its own size again", new Rectangle(300, 260, 500, 400), true), ("the top edge up", new Rectangle(300, 180, 800, 620), false),
+				("the left edge", new Rectangle(280, 200, 820, 600), false), ("the lower right corner", new Rectangle(300, 200, 840, 640), false), ("the upper left corner", new Rectangle(280, 180, 820, 620), false)
+			};
+			bad.AddRange(told.Where(x => SnapLayouts.Moves(was, x.Now) != x.Moves).Select(x => "moved or pulled: " + x.What));
 			// a drag: far away nothing, near the top the bar, on a picture the sheet over its place, away again nothing
 			Point top = new Point(Area.Left + Area.Width / 2, Area.Top + 60);
 			snap.QaBegin(h[1]);

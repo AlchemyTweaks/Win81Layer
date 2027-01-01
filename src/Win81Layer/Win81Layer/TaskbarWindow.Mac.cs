@@ -124,7 +124,6 @@ public partial class TaskbarWindow
 			ShowDesktop.Visibility = Visibility.Collapsed;
 			FrontApp.Visibility = Visibility.Visible;
 			StartButton.Width = 42.0;
-			OverflowChevron.Content = "\uE70D";
 			// the search sign stands with the other signs, before the clock
 			LeftCluster.Children.Remove(SearchBtn);
 			TrayRoot.Children.Insert(TrayRoot.Children.IndexOf(ClockPanel), SearchBtn);
