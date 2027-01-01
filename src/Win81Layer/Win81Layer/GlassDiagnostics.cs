@@ -389,13 +389,14 @@ internal static class GlassDiagnostics
 						l[which].Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 					}
 				}
+				bool glass = panels[0].HasGlass && panels[1].HasPane;   // (asked before they close: a closed one keeps none)
 				for (int which = 0; which < 2; which++)
 				{
 					l[which].Sort();
 					middle[which] = l[which][l[which].Count / 2];
 					windows[which].Close();
 				}
-				t.Check($"drawing {w:0} x {h:0} at {size * 100:0} % of its size", middle[1] - middle[0] < 1.0, $"{middle[0]:0.00} ms before, {middle[1]:0.00} ms new; glass: {panels[0].HasGlass}, {panels[1].HasPane}");
+				t.Check($"drawing {w:0} x {h:0} at {size * 100:0} % of its size", glass && middle[1] - middle[0] < 1.0, $"{middle[0]:0.00} ms before, {middle[1]:0.00} ms new; both with their glass: {glass}");
 			}
 		}
 		Dress(true);
