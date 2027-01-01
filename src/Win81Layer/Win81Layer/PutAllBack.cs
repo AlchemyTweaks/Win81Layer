@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Win81Layer;
 
@@ -13,6 +14,8 @@ namespace Win81Layer;
 internal static class PutAllBack
 {
 	internal const string Switch = "--put-all-back";
+
+	private const int DefenderMs = 20000;
 
 	internal static bool Run(string report)
 	{
@@ -84,6 +87,23 @@ internal static class PutAllBack
 				said.Add("note  " + Path.GetFileName(file) + ": " + ex.Message);
 			}
 		}
+		// Last, and not waited for without an end: Defender may not answer at all, and the report has to be written.
+		Step("left out of Defender's checks", () =>
+		{
+			if (Defend.Ours.Length + Defend.Maybe.Length == 0)
+			{
+				return "never changed";
+			}
+			Task<string> asked = Task.Run(Defend.PutBack);
+			try
+			{
+				return Task.WaitAny(new Task[] { asked }, DefenderMs) == 0 ? asked.GetAwaiter().GetResult() : throw new InvalidOperationException("Defender does not answer: " + string.Join(", ", Defend.Ours.Concat(Defend.Maybe)));
+			}
+			finally
+			{
+				AppsKept.Write();   // (what is no longer noted: this process ends before that is written by itself)
+			}
+		});
 		said.Insert(0, good ? "everything is back" : "not everything is back");
 		File.WriteAllLines(report, said);
 		return good;

@@ -232,7 +232,7 @@ internal sealed class AskAssistant : SmallApp
 			{
 				Say(wrong, 6.0);
 			}
-		});
+		}, () => AskPlan.Make(_who, false, _typed, _words, _files, AskDesk.Here.Most(false)), () => !IsOver);
 	}
 
 	internal void QaType(string text) => _box.Text = text;

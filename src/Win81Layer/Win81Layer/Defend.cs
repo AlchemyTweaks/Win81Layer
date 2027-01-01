@@ -23,8 +23,8 @@ internal enum DefendAnswer
 }
 
 // How a change or a question went. Why: what our rules or Defender say against it. List: the whole list afterwards, when it is shown.
-// Had: what was left out already before us.
-internal sealed record DefendSaid(DefendAnswer Answer, string Why = "", string[]? List = null, string[]? Had = null);
+// Had: what was left out already before us. Heard: the words of the answer arrived; without them nobody knows what there was before.
+internal sealed record DefendSaid(DefendAnswer Answer, string Why = "", string[]? List = null, string[]? Had = null, bool Heard = true);
 
 // Defender, as far as it is used here. The tests have one of their own: the real one is never asked to change anything in a test.
 internal interface IDefend
@@ -45,9 +45,17 @@ internal static class Defend
 {
 	internal const long KeptMs = 300000L;
 
-	private const string Ours_ = "defender.ours";
+	// Who gets no answer in this time gives up, and another may ask.
+	internal static int GiveUpMs = 60000;
+
+	private const string Ours_ = "defender.ours", Maybe_ = "defender.maybe", Back_ = "defender.setupback";
 
 	internal static IDefend? Qa;
+
+	// The tests: without rights, and with a helper of their own in the place of the real one.
+	internal static bool? QaRights;
+
+	internal static Func<string, string[], DefendSaid>? QaHelper;
 
 	private static readonly object Gate = new object();
 
@@ -55,18 +63,22 @@ internal static class Defend
 
 	private static long _at;
 
-	private static bool _asking;
+	private static long _since;   // somebody asks since then; 0: nobody
+
+	private static int _turn;
 
 	private static readonly List<Action> Waiting = new List<Action>();
 
 	private static string[]? _list;   // the whole list, when it could be read
+
+	private static long _listAt;
 
 	private static bool Quiet => SettingsStore.ReadOnlyDiagnostics && !VmDiagnostics.Running;
 
 	private static IDefend? Host => Qa ?? (Quiet ? null : new DefendReal());
 
 	// Windows lets this process change it without asking.
-	internal static bool HasRights => Qa != null || InteractiveProcessLauncher.Elevated;
+	internal static bool HasRights => QaRights ?? (Qa != null || InteractiveProcessLauncher.Elevated);
 
 	// For menus: what was seen last. Asked again on another thread when that is some minutes old.
 	internal static bool Works
@@ -90,21 +102,29 @@ internal static class Defend
 			return;
 		}
 		Dispatcher ui = Dispatcher.CurrentDispatcher;
+		int turn;
 		lock (Gate)
 		{
-			if (!_asking && !anew && _at != 0 && Environment.TickCount64 - _at < KeptMs)
+			long now = Environment.TickCount64;
+			bool asking = _since != 0 && now - _since < GiveUpMs;
+			if (!asking && !anew && _at != 0 && now - _at < KeptMs)
 			{
 				return;
+			}
+			if (_since != 0 && !asking)
+			{
+				Waiting.Clear();   // (no answer ever came: whoever waited for it is not kept in memory for that)
 			}
 			if (seen != null)
 			{
 				Waiting.Add(() => ui.BeginInvoke(seen));
 			}
-			if (_asking)
+			if (asking)
 			{
 				return;
 			}
-			_asking = true;
+			_since = Math.Max(1L, now);
+			turn = ++_turn;
 		}
 		bool rights = HasRights;
 		Task.Run(delegate
@@ -123,9 +143,17 @@ internal static class Defend
 			Action[] all;
 			lock (Gate)
 			{
+				if (turn != _turn)
+				{
+					return;   // (too late: another has asked since)
+				}
 				_works = works;
-				_list = list ?? (works ? _list : null);
-				(_asking, _at) = (false, Math.Max(1L, Environment.TickCount64));
+				if (!works)
+				{
+					_list = null;
+				}
+				Shown(list);
+				(_since, _at) = (0L, Math.Max(1L, Environment.TickCount64));
 				all = Waiting.ToArray();
 				Waiting.Clear();
 			}
@@ -139,28 +167,47 @@ internal static class Defend
 	// ----- what is left out
 
 	// What this launcher has added and not taken back.
-	internal static string[] Ours => (AppsKept.Get(Ours_) ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+	internal static string[] Ours => Kept(Ours_);
 
-	private static void Note(IEnumerable<string> ours)
+	// What this launcher has asked for and never heard of again: Defender may leave it out, and it may have done so before.
+	internal static string[] Maybe => Kept(Maybe_);
+
+	private static string[] Kept(string name) => (AppsKept.Get(name) ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+
+	private static void Note(IEnumerable<string> ours, string name = Ours_)
 	{
 		string all = string.Join("|", ours.Distinct(StringComparer.OrdinalIgnoreCase));
-		AppsKept.Set(Ours_, all.Length == 0 ? null : all);
+		AppsKept.Set(name, all.Length == 0 ? null : all);
 	}
 
-	// Did the installation leave the launcher's own folder out, on the user's yes? It notes that beside what Windows had before.
-	internal static bool BySetup
+	private static bool Has(IEnumerable<string> list, string path) => list.Contains(path, StringComparer.OrdinalIgnoreCase);
+
+	// (inside Gate) The whole list was read.
+	private static void Shown(string[]? list)
 	{
-		get
+		if (list != null)
 		{
-			try
-			{
-				string note = Path.Combine(Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\')) ?? "", "before.json");
-				return File.Exists(note) && Noted(File.ReadAllText(note));
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				return false;
-			}
+			(_list, _listAt) = (list, Environment.TickCount64);
+		}
+	}
+
+	internal static bool? QaBySetup;
+
+	private static bool? _bySetup;
+
+	// Did the installation leave the launcher's own folder out, on the user's yes? It notes that beside what Windows had before.
+	internal static bool BySetup => QaBySetup ?? (_bySetup ??= ReadNote());
+
+	private static bool ReadNote()
+	{
+		try
+		{
+			string note = Path.Combine(Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('\\')) ?? "", "before.json");
+			return File.Exists(note) && Noted(File.ReadAllText(note));
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return false;
 		}
 	}
 
@@ -177,20 +224,31 @@ internal static class Defend
 		}
 	}
 
-	// The list as Defender showed it last, or what we added when it shows nothing to this user.
+	// The list as Defender showed it last, or what we and the installation added when it shows nothing to this user. (Without rights
+	// it is not read again by itself: after some minutes the old one says nothing about now.)
 	internal static (string[] All, bool Whole) Known
 	{
 		get
 		{
 			lock (Gate)
 			{
-				return _list is { } l ? (l, true) : (Ours, false);
+				if (_list is { } l && (HasRights || Environment.TickCount64 - _listAt < KeptMs))
+				{
+					return (l, true);
+				}
 			}
+			string[] ours = Ours;
+			return (BySetup && AppsKept.Get(Back_) == null && !Has(ours, PcSettingsWindow.LauncherFolder) ? ours.Append(PcSettingsWindow.LauncherFolder).ToArray() : ours, false);
 		}
 	}
 
-	// The entry that leaves this out: itself, or the nearest folder above it.
-	internal static string? By(string path) => DefendRules.By(path, Known.All);
+	// The entry that leaves this out: itself, or the nearest folder above it. (The list has the real places. Where something really is
+	// is only asked when a part of the way there is a link: a menu waits for this.)
+	internal static string? By(string path)
+	{
+		string[] all = Known.All;
+		return DefendRules.By(path, all) ?? (all.Length > 0 && DefendRules.Linked(path) ? DefendRules.By(DefendRules.Real(path), all) : null);
+	}
 
 	// ----- changing it
 
@@ -210,11 +268,11 @@ internal static class Defend
 			DefendSaid said;
 			try
 			{
-				said = here ? Do(host, add, paths, DefendPlaces.Here) : DefendHelper.Ask(add ? DefendHelper.Add : DefendHelper.Remove, paths);
+				said = here ? Within(() => Do(host, add, paths, DefendPlaces.Here)) : Helped(add ? DefendHelper.Add : DefendHelper.Remove, paths);
 			}
 			catch (Exception ex)
 			{
-				said = new DefendSaid(DefendAnswer.Silent, (ex.InnerException ?? ex).Message);
+				said = new DefendSaid(DefendAnswer.Silent, (ex.InnerException ?? ex).Message, Heard: false);
 			}
 			ui.BeginInvoke((Action)delegate
 			{
@@ -225,21 +283,76 @@ internal static class Defend
 		});
 	}
 
+	// Defender may not answer at all: nobody waits longer for it here than for the helper.
+	private static DefendSaid Within(Func<DefendSaid> ask)
+	{
+		Task<DefendSaid> asked = Task.Run(ask);
+		return asked.Wait(GiveUpMs) ? asked.Result : new DefendSaid(DefendAnswer.Silent, Heard: false);
+	}
+
+	private static DefendSaid Helped(string what, string[] paths) => (QaHelper ?? DefendHelper.Ask)(what, paths);
+
 	private static void Took(bool add, string[] paths, DefendSaid said)
 	{
 		lock (Gate)
 		{
-			_list = said.List ?? _list;
+			Shown(said.List);
+			if (said is { Answer: DefendAnswer.Done, List: null })
+			{
+				_list = null;   // (what we had of it is not true any more)
+			}
 			if (said.Answer == DefendAnswer.NotWorking)
 			{
 				_works = false;
 			}
 		}
-		if (said.Answer is DefendAnswer.Done or DefendAnswer.Unseen)
+		// What was left out before us is not ours. What is in the list now and was not before is, whatever the answer was.
+		string[] had = said.Had ?? Array.Empty<string>();
+		string[] fresh = paths.Where(p => !Has(had, p)).ToArray();
+		if (!add)
 		{
-			// (what was left out before us is not ours)
-			string[] had = said.Had ?? Array.Empty<string>();
-			Note(add ? Ours.Concat(paths.Where(p => !had.Contains(p, StringComparer.OrdinalIgnoreCase))) : Ours.Where(p => !paths.Contains(p, StringComparer.OrdinalIgnoreCase)));
+			if (said is { List: { } now, Answer: not DefendAnswer.Done })
+			{
+				Note(Ours.Where(p => !Has(paths, p) || Has(now, p)));   // (a part of it may have gone)
+			}
+			else if (said.Answer is DefendAnswer.Done or DefendAnswer.Unseen)
+			{
+				Note(Ours.Where(p => !Has(paths, p)));
+				Note(Maybe.Where(p => !Has(paths, p)), Maybe_);
+				if (Has(paths, PcSettingsWindow.LauncherFolder) || Has(paths, PcSettingsWindow.LauncherPlace))
+				{
+					AppsKept.Set(Back_, "1");   // (the note of the installation itself is not ours to write)
+				}
+			}
+		}
+		else if (said.List is { } list)
+		{
+			Note(Ours.Concat(fresh.Where(p => Has(list, p))));
+		}
+		else if (said is { Answer: DefendAnswer.Unseen, Heard: true })
+		{
+			Note(Ours.Concat(fresh));
+		}
+		else if (said.Answer is DefendAnswer.Done or DefendAnswer.Unseen or DefendAnswer.Silent)
+		{
+			Note(Maybe.Concat(paths.Where(p => !Has(Ours, p))), Maybe_);
+		}
+		if (said.List != null)
+		{
+			Settle(said.List);
+		}
+	}
+
+	// The list is there: what is not in it was never taken.
+	private static void Settle(string[] list)
+	{
+		if (Maybe is { Length: > 0 } maybe)
+		{
+			Note(maybe.Where(p => Has(list, p) && !Has(Ours, p)), Maybe_);
+		}
+		if (Has(list, PcSettingsWindow.LauncherFolder))
+		{
+			AppsKept.Set(Back_, null);   // (an installation after that has left it out again)
 		}
 	}
 
@@ -258,7 +371,7 @@ internal static class Defend
 			DefendSaid said = new DefendSaid(DefendAnswer.Silent);
 			try
 			{
-				said = here ? Seen(host) : DefendHelper.Ask(DefendHelper.Read, Array.Empty<string>());
+				said = here ? Within(() => Seen(host)) : Helped(DefendHelper.Read, Array.Empty<string>());
 			}
 			catch (Exception ex)
 			{
@@ -268,9 +381,13 @@ internal static class Defend
 			{
 				lock (Gate)
 				{
-					_list = said.List ?? _list;
+					Shown(said.List);
 				}
-				done(said.Answer);
+				if (said.List != null)
+				{
+					Settle(said.List);
+				}
+				done(said is { Answer: DefendAnswer.Done, List: null } ? DefendAnswer.Unseen : said.Answer);
 			});
 		});
 	}
@@ -293,20 +410,73 @@ internal static class Defend
 		{
 			return new DefendSaid(DefendAnswer.Bad);
 		}
-		if (add && paths.Select(p => DefendRules.Why(p, places) ?? DefendRules.Why(DefendRules.Real(p), places)).FirstOrDefault(w => w != null) is { } no)
+		if (add && paths.Select(p => DefendRules.Why(p, places, mounted: _ => false) ?? DefendRules.Why(DefendRules.Real(p), places)).FirstOrDefault(w => w != null) is { } no)
 		{
 			return new DefendSaid(DefendAnswer.Refused, no);
 		}
-		if (!host.Works())
+		if (add && !host.Works())
 		{
 			return new DefendSaid(DefendAnswer.NotWorking);
 		}
-		string[] had = host.List()?.Where(l => paths.Contains(l, StringComparer.OrdinalIgnoreCase)).ToArray() ?? Array.Empty<string>();
-		string said = host.Change(add, paths);
-		string[]? list = null;
-		for (int i = 0; i < 6; i++)
+		// Taking back is tried in any case: with its guard off Defender still keeps its list, and the list says how it went.
+		string[] had;
+		string said;
+		try
 		{
-			// (the list can be a moment behind)
+			had = host.List()?.Where(l => Has(paths, l)).ToArray() ?? Array.Empty<string>();
+			said = host.Change(add, paths);
+		}
+		catch (Exception ex) when (!add && !host.Works())
+		{
+			return new DefendSaid(DefendAnswer.NotWorking, (ex.InnerException ?? ex).Message);
+		}
+		string[]? list = null;
+		bool so = false, failed = false;
+		try
+		{
+			list = After(host, add, paths, out so);
+		}
+		catch (Exception ex)
+		{
+			failed = true;
+			said = said.Length > 0 ? said : (ex.InnerException ?? ex).Message;
+		}
+		if (so)
+		{
+			return new DefendSaid(DefendAnswer.Done, "", list, had);
+		}
+		if (list == null && !failed)
+		{
+			return new DefendSaid(said.Length > 0 ? DefendAnswer.NotAllowed : DefendAnswer.Unseen, said, null, had);
+		}
+		if (!add)
+		{
+			return new DefendSaid(failed ? host.Works() ? DefendAnswer.Silent : DefendAnswer.NotWorking : DefendAnswer.NotAllowed, said, list, had);
+		}
+		// It did not go as it was asked. What Defender took of it all the same, or takes a moment later, goes back.
+		string[] fresh = paths.Where(p => !Has(had, p)).ToArray();
+		if (fresh.Length > 0)
+		{
+			try
+			{
+				host.Change(false, fresh);
+				list = After(host, false, fresh, out _);
+			}
+			catch (Exception)
+			{
+				list = null;
+			}
+		}
+		return new DefendSaid(list == null ? DefendAnswer.Silent : DefendAnswer.NotAllowed, said, list, had);
+	}
+
+	// The list after a change; it can be a moment behind. so: it shows what was wanted.
+	private static string[]? After(IDefend host, bool add, string[] paths, out bool so)
+	{
+		string[]? list = null;
+		so = false;
+		for (int i = 0; i < 6 && !so; i++)
+		{
 			if (i > 0)
 			{
 				System.Threading.Thread.Sleep(Qa != null ? 5 : 250);
@@ -314,31 +484,53 @@ internal static class Defend
 			list = host.List();
 			if (list == null)
 			{
-				return new DefendSaid(said.Length > 0 ? DefendAnswer.NotAllowed : DefendAnswer.Unseen, said, null, had);
+				break;
 			}
-			if (paths.All(p => list.Contains(p, StringComparer.OrdinalIgnoreCase) == add))
-			{
-				return new DefendSaid(DefendAnswer.Done, "", list, had);
-			}
+			so = paths.All(p => Has(list, p) == add);
 		}
-		return new DefendSaid(DefendAnswer.NotAllowed, said, list, had);
+		return list;
 	}
 
 	// Everything the launcher added, for the uninstaller (which has the rights). What is done is no longer noted.
 	internal static string PutBack()
 	{
-		string[] ours = Ours;
-		if (ours.Length == 0)
+		string[] ours = Ours, maybe = Maybe;
+		if (ours.Length + maybe.Length == 0)
 		{
 			return "never changed";
 		}
 		IDefend host = Host ?? throw new InvalidOperationException("not in a test");
-		DefendSaid said = Do(host, add: false, ours, DefendPlaces.Here);
-		if (said.Answer != DefendAnswer.Done)
+		string[]? list = null;
+		if (ours.Length > 0)
 		{
-			throw new InvalidOperationException((said.Answer == DefendAnswer.NotWorking ? "Defender does not work here now" : "Defender did not take it") + (said.Why.Length > 0 ? " (" + said.Why + ")" : "") + ": " + string.Join(", ", ours));
+			DefendSaid said = Do(host, add: false, ours, DefendPlaces.Here);
+			if (said.Answer != DefendAnswer.Done)
+			{
+				throw new InvalidOperationException((said.Answer == DefendAnswer.NotWorking ? "Defender does not work here now" : "Defender did not take it") + (said.Why.Length > 0 ? " (" + said.Why + ")" : "") + ": " + string.Join(", ", ours.Concat(maybe)));
+			}
+			Note(Array.Empty<string>());
+			list = said.List;
 		}
-		Note(Array.Empty<string>());
+		else
+		{
+			try
+			{
+				list = host.List();
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Defender: " + (ex.InnerException ?? ex).Message);
+			}
+		}
+		// (perhaps it was the user's own before us: that is not ours to take away, only to say)
+		if (list != null)
+		{
+			Settle(list);
+		}
+		if (Maybe is { Length: > 0 } left)
+		{
+			throw new InvalidOperationException("perhaps added here, and left as it is because nobody can say: " + string.Join(", ", left));
+		}
 		return ours.Length + " checked again";
 	}
 
@@ -346,15 +538,37 @@ internal static class Defend
 	{
 		lock (Gate)
 		{
-			(_works, _at, _asking, _list) = (false, 0L, false, null);
+			(_works, _at, _since, _list) = (false, 0L, 0L, null);
+			_turn++;
 		}
-		AppsKept.Set(Ours_, null);
+		foreach (string name in new[] { Ours_, Maybe_, Back_ })
+		{
+			AppsKept.Set(name, null);
+		}
 	}
+
+	// The tests: as if this much time had gone by.
+	internal static void QaLater(long ms)
+	{
+		lock (Gate)
+		{
+			(_at, _listAt, _since) = (_at == 0 ? 0 : _at - ms, _listAt - ms, _since == 0 ? 0 : _since - ms);
+		}
+	}
+
+	internal static int QaWaiting => Waiting.Count;
 }
 
-// The folders that are never left out as a whole.
-internal sealed record DefendPlaces(string Windows, string Profiles, (string Path, string Name)[] Whole)
+// The folders that are never left out as a whole, each with both of its names when it was moved with a link: where it is called and
+// where it really is.
+internal sealed record DefendPlaces(string[] Windows, string[] Profiles, (string Path, string Name)[] Whole)
 {
+	internal static DefendPlaces Of(string windows, string profiles, IEnumerable<(string Path, string Name)> whole, Func<string, string> real)
+	{
+		string[] Both(string p) => new[] { DefendRules.Plain(p), real(p) }.Where(x => x.Length > 3).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+		return new DefendPlaces(Both(windows), Both(profiles), whole.Where(w => w.Path.Length > 3).SelectMany(w => Both(w.Path).Select(x => (x, w.Name))).Distinct().ToArray());
+	}
+
 	private static DefendPlaces? _here;
 
 	internal static DefendPlaces Here => _here ??= Read();
@@ -372,7 +586,7 @@ internal sealed record DefendPlaces(string Windows, string Profiles, (string Pat
 			(At(Environment.SpecialFolder.LocalApplicationData), "AppData"), (At(Environment.SpecialFolder.ApplicationData), "AppData"),
 			(Path.GetTempPath(), "Temp"), (Path.Combine(At(Environment.SpecialFolder.LocalApplicationData), "Temp"), "Temp")
 		};
-		return new DefendPlaces(At(Environment.SpecialFolder.Windows), Path.GetDirectoryName(profile) ?? "", all.Where(p => p.Item1.Length > 3).Select(p => (DefendRules.Plain(p.Item1), p.Item2)).Distinct().ToArray());
+		return Of(At(Environment.SpecialFolder.Windows), Path.GetDirectoryName(profile) ?? "", all, DefendRules.Real);
 	}
 
 	private static string KnownDownloads(string profile)

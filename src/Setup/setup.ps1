@@ -91,26 +91,33 @@ function Compare-Before {
   # the shell never takes the picture of plain folders away while programs run (they would lose it), it names Windows' own there
   $folder={ param($id,$a,$b) -not $a -and $id -match 'Explorer\\Shell Icons\|[34]$' -and $b -match 'imageres\.dll,-[34]$' }
   foreach($id in $ids){ if([string]$was[$id] -cne [string]$now[$id]){ [pscustomobject]@{Id=$id;Was=$was[$id];Now=$now[$id]
-    Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
+    Ours=([string]$now[$id] -match '\\Win81Layer\\(?!pictures-own\\|seasonal-backup\\)') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
 
 # --- Microsoft Defender: its own interface, only the folder of the shell, only after a yes, and only called done when its own list shows it ---
+# (it may not answer at all: nobody waits longer than 20 seconds for it)
 $defender='root/Microsoft/Windows/Defender'
 function Test-Defender {
   if([string](Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne 'Running'){ return $false }
-  try { $s=Get-CimInstance -Namespace $defender -ClassName MSFT_MpComputerStatus -ErrorAction Stop; return ($s.AMRunningMode -eq 'Normal' -and $s.RealTimeProtectionEnabled -eq $true) } catch { return $false } }
+  try { $s=Get-CimInstance -Namespace $defender -ClassName MSFT_MpComputerStatus -OperationTimeoutSec 20 -ErrorAction Stop; return ($s.AMRunningMode -eq 'Normal' -and $s.RealTimeProtectionEnabled -eq $true) } catch { return $false } }
 # its list; nothing at all when it does not show it
 function Get-LeftOut {
-  try { $l=@((Get-CimInstance -Namespace $defender -ClassName MSFT_MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ }) } catch { return $null }
+  try { $l=@((Get-CimInstance -Namespace $defender -ClassName MSFT_MpPreference -OperationTimeoutSec 20 -ErrorAction Stop).ExclusionPath | Where-Object { $_ }) } catch { return $null }
   if(@($l | Where-Object { $_ -like 'N/A:*' }).Count){ return $null }; return ,$l }
 function Test-LeftOut($l){ return [bool]@($l | Where-Object { "$live\".StartsWith($_.TrimEnd('\')+'\','OrdinalIgnoreCase') }).Count }
 function Set-LeftOut([ValidateSet('Add','Remove')][string]$how){
-  try { $null=Invoke-CimMethod -Namespace $defender -ClassName MSFT_MpPreference -MethodName $how -Arguments @{ExclusionPath=[string[]]@($live)} -ErrorAction Stop } catch { Write-Host "  Defender says: $($_.Exception.Message.Trim())" }
-  for($i=0;$i -lt 6;$i++){ if($i){ Start-Sleep -Milliseconds 300 }; $l=Get-LeftOut; if($null -ne $l -and ($l -contains $live) -eq ($how -eq 'Add')){ return $true } }
+  try { $null=Invoke-CimMethod -Namespace $defender -ClassName MSFT_MpPreference -MethodName $how -Arguments @{ExclusionPath=[string[]]@($live)} -OperationTimeoutSec 20 -ErrorAction Stop } catch { Write-Host "  Defender says: $($_.Exception.Message.Trim())" }
+  for($i=0;$i -lt 6;$i++){ if($i){ Start-Sleep -Milliseconds 300 }; $l=Get-LeftOut; if($null -eq $l){ break }; if(($l -contains $live) -eq ($how -eq 'Add')){ return $true } }
   return $false }
-function Get-DefenderNote { if(Test-Path -LiteralPath $before){ return [string](Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json).defender }; return '' }
-function Set-DefenderNote([string]$what){
-  $j=Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json; $j | Add-Member -NotePropertyName defender -NotePropertyValue $what -Force
+# a word of ours beside what Windows had before
+function Read-Note { if(Test-Path -LiteralPath $before){ return (Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json) } }
+function Write-Note([string]$name,$what){
+  $j=Read-Note; if($null -eq $j){ return }; $j | Add-Member -NotePropertyName $name -NotePropertyValue $what -Force
   [IO.File]::WriteAllText("$before.part",($j | ConvertTo-Json -Depth 4)); Move-Item -LiteralPath "$before.part" -Destination $before -Force }
+function Get-DefenderNote { return [string](Read-Note).defender }
+function Set-DefenderNote([string]$what){ Write-Note 'defender' $what }
+# Windows asks before a program gets administrator rights. The launcher is started with them, from a folder that every program of this
+# user can write into; no permission on that folder helps, because the profile around it is the user's. So it is said, and no is the answer without one.
+function Test-Asks { return ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA -ne 0) }
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
 function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.exe' OR Name='AlchemyGuard.exe' OR Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
@@ -182,9 +189,12 @@ if($Do -eq 'install'){
       Write-Host "  $live"
       Write-Host '  - what it is for: Defender then never takes the launcher for something harmful by mistake'
       Write-Host '  - the risk: a harmful file that something else puts into this folder would not be found'
+      if(Test-Asks){
+        Write-Host '  - and more than that on this PC: the launcher is started with administrator rights from this folder,'
+        Write-Host '    so such a file could get them too, without the question Windows asks otherwise. Not sure? Then no.' }
       Write-Host "The launcher works without it too. You can change it at any time in the launcher's PC settings"
       Write-Host '(Privacy & security, Defender) or in Windows Security, and Uninstall takes it back.'
-      $leaveOut=Ask 'Leave this folder out of the checks?'
+      $leaveOut=Ask 'Leave this folder out of the checks? Enter alone means no.'
       $refused=-not $leaveOut } }
   else { Say "Microsoft Defender is not the antivirus that works here. If yours complains about the launcher, allow this folder in it by hand: $live" }
   New-Item -ItemType Directory -Force $homeDir | Out-Null
@@ -240,9 +250,18 @@ if($Do -eq 'uninstall'){
   if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Done 3 }
   $good=$true
   if(Test-Path (Exe)){
-    $report=Join-Path $homeDir 'put-back.txt'; $code=Invoke-Shell @('--put-all-back',"`"$report`"") 90000
-    if(Test-Path $report){ Get-Content $report | ForEach-Object { Say "  $_" } }
-    if($code -ne 0){ $good=$false; Say "  (the shell's own part ended with $code)" } }
+    $report=Join-Path $homeDir 'put-back.txt'; Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+    $code=Invoke-Shell @('--put-all-back',"`"$report`"") 90000; $lines=@()
+    if(Test-Path $report){ $lines=@(Get-Content $report -Encoding UTF8 | ForEach-Object { "$_" }); $lines | ForEach-Object { Say "  $_" } }
+    if($code -ne 0){ $good=$false; Say "  (the shell's own part ended with $code)" }
+    # what it could not put back: its files go now, and when this runs again only the note knows of it
+    $no=@($lines | Where-Object { $_ -like 'ERROR *' }); if($code -ne 0 -and -not $no.Count){ $no=@("the shell's own part ended with $code") }
+    if($no.Count){ Write-Note 'notBack' ([string[]]$no) } else { Write-Note 'notBack' $null } }
+  else {
+    $no=@((Read-Note).notBack | Where-Object { $_ })
+    if($no.Count){
+      Say '  What the shell itself could not put back the last time:'; $no | ForEach-Object { Say "  $_" }
+      if($Quiet -or -not (Ask 'Have you put that right by hand since?')){ $good=$false } else { Write-Note 'notBack' $null } } }
   foreach($t in $tasks){ if(Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue){ Unregister-ScheduledTask -TaskName $t -Confirm:$false } }
   # whatever still points at the shell, and Fast Startup; anything else that differs may be the user's own choice since then
   if(Test-Path $before){
@@ -275,10 +294,12 @@ if($Do -eq 'uninstall'){
       Remove-Item -LiteralPath "$web\pictures.json" -Force
       if(-not $stays -and -not (Get-ChildItem -LiteralPath $web -Force)){ Remove-Item -LiteralPath $web -Force } } catch { $good=$false; Say "  NOT taken away: $web ($($_.Exception.Message))" } }
   if($RemoveSettings -and (Test-Path $data)){
-    # (a copy of your own desktop picture that is on a screen now is not a setting)
-    $own=@($shown | Where-Object { $_ -like "$data\pictures-own\*" }).Count
-    Get-ChildItem -LiteralPath $data -Force | Where-Object { -not ($own -and $_.Name -eq 'pictures-own') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    if($own){ Say "  your desktop picture stays in $data\pictures-own" } else { Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
+    # what is not a setting stays: copies of your own desktop pictures, and of scheduled tasks you deleted
+    $keep=@{}
+    foreach($k in @('pictures-own','*','copies of your own desktop pictures'),@('seasonal-backup','original-*','copies of your own desktop pictures'),@('tasks','*.xml','copies of tasks you deleted (Task Scheduler can import them)')){
+      $n=@(Get-ChildItem -LiteralPath (Join-Path $data $k[0]) -Filter $k[1] -File -ErrorAction SilentlyContinue).Count; if($n){ $keep[$k[0]]=$true; Say "  kept, $n $($k[2]): $(Join-Path $data $k[0])" } }
+    Get-ChildItem -LiteralPath $data -Force | Where-Object { -not $keep[$_.Name] } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if(-not $keep.Count){ Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
     Say '  your settings of the shell are gone too' }
   if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
   if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }

@@ -23,7 +23,7 @@ internal sealed class AskWindow : SmallApp
 
 	private readonly int _select;
 
-	private readonly bool _secret;
+	private readonly bool _secret, _careful;
 
 	private string? _typed;
 
@@ -38,10 +38,11 @@ internal sealed class AskWindow : SmallApp
 	internal string Typed => _typed ?? "";
 
 	// cue: what to type (null = nothing is typed); no: the other button (null = there is only one).
-	internal AskWindow(string title, string text, string yes, string? no, string? cue = null, string first = "", int select = -1, bool secret = false, StyleKind? kind = null, bool? glass = null)
+	// careful: Enter means no, and the other answer has to be chosen.
+	internal AskWindow(string title, string text, string yes, string? no, string? cue = null, string first = "", int select = -1, bool secret = false, StyleKind? kind = null, bool? glass = null, bool careful = false)
 		: base("ask", title, "", 420.0, 160.0, 420.0, 120.0, canEnlarge: false, kind, glass)
 	{
-		(_text, _yes, _no, _cue, _first, _select, _secret) = (text, yes, no, cue, first, select, secret);
+		(_text, _yes, _no, _cue, _first, _select, _secret, _careful) = (text, yes, no, cue, first, select, secret, careful && no != null);
 		ShowInTaskbar = false;
 		Icon = StartLogo.Tinted(Color.FromRgb(0x9A, 0x8C, 0x80), 32);
 		Dress();
@@ -89,8 +90,9 @@ internal sealed class AskWindow : SmallApp
 		}
 		StackPanel keys = Row();
 		(keys.HorizontalAlignment, keys.Margin) = (HorizontalAlignment.Right, new Thickness(0.0, 18.0, 0.0, 0.0));
-		_main = new Key_(L, _yes, main: true, delegate { Done(true); });
-		Key_? other = _no == null ? null : new Key_(L, _no, main: false, delegate { Done(false); });
+		Key_ say = new Key_(L, _yes, main: !_careful, delegate { Done(true); });
+		Key_? not = _no == null ? null : new Key_(L, _no, main: _careful, delegate { Done(false); });
+		(_main, Key_? other) = _careful ? (not!, say) : (say, not);
 		// (on a Mac the answer that is meant stands at the right, in Windows at the left of the two)
 		foreach (Key_ k in new[] { Mac ? other : _main, Mac ? _main : other }.OfType<Key_>())
 		{
@@ -123,14 +125,7 @@ internal sealed class AskWindow : SmallApp
 		switch (key)
 		{
 		case Key.Enter when !alt:
-			if (Keyboard.FocusedElement is Key_ k)
-			{
-				k.Press();
-			}
-			else
-			{
-				Done(true);
-			}
+			(Keyboard.FocusedElement as Key_ ?? _main).Press();
 			return true;
 		case Key.Escape:
 			Done(false);
@@ -168,7 +163,7 @@ internal sealed class AskWindow : SmallApp
 
 	// ----- asking
 
-	internal static bool Ask(string title, string text, string yes, string no = "Cancel", Window? owner = null) => Run(() => new AskWindow(title, text, yes, no), owner)?.Yes == true;
+	internal static bool Ask(string title, string text, string yes, string no = "Cancel", Window? owner = null, bool careful = false) => Run(() => new AskWindow(title, text, yes, no, careful: careful), owner)?.Yes == true;
 
 	// From any thread: a copy that could not be made tells it from its own.
 	internal static void Tell(string title, string text, Window? owner = null)

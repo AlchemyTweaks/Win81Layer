@@ -25,8 +25,11 @@ Microsoft Defender
   (C:\Users\<you>\Win81Layer\Launcher-x64, or Launcher-arm64). The installation never leaves out
   anything else.
   What it is for: Defender then never takes the launcher for something harmful by mistake.
-  The risk: a harmful file that something else puts into this folder would not be found.
-  To refuse: answer N. The launcher works without it, and you are not asked again.
+  The risk: a harmful file that something else puts into this folder would not be found. And where
+  Windows asks before it gives administrator rights (User Account Control, on in most PCs), the risk is
+  greater: every program you run can write into this folder, and the launcher is started from it with
+  administrator rights, so such a file could get them without that question.
+  To refuse: answer N, or press Enter alone. The launcher works without it, and you are not asked again.
   To take it back at any time: PC settings of the launcher, Privacy & security, Defender; or Windows
   Security, Virus & threat protection, Manage settings, Exclusions. Uninstall.cmd takes it back too.
   Without questions (setup.ps1 -Quiet) it only happens when -DefenderExclusion is given as well.
@@ -35,6 +38,9 @@ Microsoft Defender
 
 What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not
 delete the folder by hand: only the uninstaller tells Windows that its own programs are back in place.
+When something could not be put back, Uninstall.cmd names it, also when you run it a second time.
+When you choose not to keep your settings, copies of your own desktop pictures and of scheduled tasks you
+deleted stay all the same; it names their folders.
 
 If the shell does not come up well on a PC, the installation takes itself back.
 In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.

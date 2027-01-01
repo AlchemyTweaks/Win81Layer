@@ -121,6 +121,11 @@ internal abstract class SmallApp : Window
 		};
 		PreviewKeyDown += delegate(object _, KeyEventArgs e)
 		{
+			// (a word that is still being put together, in Japanese, Chinese or Korean: its Enter, Esc and arrows belong to the input method)
+			if (e.Key == Key.ImeProcessed && (e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase || InEditor(e.OriginalSource)))
+			{
+				return;
+			}
 			Key key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
 			ModifierKeys m = Keyboard.Modifiers;
 			if (key == Key.Escape && _card is { IsVisible: true })
@@ -158,6 +163,10 @@ internal abstract class SmallApp : Window
 		ShellTheme.Changed += Recolour;
 		Open_.Add(this);
 	}
+
+	// The page of the notepad. (By itself, so that the other programs do not load its engine for a key.)
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private static bool InEditor(object on) => on is ICSharpCode.AvalonEdit.Editing.TextArea;
 
 	// The last line of every program's constructor: the frame and Fill. (Not done by the constructor above, which runs before the
 	// program's own fields are there.)

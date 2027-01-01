@@ -6078,6 +6078,7 @@ public partial class App : System.Windows.Application
 			bool barsComeBack = _restarting && SettingsStore.FastSnapshot.TaskbarEnabled;   // then Windows' own bar does not show in between
 			try { _taskbar?.Deactivate(barsComeBack); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }
 			try { if (!barsComeBack) { AppBar.ShowNativeTaskbar(); } } catch (Exception ex4) { Logger.Log("ShowNativeTaskbar failed: " + ex4.Message); }
+			try { AskWait.Leave(); } catch (Exception ex9) { Logger.Log("what was copied before: " + ex9.Message); }
 		}
 		// Last-breath "exiting" only now: it is a synchronous write-through file write, and the panic hotkey / tray Exit
 		// must get the native shell back first. (On the session-end path the restore is skipped, so this stays early

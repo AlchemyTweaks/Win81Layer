@@ -48,13 +48,16 @@ internal sealed class AskView : SearchView
 		try
 		{
 			using RegistryKey? k = Registry.ClassesRoot.OpenSubKey(scheme + "\\shell\\open\\command");
-			return scheme.Length > 0 && k?.GetValue("") is string { Length: > 0 };
+			return scheme.Length > 0 && Runs(k?.GetValue("") as string);
 		}
 		catch
 		{
 			return false;
 		}
 	}
+
+	// (after an uninstall the command may still be registered)
+	internal static bool Runs(string? command) => Browsers.Split(command).Exe is { Length: > 0 } exe && File.Exists(exe);
 
 	internal static string Link(Service s, string text)
 	{
@@ -90,9 +93,9 @@ internal sealed class AskView : SearchView
 			string own = "claude://" + link.Substring(8);
 			ShellLaunch.Run(delegate
 			{
-				if (!AppLauncher.TryLaunch(own, null, null, false, out string? error))
+				if (!AppLauncher.TryLaunch(own, null, null, false, out _))
 				{
-					Logger.Log("Widgets: the assistant's program did not open: " + error);
+					Logger.Log("Widgets: the assistant's program did not open");   // (the error would name the whole address, with what was typed)
 				}
 			});
 			Written();

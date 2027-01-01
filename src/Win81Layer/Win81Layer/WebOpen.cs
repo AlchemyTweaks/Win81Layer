@@ -32,7 +32,10 @@ public static class WebOpen
 		}
 		catch (Exception ex)
 		{
-			Logger.Log("WebOpen: not opened: " + ex.Message);
+			Logger.Log("WebOpen: not opened: " + Kind(ex));
 		}
 	}
+
+	// For the log: the text of such an error has the whole address in it, and with it what the user typed.
+	internal static string Kind(Exception ex) => ex is System.ComponentModel.Win32Exception w ? "error " + w.NativeErrorCode : ex.GetType().Name;
 }
