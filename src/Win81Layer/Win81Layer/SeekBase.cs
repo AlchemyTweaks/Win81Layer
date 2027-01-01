@@ -110,7 +110,19 @@ internal sealed unsafe class SeekBase : IDisposable
 
 	internal bool HasFacts => Drives.Length > 0 && Drives.All(d => d.Facts != null);
 
-	internal bool CanLook;   // the drives themselves can be opened (administrator rights)
+	internal bool CanLook = true;   // the drives themselves can be opened (administrator rights)
+
+	internal static bool? QaShut;   // the tests: whether they can
+
+	internal static bool Opens(char letter)
+	{
+		if (QaShut is bool shut)
+		{
+			return !shut;
+		}
+		using SafeFileHandle volume = Volume.Open(letter);
+		return !volume.IsInvalid;
+	}
 
 	// Every drive that has a list. folder: where the lists are.
 	internal static HashSet<char>? QaAway;   // the tests: drives whose lists are not there yet
@@ -135,15 +147,15 @@ internal sealed unsafe class SeekBase : IDisposable
 			d.MostRec = names.Count == 0 ? 0u : names.Rec[names.Count - 1];
 			d.BlockRoom = new SeekRoom(((d.MostRec >> 6) + 2L) * 4L);
 			d.Blocks = (uint*)d.BlockRoom.P;
-			uint block = 0;
+			uint block = 0, blocks = (d.MostRec >> 6) + 2;
 			for (int i = 0; i < names.Count; i++)
 			{
-				for (uint at = names.Rec[i] >> 6; block <= at;)
+				for (uint at = names.Rec[i] >> 6; block <= at && block < blocks;)
 				{
 					d.Blocks[block++] = (uint)i;
 				}
 			}
-			for (; block < (d.MostRec >> 6) + 2; block++)
+			for (; block < blocks; block++)
 			{
 				d.Blocks[block] = (uint)names.Count;
 			}
@@ -346,6 +358,7 @@ internal sealed unsafe class SeekBase : IDisposable
 			return default;
 		}
 		SeekFacts.Fact f = d.Facts.At[at];
+		sure &= f.When != 0u || f.Size != 0L;   // (nothing at all: its record could not be read then)
 		return new SeekVolume.Seen { Size = f.Size, When = f.When };
 	}
 
@@ -455,7 +468,10 @@ internal sealed unsafe class SeekBase : IDisposable
 		internal string? Name;
 		internal uint Parent, Attributes;
 		internal bool Gone, Died;   // Died: one with this number went before; what has it now is another file
+		internal bool Linked;       // it got or lost one of several names
 	}
+
+	internal const int Few = 400;   // for so many that have changed size and date are asked for at once
 
 	internal static Func<char, SeekVolume.Take, bool>? QaJournal;   // the tests: changes that are made up
 
@@ -463,6 +479,7 @@ internal sealed unsafe class SeekBase : IDisposable
 	internal News Look()
 	{
 		News news = new News();
+		bool tried = false, could = false;
 		foreach (Drive d in Drives)
 		{
 			Dictionary<uint, Seen> seen = new Dictionary<uint, Seen>();
@@ -474,9 +491,14 @@ internal sealed unsafe class SeekBase : IDisposable
 				}
 				if ((reason & SeekVolume.Deleted) != 0)
 				{
-					(s.Gone, s.Died, s.Name) = (true, true, null);
+					(s.Gone, s.Died, s.Name, s.Linked) = (true, true, null, false);
+					return;
 				}
-				else if ((reason & (SeekVolume.Made | SeekVolume.Named)) != 0)
+				if ((reason & SeekVolume.Linked) != 0)
+				{
+					(s.Linked, s.Attributes) = (true, attributes);
+				}
+				if ((reason & (SeekVolume.Made | SeekVolume.Named)) != 0)
 				{
 					s.Gone = false;
 					s.Parent = parent;
@@ -487,10 +509,18 @@ internal sealed unsafe class SeekBase : IDisposable
 					}
 				}
 			}
+			if (QaShut == true)
+			{
+				tried = true;
+				continue;
+			}
 			if (QaJournal != null)
 			{
-				CanLook = true;
-				QaJournal(d.Letter, Take);
+				if (d.Lost || !QaJournal(d.Letter, Take))
+				{
+					d.Lost = true;
+					continue;
+				}
 			}
 			else
 			{
@@ -499,12 +529,13 @@ internal sealed unsafe class SeekBase : IDisposable
 					continue;
 				}
 				using SafeFileHandle volume = Volume.Open(d.Letter);
-				if (volume.IsInvalid || !Volume.Journal(volume, out Volume.JournalFacts j))
+				tried = true;
+				if (volume.IsInvalid)
 				{
 					continue;   // (what is there is still good for searching)
 				}
-				CanLook = true;
-				if (j.Id != d.Names.Head.Journal || j.First > d.Next)
+				could = true;
+				if (!Volume.Journal(volume, out Volume.JournalFacts j) || j.Id != d.Names.Head.Journal || j.First > d.Next)
 				{
 					d.Lost = true;
 					continue;
@@ -513,7 +544,7 @@ internal sealed unsafe class SeekBase : IDisposable
 				{
 					continue;
 				}
-				long next = SeekVolume.Changes(volume, j.Id, d.Next, SeekVolume.Made | SeekVolume.Deleted | SeekVolume.Named | SeekVolume.Written, Take);
+				long next = SeekVolume.Changes(volume, j.Id, d.Next, SeekVolume.Made | SeekVolume.Deleted | SeekVolume.Named | SeekVolume.Written | SeekVolume.Linked, Take);
 				if (next < 0)
 				{
 					d.Lost = true;
@@ -521,17 +552,48 @@ internal sealed unsafe class SeekBase : IDisposable
 				}
 				d.Next = next;
 			}
+			Links(d, seen);
 			foreach ((uint rec, Seen s) in seen)
 			{
 				Apply(d, rec, s, news);
 			}
 		}
+		CanLook = could || !tried;
 		// few: asked at once, so that what is on the screen is right
-		if (news.Written.Count + news.Came.Count is > 0 and <= 400)
+		if (news.Written.Count + news.Came.Count is > 0 and <= Few)
 		{
 			Sure(news.Written.Concat(news.Came).ToList(), CancellationToken.None);
 		}
 		return news;
+	}
+
+	internal static Func<char, uint, List<(uint Parent, string Name)>?>? QaNames;
+
+	// The journal says that a file got or lost one of several names, not which ones are left: the file itself is asked. The name it is
+	// listed by stays while it has it; otherwise another one takes its place.
+	private void Links(Drive d, Dictionary<uint, Seen> seen)
+	{
+		uint[] some = seen.Where(x => x.Value.Linked).Select(x => x.Key).ToArray();
+		if (some.Length == 0)
+		{
+			return;
+		}
+		using SafeFileHandle? volume = QaNames == null ? Volume.Open(d.Letter) : null;
+		if (volume is { IsInvalid: true })
+		{
+			return;
+		}
+		using SeekVolume.Asker? ask = volume == null ? null : new SeekVolume.Asker(volume);
+		foreach (uint rec in some)
+		{
+			Seen s = seen[rec];
+			int now = Number(d, rec);
+			(uint, string)? was = s.Name != null ? (s.Parent, s.Name) : now >= 0 && !s.Died ? (Parent(now), Name(now)) : null;
+			if (SeekVolume.Listed(QaNames != null ? QaNames(d.Letter, rec) : ask!.Names(rec), was) is (uint parent, string name) && was != (parent, name))
+			{
+				(s.Parent, s.Name, s.Gone) = (parent, name, false);
+			}
+		}
 	}
 
 	private void Apply(Drive d, uint rec, Seen s, News news)

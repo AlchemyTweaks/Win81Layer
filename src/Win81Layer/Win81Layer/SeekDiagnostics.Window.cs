@@ -52,6 +52,9 @@ internal static partial class SeekDiagnostics
 			Use(t, made, told);
 			t.Check("closed: nothing of the lists is held", t.Until(() => SeekRoom.Held == held), (SeekRoom.Held - held) + " bytes");
 			Missing(t, made);
+			Faults(t, made, told);
+			Lost(t, made);
+			Rights(t, made);
 			Opening(t, large);
 			Weight(t, large.Folder, new[] { 'C', 'D' }, "a million made-up names");
 		}

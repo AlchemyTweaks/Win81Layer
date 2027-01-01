@@ -427,6 +427,7 @@ internal static class FileShell
 		{
 			return;
 		}
+		paths = move ? Topmost(paths) : paths;
 		int turn = System.Threading.Interlocked.Increment(ref _clipboardTurn);
 		System.Threading.Interlocked.Increment(ref _clipboardWrites);   // counted here already, so a paste right after it waits
 		Work("clipboard", delegate
@@ -473,8 +474,78 @@ internal static class FileShell
 		return true;
 	}
 
+	// Without what lies inside another one of them: it goes with that one, and is then not there any more when its own turn comes.
+	internal static string[] Topmost(System.Collections.Generic.IReadOnlyList<string> paths)
+	{
+		System.Collections.Generic.HashSet<string> all = new System.Collections.Generic.HashSet<string>(System.Linq.Enumerable.Select(paths, p => p.TrimEnd('\\')), StringComparer.OrdinalIgnoreCase);
+		bool Inside(string p)
+		{
+			for (int i = p.TrimEnd('\\').LastIndexOf('\\'); i > 0; i = p.LastIndexOf('\\', i - 1))
+			{
+				if (all.Contains(p.Substring(0, i)))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+		return System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(paths, p => !Inside(p)));
+	}
+
+	private const int Longest = 260;   // (with the 0 at the end: one longer path and SHFileOperation does nothing at all with any of them)
+
+	internal static (string[] Short, string[] Long) ByLength(System.Collections.Generic.IReadOnlyList<string> paths) => (System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(paths, p => p.Length < Longest)), System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(paths, p => p.Length >= Longest)));
+
+	// Paths too long for the Recycle Bin: only for good, and only after a clear question.
+	private static void DeleteLong(string[] paths)
+	{
+		if (QaQuiet)
+		{
+			return;
+		}
+		string what = paths.Length == 1 ? "\u201C" + Path.GetFileName(paths[0]) + "\u201D has a path" : paths.Length + " items have paths";
+		// (asked on the thread of the windows: this may be one of the threads for work on files)
+		if (Application.Current?.Dispatcher.Invoke(() => AskWindow.Ask("Delete for good?", what + " too long for the Recycle Bin. Delete " + (paths.Length == 1 ? "it" : "them") + " for good? This cannot be undone.", "Delete for good")) != true)
+		{
+			return;
+		}
+		int failed = 0;
+		string why = "";
+		FileWatch.Without(paths, delegate
+		{
+			foreach (string p in paths)
+			{
+				try
+				{
+					if (Directory.Exists(p))
+					{
+						Directory.Delete(p, recursive: true);
+					}
+					else
+					{
+						File.Delete(p);
+					}
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					(failed, why) = (failed + 1, ex.Message);
+				}
+			}
+		});
+		Logger.Log($"delete: {paths.Length} long path(s), {failed} failed");
+		if (failed > 0)
+		{
+			Tell("Delete", (failed == 1 ? "One item" : failed + " items") + " could not be deleted. " + why);
+		}
+	}
+
 	internal static void RecycleNow(System.Collections.Generic.IReadOnlyList<string> paths, bool forever)
 	{
+		(paths, string[] far) = ByLength(Topmost(paths));
+		if (far.Length > 0)
+		{
+			DeleteLong(far);
+		}
 		if (paths.Count == 0)
 		{
 			return;
@@ -521,6 +592,7 @@ internal static class FileShell
 	// Files copied or moved into a folder: Windows does it and shows how far it is, asks when a name is taken, and so on.
 	internal static (int Rc, bool Stopped) Bring(string[] from, string destDir, bool move)
 	{
+		from = move ? Topmost(from) : from;
 		bool samePlace = Array.TrueForAll(from, f => string.Equals(Path.GetDirectoryName(f.TrimEnd('\\')), destDir.Length > 3 ? destDir.TrimEnd('\\') : destDir, StringComparison.OrdinalIgnoreCase));
 		if (move && (samePlace || Stay(from)))
 		{

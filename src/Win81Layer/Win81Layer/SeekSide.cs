@@ -351,9 +351,11 @@ internal sealed class SeekHelp : FrameworkElement
 		(_look, _put) = (look, put);
 		(Focusable, ClipToBounds, FocusVisualStyle) = (true, true, null);
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-		AutomationProperties.SetName(this, "Words for searching: " + string.Join("; ", All.SelectMany(a => a.Words).Select(w => Plain(w.Put) + ", " + w.Says)));
+		AutomationProperties.SetName(this, "Words for searching: " + string.Join("; ", All.SelectMany(a => a.Words).Select(w => Plain(w.Put) + ", " + w.Says)) + "; " + Once);
 		IsKeyboardFocusedChanged += delegate { InvalidateVisual(); };
 	}
+
+	private const string Once = "A file that has several names (hard links) is listed under one of them.";
 
 	private static string Plain(string s) => s.Replace("[", "").Replace("]", "");
 
@@ -414,7 +416,13 @@ internal sealed class SeekHelp : FrameworkElement
 			}
 			y[at] += high[i];
 		}
-		_high = Math.Max(y[0], y[1]) + 26.0;
+		_high = Math.Max(y[0], y[1]) + 20.0;
+		foreach (OneLine l in OneLine.Wrap(Once, _look.Face, 12.0, _look.Ink2, dpi, Math.Max(60.0, w - 2.0 * edge), 3))
+		{
+			l.Draw(dc, edge, Math.Round(_high - _top));
+			_high += l.Height + 2.0;
+		}
+		_high += 14.0;
 		if (_top > Math.Max(0.0, _high - h))
 		{
 			_top = Math.Max(0.0, _high - h);

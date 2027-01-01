@@ -30,7 +30,7 @@ internal static class OwnApps
 		new App("pol", s => Tool(s, "pol"), new[] { "gpedit.msc" }, Array.Empty<string>(), () => PolWindow.Open()),
 		new App("svc", s => Tool(s, "svc"), new[] { "services.msc" }, Array.Empty<string>(), () => SvcWindow.Open()),
 		new App("tsk", s => Tool(s, "tsk"), new[] { "taskschd.msc" }, Array.Empty<string>(), () => TskWindow.Open()),
-		new App("seek", s => Tool(s, "seek"), new[] { "everything.exe" }, Array.Empty<string>(), () => SeekWindow.Open()),
+		new App("seek", s => s.OwnSeek && SeekEngine.Ready() ? OwnUse.Instead : OwnUse.Off, new[] { "everything.exe" }, Array.Empty<string>(), () => SeekWindow.Open()),
 	};
 
 	internal static readonly string[] Tools = { "reg", "pol", "svc", "tsk" };

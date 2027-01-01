@@ -37,7 +37,9 @@ internal sealed unsafe class SeekFacts : IDisposable
 	[StructLayout(LayoutKind.Sequential)]
 	internal struct Header { public uint Magic, Version; public int Count; public uint Ranked; public ulong Journal; public long Next, Of, Made; }
 
-	private const uint Magic = 0x54434146, Version = 1;
+	private const uint Magic = 0x54434146, Version = 2;   // (1: on disks with sectors of 4096 bytes all of it was zero)
+
+	internal static bool QaOld;   // the tests: lists that an earlier run has written are still good
 
 	internal readonly Header Head;
 
@@ -82,7 +84,7 @@ internal sealed unsafe class SeekFacts : IDisposable
 			byte* p = null;
 			view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
 			Header h = *(Header*)p;
-			if (h.Magic != Magic || h.Version != Version || h.Count != names.Count || h.Of != names.Head.Made || h.Next != names.Head.Next || h.Journal != names.Head.Journal)
+			if (h.Magic != Magic || (h.Version != Version && !(QaOld && h.Version == 1)) || !Whole(h, (Fact*)(p + sizeof(Header))) || h.Count != names.Count || h.Of != names.Head.Made || h.Next != names.Head.Next || h.Journal != names.Head.Journal)
 			{
 				view.SafeMemoryMappedViewHandle.ReleasePointer();
 				view.Dispose();
@@ -98,6 +100,9 @@ internal sealed unsafe class SeekFacts : IDisposable
 			return null;
 		}
 	}
+
+	// No two names have the same place: when the last two have, a power failure has cut it short and there are only zeros.
+	internal static bool Whole(in Header h, Fact* at) => h.Ranked == 0 || h.Count < 2 || at[h.Count - 1].Rank != at[h.Count - 2].Rank;
 
 	public void Dispose()
 	{
@@ -140,6 +145,7 @@ internal sealed unsafe class SeekFacts : IDisposable
 			f.SetLength(sizeof(Header) + (long)facts.Length * sizeof(Fact));
 			f.Write(new ReadOnlySpan<byte>(&h, sizeof(Header)));
 			f.Write(MemoryMarshal.AsBytes(facts.AsSpan()));
+			f.Flush(true);
 		}
 		File.Move(draft, path, overwrite: true);
 	}
@@ -244,7 +250,7 @@ internal sealed unsafe class SeekFacts : IDisposable
 		{
 			_was = NamesFile.Latest(folder, char.ToUpperInvariant(asked)) is string last ? NamesFile.Open(last) : null;
 			_kept = _was == null ? null : SeekFacts.Open(_was);
-			_wanted = char.IsLower(asked) || _kept != null;
+			_wanted = char.IsLower(asked) || _kept != null || (_was != null && File.Exists(PathFor(_was.Path)));   // (also when they are of an older kind)
 		}
 
 		// How it was done, for the log.
@@ -295,10 +301,20 @@ internal sealed unsafe class SeekFacts : IDisposable
 					{
 						return "not readable";
 					}
+					FileNamesHelper.QaSaid?.Invoke($"{letter} file table read in {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0}");
+					int alone = 0;
+					using SeekVolume.Asker ask = new SeekVolume.Asker(volume);
 					for (int i = 0; i < now.Count; i++)
 					{
-						facts[i] = Fact.Of(now.Rec[i] < all.Length ? all[now.Rec[i]] : default, 0u);
+						SeekVolume.Seen s = now.Rec[i] < all.Length ? all[now.Rec[i]] : default;
+						if (s.When == 0u && s.Size == 0L)
+						{
+							alone++;
+							ask.Of(now.Rec[i], out s);   // (its record was being written just then: Windows itself tells it)
+						}
+						facts[i] = Fact.Of(s, 0u);
 					}
+					FileNamesHelper.QaSaid?.Invoke($"{letter} {alone} asked about alone, {System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0}");
 				}
 				double read = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
 				bool ranked = Rank(now, facts, _was, _kept);

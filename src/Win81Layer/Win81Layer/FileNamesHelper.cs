@@ -39,19 +39,21 @@ internal static class FileNamesHelper
 		catch (AbandonedMutexException) { }
 		try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
 		Stream answer = Console.OpenStandardOutput();
+		int wrote = 0;
 		foreach (char letter in args[at + 2])
 		{
 			Stopwatch t = Stopwatch.StartNew();
 			string said;
 			try { said = Make(folder, letter); }
 			catch (Exception ex) { said = "error\t" + ex.GetType().Name + ": " + ex.Message; }
+			wrote += said.StartsWith("error", StringComparison.Ordinal) ? 0 : 1;
 			QaSaid?.Invoke($"{letter} {said.Replace('\t', ' ')} {t.ElapsedMilliseconds}");
 			byte[] line = Encoding.UTF8.GetBytes($"{letter}\t{said}\t{t.ElapsedMilliseconds}\n");
 			try { answer.Write(line); answer.Flush(); } catch (IOException) { }
 			GC.Collect();
 		}
 		one.ReleaseMutex();
-		return 0;
+		return wrote > 0 ? 0 : 4;
 	}
 
 	// asked: the drive; as a small letter when sizes and dates are wanted too (SeekFacts, for Find files).
@@ -74,18 +76,22 @@ internal static class FileNamesHelper
 			using (old)
 			{
 				Dictionary<uint, FileNames.Change> changes = new Dictionary<uint, FileNames.Change>();
-				if (old.Head.Journal == j.Id && old.Head.Next >= j.First && Volume.Changes(volume, j.Id, old.Head.Next, changes) is long next and >= 0)
+				Dictionary<uint, byte> linked = new Dictionary<uint, byte>();
+				if (old.Head.Journal == j.Id && old.Head.Next >= j.First && Volume.Changes(volume, j.Id, old.Head.Next, changes, linked) is long next and >= 0)
 				{
+					Links(volume, old, changes, linked);
 					Merge(old, changes, made);
 					j.Next = next;
 					how = "changed";
 				}
 			}
 		}
+		Stopwatch part = Stopwatch.StartNew();
 		if (how == "read" && !Volume.ReadAll(volume, j.Next, made))
 		{
 			return "error\tnot readable";
 		}
+		QaSaid?.Invoke($"{letter} names read in {part.ElapsedMilliseconds}");
 		if (made.Count == 0)
 		{
 			return "error\tempty";
@@ -94,7 +100,9 @@ internal static class FileNamesHelper
 		int count = made.Count;
 		using (SeekFacts.Step facts = new SeekFacts.Step(folder, asked))
 		{
+			part.Restart();
 			made.Write(folder, letter, j.Id, j.Next, 0);
+			QaSaid?.Invoke($"{letter} names written in {part.ElapsedMilliseconds}");
 			made = null!;   // (as much memory as the names take: what follows needs some of its own)
 			string more = facts.After(folder, letter, volume, j.Id, j.First);
 			how += more.Length > 0 ? "\t" + count + "\t" + more : "\t" + count;
@@ -102,6 +110,36 @@ internal static class FileNamesHelper
 		NamesFile.Clean(folder, letter);
 		SeekFacts.Clean(folder, letter);
 		return how;
+	}
+
+	// Files that got or lost one of several names: the one they are listed by stays while they have it, otherwise another one takes its place.
+	private static unsafe void Links(SafeFileHandle volume, NamesFile old, Dictionary<uint, FileNames.Change> changes, Dictionary<uint, byte> linked)
+	{
+		if (linked.Count == 0)
+		{
+			return;
+		}
+		using SeekVolume.Asker ask = new SeekVolume.Asker(volume);
+		foreach ((uint rec, byte kind) in linked)
+		{
+			(uint, string)? was = null;
+			if (changes.TryGetValue(rec, out FileNames.Change? said))
+			{
+				if (said.Gone)
+				{
+					continue;
+				}
+				was = (said.Parent, said.Name);
+			}
+			else if (new ReadOnlySpan<uint>(old.Rec, old.Count).BinarySearch(rec) is int i and >= 0)
+			{
+				was = (old.Parent[i], Encoding.UTF8.GetString(old.Names + old.At[i], (int)(old.At[i + 1] - old.At[i]) - 1));
+			}
+			if (SeekVolume.Listed(ask.Names(rec), was) is (uint parent, string name) && was != (parent, name))
+			{
+				changes[rec] = new FileNames.Change(parent, name, said != null ? said.Is : new NamesFile.Trait { Late = ushort.MaxValue, Kind = kind }, false);
+			}
+		}
 	}
 
 	private static unsafe void Merge(NamesFile old, Dictionary<uint, FileNames.Change> changes, NamesFile.Maker into)
@@ -143,9 +181,58 @@ internal static class FileNamesHelper
 
 	internal static bool Busy => Volatile.Read(ref _busy) != 0;
 
+	internal static Func<string, char[], bool?>? QaRise;
+
+	// The same with administrator rights, after the user's own click: Windows asks before. true: lists were written; null: the user said no.
+	internal static async Task<bool?> Rise(string folder, char[] letters)
+	{
+		if (letters.Length == 0 || Interlocked.Exchange(ref _busy, 1) != 0)
+		{
+			return false;
+		}
+		try
+		{
+			if (QaRise != null)
+			{
+				return QaRise(folder, letters);
+			}
+			if (!ToolRun.CanRise || SettingsStore.ReadOnlyDiagnostics)
+			{
+				return false;
+			}
+			Directory.CreateDirectory(folder);   // (by the user, so that it stays the user's)
+			ProcessStartInfo info = new ProcessStartInfo(ProgramFile.Here) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = AppContext.BaseDirectory };
+			info.ArgumentList.Add(Switch);
+			info.ArgumentList.Add(folder);
+			info.ArgumentList.Add(new string(letters));
+			using Process? p = Process.Start(info);
+			if (p == null)
+			{
+				return false;
+			}
+			using CancellationTokenSource late = new CancellationTokenSource(TimeSpan.FromMinutes(10.0));
+			await p.WaitForExitAsync(late.Token).ConfigureAwait(false);   // (one that takes longer goes on by itself: it ends when it is done)
+			Logger.Log("[names] as administrator: " + p.ExitCode);
+			return p.ExitCode == 0;
+		}
+		catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+		{
+			return null;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("[names] as administrator: " + ex.Message);
+			return false;
+		}
+		finally
+		{
+			Volatile.Write(ref _busy, 0);
+		}
+	}
+
 	// Lets the helper write the lists of these drives. each: a drive is done (its letter, how many names; below 0: it could
-	// not be read), on a thread of the pool.
-	internal static async Task Ask(string folder, char[] letters, Action<char, long> each)
+	// not be read; why: for what reason, just before), on a thread of the pool.
+	internal static async Task Ask(string folder, char[] letters, Action<char, long> each, Action<char, string>? why = null)
 	{
 		string? exe = Environment.ProcessPath;
 		if (letters.Length == 0 || exe == null || !ProgramFile.Is(exe) || Interlocked.Exchange(ref _busy, 1) != 0)
@@ -166,6 +253,10 @@ internal static class FileNamesHelper
 				{
 					string[] said = line.Split('\t');
 					Logger.Log("[names] " + line.Replace('\t', ' ') + " ms");
+					if (said.Length > 2 && said[1] == "error")
+					{
+						why?.Invoke(said[0][0], said[2]);
+					}
 					each(said[0][0], said.Length > 2 && said[1] != "error" && long.TryParse(said[2], out long n) ? n : -1);
 				}
 			}

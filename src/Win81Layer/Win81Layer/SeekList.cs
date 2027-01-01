@@ -157,6 +157,11 @@ internal sealed class SeekList : Grid
 
 	internal bool Editing => _edit != null;
 
+	// Where the words that stand in the place of rows are over (two lines of them).
+	internal double BelowWords => 28.0 + WordsAt(_body.ActualHeight) + 56.0;
+
+	private static double WordsAt(double h) => Math.Max(12.0, Math.Min(h / 2.0 - 30.0, 110.0));
+
 	internal double Place
 	{
 		get => _slide.Target;
@@ -180,8 +185,10 @@ internal sealed class SeekList : Grid
 		{
 			_picks.To(old!.Base, v.Base);
 			(_focus, _anchor) = (Anew(old.Base, v.Base, _focus), Anew(old.Base, v.Base, _anchor));
+			_body.First = Anew(old.Base, v.Base, _body.First);
 			_rows.Clear();
 			_asked.Clear();
+			_loose = true;
 		}
 		if (old == null || !ReferenceEquals(old.Marks, v.Marks))
 		{
@@ -193,6 +200,10 @@ internal sealed class SeekList : Grid
 		}
 		_v = v;
 		old?.Dispose();
+		if (v.First == null && _loose)
+		{
+			Tidy(v);
+		}
 		if (first >= 0 && _slide.Resting && v.RowOf(first) is int now and >= 0)
 		{
 			_slide.Jump(Math.Clamp(now * RowH + off, 0.0, Most));
@@ -200,6 +211,47 @@ internal sealed class SeekList : Grid
 		Measure();
 		Redraw();
 		_head.InvalidateVisual();
+	}
+
+	private bool _loose;   // something chosen was written or has another name: it may not be among what is shown any more
+
+	// What is not in the list any more is not chosen either: nothing that cannot be seen is opened or deleted.
+	private void Tidy(SeekEngine.View v)
+	{
+		_loose = false;
+		int had = _picks.Count;
+		if (had is > 0 and <= 8)
+		{
+			foreach (int r in _picks.All().ToArray())
+			{
+				if (v.RowOf(r) < 0)
+				{
+					_picks.Remove(r);
+				}
+			}
+		}
+		else if (had > 0)
+		{
+			List<int> still = new List<int>();
+			for (int i = 0; i < v.Count; i++)
+			{
+				if (v.At(i) is int r and >= 0 && _picks.Has(r))
+				{
+					still.Add(r);
+				}
+			}
+			if (still.Count < had)
+			{
+				_picks.Clear();
+				still.ForEach(r => _picks.Add(r));
+			}
+		}
+		_focus = _focus >= 0 && v.RowOf(_focus) < 0 ? -1 : _focus;
+		_anchor = _anchor >= 0 && v.RowOf(_anchor) < 0 ? -1 : _anchor;
+		if (_picks.Count != had)
+		{
+			Chosen?.Invoke();
+		}
 	}
 
 	internal static int Anew(SeekBase from, SeekBase to, int r) => r < 0 || Array.Find(to.Drives, d => d.Letter == from.DriveOf(r).Letter) is not SeekBase.Drive d ? -1 : to.Number(d, from.Rec(r));
@@ -224,14 +276,18 @@ internal sealed class SeekList : Grid
 					_picks.Add(now);
 				}
 			}
+			_loose |= now >= 0 && (_picks.Has(now) || _focus == r || _anchor == r);
 			_focus = _focus == r ? now : _focus;
 			_anchor = _anchor == r ? now : _anchor;
+			_body.First = _body.First == r ? now : _body.First;
 		}
 		foreach (int r in news.Written)
 		{
 			_rows.Remove(r);
 			_asked.Remove(r);
+			_loose |= _picks.Has(r) || _focus == r || _anchor == r;
 		}
+		_loose |= news.Folders && _picks.Count > 0;   // (a folder with another name: what is in it has another path)
 		Redraw();
 		if (picks)
 		{
@@ -362,7 +418,10 @@ internal sealed class SeekList : Grid
 		{
 			if (_picks.Count == 1 && _focus >= 0 && _picks.Has(_focus))
 			{
-				all.Add(_focus);
+				if (v.First != null || v.RowOf(_focus) >= 0)
+				{
+					all.Add(_focus);
+				}
 				return all;
 			}
 			for (int i = 0; i < v.Count && all.Count < Math.Min(most, _picks.Count); i++)
@@ -621,7 +680,7 @@ internal sealed class SeekList : Grid
 			FilesLook look = _s._look;
 			if (_s._v is not { Count: > 0 } v)
 			{
-				double y = Math.Max(12.0, Math.Min(h / 2.0 - 30.0, 110.0));
+				double y = WordsAt(h);
 				foreach (string line in _s.Nothing.Split('\n'))
 				{
 					foreach (OneLine l in OneLine.Wrap(line, look.Face, 13.0, look.Ink2, _s._dpi, Math.Max(60.0, w - 48.0), 4))
@@ -728,6 +787,8 @@ internal sealed class SeekList : Grid
 
 		private Point? _press;
 
+		internal int First = -1;   // the file of the last single press
+
 		private bool _late;   // the choice waits for the button to come up: it may be the start of a drag of all that is chosen
 
 		private bool _right;
@@ -788,6 +849,13 @@ internal sealed class SeekList : Grid
 			int row = RowAt(p.Y), n = row < 0 ? -1 : _s._v!.At(row);
 			bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
 			_right = e.ChangedButton == MouseButton.Right;
+			if (!_right && e.ClickCount == 2 && !shift && !ctrl)
+			{
+				_press = null;
+				Twice();
+				return;
+			}
+			First = _right ? -1 : n;
 			if (n < 0)
 			{
 				_right = false;
@@ -803,13 +871,6 @@ internal sealed class SeekList : Grid
 				_s._focus = n;
 				return;
 			}
-			if (e.ClickCount == 2 && !shift && !ctrl)
-			{
-				_press = null;
-				_s.Take(row, false, false);
-				_s.Opened?.Invoke();
-				return;
-			}
 			_late = _s._picks.Has(n) && !shift && !ctrl && _s._picks.Count > 1;
 			if (!_late)
 			{
@@ -819,15 +880,31 @@ internal sealed class SeekList : Grid
 			CaptureMouse();
 		}
 
+		// The second press of two opens what the first one was on, also when a new file has moved the rows in between.
+		private void Twice()
+		{
+			if (First >= 0 && _s._v is SeekEngine.View v && v.RowOf(First) is int row and >= 0)
+			{
+				_s.Take(row, false, false);
+				_s.Opened?.Invoke();
+			}
+		}
+
+		internal void QaTwice(int first)
+		{
+			First = first;
+			Twice();
+		}
+
 		protected override void OnMouseUp(MouseButtonEventArgs e)
 		{
 			e.Handled = true;
 			if (e.ChangedButton == MouseButton.Left)
 			{
 				ReleaseMouseCapture();
-				if (_late && _press is Point p)
+				if (_late && _press != null)
 				{
-					_s.Take(RowAt(p.Y), false, false);
+					_s.Take(_s._v?.RowOf(First) ?? -1, false, false);
 				}
 				(_press, _late) = (null, false);
 			}
@@ -926,9 +1003,11 @@ internal sealed class SeekList : Grid
 
 	internal TextBox? QaEdit => _edit;
 
+	internal void QaTwice(int first) => _body.QaTwice(first);
+
 	internal void Edit(int number, Action<string> done)
 	{
-		if (_edit != null || _v is not SeekEngine.View v || v.RowOf(number) is not (int row and >= 0) || Of(number) is not Row r)
+		if (_edit != null || !IsVisible || _v is not SeekEngine.View v || v.RowOf(number) is not (int row and >= 0) || Of(number) is not Row r)
 		{
 			return;
 		}

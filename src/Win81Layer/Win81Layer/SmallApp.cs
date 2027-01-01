@@ -425,6 +425,8 @@ internal abstract class SmallApp : Window
 
 	private Border? _card;
 
+	private bool _asks;   // it holds a question, not only a word
+
 	private DispatcherTimer? _said;
 
 	protected void Ask(string text, params (string Word, Action Act)[] answers)
@@ -451,11 +453,27 @@ internal abstract class SmallApp : Window
 		d.Children.Add(t);
 		_card!.Child = d;
 		_card.Visibility = Visibility.Visible;
+		_asks = true;
 		all[0].Focus();
+	}
+
+	// What it asked about is not there any more: the question goes, and nothing is done.
+	protected void DropAsk()
+	{
+		if (_asks && _card != null)
+		{
+			bool keys = _card.IsKeyboardFocusWithin;
+			Gone(null, EventArgs.Empty);
+			if (keys)
+			{
+				BackToWork();
+			}
+		}
 	}
 
 	protected void EndAsk()
 	{
+		_asks = false;
 		if (_card != null)
 		{
 			_card.Child = null;
@@ -492,6 +510,7 @@ internal abstract class SmallApp : Window
 		(t.TextWrapping, t.TextTrimming) = (TextWrapping.Wrap, TextTrimming.None);
 		_card.Child = t;
 		_card.Visibility = Visibility.Visible;
+		_asks = false;
 		_said ??= new DispatcherTimer(DispatcherPriority.Background);
 		_said.Stop();
 		_said.Interval = TimeSpan.FromSeconds(seconds);
@@ -502,6 +521,7 @@ internal abstract class SmallApp : Window
 
 	private void Gone(object? sender, EventArgs e)
 	{
+		_asks = false;
 		_said?.Stop();
 		if (_card != null)
 		{
