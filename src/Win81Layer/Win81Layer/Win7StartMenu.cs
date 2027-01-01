@@ -191,6 +191,7 @@ public sealed partial class Win7StartMenu : Window
         _root.Opacity = 1.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
+        Through(false);
 
         // 2. Target monitor.
         System.Windows.Forms.Screen? scr = null;
@@ -325,6 +326,7 @@ public sealed partial class Win7StartMenu : Window
         _root.Opacity = 1.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
+        Through(false);
         ++_gen;
         if (!MotionOff)
         {
@@ -532,6 +534,7 @@ public sealed partial class Win7StartMenu : Window
             _placedEdge = edge;
             bool centered = TaskbarWindow.StartPlace(fs).Centered;
             (x, y) = PremiumPlace(TaskbarWindow.Joined(fs) && btn is { } sign ? Beside(work, sign, edge, scale) : work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
+            _sign = btn is { } s ? new Point((s.Left + s.Width / 2.0 - x) / scale, (s.Top + s.Height / 2.0 - y) / scale) : null;
         }
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
         if (!string.Equals(System.Windows.Forms.Screen.FromHandle(hwnd).DeviceName, scr.DeviceName, StringComparison.OrdinalIgnoreCase))
@@ -594,6 +597,11 @@ public sealed partial class Win7StartMenu : Window
     // first frame is transparent and the end value can never fall back to 0.
     private void BeginOpenFade(double from)
     {
+        if (Sprung)
+        {
+            SpringOpen();
+            return;
+        }
         _root.BeginAnimation(OpacityProperty, null);
         _root.Opacity = 1.0;
         if (from >= 0.999)
@@ -622,6 +630,12 @@ public sealed partial class Win7StartMenu : Window
         int g = ++_gen;
         RaiseOpen(false);
         _root.IsHitTestVisible = false;
+        if (Sprung)
+        {
+            SpringClose(g);
+            CloseLater(g);
+            return;
+        }
         double from = _root.Opacity;
         DoubleAnimation fade = new DoubleAnimation(from, 0.0, _qaDur.HasValue ? new Duration(_qaDur.Value) : Motion.Dur(Motion.Tok.FadeOut))
         {
@@ -640,6 +654,11 @@ public sealed partial class Win7StartMenu : Window
             }
         };
         _root.BeginAnimation(OpacityProperty, fade);
+        CloseLater(g);
+    }
+
+    private void CloseLater(int g)
+    {
         StopCloseFallback();
         DispatcherTimer fallback = new DispatcherTimer(DispatcherPriority.Normal)
         {
@@ -683,6 +702,7 @@ public sealed partial class Win7StartMenu : Window
         _menuRowMenu = null;
         Topmost = true;
         _root.BeginAnimation(OpacityProperty, null);
+        Bloom.Rest(_root);
         _root.Opacity = 0.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;

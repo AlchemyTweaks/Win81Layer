@@ -552,10 +552,16 @@ internal sealed class W7Row : Grid
         {
             return;
         }
-        if (on)
+        if (on || Look.Premium && MacTokens.NewNow)
         {
-            _hot.BeginAnimation(OpacityProperty, null);
-            _hot.Opacity = 1.0;
+            if (on || !animate || !Motion.Enabled)
+            {
+                Springs.Set(_hot, OpacityProperty, on ? 1.0 : 0.0);
+            }
+            else
+            {
+                Springs.Fade(_hot, 0.0, seconds: MacTokens.Now.Springs.HoverOut);
+            }
             return;
         }
         double from = _hot.Opacity;
@@ -578,6 +584,29 @@ internal sealed class W7Row : Grid
     {
         if (_press == null)
         {
+            return;
+        }
+        if (Look.Premium && MacTokens.NewNow)
+        {
+            // (its light at once, and it goes slowly; the whole tile gives a little)
+            MacSprings s = MacTokens.Now.Springs;
+            if (on || _press.Opacity == 0.0)
+            {
+                Springs.Set(_press, OpacityProperty, on ? 1.0 : 0.0);
+            }
+            else
+            {
+                Springs.Fade(_press, 0.0, seconds: s.PressOut);
+            }
+            if (RowKind == Kind.Tile && _iconBox != null && (on || RenderTransform is ScaleTransform))
+            {
+                if (RenderTransform is not ScaleTransform { IsFrozen: false } size)
+                {
+                    RenderTransformOrigin = new Point(0.5, 0.5);
+                    RenderTransform = size = new ScaleTransform(1.0, 1.0);
+                }
+                Springs.Size(size, on && Motion.AllowScale ? 0.98 : 1.0, on ? s.Press : s.Release);
+            }
             return;
         }
         _press.BeginAnimation(OpacityProperty, null);
@@ -1479,6 +1508,18 @@ public sealed partial class Win7StartMenu
     {
         if (b.Template?.FindName(part, b) is not UIElement layer)
         {
+            return;
+        }
+        if (Sprung)
+        {
+            if (to > 0.0 || !cat.HasValue || MotionOff)
+            {
+                Springs.Set(layer, OpacityProperty, to);
+            }
+            else
+            {
+                Springs.Fade(layer, to, seconds: part == "PressLayer" ? MacTokens.Now.Springs.PressOut : MacTokens.Now.Springs.HoverOut);
+            }
             return;
         }
         double from = layer.Opacity;

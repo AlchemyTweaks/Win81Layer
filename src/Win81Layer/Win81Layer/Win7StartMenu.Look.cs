@@ -456,6 +456,54 @@ public sealed partial class Win7StartMenu
 
     private string _placedEdge = "Bottom";
 
+    // ---- The new design of the macOS style: out of its sign on the bar and back into it, on the springs all panels have ----------
+
+    private static bool Sprung => Look.Premium && MacTokens.NewNow;
+
+    private Point? _sign;   // the middle of the sign, as this window sees it
+
+    private bool _through;
+
+    private void SpringOpen()
+    {
+        if (_root.ActualWidth <= 0.0)
+        {
+            _root.Measure(new Size(_layout.W, _layout.H));
+            _root.Arrange(new Rect(0.0, 0.0, _layout.W, _layout.H));
+        }
+        double w = _root.ActualWidth, h = _root.ActualHeight;
+        Point from = _sign ?? _placedEdge switch { "Top" => new Point(w * 0.5, 0.0), "Left" => new Point(0.0, h * 0.5), "Right" => new Point(w, h * 0.5), _ => new Point(w * 0.5, h) };
+        // (its body can be read on within 60 ms, and what is on it comes a moment later)
+        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: _glass.Children.OfType<FrameworkElement>().Where(e => !ReferenceEquals(e, _glassOuter)).ToArray());
+    }
+
+    private void SpringClose(int g)
+    {
+        Through(true);
+        Bloom.Close(_root, delegate
+        {
+            if (!_qaSuppressCompleted && g == _gen && _dismissing)
+            {
+                HardHide(cleanFrame: !_qa);
+            }
+        }, now: 0.97);
+    }
+
+    // While it goes, the mouse reaches what is behind it.
+    private void Through(bool on)
+    {
+        if (on == _through || new System.Windows.Interop.WindowInteropHelper(this).Handle is var h && h == IntPtr.Zero)
+        {
+            return;
+        }
+        _through = on;
+        SetWindowLongPtrW(h, -20, on ? GetWindowLongPtrW(h, -20) | 0x20 : GetWindowLongPtrW(h, -20) & ~(nint)0x20);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint window, int what);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint window, int what, nint value);
+
     // The panel comes a few pixels from the taskbar's side into place while it fades in.
     private void BeginRise(double from)
     {
