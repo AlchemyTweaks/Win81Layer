@@ -34,7 +34,9 @@ internal static class WidgetTechDiagnostics
 		("hosts", "S", "none", ""), ("hosts", "M", "none", ""), ("hosts", "M", "error", ""), ("hosts", "L", "odd", ""),
 		("hash", "S", "none", ""), ("hash", "M", "none", ""), ("hash", "L", "none", ""), ("hash", "S", "busy", ""), ("hash", "M", "busy", ""), ("hash", "S", "other", ""), ("hash", "M", "other", ""), ("hash", "L", "sha1", ""), ("hash", "M", "error", ""),
 		("disks", "S", "error", ""), ("disks", "M", "error", ""), ("disks", "L", "error", ""), ("disks", "S", "limited", ""), ("disks", "L", "limited", ""), ("disks", "M", "none", ""),
-		("power", "S", "battery", ""), ("power", "M", "battery", ""), ("power", "L", "battery", ""), ("power", "L", "none", "")
+		("power", "S", "battery", ""), ("power", "M", "battery", ""), ("power", "L", "battery", ""), ("power", "L", "none", ""),
+		("network", "L", "public", ""), ("network", "S", "", "hosts="), ("network", "M", "", "hosts="), ("network", "L", "public", "hosts="), ("hosts", "S", "offline", ""), ("hosts", "M", "offline", ""), ("hosts", "L", "offline", ""), ("hash", "S", "list", ""), ("hash", "M", "list", ""), ("hash", "L", "looks", ""),
+		("hash", "S", "open", ""), ("hash", "M", "open", ""), ("hash", "L", "open", ""), ("hosts", "S", "waking", ""), ("hosts", "M", "waking", ""), ("hosts", "L", "waking", "")
 	};
 
 	internal static int Run(string outDir, Func<bool, BitmapSource> scene, Action<BitmapSource, string> save, Func<string, BitmapSource> load, Func<WidgetCard, double, double, string?> overflow)
@@ -50,6 +52,7 @@ internal static class WidgetTechDiagnostics
 		try
 		{
 			Facts(Check);
+			WidgetTechLive.Run(Check, outDir);
 			string at = Path.Combine(outDir, "scene.png");
 			save(scene(false), at);
 			Sheets(outDir, at, load(at), save, overflow, Check);
@@ -318,7 +321,7 @@ internal static class WidgetTechDiagnostics
 		HashJob done = new HashJob("abc", "SHA-256") { Hex = abc };
 		string Seen(string? clip)
 		{
-			Hashes.Compare(done, clip);
+			done.Take(Hashes.Against(done.Hex, clip));
 			return (done.Same?.ToString() ?? "-") + done.ClipKind;
 		}
 		check("hash-compared", Seen(abc.ToUpperInvariant()) == "True" && Seen("SHA256: " + abc + "  setup.exe") == "True" && Seen(string.Join(" ", abc.Chunk(2).Select(c => new string(c)))) == "True" && Seen(abc.Replace('b', 'c')) == "False" && Seen("a9993e364706816aba3e25717850c26c9cd0d89d") == "-SHA-1" && Seen("hello") == "-" && Seen(null) == "-" && Seen(abc.Replace('b', 'c') + " a.exe\n" + abc + " b.exe") == "True", "");

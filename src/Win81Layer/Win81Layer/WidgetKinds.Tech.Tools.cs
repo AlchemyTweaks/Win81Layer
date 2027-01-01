@@ -8,6 +8,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -17,6 +20,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace Win81Layer;
 
@@ -42,7 +46,13 @@ internal sealed class ServicesView : TechView
 
 	private static readonly Dictionary<string, (string Name, string Title, string Start, bool Needed)> Book = new Dictionary<string, (string, string, string, bool)>(StringComparer.OrdinalIgnoreCase);
 
-	private static long _booked;
+	// When the whole list was read, and the names asked for since then, by all cards of this kind.
+	internal static long Booked;
+
+	private static readonly HashSet<string> Used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	// In place of Windows, for the tests: the whole list, what it is told to forget, and how one service stands.
+	internal static (Func<List<ServiceTable.Service>> Read, Action<IEnumerable<string>> Forget, Func<string, (int State, uint Exit)?> Status)? Fake;
 
 	private sealed class Known
 	{
@@ -56,7 +66,7 @@ internal sealed class ServicesView : TechView
 
 	internal static string? Named(string kept, IEnumerable<string> all) => kept.EndsWith('_') ? all.FirstOrDefault(n => n.StartsWith(kept, StringComparison.OrdinalIgnoreCase)) : all.FirstOrDefault(n => n.Equals(kept, StringComparison.OrdinalIgnoreCase));
 
-	private List<string> Mine => Names(Item.Get("services"));
+	internal List<string> Mine => Names(Own("services"));
 
 	private static Watched[] MadeUp(string state) => state == "error"
 		? new[] { new Watched("Spooler", "Print Spooler", 1, "Automatic", 1067u, false), new Watched("WSearch", "Windows Search", 1, "Automatic (later)", 0u, false), new Watched("Dnscache", "DNS Client", 4, "Automatic", 0u, false), new Watched("Contoso", "Contoso", 0, "", 0u, false, false), new Watched("W32Time", "Windows Time", 2, "By hand", 0u, true) }
@@ -90,21 +100,36 @@ internal sealed class ServicesView : TechView
 
 	// Names, titles and starts from the whole list, which is read again after a minute; their state from Windows for these few only
 	// (QueryServiceStatusEx). Only the rights to read them are asked for.
-	private static Watched[] Read(List<string> mine)
+	internal static Watched[] Read(List<string> mine)
 	{
 		lock (Book)
 		{
-			if (Book.Count == 0 || Environment.TickCount64 - _booked > 60000 || mine.Any(n => !Book.ContainsKey(n)))
+			Used.UnionWith(mine);
+			if (Book.Count == 0 || Environment.TickCount64 - Booked > 60000 || mine.Any(n => !Book.ContainsKey(n)))
 			{
-				_booked = Environment.TickCount64;
-				List<ServiceTable.Service> list = ServiceTable.Read();
-				string[] real = mine.Select(n => Named(n, list.Select(s => s.Name)) ?? "").ToArray();
-				HashSet<string> needed = SvcFacts.WhenNeeded(real.Where(r => r.Length > 0));
-				for (int i = 0; i < mine.Count; i++)
+				Booked = Environment.TickCount64;
+				// (the list keeps how each one starts until it is told to forget it: what was changed elsewhere would never be seen)
+				string[] old = Used.Concat(Book.Values.Select(x => x.Name)).Where(n => n.Length > 0).ToArray();
+				List<ServiceTable.Service> list;
+				if (Fake is { } fake)
 				{
-					ServiceTable.Service? s = list.Find(x => x.Name == real[i]);
-					Book[mine[i]] = s == null ? ("", mine[i].TrimEnd('_'), "", false) : (s.Name, s.Title, s.Start, needed.Contains(s.Name));
+					fake.Forget(old);
+					list = fake.Read();
 				}
+				else
+				{
+					ServiceTable.Forget(old);
+					list = ServiceTable.Read();
+				}
+				(string Kept, ServiceTable.Service? Is)[] all = Used.Select(n => (n, Named(n, list.Select(s => s.Name)) is string real ? list.Find(s => s.Name == real) : null)).ToArray();
+				HashSet<string> needed = Fake != null ? new HashSet<string>() : SvcFacts.WhenNeeded(all.Select(x => x.Is?.Name).OfType<string>());
+				Book.Clear();   // (what no card has asked for in this minute goes)
+				foreach ((string kept, ServiceTable.Service? s) in all)
+				{
+					Book[kept] = s == null ? ("", kept.TrimEnd('_'), "", false) : (s.Name, s.Title, s.Start, needed.Contains(s.Name));
+				}
+				Used.Clear();
+				Used.UnionWith(mine);
 			}
 			return mine.Select(delegate(string n)
 			{
@@ -113,7 +138,7 @@ internal sealed class ServicesView : TechView
 				{
 					return new Watched(n, title, 0, "", 0u, false, false);
 				}
-				(int State, uint Pid, int Takes, uint Exit, uint OwnExit)? st = SvcFacts.Status(name);
+				(int State, uint Exit)? st = Fake is { } fake ? fake.Status(name) : SvcFacts.Status(name) is { } s ? (s.State, s.Exit) : null;
 				return new Watched(name, title, st?.State ?? 0, start, st?.Exit ?? 0u, needed);
 			}).ToArray();
 		}
@@ -165,18 +190,21 @@ internal sealed class ServicesView : TechView
 			return;
 		}
 		WidgetPick.Open("Services to watch", "Look for a service", () => ServiceTable.Read().GroupBy(s => Lasting(s.Name)).Select(g => new WidgetPick.One(g.Key, g.First().Title, g.Key.TrimEnd('_') + Mid + g.First().StateName)).ToList(),
-			() => new HashSet<string>(Mine, StringComparer.OrdinalIgnoreCase), delegate(string name, bool on)
-			{
-				List<string> l = Mine;
-				l.RemoveAll(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
-				if (on && l.Count < Most)
-				{
-					l.Add(name);
-				}
-				Item.Set["services"] = string.Join("\n", l);
-				State<Known>().All = State<Known>().All?.Where(w => l.Any(n => Lasting(w.Name).Equals(n, StringComparison.OrdinalIgnoreCase))).ToArray();
-				Chosen();
-			});
+			() => new HashSet<string>(Mine, StringComparer.OrdinalIgnoreCase), Watch);
+	}
+
+	// (none left is an answer too: then the card watches none)
+	internal void Watch(string name, bool on)
+	{
+		List<string> l = Mine;
+		l.RemoveAll(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
+		if (on && l.Count < Most)
+		{
+			l.Add(name);
+		}
+		Item.Set["services"] = string.Join("\n", l);
+		State<Known>().All = State<Known>().All?.Where(w => l.Any(n => Lasting(w.Name).Equals(n, StringComparison.OrdinalIgnoreCase))).ToArray();
+		Chosen();
 	}
 
 	internal override void Menu(ContextMenu m)
@@ -290,11 +318,20 @@ internal abstract class ToolsView : TechView
 
 	protected static string Prompt => Path.Combine(Environment.SystemDirectory, "cmd.exe");
 
-	// Straight to Windows, in the program's own folder. (The link of a program of the Store starts that program.)
-	protected static void Start(string path, string args, bool admin, string? folder = null) => ShellLaunch.Run(delegate
+	// In place of Windows, for the tests: what is started, and whether as administrator.
+	internal static Action<string, bool>? Starts;
+
+	// Straight to Windows, in the program's own folder. (The link of a program of the Store starts that program.) after: when it runs, or
+	// did not start.
+	protected static void Start(string path, string args, bool admin, string? folder = null, Action? after = null) => ShellLaunch.Run(delegate
 	{
 		try
 		{
+			if (Starts != null || SettingsStore.ReadOnlyDiagnostics)   // (a test starts nothing)
+			{
+				Starts?.Invoke(path, admin);
+				return;
+			}
 			AppLauncher.RefreshEnvironment();
 			ProcessStartInfo i = new ProcessStartInfo(path, args) { UseShellExecute = true, WorkingDirectory = folder ?? (Path.IsPathRooted(path) ? Path.GetDirectoryName(path)! : "") };
 			if (admin)
@@ -306,6 +343,10 @@ internal abstract class ToolsView : TechView
 		catch (Win32Exception ex)   // (1223: the user said no to Windows)
 		{
 			Logger.Log("Widgets: " + path + " not started: " + ex.Message);
+		}
+		finally
+		{
+			after?.Invoke();
 		}
 	});
 
@@ -425,8 +466,9 @@ internal static class SysTools
 		return all;
 	}
 
-	// Each tool and where it is. A program that only has the same name is not taken: the file must be Microsoft's.
-	internal static Dictionary<string, string> Find(string? own) => Find(Folders(own), RuntimeInformation.OSArchitecture, File.Exists, IsTheirs);
+	// Each tool and where it is. A program that only has the same name, or only says that it is from Sysinternals, is not taken: Microsoft
+	// must have signed the file. (Everybody may write a maker's name into a file, and on most PCs make a folder C:\Sysinternals.)
+	internal static Dictionary<string, string> Find(string? own) => Find(Folders(own), RuntimeInformation.OSArchitecture, File.Exists, p => IsTheirs(p, Signer.Of));
 
 	internal static Dictionary<string, string> Find(List<string> folders, Architecture on, Func<string, bool> there, Func<string, bool> theirs)
 	{
@@ -445,20 +487,213 @@ internal static class SysTools
 		return found;
 	}
 
-	private static bool IsTheirs(string path)
+	// (word for word: a broken signature gives the name and what is wrong with it, and drivers of other makers are signed by the
+	// "Microsoft Windows Hardware Compatibility Publisher")
+	internal static bool IsMicrosoft(string signer) => signer is "Microsoft Corporation" or "Microsoft Windows" or "Microsoft Windows Publisher";
+
+	// Reads the whole file the first time: not for the thread of the windows.
+	internal static bool IsTheirs(string path, Func<string, string> signer)
 	{
-		if (AppLauncher.IsWindowsAppsPath(path))
-		{
-			return true;   // (a link of the Store has nothing in it to read; its name is the package's)
-		}
 		try
 		{
-			string maker = FileVersionInfo.GetVersionInfo(path).CompanyName ?? "";
-			return maker.Contains("Sysinternals", StringComparison.OrdinalIgnoreCase) || maker.Contains("Microsoft", StringComparison.OrdinalIgnoreCase);
+			// (a link of the Store has nothing in it that could be signed; it counts by where it leads)
+			return Store(path) is string to ? IsPackage(to) : IsMicrosoft(signer(path));
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
 			return false;
+		}
+	}
+
+	// Where it leads when it is a link of the Store; null: it is an ordinary file.
+	private static string? Store(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ? Link(path) : null;
+
+	// The package of Sysinternals, signed with Microsoft's key for the Store, in the folder that only Windows itself may write to.
+	internal static bool IsPackage(string target)
+	{
+		string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps") + "\\";
+		string at = Path.GetFullPath(target);
+		string package = at.StartsWith(home, StringComparison.OrdinalIgnoreCase) ? at.Substring(home.Length).Split('\\')[0] : "";
+		return package.StartsWith("Microsoft.Sysinternals", StringComparison.OrdinalIgnoreCase) && package.EndsWith("__8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase);
+	}
+
+	// Where a link of the Store leads (IO_REPARSE_TAG_APPEXECLINK: a number, then the package, the program in it, the file, each ended by
+	// a zero). Null: it is no such link.
+	internal static unsafe string? Link(string path)
+	{
+		nint h = CreateFile(path, 0x80u, 7u, 0, 3u, 0x02200000u, 0);   // FILE_READ_ATTRIBUTES; the link itself, not what it leads to
+		if (h == -1)
+		{
+			return null;
+		}
+		byte[] b = new byte[16384];
+		int got;
+		fixed (byte* p = b)
+		{
+			if (!PcMeter.DeviceIoControl(h, 0x900A8u, null, 0, p, b.Length, out got, 0))   // FSCTL_GET_REPARSE_POINT
+			{
+				got = 0;
+			}
+			PcMeter.CloseHandle(h);
+		}
+		return Link(b.AsSpan(0, got));
+	}
+
+	internal static string? Link(ReadOnlySpan<byte> b)
+	{
+		if (b.Length < 12 || BitConverter.ToUInt32(b) != 0x8000001Bu || BitConverter.ToUInt32(b.Slice(8)) != 3u)
+		{
+			return null;
+		}
+		string[] parts = Encoding.Unicode.GetString(b.Slice(12, Math.Clamp(BitConverter.ToUInt16(b.Slice(4)) - 4, 0, b.Length - 12))).Split('\0');
+		return parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null;
+	}
+
+	[DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint CreateFile(string path, uint access, uint share, nint security, uint how, uint flags, nint template);
+
+	[DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern unsafe uint FinalName(SafeFileHandle file, char* name, uint room, uint flags);
+
+	// The files looked at before a start, kept open until the program runs: nobody can write to them meanwhile, or put others in their place.
+	internal sealed class Held : IDisposable
+	{
+		private readonly List<SafeFileHandle> _files = new List<SafeFileHandle>();
+
+		// Where it really lies, past all links. That one is looked at, and that one is started: a link may lead elsewhere a moment later.
+		internal unsafe string Take(string path)
+		{
+			SafeFileHandle h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+			_files.Add(h);
+			char* b = stackalloc char[2048];
+			uint n = FinalName(h, b, 2048u, 0u);
+			string real = n is > 0u and < 2048u ? new string(b) : path;
+			return real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + real.Substring(8) : real.StartsWith(@"\\?\", StringComparison.Ordinal) ? real.Substring(4) : real;
+		}
+
+		public void Dispose()
+		{
+			_files.ForEach(static h => h.Dispose());
+			_files.Clear();
+		}
+	}
+
+	// What speaks against a start. Key: the user may still want it, and is not asked again for the same until the launcher ends.
+	internal sealed record Objection(string Text, string? Key = null);
+
+	private static readonly HashSet<string> Allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	internal static void Allow(string key)
+	{
+		lock (Allowed)
+		{
+			Allowed.Add(key);
+		}
+	}
+
+	// Nobody but Windows and administrators can put something into this folder or change who may: nothing in it has to be looked at.
+	// (System32 and the folders of Program Files are so. There a look at each library would take long, for nothing.)
+	internal static bool Guarded(string folder)
+	{
+		try
+		{
+			return Guarded(new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+		{
+			return false;
+		}
+	}
+
+	internal static bool Guarded(DirectorySecurity s)
+	{
+		// (the last two: everything, and writing, as rights that are still to be translated)
+		const int puts = (int)(FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x10000000 | 0x40000000;
+		// SYSTEM, the administrators, TrustedInstaller
+		static bool High(IdentityReference? who) => who?.Value is "S-1-5-18" or "S-1-5-32-544" or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+		return High(s.GetOwner(typeof(SecurityIdentifier))) && !s.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+			.Any(r => r.AccessControlType == AccessControlType.Allow && (r.PropagationFlags & PropagationFlags.InheritOnly) == 0 && ((int)r.FileSystemRights & puts) != 0 && !High(r.IdentityReference));
+	}
+
+	// What lies beside a tool and comes into it before Windows' own: a library, or what tells Windows or .NET to take them from elsewhere.
+	internal static bool Joins(string tool, string beside)
+	{
+		string name = Path.GetFileName(beside), own = Path.GetFileName(tool);
+		return Path.GetExtension(name).ToLowerInvariant() is ".dll" or ".drv" || name.Equals(own + ".local", StringComparison.OrdinalIgnoreCase) || name.Equals(own + ".config", StringComparison.OrdinalIgnoreCase);
+	}
+
+	internal static IEnumerable<string> Parts(string tool) => Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(tool)!).Where(p => Joins(tool, p));
+
+	// So many are looked at, each of them read whole. In a folder with more of them the tools are not at home.
+	internal const int MostParts = 60;
+
+	// With a tool that is started as administrator, all it loads runs as administrator too, whatever the tool's own signature says.
+	private static Objection? Strangers(string name, string tool, Held held, Func<string, string> signer, Func<string, IEnumerable<string>> parts)
+	{
+		List<string> odd = new List<string>();
+		StringBuilder key = new StringBuilder(tool);
+		try
+		{
+			int n = 0;
+			foreach (string p in parts(tool))
+			{
+				if (++n > MostParts)
+				{
+					return new Objection("More than " + MostParts + " libraries (.dll) lie in the same folder, too many to look at each of them. " + name + " may load them, and then they have administrator rights too.\n\nBetter put the tools in a folder of their own.\n\n" + Path.GetDirectoryName(tool), tool + "|many");
+				}
+				string sum = "?";
+				try
+				{
+					string real = held.Take(p);
+					if (IsMicrosoft(signer(real)))
+					{
+						continue;
+					}
+					using FileStream s = new FileStream(real, FileMode.Open, FileAccess.Read, FileShare.Read);
+					sum = Convert.ToHexString(SHA256.HashData(s));
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)   // (what cannot be looked at is not known)
+				{
+				}
+				odd.Add(p);
+				key.Append('|').Append(p).Append('|').Append(sum);
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return new Objection("Its folder could not be looked at. Something in it that " + name + " loads would have administrator rights too.\n\n" + Path.GetDirectoryName(tool), tool + "|closed");
+		}
+		return odd.Count == 0 ? null : new Objection(Path.GetFileName(odd[0]) + (odd.Count == 1 ? " lies in the same folder and is not signed by Microsoft. " + name + " may load it, and then it has administrator rights too." : " and " + (odd.Count - 1) + (odd.Count == 2 ? " other" : " others") + " lie in the same folder and are not signed by Microsoft. " + name + " may load them, and then they have administrator rights too.")
+			+ "\n\n" + string.Join("\n", odd.Take(4)) + (odd.Count > 4 ? "\n\u2026" : ""), key.ToString());
+	}
+
+	// What speaks against starting it now. Null: nothing, and real is what to start, which held keeps as it is.
+	internal static Objection? Against(string name, string path, bool rights, Held held, Func<string, string> signer, Func<string, IEnumerable<string>> parts, Func<string, bool> guarded, out string real)
+	{
+		real = path;
+		try
+		{
+			if (Store(path) is string to)
+			{
+				// (nobody but Windows can put something beside a program of the Store)
+				return IsPackage(to) ? null : new Objection(path + "\n\nThis link does not lead to Microsoft's program any more, so it is not started from here.");
+			}
+			real = held.Take(path);
+			if (!IsMicrosoft(signer(real)))
+			{
+				return new Objection(path + "\n\nThis file is not signed by Microsoft any more, so it is not started from here.");
+			}
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return new Objection(path + "\n\n" + (ex is FileNotFoundException or DirectoryNotFoundException || !File.Exists(path) ? "The file is not there any more. The card looks for the tools again now."
+				: (ex.HResult & 0xFFFF) == 32 ? "Another program has the file open and may still write to it. Try again when it is done." : "Windows does not let the launcher read this file, so it is not started from here."));
+		}
+		if (!rights || guarded(Path.GetDirectoryName(real)!) || Strangers(name, real, held, signer, parts) is not { } odd)
+		{
+			return null;
+		}
+		lock (Allowed)
+		{
+			return Allowed.Contains(odd.Key!) ? null : odd;
 		}
 	}
 }
@@ -487,8 +722,90 @@ internal sealed class SysinternalsView : ToolsView
 		}
 		// (what is there comes first)
 		return SysTools.All.OrderBy(t => at.ContainsKey(t.Id) ? 0 : 1).Select(t => at.TryGetValue(t.Id, out string? path)
-			? new TechTool(t.Id, t.Name, t.Short, t.Glyph, path, t.Name + "\n" + t.Does + ".\n" + path + (Admin ? "\nClick to start it as administrator." : "\nCtrl and a click: as administrator."), admin => Start(path, "", admin))
+			? new TechTool(t.Id, t.Name, t.Short, t.Glyph, path, t.Name + "\n" + t.Does + ".\n" + path + (Admin ? "\nClick to start it as administrator." : "\nCtrl and a click: as administrator."), admin => Launch(t.Name, path, admin))
 			: new TechTool(t.Id, t.Name, t.Short, t.Glyph, null, t.Name + " is not on this PC.\n" + t.Does + ".\nClick to open Microsoft's page where it can be had.", _ => WidgetFeeds.Open(SysTools.Pages + t.Page), false)).ToList();
+	}
+
+	// The tools that are being looked at, asked about or started. Another click on one of them is not another start.
+	private static readonly HashSet<string> Under = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	// For the tests: what is said, and what the user answers; what lies beside a tool.
+	internal static Func<string, bool>? Says;
+
+	internal static Func<string, IEnumerable<string>>? PartsOf;
+
+	// The file may be another one than when it was found: looked at once more, away from the window and not from memory, before it starts.
+	internal void Launch(string name, string path, bool admin)
+	{
+		if (!Under.Add(path))
+		{
+			Say("Starting\u2026");
+			return;
+		}
+		System.Windows.Threading.Dispatcher ui = Host.Dispatcher;
+		IEnumerable<string> Parts(string tool)
+		{
+			List<string> all = (PartsOf ?? SysTools.Parts)(tool).Take(SysTools.MostParts + 1).ToList();
+			if (all.Count > 0)
+			{
+				ui.BeginInvoke((Action)delegate { Say("Checking\u2026"); });   // (each of them is read: that can take a moment)
+			}
+			return all;
+		}
+		Task.Run(delegate
+		{
+			SysTools.Held held = new SysTools.Held();
+			SysTools.Objection? why;
+			string real = path;
+			try
+			{
+				why = SysTools.Against(name, path, admin || InteractiveProcessLauncher.Elevated, held, Signer.Fresh, Parts, SysTools.Guarded, out real);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Widgets: " + name + " not looked at: " + ex.GetType().Name);
+				why = new SysTools.Objection(path + "\n\nThis file could not be looked at, so it is not started from here.");
+			}
+			if (why == null)
+			{
+				Start(real, "", admin, after: delegate
+				{
+					held.Dispose();
+					ui.BeginInvoke((Action)delegate { Under.Remove(path); });
+				});
+				return;
+			}
+			held.Dispose();   // (the user may want to take it away while he is asked)
+			ui.BeginInvoke((Action)delegate
+			{
+				bool yes = false;
+				try
+				{
+					if (why.Key == null)
+					{
+						Anew();
+						if (Says?.Invoke(why.Text) == null)
+						{
+							AskWindow.Tell(name, why.Text);
+						}
+					}
+					else
+					{
+						yes = Says?.Invoke(why.Text) ?? AskWindow.Ask(name, why.Text, "Start it all the same", careful: true);
+					}
+				}
+				finally
+				{
+					Under.Remove(path);
+				}
+				if (yes)
+				{
+					// (from the beginning: it is asked again when something has changed meanwhile)
+					SysTools.Allow(why.Key!);
+					Launch(name, path, admin);
+				}
+			});
+		});
 	}
 
 	protected override FrameworkElement None() => Offer(0xE90F, Size == "S" ? "No Sysinternals tools found" : "No Sysinternals tools found on this PC", ("Get the suite", delegate { WidgetFeeds.Open(SysTools.Suite); }), ("Choose a folder", Folder));
@@ -664,15 +981,17 @@ internal static class Wpr
 	private static WprState Before()
 	{
 		WprState? s = SettingsStore.ReadOnlyDiagnostics ? null : Of(AppsKept.Get("widgets.wpr"));
-		return s?.Since is DateTime t && t > DateTime.Now.AddMilliseconds(-Environment.TickCount64) ? s : new WprState(WprStep.Idle);
+		return s?.Since is DateTime t && TechView.Between(t, DateTime.Now).TotalMilliseconds < Environment.TickCount64 ? s : new WprState(WprStep.Idle);
 	}
 
-	internal static string Line(WprState s) => string.Join("|", s.Profile, s.Light ? "1" : "0", s.File ? "1" : "0", (s.Since ?? DateTime.MinValue).Ticks.ToString(CultureInfo.InvariantCulture));
+	// (Z: the time of the whole world. Without it, as it was written once: the time of this PC.)
+	internal static string Line(WprState s) => string.Join("|", s.Profile, s.Light ? "1" : "0", s.File ? "1" : "0", s.Since is DateTime t ? t.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture) + "Z" : "0");
 
 	internal static WprState? Of(string? line)
 	{
 		string[] p = (line ?? "").Split('|');
-		return p.Length == 4 && long.TryParse(p[3], NumberStyles.None, CultureInfo.InvariantCulture, out long t) && t > 0 && t < DateTime.MaxValue.Ticks ? new WprState(WprStep.Recording, p[0], p[1] == "1", p[2] == "1", new DateTime(t)) : null;
+		return p.Length == 4 && long.TryParse(p[3].TrimEnd('Z'), NumberStyles.None, CultureInfo.InvariantCulture, out long t) && t > 0 && t < DateTime.MaxValue.Ticks
+			? new WprState(WprStep.Recording, p[0], p[1] == "1", p[2] == "1", p[3].EndsWith('Z') ? new DateTime(t, DateTimeKind.Utc).ToLocalTime() : new DateTime(t)) : null;
 	}
 
 	private static void Put(WprState s)
@@ -840,7 +1159,7 @@ internal sealed class AdkView : ToolsView
 	protected override long Again(long now)
 	{
 		WprState s = Wpr.State;
-		return s is { Step: WprStep.Recording, Since: DateTime t } ? now + 1000 - (long)(DateTime.Now - t).TotalMilliseconds % 1000 + 15 : now + (State<Known>().Read ? 600000 : 1500);
+		return s is { Step: WprStep.Recording, Since: DateTime t } ? now + 1000 - (long)Between(t, DateTime.Now).TotalMilliseconds % 1000 + 15 : now + (State<Known>().Read ? 600000 : 1500);
 	}
 
 	// ----- the recorder under the tools
@@ -872,7 +1191,7 @@ internal sealed class AdkView : ToolsView
 
 	internal static string Lasted(TimeSpan t) => t.TotalHours >= 1.0 ? (int)t.TotalHours + t.ToString(@"\:mm\:ss", CultureInfo.InvariantCulture) : (int)t.TotalMinutes + t.ToString(@"\:ss", CultureInfo.InvariantCulture);
 
-	private string Lasted(WprState s) => s.Since is DateTime t ? "Recording " + Lasted(Now - t) : "Recording";
+	private string Lasted(WprState s) => s.Since is DateTime t ? "Recording " + Lasted(Between(t, Now)) : "Recording";
 
 	private static string How(bool light, bool file) => (light ? "Light" : "Verbose") + (file ? ", to a file" : ", in memory");
 
@@ -1023,8 +1342,10 @@ internal sealed class AdkView : ToolsView
 
 	internal override FrameworkElement Build()
 	{
-		if (!Made)
+		if (!Made && !_stands)
 		{
+			_stands = true;
+			_open++;
 			Wpr.Changed += Anew;
 		}
 		_time = null;
@@ -1034,7 +1355,85 @@ internal sealed class AdkView : ToolsView
 	internal override void Dispose()
 	{
 		Wpr.Changed -= Anew;
+		if (_stands)
+		{
+			_stands = false;
+			_open--;
+			// (later: a card that only gets another size or style is built again in this same moment)
+			WidgetItem item = Item;
+			Host.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)delegate { Left(item); });
+		}
 		base.Dispose();
+	}
+
+	// ----- the last of these cards has gone
+
+	// Cards of this kind on the desktop. The recorder belongs to none of them, but nothing else shows that it runs or can end it.
+	private static int _open;
+
+	private bool _stands;
+
+	// The card that went while the recorder was being started, or saved: asked about when that is done and it still records.
+	private static WidgetItem? _left;
+
+	// The question stands on the screen. Two cards can go in the same moment, and it is one recording.
+	private static bool _asks;
+
+	// For the tests: the question, and what the user says to it.
+	internal static Func<string, bool>? Says;
+
+	private static void Left(WidgetItem item)
+	{
+		// (the launcher itself closes: the card comes back with it)
+		bool closes = Widgets.Items.Contains(item) && (SettingsStore.ReadOnlyDiagnostics || SettingsStore.FastSnapshot.DesktopWidgets);
+		if (_asks || _open > 0 || closes || Wpr.State.Step == WprStep.Idle)
+		{
+			return;
+		}
+		if (Wpr.State.Step != WprStep.Recording)
+		{
+			_left = item;
+			Wpr.Changed -= Settled;
+			Wpr.Changed += Settled;
+			return;
+		}
+		WprState s = Wpr.State;
+		string text = "The card that shows it has gone, but Windows goes on recording until it is told to stop, or until the PC restarts. " + (s.File ? "The recording goes to a file that grows all the time." : "That costs some speed and memory.")
+			+ "\n\nStop and save: it goes to the folder \u201CWPR Files\u201D in your documents.\nKeep recording: put a card of \u201CWindows kits\u201D on the desktop again to stop it.";
+		bool stop;
+		_asks = true;
+		try
+		{
+			stop = Says is { } says ? says(text) : AskWindow.Ask("Windows is being recorded", text, "Stop and save", "Keep recording");
+		}
+		finally
+		{
+			_asks = false;
+		}
+		if (stop)
+		{
+			_ = Stop();
+		}
+
+		static async Task Stop()
+		{
+			await Wpr.End(true);
+			if (Wpr.State.Step == WprStep.Recording && Says == null)
+			{
+				AskWindow.Tell("Windows is being recorded", "It could not be stopped: " + Wpr.State.Word + ".\n\nPut a card of \u201CWindows kits\u201D on the desktop to try again.");
+			}
+		}
+	}
+
+	private static void Settled()
+	{
+		if (Wpr.State.Step is WprStep.Starting or WprStep.Saving or WprStep.Leaving || _left is not { } item)
+		{
+			return;
+		}
+		Wpr.Changed -= Settled;
+		_left = null;
+		System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, (Action)delegate { Left(item); });
 	}
 
 	private void Anew()
@@ -1046,6 +1445,12 @@ internal sealed class AdkView : ToolsView
 
 	internal override void Menu(ContextMenu m)
 	{
+		if (Recorder.Step == WprStep.Recording)   // (in every size: a small card has no strip with these two)
+		{
+			m.Items.Add(TaskbarContextMenu.Leaf("Stop and save the recording", 0xE71A, delegate { Do(() => Wpr.End(true)); }));
+			m.Items.Add(TaskbarContextMenu.Leaf("Throw the recording away\u2026", 0xE74D, Leave));
+			m.Items.Add(TaskbarContextMenu.Sep());
+		}
 		Choices(m, Tools());
 		m.Items.Add(AdminRow());
 		m.Items.Add(TaskbarContextMenu.Sub("Record", 0xE7C8, ProfileRows()));
@@ -1099,12 +1504,8 @@ internal sealed class ConsolesView : ToolsView
 			return;
 		}
 		_asking = true;
-		// (Windows Home has no policies, and Hyper-V is there only when it is turned on)
-		Read(() => All.Where(a => File.Exists(Path.Combine(Environment.SystemDirectory, a.File))).Select(a => a.Id).ToHashSet(), delegate(HashSet<string> there)
-		{
-			(_there, _asking) = (there, false);
-			Show();
-		});
+		// (Windows Home has no policies, and Hyper-V is there only when it is turned on. Kept also when this card has gone meanwhile.)
+		Read(() => _there = All.Where(a => File.Exists(Path.Combine(Environment.SystemDirectory, a.File))).Select(a => a.Id).ToHashSet(), delegate { Show(); }, static () => _asking = false);
 	}
 
 	protected override long Again(long now) => _there == null ? now + 1000 : long.MaxValue;

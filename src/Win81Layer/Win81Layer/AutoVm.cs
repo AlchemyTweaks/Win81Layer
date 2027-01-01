@@ -30,7 +30,7 @@ internal static class AutoVm
 			t.Note(tool("reg.exe", "add \"" + helper + "\" /ve /d \"" + name + "\" /f"));
 			t.Note(tool("reg.exe", "add \"" + helper + "\\below\" /v odd /t REG_BINARY /d 010203 /f"));
 			t.Note(tool("schtasks.exe", "/create /tn \"\\" + name + "\" /sc onlogon /tr \"" + ping + " -n 1 127.0.0.1\" /f"));
-			t.Note(Shell("$f = Set-WmiInstance -Namespace root\\subscription -Class __EventFilter -Arguments @{Name='" + name + "'; EventNamespace='root\\cimv2'; QueryLanguage='WQL'; Query='SELECT * FROM __InstanceModificationEvent WITHIN 3600 WHERE TargetInstance ISA ''Win32_LocalTime'' AND TargetInstance.Year = 1999'}; $c = Set-WmiInstance -Namespace root\\subscription -Class NTEventLogEventConsumer -Arguments @{Name='" + name + "'; SourceName='" + name + "'; EventID=1; EventType=4}; $b = Set-WmiInstance -Namespace root\\subscription -Class __FilterToConsumerBinding -Arguments @{Filter=$f; Consumer=$c}"));
+			t.Note(Shell("$f = Set-WmiInstance -Namespace root\\subscription -Class __EventFilter -Arguments @{Name='" + name + "'; EventNamespace='root\\cimv2'; QueryLanguage='WQL'; Query='SELECT * FROM __InstanceModificationEvent WITHIN 3600 WHERE TargetInstance ISA ''Win32_LocalTime'' AND TargetInstance.Year = 1999'}; $c = Set-WmiInstance -Namespace root\\subscription -Class NTEventLogEventConsumer -Arguments @{Name='" + name + "'; SourceName='" + name + "'; EventID=1; EventType=4; Category=0; NumberOfInsertionStrings=0}; $b = Set-WmiInstance -Namespace root\\subscription -Class __FilterToConsumerBinding -Arguments @{Filter=$f; Consumer=$c}"));
 
 			t.Show(w);
 			AutoPage p = w.QaPage<AutoPage>(AutoPage.Title);

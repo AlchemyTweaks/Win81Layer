@@ -41,12 +41,22 @@ internal sealed class NetFacts
 
 	internal string Router => Routers.Count > 0 ? Routers[0] : "";
 
+	// Which way out it is: another adapter, router or address is another one.
+	internal string Way => Name + "|" + Router + "|" + Address;
+
+	// In place of Windows, for the tests.
+	internal static Func<NetFacts?>? Fake;
+
 	internal static string SpeedWord(long bits) => bits <= 0 ? "Not known" : bits >= 1000000000L ? TechView.N(bits / 1e9, "0.##") + " Gbps" : TechView.N(bits / 1e6, "0.#") + " Mbps";
 
 	// The adapter Windows would send through to reach the internet (GetBestInterfaceEx asks the routing table, nothing is sent), and
 	// what Windows says about it (GetAdaptersAddresses). Null: no adapter is connected.
 	internal static NetFacts? Read()
 	{
+		if (Fake is { } fake)
+		{
+			return fake();
+		}
 		int best = Best(new byte[] { 2, 0, 0, 0, 8, 8, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0 });
 		bool six = best < 0;
 		if (six)
@@ -212,6 +222,9 @@ internal sealed class NetworkView : TechView
 {
 	internal const string Router = "router";
 
+	// So long a public address stands there after it was asked for, in milliseconds.
+	internal static int Lasts = 600000;
+
 	private static NetFacts? _facts;
 
 	private static bool _read;
@@ -220,12 +233,25 @@ internal sealed class NetworkView : TechView
 
 	private static readonly Dictionary<string, PingLog> Logs = new Dictionary<string, PingLog>(StringComparer.OrdinalIgnoreCase);
 
+	// The public address, the way out it was asked through, and when.
 	private sealed class Known
 	{
 		internal string Public = "", For = "";
 
+		internal int Networks;
+
+		internal long Asked;
+
+		internal DateTime At;
+
 		internal bool Asking;
+
+		// Ten minutes at most, and only as long as no address of this PC changes: behind a VPN it is another one.
+		internal bool Holds(NetFacts f) => Public.Length > 0 && For == f.Way && Networks == NetInfo.Networks && Environment.TickCount64 - Asked < Lasts;
 	}
+
+	// In place of a ping, for the tests.
+	internal static Func<string, Task<(string, int, string)>>? Fake;
 
 	private readonly List<(string Host, PingLine Line, TextBlock Word, TextBlock? Facts)> _rows = new List<(string, PingLine, TextBlock, TextBlock?)>();
 
@@ -234,7 +260,7 @@ internal sealed class NetworkView : TechView
 
 	internal static bool Fits(string host) => host.Length is > 0 and < 254 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
 
-	private List<string> Mine => Hosts(Item.Get("hosts"));
+	internal List<string> Mine => Hosts(Own("hosts"));
 
 	internal override FrameworkElement Build()
 	{
@@ -255,12 +281,16 @@ internal sealed class NetworkView : TechView
 			return;
 		}
 		Known k = State<Known>();
-		string open = k.For == f.Address ? k.Public : "";
-		string key = string.Join("|", f.Name, f.Address, f.Router, string.Join(",", f.Dns), string.Join(",", f.Six), f.Speed, open, k.Asking, string.Join(",", Mine));
+		if (Made && Pretend == "public")
+		{
+			(k.Public, k.For, k.Networks, k.Asked, k.At) = ("203.0.113.7", f.Way, NetInfo.Networks, Environment.TickCount64, MadeNow);
+		}
+		string open = k.Holds(f) ? k.Public : "";
+		string key = string.Join("|", f.Name, f.Address, f.Router, string.Join(",", f.Dns), string.Join(",", f.Six), f.Speed, open, k.At.Ticks, k.Asking, string.Join(",", Mine));
 		Fill(key, delegate
 		{
 			_rows.Clear();
-			return Size == "S" ? Small(f) : Size == "M" ? Medium(f) : Large(f, open, k.Asking);
+			return Size == "S" ? Small(f) : Size == "M" ? Medium(f) : Large(f, open, k.At, k.Asking);
 		});
 		Pings();
 	}
@@ -316,18 +346,19 @@ internal sealed class NetworkView : TechView
 		string[] hosts = Size == "S" ? Mine.Where(h => h != Router).Concat(Mine).Take(1).ToArray() : Mine.Take(Size == "L" ? 3 : 2).ToArray();
 		bool facts = !_read || Environment.TickCount64 - _asked > 30000;
 		NetFacts? had = _facts;
+		long asked = _asked;
 		Later(async delegate
 		{
 			NetFacts? f = facts ? NetFacts.Read() : had;
-			(string, int, string)[] got = f == null ? Array.Empty<(string, int, string)>() : await Task.WhenAll(hosts.Select(h => h == Router ? f.Router : h).Where(h => h.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Select(One)).ConfigureAwait(false);
+			(string, int, string)[] got = f == null ? Array.Empty<(string, int, string)>() : await Task.WhenAll(hosts.Select(h => h == Router ? f.Router : h).Where(h => h.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Select(Fake ?? One)).ConfigureAwait(false);
 			return (f, got);
 		}, delegate((NetFacts? F, (string Host, int Ms, string Trouble)[] Got) r)
 		{
-			_facts = r.F;
-			_read = true;
-			if (facts)
+			// (only what this turn has read itself: while it waited for a router that does not answer, newer facts may have come with the
+			// public address, or from another card)
+			if (facts && _asked == asked)
 			{
-				_asked = Environment.TickCount64;
+				(_facts, _read, _asked) = (r.F, true, Environment.TickCount64);
 			}
 			foreach ((string host, int ms, string trouble) in r.Got)
 			{
@@ -361,7 +392,8 @@ internal sealed class NetworkView : TechView
 		}
 	}
 
-	protected override long Again(long now) => now + (_read ? 5000 : 1000);
+	// (without a host to ping only the facts are read, every half minute)
+	protected override long Again(long now) => now + (!_read ? 1000 : Mine.Count == 0 ? 30500 : 5000);
 
 	// ----- what stands on it
 
@@ -419,7 +451,7 @@ internal sealed class NetworkView : TechView
 
 	private static string Long(NetFacts f) => f.Device + (f.Mac.Length > 0 ? "\nMAC address " + f.Mac : "") + (f.Mtu > 0 ? "\nMTU " + f.Mtu : "") + (f.Dhcp is bool d ? "\nAddress " + (d ? "by DHCP" : "set by hand") : "");
 
-	private FrameworkElement Large(NetFacts f, string open, bool asking)
+	private FrameworkElement Large(NetFacts f, string open, DateTime at, bool asking)
 	{
 		List<UIElement> l = new List<UIElement>
 		{
@@ -429,12 +461,12 @@ internal sealed class NetworkView : TechView
 			Line("DNS", f.Dns.Count > 0 ? string.Join(", ", f.Dns.Take(2)) : "None", tip: f.Dns.Count > 0 ? string.Join("\n", f.Dns) : null, copy: string.Join(", ", f.Dns)),
 			Line(f.Name, NetFacts.SpeedWord(f.Speed), tip: Long(f) + "\nThe speed of the link, as the adapter gives it.")
 		};
-		l.Add(open.Length > 0 ? Line("Public address", open) : Line("Public address", asking ? "Asking\u2026" : "Show", tip: "Asks api.ipify.org under which address this PC is seen on the internet.", ink: Tone.Tiles ? null : Tone.Accent, click: AskPublic, does: "Show the public address"));
+		l.Add(open.Length > 0 ? Line("Public address", open, tip: "Public address: " + open + "\nSeen by api.ipify.org at " + at.ToString("HH:mm", CultureInfo.InvariantCulture) + ". It stands here for ten minutes, or until the network changes.") : Line("Public address", asking ? "Asking\u2026" : "Show", tip: "Asks api.ipify.org under which address this PC is seen on the internet.", ink: Tone.Tiles ? null : Tone.Accent, click: AskPublic, does: "Show the public address"));
 		DockPanel all = new DockPanel();
 		UIElement facts = Rows(l, 6);
-		((FrameworkElement)facts).Height = Math.Round(Room.Height * 0.53);
-		all.Children.Add(To((FrameworkElement)facts, Dock.Top));
 		string[] hosts = Mine.Take(3).ToArray();
+		((FrameworkElement)facts).Height = Math.Round(Room.Height * (hosts.Length > 0 ? 0.53 : 0.72));
+		all.Children.Add(To((FrameworkElement)facts, Dock.Top));
 		if (hosts.Length > 0)
 		{
 			all.Children.Add(Put(Rows(hosts.Select(h => (UIElement)Answers(h, hosts.Length == 3 ? 16.0 : hosts.Length == 2 ? 20.0 : 50.0, hosts.Length < 3)), hosts.Length), 0.0, 8.0));
@@ -442,27 +474,48 @@ internal sealed class NetworkView : TechView
 		return all;
 	}
 
-	private void AskPublic()
+	// Asked anew each time, never from what the launcher remembers. The facts on the card may be half a minute old, so the way out is looked
+	// at before and after the question: an answer that came while it changed belongs to neither.
+	internal void AskPublic()
 	{
 		Known k = State<Known>();
-		if (Made || k.Asking || _facts is not NetFacts f)
+		if (Made || k.Asking || _facts == null)
 		{
 			return;
 		}
-		k.Asking = true;
+		(k.Asking, k.Public) = (true, "");
 		Show();
 		System.Windows.Threading.Dispatcher ui = Host.Dispatcher;
-		_ = NetInfo.PublicIpAsync().ContinueWith(t => ui.BeginInvoke((Action)delegate
+		Task.Run(async delegate
+		{
+			int networks = NetInfo.Networks;
+			NetFacts? before = NetFacts.Read();
+			string? got = await NetInfo.PublicIpAsync(CancellationToken.None, fresh: true).ConfigureAwait(false);
+			NetFacts? after = NetFacts.Read();
+			return (Facts: after, Got: got, Networks: networks, Same: before != null && before.Way == after?.Way && networks == NetInfo.Networks);
+		}).ContinueWith(t => ui.BeginInvoke((Action)delegate
 		{
 			k.Asking = false;
-			string? got = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
-			(k.Public, k.For) = (got ?? "", f.Address);
+			bool read = t.Status == TaskStatus.RanToCompletion;
+			string? got = read ? t.Result.Got : null;
+			if (read)
+			{
+				(_facts, _asked) = (t.Result.Facts, Environment.TickCount64);
+				if (got != null && t.Result.Same)
+				{
+					(k.Public, k.For, k.Networks, k.Asked, k.At) = (got, t.Result.Facts!.Way, t.Result.Networks, Environment.TickCount64, DateTime.Now);
+				}
+			}
+			else
+			{
+				Logger.Log("Widgets: network: " + t.Exception?.GetBaseException().GetType().Name);
+			}
 			if (!Gone)
 			{
 				Show();
-				if (got == null)
+				if (k.Public.Length == 0)
 				{
-					Say("No answer");
+					Say(got == null ? "No answer" : "The network changed");
 				}
 			}
 		}), TaskScheduler.Default);
@@ -502,6 +555,10 @@ internal sealed class NetworkView : TechView
 			Keep(hosts.Take(6).ToList());
 		}));
 		m.Items.Add(TaskbarContextMenu.Sub("Ping", 0xEC05, l.ToArray()));
+		if (Size == "L")   // (the others have no line for it)
+		{
+			m.Items.Add(TaskbarContextMenu.Leaf(_facts is NetFacts now && State<Known>().Holds(now) ? "Ask for the public address again" : "Show the public address", 0xE774, AskPublic));
+		}
 		m.Items.Add(TaskbarContextMenu.Leaf("Copy all as text", 0xE8C8, delegate { if (_facts is NetFacts f) { Copy(AsText(f)); } }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Network connections", 0xE839, delegate { Open("ncpa.cpl"); }));
 	}
@@ -512,7 +569,7 @@ internal sealed class NetworkView : TechView
 		"IPv4: " + (f.Four.Count > 0 ? string.Join(", ", f.Four) : "none"), "IPv6: " + (f.Six.Count > 0 ? string.Join(", ", f.Six) : "none"), "Gateway: " + (f.Routers.Count > 0 ? string.Join(", ", f.Routers) : "none"), "DNS: " + (f.Dns.Count > 0 ? string.Join(", ", f.Dns) : "none")
 	}.Where(x => x.Length > 0));
 
-	private void Keep(List<string> hosts)
+	internal void Keep(List<string> hosts)
 	{
 		Item.Set["hosts"] = string.Join("\n", hosts);
 		Chosen();

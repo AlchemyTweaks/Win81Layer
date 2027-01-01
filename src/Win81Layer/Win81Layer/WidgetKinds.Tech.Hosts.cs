@@ -296,6 +296,13 @@ internal sealed record HostState(bool Up, int Ms, string Word, DateTime At)
 
 internal static class HostCheck
 {
+	// In place of the network, for the tests: what a host answers, and whether an adapter of this PC is connected.
+	internal static (Func<HostEntry, Task<HostState>> One, Func<bool> Net)? Fake;
+
+	internal static Task<HostState> Ask(HostEntry e) => Fake is { } f ? f.One(e) : One(e);
+
+	internal static bool Network() => Fake is { } f ? f.Net() : NetworkInterface.GetIsNetworkAvailable();
+
 	// A name is looked up, its port opened, and where it speaks TLS the handshake is made to read the certificate. Nothing else is said
 	// to it. (Windows itself may fetch a certificate between that the host left out.)
 	internal static async Task<HostState> One(HostEntry e)
@@ -342,6 +349,11 @@ internal static class HostCheck
 		{
 			return new HostState(false, 0, "No answer", now);
 		}
+		catch (Exception ex)   // (one odd host must not take the answers of the others away)
+		{
+			Logger.Log("Widgets: hosts: " + ex.GetType().Name);
+			return new HostState(false, 0, "No answer", now);
+		}
 	}
 
 	private static async Task<HostState> Ping(IPAddress at, string otherwise, DateTime now)
@@ -352,7 +364,7 @@ internal static class HostCheck
 			PingReply r = await p.SendPingAsync(at, 2000).ConfigureAwait(false);
 			return r.Status == IPStatus.Success ? new HostState(true, (int)r.RoundtripTime, otherwise.Length > 0 ? "ping only" : "", now) : new HostState(false, 0, otherwise.Length > 0 ? otherwise : "No answer", now);
 		}
-		catch (PingException)
+		catch (Exception ex) when (ex is PingException or ArgumentException or NotSupportedException)   // (0.0.0.0, as filters of names answer, cannot be pinged)
 		{
 			return new HostState(false, 0, otherwise.Length > 0 ? otherwise : "No answer", now);
 		}
@@ -395,11 +407,32 @@ internal sealed class HostsView : TechView
 
 	private static readonly ConcurrentDictionary<string, HostState> Known = new ConcurrentDictionary<string, HostState>(StringComparer.Ordinal);
 
+	// What goes on belongs to the card, not to its view: a card that is built again while it asks gets the answers all the same.
 	private sealed class Turn
 	{
 		internal long Asked;
 
-		internal bool Busy;
+		// How long until the next one: shorter when the last one may only say that the network is not there yet.
+		internal int Wait = Every;
+
+		// ByHand: the user has just added a host and wants to know.
+		internal bool Busy, ByHand;
+
+		// So many turns one after the other without a network, or not believed though there is one; and what stands beside the name then.
+		internal int Without, Doubts;
+
+		internal string Word = "";
+
+		// Nothing was believed yet since the card came, or since it could not ask for longer than usual: the PC has slept, perhaps.
+		internal bool First = true;
+
+		// Those that did not answer then, while others did. They are asked once more before it is believed.
+		internal HashSet<string> Unsure = new HashSet<string>(StringComparer.Ordinal);
+
+		internal HashSet<string> Names = new HashSet<string>(StringComparer.Ordinal);
+
+		// The view that stands there now.
+		internal Action? Done;
 	}
 
 	internal static List<HostEntry> Entries(string? kept) => (kept ?? "").Split('\n').Select(HostEntry.Read).OfType<HostEntry>().DistinctBy(e => e.Name).Take(Most).ToList();
@@ -416,11 +449,16 @@ internal sealed class HostsView : TechView
 		return e.Name switch
 		{
 			"intranet.contoso.com" => new HostState(true, 4, "", now) { Ends = now.AddDays(9.4), Issuer = "Contoso CA", Since = now.AddDays(-3.0) },
-			"192.168.1.1" => new HostState(true, 1, "", now), "mail.contoso.com:993" => new HostState(false, 0, "No answer", now) { Since = now.AddMinutes(-12.0) },
+			"192.168.1.1" => new HostState(true, 1, "", now), "mail.contoso.com:993" when state == "waking" => new HostState(true, 12, "", now), "mail.contoso.com:993" => new HostState(false, 0, "No answer", now) { Since = now.AddMinutes(-12.0) },
 			"shop.contoso.com" => new HostState(true, 31, "", now) { Ends = now.AddDays(203.0), Issuer = "Contoso CA", Trouble = state == "odd" ? "for another name" : "" }, "files:445" => new HostState(true, 2, "", now),
 			_ => new HostState(true, 18, "", now) { Ends = now.AddDays(61.5), Issuer = "Contoso CA" }
 		};
 	}
+
+	// (a card on a PC without a network keeps what it knew)
+	private string Doubt => Made ? Pretend == "offline" ? "No network" : "" : State<Turn>().Word;
+
+	private bool Unsure(HostEntry e) => Made ? Pretend == "waking" && e.Port == 993 : State<Turn>().Unsure.Contains(e.Name);
 
 	private HostState? StateOf(HostEntry e) => Made ? MadeUp(e, Pretend) : Known.TryGetValue(e.Name, out HostState? s) ? s : null;
 
@@ -435,63 +473,127 @@ internal sealed class HostsView : TechView
 		}
 		HostState?[] s = mine.Select(StateOf).ToArray();
 		DateTime? last = s.OfType<HostState>().Select(x => (DateTime?)x.At).Max();
-		Beside(State<Turn>().Busy ? "Checking\u2026" : last is DateTime t ? t.ToString("HH:mm", CultureInfo.InvariantCulture) : "");
-		Fill(string.Join("|", mine.Select((e, i) => e.Name + s[i]?.Up + s[i]?.Ms + s[i]?.Word + s[i]?.CertWord(Now) + s[i]?.At.Ticks)), () => Size == "S" ? Small(mine, s) : Lines(mine, s));
+		Beside(State<Turn>().Busy ? "Checking\u2026" : Doubt.Length > 0 ? Size == "S" ? "" : Doubt : last is DateTime t ? t.ToString("HH:mm", CultureInfo.InvariantCulture) : "");
+		Fill(Doubt + "|" + string.Join("|", mine.Select((e, i) => e.Name + s[i]?.Up + s[i]?.Ms + s[i]?.Word + s[i]?.CertWord(Now) + s[i]?.At.Ticks + Unsure(e))), () => Size == "S" ? Small(mine, s) : Lines(mine, s));
 	}
 
 	protected override void Ask() => Check(false);
 
-	private void Check(bool now)
+	internal void Check(bool now)
 	{
 		Turn t = State<Turn>();
 		HostEntry[] mine = Mine.ToArray();
-		if (Made || t.Busy || mine.Length == 0 || !now && t.Asked != 0 && Environment.TickCount64 - t.Asked < Every - 500 && mine.All(e => Known.ContainsKey(e.Name)))
+		if (Made || t.Busy || mine.Length == 0 || !now && t.Asked != 0 && Environment.TickCount64 - t.Asked < t.Wait - 500 && mine.All(e => t.Names.Contains(e.Name)))
 		{
 			return;
 		}
+		bool byHand = now || t.ByHand;
+		t.First |= t.Asked != 0 && Environment.TickCount64 - t.Asked > t.Wait + 5000;   // (the time of a sleep is counted)
 		t.Asked = Environment.TickCount64;
-		t.Busy = true;
+		t.Names = mine.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+		(t.Busy, t.ByHand) = (true, false);
 		Show();
-		Later(() => Task.WhenAll(mine.Select(async e => (e.Name, State: await HostCheck.One(e).ConfigureAwait(false)))), delegate((string Name, HostState State)[] got)
+		(string Name, HostState State)[]? got = null;
+		bool net = true;
+		Later(async delegate
+		{
+			got = await Task.WhenAll(mine.Select(async e => (e.Name, State: await HostCheck.Ask(e).ConfigureAwait(false)))).ConfigureAwait(false);
+			net = HostCheck.Network();
+			return true;
+		}, static _ => { }, delegate
 		{
 			t.Busy = false;
-			foreach ((string name, HostState s) in got)
+			if (got != null)
 			{
-				Known[name] = Known.TryGetValue(name, out HostState? had) && had.Up == s.Up ? s with { Since = had.Since } : s;
+				Settle(t, got, net, byHand);
 			}
-			Show();
+			t.Done?.Invoke();
 		});
+	}
+
+	// A turn in which no host answers says more about this PC's network than about the hosts: after sleep and at sign-in it is not there
+	// yet. Such a turn is not written down, the board keeps what it knew and since when, and asks again after 15 seconds, then after 30.
+	// The third time it is believed, unless no adapter is connected at all: then it goes on, once a minute. What the user has asked for is
+	// believed at once.
+	// Near hosts answer before the way to the others is there: this PC itself, the router, a virtual machine, while names are not answered yet
+	// or the VPN is not up. So at the first turn one that fails, and was not known to be down, keeps what was known and is asked once more;
+	// the second time it is believed, however long the card was covered between.
+	private static void Settle(Turn t, (string Name, HostState State)[] got, bool net, bool byHand)
+	{
+		static bool News((string Name, HostState State) g) => !g.State.Up && (!Known.TryGetValue(g.Name, out HostState? had) || had.Up);
+		bool none = got.All(g => !g.State.Up), early = net && none && got.Any(News) && !byHand && t.Doubts < 2, doubt = !net || early;
+		t.Unsure = !doubt && !none && !byHand && t.First ? got.Where(g => News(g) && !t.Unsure.Contains(g.Name)).Select(g => g.Name).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
+		foreach ((string name, HostState s) in got.Where(g => g.State.Up || !doubt && !t.Unsure.Contains(g.Name)))
+		{
+			Known[name] = Known.TryGetValue(name, out HostState? had) && had.Up == s.Up ? s with { Since = had.Since } : s;
+		}
+		t.Wait = doubt ? 15000 << Math.Min(net ? t.Doubts : t.Without, 2) : t.Unsure.Count > 0 ? 15000 : Every;
+		(t.Without, t.Doubts) = (net ? 0 : t.Without + 1, early ? t.Doubts + 1 : 0);
+		t.Word = !doubt ? "" : net ? "No answer yet" : "No network";
+		t.First &= doubt;
+	}
+
+	internal override FrameworkElement Build()
+	{
+		State<Turn>().Done = Done;
+		return base.Build();
+	}
+
+	internal override void Dispose()
+	{
+		Turn t = State<Turn>();
+		if (t.Done == Done)
+		{
+			t.Done = null;
+		}
+		base.Dispose();
+	}
+
+	private void Done()
+	{
+		Show();
+		Owner?.Soon();   // (the moment of the next turn is another one now)
 	}
 
 	protected override long Again(long now)
 	{
-		long asked = State<Turn>().Asked;
-		return Mine.Count == 0 ? long.MaxValue : asked == 0 ? now + 1000 : Math.Max(now + 1000, asked + Every);
+		Turn t = State<Turn>();
+		List<HostEntry> mine = Mine;
+		return mine.Count == 0 ? long.MaxValue : t.Asked == 0 || !t.Busy && mine.Any(e => !t.Names.Contains(e.Name)) ? now + 1000 : Math.Max(now + 1000, t.Asked + t.Wait);
 	}
+
+	// For the tests: what is known of a host, how long until the next turn, and time that goes by.
+	internal static HostState? Of(string name) => Known.GetValueOrDefault(name);
+
+	internal int Wait => State<Turn>().Wait;
+
+	internal void Pass(int ms) => State<Turn>().Asked -= ms;
 
 	private string Long(HostEntry e, HostState? s)
 	{
+		string doubt = Doubt.Length > 0 ? "\n" + Doubt + (Doubt == "No network" ? ": no adapter of this PC is connected." : " from any host: perhaps the network is not there yet.") + " It is asked again soon. Click to ask now." : Unsure(e) ? "\nNo answer yet: perhaps the way to it is not there yet. It is asked again soon. Click to ask now." : "";
 		if (s == null)
 		{
-			return e.Name + "\nNot asked yet.";
+			return e.Name + (doubt.Length > 0 ? doubt : "\nNot asked yet.");
 		}
 		string what = e.Port == 0 || s.Word == "ping only" ? "a ping" : "port " + e.Port;
 		string more = s.Up ? "Answers " + what + " in " + PingLog.Ms(s.Ms) + "." : s.Word + ".";
 		string cert = s.Ends is DateTime ends ? "\nCertificate of " + (s.Issuer.Length > 0 ? s.Issuer : "an unknown issuer") + ", good until " + ends.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture) + (s.Trouble.Length > 0 ? " (" + s.Trouble + ")" : "") + "." : s.Trouble.Length > 0 ? "\nNo certificate could be read: " + s.Trouble + "." : "";
-		return e.Name + "\n" + more + cert + "\nAsked at " + s.At.ToString("HH:mm", CultureInfo.InvariantCulture) + ", again every 5 minutes while the card can be seen. Click to ask now.";
+		return e.Name + "\n" + more + cert + "\nAsked at " + s.At.ToString("HH:mm", CultureInfo.InvariantCulture) + (doubt.Length > 0 ? "." + doubt : ", again every 5 minutes while the card can be seen. Click to ask now.");
 	}
 
 	private FrameworkElement Small(List<HostEntry> mine, HostState?[] s)
 	{
-		int up = s.Count(x => x?.Up == true), known = s.Count(x => x != null);
-		int worst = Enumerable.Range(0, mine.Count).Where(i => s[i] is HostState h && !h.Good(Now)).OrderBy(i => s[i]!.Up ? 1 : 0).DefaultIfEmpty(-1).First();
+		int unsure = mine.Count(Unsure), up = Enumerable.Range(0, mine.Count).Count(i => s[i]?.Up == true && !Unsure(mine[i])), known = s.Count(x => x != null);
+		int worst = Enumerable.Range(0, mine.Count).Where(i => s[i] is HostState h && !h.Good(Now) && !Unsure(mine[i])).OrderBy(i => s[i]!.Up ? 1 : 0).DefaultIfEmpty(-1).First();
 		StackPanel p = new StackPanel { VerticalAlignment = Tone.Tiles ? VerticalAlignment.Top : VerticalAlignment.Center };
 		p.Children.Add(Figure(known == 0 ? "\u2026" : up + "/" + mine.Count, 36.0));
-		p.Children.Add(Text(up == 1 ? "host answers" : "hosts answer", Tone.Small + 1.0));
+		p.Children.Add(Text((up == 1 ? "host" : "hosts") + (Doubt.Length > 0 ? " answered" : up == 1 ? " answers" : " answer"), Tone.Small + 1.0));
 		int? least = s.Select(x => x?.Days(Now)).Min();
-		p.Children.Add(Put(worst >= 0 ? Said(false, mine[worst].Host) : Said(known > 0 ? true : null, least is int d ? "Certificates " + d + " d" : "All is well"), 0.0, 6.0));
+		// (what it knows is from before then, and that it cannot ask now is the more important)
+		p.Children.Add(Put(Doubt.Length > 0 ? Said(null, Doubt) : worst >= 0 ? Said(false, mine[worst].Host) : unsure > 0 ? Said(null, unsure + " asked again") : Said(known > 0 ? true : null, least is int d ? "Certificates " + d + " d" : "All is well"), 0.0, 6.0));
 		FrameworkElement b = Press(Put(p, 6.0, 0.0, 6.0), "Ask the hosts now", delegate { Check(true); }, tip: false);
-		b.ToolTip = string.Join("\n", mine.Select((e, i) => e.Name + "  " + (s[i] is HostState h ? (h.Up ? PingLog.Ms(h.Ms) : h.Word) + (h.CertWord(Now) is { Length: > 0 } c ? ", certificate " + c : "") : "\u2026"))) + "\nClick to ask now.";
+		b.ToolTip = string.Join("\n", mine.Select((e, i) => e.Name + "  " + (Unsure(e) ? "No answer yet" : s[i] is HostState h ? (h.Up ? PingLog.Ms(h.Ms) : h.Word) + (h.CertWord(Now) is { Length: > 0 } c ? ", certificate " + c : "") : "\u2026"))) + "\nClick to ask now.";
 		return Put(b, -6.0, 0.0, -6.0);
 	}
 
@@ -501,12 +603,13 @@ internal sealed class HostsView : TechView
 		int room = large ? Math.Clamp(mine.Count, 5, 7) : 4;
 		// (what is wrong comes first when there is no room for all)
 		IEnumerable<int> order = Enumerable.Range(0, mine.Count);
-		order = mine.Count > room ? order.OrderBy(i => s[i] is not HostState h ? 2 : !h.Up ? 0 : !h.Good(Now) ? 1 : 3) : order;
+		order = mine.Count > room ? order.OrderBy(i => s[i] is not HostState h || Unsure(mine[i]) ? 2 : !h.Up ? 0 : !h.Good(Now) ? 1 : 3) : order;
 		return Rows(order.Take(room).Select(i =>
 		{
 			(HostEntry e, HostState? h) = (mine[i], s[i]);
-			bool? good = h == null ? null : h.Good(Now);
-			string time = h == null ? "\u2026" : h.Up ? PingLog.Ms(h.Ms) : large ? "" : h.Word, cert = h?.Up == true ? h.CertWord(Now) : "";
+			bool unsure = Unsure(e);
+			bool? good = h == null || unsure ? null : h.Good(Now);
+			string time = unsure ? large ? "" : "No answer yet" : h == null ? "\u2026" : h.Up ? PingLog.Ms(h.Ms) : large ? "" : h.Word, cert = h?.Up == true && !unsure ? h.CertWord(Now) : "";
 			DockPanel d = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
 			d.Children.Add(To(Put(Mark(good), 0.0, 0.0, 9.0, down: VerticalAlignment.Center), Dock.Left));
 			if (!large)
@@ -525,11 +628,11 @@ internal sealed class HostsView : TechView
 			{
 				d.Children.Add(To(Put(Even(Text(time, Tone.Small + 1.0, Tone.Ink2)), 8.0, down: VerticalAlignment.Center), Dock.Right));
 				StackPanel two = new StackPanel { Children = { Text(e.Name, Tone.Normal, weight: Strong) } };
-				string under = h == null ? "Not asked yet" : !h.Up ? h.Word + (Now - h.Since is { TotalMinutes: >= 1.0 } down ? " for " + TechView.Span(down) : "") : cert.Length > 0 ? "Certificate " + cert : h.Word == "ping only" ? "Answers a ping, HTTPS does not" : e.Port == 0 ? "Answers a ping" : "Port " + e.Port + " is open";
+				string under = unsure ? "No answer yet, asked again soon" : h == null ? Doubt.Length > 0 ? Doubt : "Not asked yet" : !h.Up ? h.Word + (Between(h.Since, Now) is { TotalMinutes: >= 1.0 } down ? " for " + TechView.Span(down) : "") : cert.Length > 0 ? "Certificate " + cert : h.Word == "ping only" ? "Answers a ping, HTTPS does not" : e.Port == 0 ? "Answers a ping" : "Port " + e.Port + " is open";
 				two.Children.Add(Put(Text(under, Tone.Small, good == false ? Tone.Hot : Tone.Ink2), 0.0, 1.0));
 				d.Children.Add(two);
 			}
-			FrameworkElement p = Press(Put(d, 6.0, 0.0, 6.0), e.Name + ": " + (h == null ? "not asked yet" : h.Up ? "answers" : h.Word), delegate { Check(true); }, tip: false);
+			FrameworkElement p = Press(Put(d, 6.0, 0.0, 6.0), e.Name + ": " + (unsure ? "no answer yet" : h == null ? "not asked yet" : h.Up ? "answers" : h.Word), delegate { Check(true); }, tip: false);
 			p.ToolTip = Long(e, h);
 			return (UIElement)Put(p, -6.0, 0.0, -6.0);
 		}), room);
@@ -565,6 +668,7 @@ internal sealed class HostsView : TechView
 			return;
 		}
 		l.Add(e);
+		State<Turn>().ByHand = true;
 		Keep(l);
 	}
 

@@ -518,6 +518,13 @@ internal sealed class WidgetWindow : Window
 		{
 			_waits = false;
 			FadeIn(false);
+			if (Late)
+			{
+				// (what it shows was not asked for while it stood there unseen: now it is, and twice more should it not be drawn yet)
+				_looks = 3;
+				Due = Environment.TickCount64 + 60;
+				Widgets.Plan();
+			}
 		}
 	}
 

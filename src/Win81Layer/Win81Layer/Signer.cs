@@ -15,11 +15,14 @@ internal static unsafe class Signer
 	private static readonly Guid Generic = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
 
 	// "Microsoft Windows", "Not signed", or what is wrong with it. Reads the whole file: not for the UI thread.
-	internal static string Of(string path) => Known.GetOrAdd(ProcessFacts.Stamp(path), static (_, p) =>
+	internal static string Of(string path) => Known.GetOrAdd(ProcessFacts.Stamp(path), static (_, p) => Fresh(p), path);
+
+	// Asked anew, and not kept: what is kept belongs to a name, a length and a time, and all three can be given to another file.
+	internal static string Fresh(string path)
 	{
-		try { return Ask(p); }
+		try { return Ask(path); }
 		catch { return ""; }
-	}, path);
+	}
 
 	private static string Ask(string path)
 	{

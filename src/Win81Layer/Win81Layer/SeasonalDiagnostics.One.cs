@@ -197,6 +197,9 @@ internal static partial class SeasonalDiagnostics
 			one.QaRedraw(1920.0, out _);
 			one.QaRenderSoundFlyout(P("volume-" + n), probes: false);
 			one.QaRenderNetworkFlyout(P("network-" + n), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
+			// the public address is not asked for by itself: a word to click stands there
+			one.QaRenderNetworkFlyout(P("network-ask-" + n), QaNetState, QaLocalNet, null, 376.0, 444.0);
+			Check((dark ? "dark" : "light") + "-public-address-on-a-click", one.NetPublicIp.Text == "Show" && one.NetPublicIp.Cursor == System.Windows.Input.Cursors.Hand && one.NetPublicIp.TextDecorations?.Count > 0, one.NetPublicIp.Text);
 			one.Close();
 			Check("panel-signs-" + n, TraySymbols.Mac && File.Exists(P("panel-" + n)), "the signs of a Mac");
 		}

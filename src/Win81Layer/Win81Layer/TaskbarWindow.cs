@@ -2364,6 +2364,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void OnNetChanged(object sender, EventArgs e)
 	{
 		NetCaps.Invalidate();   // hardware may have changed (USB Wi-Fi / dock) -> re-probe capabilities on next read
+		NetInfo.ForgetPublicIp();   // (behind a VPN, or in another network, this PC has another one)
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)RefreshNetNow, Array.Empty<object>());
 	}
 

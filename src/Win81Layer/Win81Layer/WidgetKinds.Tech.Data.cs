@@ -38,6 +38,9 @@ internal sealed record LogGroup(string Log, string Source, LogLine Last, int Cou
 	internal string What = "";   // what the last one says
 }
 
+// One event while it is open. What it says is asked of it then: to search for it again by its number Windows goes through the whole log.
+internal sealed record LogEvent(LogLine Line, Func<string?> Says, Action Close);
+
 internal static class LogBook
 {
 	internal static readonly string[] Logs = { "System", "Application" };
@@ -54,36 +57,114 @@ internal static class LogBook
 	// (more than this in one log says nothing more)
 	internal const int Most = 5000;
 
-	internal static List<LogLine> Read(string log, int hours, bool warnings, long after)
+	// A log from its newest event back. Windows keeps no list of levels, times or numbers: with a condition it looks at every event down to
+	// the oldest one, without one only at those that are taken. (The tests have a log of their own here.)
+	internal static Func<string, string?, IEnumerable<LogEvent>> Newest = Real;
+
+	private static IEnumerable<LogEvent> Real(string log, string? which)
 	{
-		List<LogLine> l = new List<LogLine>();
-		using EventLogReader r = new EventLogReader(new EventLogQuery(log, PathType.LogName, Which(hours, warnings, null, after)) { ReverseDirection = true });
-		while (l.Count < Most)
+		using EventLogReader r = new EventLogReader(new EventLogQuery(log, PathType.LogName, which) { ReverseDirection = true }) { BatchSize = which == null ? 8 : 64 };
+		while (r.ReadEvent() is { } e)
 		{
-			using EventRecord? e = r.ReadEvent();
-			if (e == null)
+			yield return new LogEvent(new LogLine(log, e.ProviderName ?? "", e.Id, e.Level ?? 0, e.TimeCreated ?? DateTime.MinValue, e.RecordId ?? 0L), e.FormatDescription, e.Dispose);
+		}
+	}
+
+	// The errors of one log. last: the number of its newest event, of whatever level, up to which "had" is complete (0: nothing is known);
+	// then only the few that came after it are looked at. open: the newest event of each source stays open, for what it says.
+	internal static List<LogLine> Read(string log, int hours, bool warnings, ref long last, List<LogLine> had, Dictionary<(string, string), LogEvent> open)
+	{
+		void Keep(List<LogLine> l, LogEvent e)
+		{
+			l.Add(e.Line);
+			if (!open.TryAdd((log, e.Line.Source), e))
+			{
+				e.Close();
+			}
+		}
+		if (last > 0L)
+		{
+			List<LogLine> news = new List<LogLine>();
+			long first = 0L;
+			int looked = 0;
+			foreach (LogEvent e in Newest(log, null))
+			{
+				long n = e.Line.Number;
+				first = first == 0L ? n : first;
+				if (n == last)
+				{
+					e.Close();
+					last = first;
+					return news.Concat(had).DistinctBy(x => x.Number).ToList();
+				}
+				if (n < last || ++looked > Most)
+				{
+					e.Close();
+					break;
+				}
+				if (e.Line.Level is 1 or 2 || warnings && e.Line.Level == 3)
+				{
+					Keep(news, e);
+				}
+				else
+				{
+					e.Close();
+				}
+			}
+			// (the one it knew is not there any more: the log was cleared, or so much was written that all of it is read again)
+		}
+		last = 0L;
+		foreach (LogEvent e in Newest(log, null))
+		{
+			last = e.Line.Number;
+			e.Close();
+			break;
+		}
+		List<LogLine> l = new List<LogLine>();
+		foreach (LogEvent e in Newest(log, Which(hours, warnings)))
+		{
+			Keep(l, e);
+			if (l.Count == Most)
 			{
 				break;
 			}
-			l.Add(new LogLine(log, e.ProviderName ?? "", e.Id, e.Level ?? 2, e.TimeCreated ?? DateTime.MinValue, e.RecordId ?? 0L));
 		}
 		return l;
 	}
 
 	// The words of one event, in the language of Windows; "" when its source has left none.
-	internal static string Words(LogLine l)
+	internal static string Words(LogLine l, LogEvent? open)
 	{
 		try
 		{
-			using EventLogReader r = new EventLogReader(new EventLogQuery(l.Log, PathType.LogName, "*[System[EventRecordID=" + l.Number.ToString(CultureInfo.InvariantCulture) + "]]"));
-			using EventRecord? e = r.ReadEvent();
-			return Regex.Replace(e?.FormatDescription() ?? "", @"\s+", " ").Trim();
+			if (open != null)
+			{
+				return Plain(open.Says());
+			}
+			foreach (LogEvent e in Newest(l.Log, "*[System[EventRecordID=" + l.Number.ToString(CultureInfo.InvariantCulture) + "]]"))
+			{
+				try
+				{
+					return Plain(e.Says());
+				}
+				finally
+				{
+					e.Close();
+				}
+			}
 		}
 		catch (EventLogException)
 		{
-			return "";
 		}
+		return "";
+
+		static string Plain(string? s) => Regex.Replace(s ?? "", @"\s+", " ").Trim();
 	}
+
+	// Those a card shows, in either order, and what the last event of each says; what was said before is not asked again.
+	internal static Dictionary<LogLine, string> Says(List<LogLine> all, IReadOnlyDictionary<LogLine, string> said, Dictionary<(string, string), LogEvent> open) =>
+		Group(all, false).Take(8).Concat(Group(all, true).Take(8)).Select(g => g.Last).Distinct()
+			.ToDictionary(x => x, x => said.TryGetValue(x, out string? had) ? had : Words(x, open.TryGetValue((x.Log, x.Source), out LogEvent? e) && e.Line == x ? e : null));
 
 	internal static List<LogGroup> Group(IEnumerable<LogLine> all, bool latest) =>
 		all.GroupBy(l => (l.Log, l.Source)).Select(g => new LogGroup(g.Key.Log, g.Key.Source, g.MaxBy(l => l.At)!, g.Count(), g.Min(l => l.Level == 0 ? 2 : l.Level), g.GroupBy(l => l.Id).OrderByDescending(i => i.Count()).Select(i => i.Key).ToArray()))
@@ -164,7 +245,9 @@ internal sealed class EventsView : TechView
 
 		internal List<LogLine>? All;
 
-		internal readonly Dictionary<long, string> Words = new Dictionary<long, string>();   // what the last ones say, by log and number
+		internal Dictionary<LogLine, string> Words = new Dictionary<LogLine, string>();   // what the last ones say
+
+		internal Dictionary<string, long> Last = new Dictionary<string, long>();   // the number of the newest event of each log
 
 		internal long Whole, Asked;
 
@@ -178,8 +261,6 @@ internal sealed class EventsView : TechView
 	private bool Latest => Item.Get("order") == "latest";
 
 	private string Of => Span_.Id + (Warnings ? "w" : "");
-
-	private static long Key(LogLine l) => l.Number * 2 + (l.Log == "System" ? 0 : 1);
 
 	protected override void Show()
 	{
@@ -217,44 +298,43 @@ internal sealed class EventsView : TechView
 		List<LogLine> had = whole ? new List<LogLine>() : k.All!;
 		int hours = Span_.Hours;
 		bool warnings = Warnings;
-		HashSet<long> said = k.Words.Keys.ToHashSet();
-		Read<(List<LogLine> All, List<(long, string)> Words, string Trouble)>(delegate
+		Dictionary<string, long> last = whole ? new Dictionary<string, long>() : new Dictionary<string, long>(k.Last);
+		Dictionary<LogLine, string> said = k.Words;
+		Read<(List<LogLine> All, Dictionary<LogLine, string> Words, string Trouble)>(delegate
 		{
 			List<LogLine> l = new List<LogLine>();
-			List<(long, string)> words = new List<(long, string)>();
+			Dictionary<(string, string), LogEvent> open = new Dictionary<(string, string), LogEvent>();
 			try
 			{
 				foreach (string log in LogBook.Logs)
 				{
-					l.AddRange(LogBook.Read(log, hours, warnings, had.Where(x => x.Log == log).Select(x => x.Number).DefaultIfEmpty(0L).Max()));
+					long at = last.GetValueOrDefault(log);
+					l.AddRange(LogBook.Read(log, hours, warnings, ref at, had.Where(x => x.Log == log).ToList(), open));
+					last[log] = at;
 				}
+				DateTime from = DateTime.Now.AddHours(-hours);
+				l = l.Where(x => x.At >= from).OrderByDescending(x => x.At).ToList();
+				return (l, LogBook.Says(l, said, open), "");
 			}
 			catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException)
 			{
 				Logger.Log("Widgets: event log: " + ex.Message);
-				return (had, words, "The log could not be read");
+				last.Clear();   // (all of it again the next time)
+				return (had, said, "The log could not be read");
 			}
-			DateTime from = DateTime.Now.AddHours(-hours);
-			l = l.Concat(had).Where(x => x.At >= from).OrderByDescending(x => x.At).ToList();
-			foreach (LogGroup g in LogBook.Group(l, false).Take(8).Concat(LogBook.Group(l, true).Take(8)).DistinctBy(g => (g.Log, g.Source)).Where(g => !said.Contains(Key(g.Last))))
+			finally
 			{
-				words.Add((Key(g.Last), LogBook.Words(g.Last)));
+				foreach (LogEvent e in open.Values)
+				{
+					e.Close();
+				}
 			}
-			return (l, words, "");
-		}, delegate((List<LogLine> All, List<(long, string)> Words, string Trouble) r)
+		}, delegate((List<LogLine> All, Dictionary<LogLine, string> Words, string Trouble) r)
 		{
-			(k.All, k.Of, k.Trouble, k.Asked) = (r.All, of, r.Trouble, Environment.TickCount64);
+			(k.All, k.Words, k.Last, k.Of, k.Trouble, k.Asked) = (r.All, r.Words, last, of, r.Trouble, Environment.TickCount64);
 			if (whole)
 			{
 				k.Whole = k.Asked;
-			}
-			if (k.Words.Count > 60)
-			{
-				k.Words.Clear();
-			}
-			foreach ((long n, string w) in r.Words)
-			{
-				k.Words[n] = w;
 			}
 			Show();
 			if (of != Of)
@@ -320,7 +400,7 @@ internal sealed class EventsView : TechView
 		d.Children.Add(To(Put(Even(Text(g.Last.At.ToString(today ? "HH:mm" : "d MMM", CultureInfo.InvariantCulture), Tone.Small, Tone.Ink2)), 10.0, down: VerticalAlignment.Center), Dock.Right));
 		d.Children.Add(Text(g.Name, Tone.Normal, weight: g.Worst == 1 ? Strong : null));
 		FrameworkElement p = Press(Put(d, 6.0, 0.0, 6.0), g.Name + ": " + g.Count + " in " + g.Log + ". Open it in Event Viewer", delegate { Viewer(g); }, tip: false);
-		string says = Made ? "" : State<Known>().Words.GetValueOrDefault(Key(g.Last), "");
+		string says = Made ? "" : State<Known>().Words.GetValueOrDefault(g.Last, "");
 		p.ToolTip = g.Source + " in " + g.Log + "\n" + g.Count + (g.Worst == 1 ? ", at least one of them critical" : "") + ", event " + string.Join(", ", g.Ids.Take(5)) + (g.Ids.Length > 5 ? "\u2026" : "") + "\nLast: " + Long(g.Last.At) + ", event " + g.Last.Id + (says.Length > 0 ? "\n" + Wrapped(says.Length > 300 ? says.Substring(0, 300) + "\u2026" : says) : "") + "\nClick to open it in Event Viewer.";
 		return Put(p, -6.0, 0.0, -6.0);
 	}
@@ -381,7 +461,16 @@ internal sealed record HashJob(string Path, string Kind)
 
 	internal bool? Same;   // as the one in the clipboard; null: none was there
 
+	internal int Others;   // so many of its length are in the clipboard, and it is none of them
+
 	internal string ClipKind = "";   // the clipboard holds one of another kind
+
+	internal bool Looks;   // the clipboard has not answered yet
+
+	internal bool Open;   // another program still has the file open for writing
+
+	// (what may not be finished is not called another one. The same is the same, whoever has it open.)
+	internal void Take(HashClip c) => (Same, Others, ClipKind, Looks) = (Open && c.Same == false ? null : c.Same, c.Others, c.Kind, false);
 
 	internal readonly CancellationTokenSource Stop = new CancellationTokenSource();
 
@@ -390,13 +479,52 @@ internal sealed record HashJob(string Path, string Kind)
 	internal bool Busy => Hex.Length == 0 && Trouble.Length == 0;
 }
 
+// What the clipboard says about a hash.
+internal sealed record HashClip(bool? Same, int Others, string Kind);
+
 internal static class Hashes
 {
 	// (MD5 and SHA-1 only to compare with what somebody has published: both can be forged)
 	internal static readonly (string Name, int Length, HashAlgorithmName Id)[] All = { ("SHA-256", 64, HashAlgorithmName.SHA256), ("SHA-512", 128, HashAlgorithmName.SHA512), ("SHA-384", 96, HashAlgorithmName.SHA384), ("SHA-1", 40, HashAlgorithmName.SHA1), ("MD5", 32, HashAlgorithmName.MD5) };
 
-	internal static void Run(HashJob j, Stream from)
+	// Read as it is, also while others write to it. What that means for the hash is in j. looks: for the tests, before and after the reading.
+	internal static void Read(HashJob j, Action? looks = null)
 	{
+		using FileStream s = new FileStream(j.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+		Run(j, s, delegate
+		{
+			looks?.Invoke();
+			j.Open |= Written(j.Path);
+			return Facts(s);
+		});
+	}
+
+	// From the open file and not by its name: a link has a length and a time of its own, and the file may have another name by the end.
+	internal static (long Size, DateTime Changed) Facts(FileStream s) => (RandomAccess.GetLength(s.SafeFileHandle), File.GetLastWriteTime(s.SafeFileHandle));
+
+	// Whether another program has it open for writing: then Windows does not open it for somebody who wants nobody to write to it. Some
+	// downloads have their full length from the start, and their time may change only when the program closes them.
+	// (Opened for a moment only, before and after: nobody who wants to write is kept waiting while it is read.)
+	internal static bool Written(string path)
+	{
+		try
+		{
+			File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete).Dispose();
+			return false;
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return (ex.HResult & 0xFFFF) == 32;
+		}
+	}
+
+	// facts: how long the file is and when it was written to, asked before and after. One that somebody still writes has no hash yet.
+	internal static void Run(HashJob j, Stream from, Func<(long Size, DateTime Changed)>? facts = null)
+	{
+		if (facts != null)
+		{
+			(j.Size, j.Changed) = facts();
+		}
 		using IncrementalHash h = IncrementalHash.CreateHash(All.First(a => a.Name == j.Kind).Id);
 		byte[] b = new byte[1 << 20];
 		long t0 = Stopwatch.GetTimestamp();
@@ -408,40 +536,56 @@ internal static class Hashes
 			Interlocked.Add(ref j.Done, n);
 		}
 		j.Took = (long)Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+		if (facts != null && (facts() != (j.Size, j.Changed) || j.Done != j.Size))
+		{
+			j.Trouble = "The file changed while it was read";
+			return;
+		}
 		j.Hex = Convert.ToHexStringLower(h.GetHashAndReset());
 	}
 
-	// The one hash in a text, whatever stands around it: "SHA256: 9F86..." or the pairs with blanks certutil once wrote.
-	internal static string? In(string? text, int length)
+	// (a longer text is searched up to here only, but for the hash itself to its end)
+	internal const int Most = 200000;
+
+	// All different hashes of one length in a text, whatever stands around them: "SHA256: 9F86...", a whole list of them, or the one with
+	// blanks between its pairs that certutil once wrote.
+	internal static List<string> In(string text, int length)
 	{
-		if (string.IsNullOrWhiteSpace(text) || text.Length > 20000)
+		List<string> found = Regex.Matches(text, "(?<![0-9A-Fa-f])[0-9A-Fa-f]{" + length + "}(?![0-9A-Fa-f])").Select(m => m.Value.ToLowerInvariant()).Distinct().ToList();
+		if (found.Count == 0 && text.Length <= 20000 && Regex.Replace(text, @"[\s:\-]", "") is string tight && tight.Length == length && tight.All(Uri.IsHexDigit))
 		{
-			return null;
+			found.Add(tight.ToLowerInvariant());
 		}
-		string[] found = Regex.Matches(text, "(?<![0-9A-Fa-f])[0-9A-Fa-f]{" + length + "}(?![0-9A-Fa-f])").Select(m => m.Value.ToLowerInvariant()).Distinct().ToArray();
-		if (found.Length > 0)
-		{
-			return found.Length == 1 ? found[0] : null;
-		}
-		string tight = Regex.Replace(text, @"[\s:\-]", "");
-		return tight.Length == length && tight.All(Uri.IsHexDigit) ? tight.ToLowerInvariant() : null;
+		return found;
 	}
 
-	internal static void Compare(HashJob j, string? clipboard)
+	private static bool Holds(string text, string hex)
 	{
-		(j.Same, j.ClipKind) = (null, "");
-		if (In(clipboard, j.Hex.Length) is string other)
+		for (int i = 0; (i = text.IndexOf(hex, i, StringComparison.OrdinalIgnoreCase)) >= 0; i++)
 		{
-			j.Same = other == j.Hex;
+			if ((i == 0 || !Uri.IsHexDigit(text[i - 1])) && (i + hex.Length == text.Length || !Uri.IsHexDigit(text[i + hex.Length])))
+			{
+				return true;
+			}
 		}
-		else if (clipboard != null && Regex.Matches(clipboard, "(?<![0-9A-Fa-f])[0-9A-Fa-f]{" + j.Hex.Length + "}(?![0-9A-Fa-f])").Any(m => m.Value.Equals(j.Hex, StringComparison.OrdinalIgnoreCase)))
+		return false;
+	}
+
+	// One of them is it: the same. There are some and none is it: another one, which is what the card is there to say. None at all: perhaps
+	// one of another kind.
+	internal static HashClip Against(string hex, string? text)
+	{
+		if (string.IsNullOrWhiteSpace(text))
 		{
-			j.Same = true;   // (a list of several: it is one of them)
+			return new HashClip(null, 0, "");
 		}
-		else
+		if (Holds(text, hex))
 		{
-			j.ClipKind = All.FirstOrDefault(a => a.Length != j.Hex.Length && In(clipboard, a.Length) != null).Name ?? "";
+			return new HashClip(true, 0, "");
 		}
+		text = text.Length > Most ? text.Substring(0, Most) : text;
+		List<string> all = In(text, hex.Length);
+		return all.Contains(hex) ? new HashClip(true, 0, "") : all.Count > 0 ? new HashClip(false, all.Count, "") : new HashClip(null, 0, All.FirstOrDefault(a => a.Length != hex.Length && In(text, a.Length).Count > 0).Name ?? "");
 	}
 }
 
@@ -489,7 +633,10 @@ internal sealed class HashView : TechView
 			case "none": return null;
 			case "busy": return j;
 			case "error": j.Trouble = "Another program holds the file"; return j;
-			case "other": j.Same = false; break;
+			case "other": (j.Same, j.Others) = (false, 1); break;
+			case "list": (j.Same, j.Others) = (false, 12); break;
+			case "looks": j.Looks = true; break;
+			case "open": j.Open = true; break;
 			case "plain": break;
 			case "sha1": j.ClipKind = "SHA-1"; break;
 			default: j.Same = true; break;
@@ -511,7 +658,7 @@ internal sealed class HashView : TechView
 			return;
 		}
 		Beside(j == null || Size == "S" ? "" : j.Kind);
-		Fill(j == null ? "none" : j.Path + j.Kind + j.Hex + j.Trouble + j.Same + j.ClipKind, delegate
+		Fill(j == null ? "none" : j.Path + j.Kind + j.Hex + j.Trouble + j.Same + j.Others + j.ClipKind + j.Looks + j.Open, delegate
 		{
 			_bar = null;
 			return j == null ? Empty(0xE8A5, Size == "S" ? "Drop a file here" : "Drop a file here for its " + Kind, "", "Choose a file", Choose)
@@ -543,10 +690,10 @@ internal sealed class HashView : TechView
 	{
 		Known k = State<Known>();
 		k.Job?.Stop.Cancel();
-		HashJob j = k.Job = new HashJob(path, Kind);
+		HashJob j = k.Job = new HashJob(path, Kind) { Looks = true };
 		_bar = null;
 		System.Windows.Threading.Dispatcher ui = Dispatcher_;
-		Task.Run(delegate
+		Task.Run(async delegate
 		{
 			try
 			{
@@ -556,10 +703,7 @@ internal sealed class HashView : TechView
 				}
 				else
 				{
-					FileInfo f = new FileInfo(path);
-					(j.Size, j.Changed) = (f.Length, f.LastWriteTime);
-					using FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
-					Hashes.Run(j, s);
+					Hashes.Read(j);
 				}
 			}
 			catch (OperationCanceledException)
@@ -569,21 +713,47 @@ internal sealed class HashView : TechView
 			catch (Exception ex)
 			{
 				j.Trouble = ex is FileNotFoundException or DirectoryNotFoundException ? "The file is not there any more" : ex is UnauthorizedAccessException ? "Windows does not let you read it" : ex is IOException && (ex.HResult & 0xFFFF) is 32 or 33 ? "Another program holds the file" : "The file could not be read";
-				Logger.Log("Widgets: hash: " + ex.Message);
+				Logger.Log("Widgets: hash: " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8", CultureInfo.InvariantCulture));   // (its words hold the whole path)
 			}
-			ui.BeginInvoke((Action)delegate
+			if (j.Hex.Length > 0)
 			{
-				if (k.Job == j)
-				{
-					if (j.Hex.Length > 0)
-					{
-						Hashes.Compare(j, Clip());
-					}
-					k.Show?.Invoke();
-				}
-			});
+				await Compared(k, j, ui).ConfigureAwait(false);
+			}
+			else
+			{
+				_ = ui.BeginInvoke((Action)delegate { Shown(k, j); });
+			}
 		});
 		Anew();
+	}
+
+	private static void Shown(Known k, HashJob j)
+	{
+		if (k.Job == j)
+		{
+			k.Show?.Invoke();
+		}
+	}
+
+	// Mostly the clipboard answers at once, and the card changes once. The program that holds the text may need long to hand it over: then
+	// the hash is shown meanwhile, and nothing waits.
+	private static async Task Compared(Known k, HashJob j, System.Windows.Threading.Dispatcher ui)
+	{
+		Task<HashClip> look = Look(j.Hex);
+		if (await Task.WhenAny(look, Task.Delay(300)).ConfigureAwait(false) != look)
+		{
+			_ = ui.BeginInvoke((Action)delegate
+			{
+				j.Looks = true;
+				Shown(k, j);
+			});
+		}
+		HashClip says = await look.ConfigureAwait(false);
+		await ui.InvokeAsync(delegate
+		{
+			j.Take(says);
+			Shown(k, j);
+		});
 	}
 
 	private static System.Windows.Threading.Dispatcher Dispatcher_ => System.Windows.Threading.Dispatcher.CurrentDispatcher;
@@ -620,16 +790,55 @@ internal sealed class HashView : TechView
 		}
 	}
 
-	private static string? Clip()
+	// In place of the clipboard, for the tests.
+	internal static Func<string?>? Clip;
+
+	private static readonly Queue<(string Hex, TaskCompletionSource<HashClip> Says)> Looks = new Queue<(string, TaskCompletionSource<HashClip>)>();
+
+	private static bool _looks;
+
+	// The clipboard is read and searched on a thread of its own, which ends when nothing waits any more. One at a time: one that hangs in
+	// another program is not joined by a second.
+	private static Task<HashClip> Look(string hex)
 	{
-		try
+		TaskCompletionSource<HashClip> says = new TaskCompletionSource<HashClip>(TaskCreationOptions.RunContinuationsAsynchronously);
+		lock (Looks)
 		{
-			return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+			Looks.Enqueue((hex, says));
+			if (_looks)
+			{
+				return says.Task;
+			}
+			_looks = true;
 		}
-		catch (ExternalException)
+		Thread t = new Thread((ThreadStart)delegate
 		{
-			return null;
-		}
+			while (true)
+			{
+				(string Hex, TaskCompletionSource<HashClip> Says) one;
+				lock (Looks)
+				{
+					if (!Looks.TryDequeue(out one))
+					{
+						_looks = false;
+						return;
+					}
+				}
+				HashClip got = new HashClip(null, 0, "");
+				try
+				{
+					got = Hashes.Against(one.Hex, Clip != null ? Clip() : Clipboard.ContainsText() ? Clipboard.GetText() : null);
+				}
+				catch (Exception ex)   // (another program holds the clipboard, or has nothing to hand over after all)
+				{
+					Logger.Log("Widgets: hash: the clipboard: " + ex.GetType().Name);
+				}
+				one.Says.SetResult(got);
+			}
+		}) { IsBackground = true, Name = "Win81HashClip" };
+		t.SetApartmentState(ApartmentState.STA);
+		t.Start();
+		return says.Task;
 	}
 
 	internal static string SizeWord(long n)
@@ -682,19 +891,37 @@ internal sealed class HashView : TechView
 		return s;
 	}
 
-	private FrameworkElement Verdict(HashJob j) => j.Same switch
+	private FrameworkElement Verdict(HashJob j)
 	{
-		true => Said(true, Size == "S" ? "Same as clipboard" : "The same as in the clipboard"), false => Said(false, Size == "S" ? "Not the clipboard's" : "Not the one in the clipboard"),
-		_ => Said(null, j.ClipKind.Length > 0 ? Size == "S" ? "Clipboard: " + j.ClipKind : "The clipboard holds a " + j.ClipKind : Size == "S" ? "Nothing to compare" : "No hash in the clipboard")
+		if (!j.Open || j.Same == true || j.Looks)
+		{
+			return Compares(j);
+		}
+		FrameworkElement open = Said(false, Size == "S" ? "Open for writing" : "Still open for writing elsewhere");
+		open.ToolTip = Size == "S" ? null : StillOpen;   // (a small card has one hint for all of it)
+		return open;
+	}
+
+	private const string StillOpen = "Another program still has the file open for writing. It may not be finished,\nand this is the hash of what stood in it when it was read.";
+
+	private FrameworkElement Compares(HashJob j) => j.Same switch
+	{
+		true => Said(true, Size == "S" ? "Same as clipboard" : "The same as in the clipboard"),
+		false => Said(false, j.Others < 2 ? Size == "S" ? "Not the clipboard's" : "Not the one in the clipboard" : Size == "S" ? "None of the list" : "None of the " + (j.Others < 100 ? j.Others + " " : "many ") + "in the clipboard"),
+		_ => Said(null, j.Looks ? "Comparing\u2026" : j.ClipKind.Length > 0 ? Size == "S" ? "Clipboard: " + j.ClipKind : "The clipboard holds a " + j.ClipKind : Size == "S" ? "Nothing to compare" : "No hash in the clipboard")
 	};
 
-	private void Against()
+	private async void Against()
 	{
-		if (!Made && State<Known>().Job is { Hex.Length: > 0 } j)
+		Known k = State<Known>();
+		if (Made || k.Job is not { Hex.Length: > 0, Looks: false } j)
 		{
-			Hashes.Compare(j, Clip());
-			Anew();
-			Say(j.Same == null ? "No hash there" : "Compared");
+			return;
+		}
+		await Compared(k, j, Dispatcher_);
+		if (k.Job == j && !Gone)
+		{
+			Say(j.Same != null ? "Compared" : j.Open ? "No verdict yet" : "No hash there");
 		}
 	}
 
@@ -752,7 +979,7 @@ internal sealed class HashView : TechView
 		return all;
 	}
 
-	private static string Long(HashJob j) => j.Path + "\n" + j.Kind + " of " + j.Size.ToString("N0", CultureInfo.InvariantCulture) + " bytes" + (j.Took >= 100 ? ", read in " + N(j.Took / 1000.0) + " s" : "");
+	private static string Long(HashJob j) => j.Path + "\n" + j.Kind + " of " + j.Size.ToString("N0", CultureInfo.InvariantCulture) + " bytes" + (j.Took >= 100 ? ", read in " + N(j.Took / 1000.0) + " s" : "") + (j.Open ? "\n" + StillOpen : "");
 
 	internal override void Menu(ContextMenu m)
 	{
@@ -877,7 +1104,8 @@ internal sealed record DiskFact(int Number, string Name, long Size, int Health, 
 		object locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator") ?? throw new InvalidOperationException("no WMI here"))!, service;
 		try
 		{
-			service = Call(locator, "ConnectServer", ".", @"root\Microsoft\Windows\Storage");
+			// (128, wbemConnectFlagUseMaxWait: it gives up after two minutes. What is asked later has no such limit, so the card has its own.)
+			service = Call(locator, "ConnectServer", ".", @"root\Microsoft\Windows\Storage", "", "", "", "", 128);
 		}
 		finally
 		{
@@ -957,6 +1185,19 @@ internal sealed class DisksView : TechView
 
 	private const int Every = 1800000;
 
+	// Since when Windows is asked; 0: it is not. A dying disk or a broken WMI can hold the answer back for good, and nothing can call such a
+	// question back: so there is one for all cards, and no second one until it has returned.
+	private static long _began;
+
+	private static event Action? News;
+
+	// For the tests: in place of Windows, and how long an answer is waited for.
+	internal static Func<List<DiskFact>>? Fake;
+
+	internal static int Patience = 60000;
+
+	internal static void Forget() => (_disks, _asked, _trouble) = (null, 0, "");
+
 	protected override void Show()
 	{
 		List<DiskFact>? l = Made ? DiskFact.MadeUp(Pretend) : _disks;
@@ -973,37 +1214,76 @@ internal sealed class DisksView : TechView
 			return;
 		}
 		int bad = l.Count(d => d.Good == false);
-		Beside(Size == "S" || l.Count == 0 ? "" : bad == 0 ? l.All(d => d.Good == true) ? "All healthy" : "" : bad == 1 ? "1 needs care" : bad + " need care");
-		Fill(string.Join("|", l.Select(d => d.Number + d.Name + d.Health + d.WarmWord + d.Wear + d.Letters + d.Hours)), () => l.Count == 0 ? Empty(0xEDA2, "Windows reports no disks") : Size == "S" ? Small(l) : Lines(l));
+		Beside(Size == "S" || l.Count == 0 ? "" : !Made && _trouble.Length > 0 ? "Not up to date" : bad == 0 ? l.All(d => d.Good == true) ? "All healthy" : "" : bad == 1 ? "1 needs care" : bad + " need care");
+		Fill(_trouble + "|" + string.Join("|", l.Select(d => d.Number + d.Name + d.Health + d.WarmWord + d.Wear + d.Letters + d.Hours)), () => l.Count == 0 ? Empty(0xEDA2, "Windows reports no disks") : Size == "S" ? Small(l) : Lines(l));
 	}
 
 	protected override void Ask()
 	{
-		if (_disks != null && Environment.TickCount64 - _asked < Every - 1000 || _asked != 0 && Environment.TickCount64 - _asked < 20000)
+		long now = Environment.TickCount64;
+		if (_began != 0)
+		{
+			if (now - _began > Patience && _trouble.Length == 0)
+			{
+				_trouble = NoAnswer;
+				News?.Invoke();
+			}
+			return;
+		}
+		if (_disks != null && now - _asked < Every - 1000 || _asked != 0 && now - _asked < 20000)
 		{
 			return;
 		}
-		_asked = Environment.TickCount64;
-		Read<List<DiskFact>?>(delegate
+		(_asked, _began) = (now, now);
+		System.Windows.Threading.Dispatcher ui = Host.Dispatcher;
+		new Thread((ThreadStart)delegate
 		{
+			List<DiskFact>? l = null;
 			try
 			{
-				return DiskFact.Read();
+				l = Fake != null ? Fake() : DiskFact.Read();
 			}
 			catch (Exception ex)
 			{
 				Logger.Log("Widgets: disks: " + (ex.InnerException ?? ex).Message);
-				return null;
 			}
-		}, delegate(List<DiskFact>? l)
-		{
-			_trouble = l == null ? "Windows' storage service does not answer" : "";
-			_disks = l ?? _disks;
-			Show();
-		});
+			ui.BeginInvoke((Action)delegate
+			{
+				(_began, _trouble, _disks) = (0, l == null ? NoAnswer : "", l ?? _disks);
+				News?.Invoke();
+			});
+		}) { IsBackground = true, Name = "Win81Disks" }.Start();
 	}
 
-	protected override long Again(long now) => now + (_disks == null ? 3000 : Every);
+	private const string NoAnswer = "Windows' storage service does not answer";
+
+	internal override FrameworkElement Build()
+	{
+		if (!Made)
+		{
+			News -= Told;
+			News += Told;
+		}
+		return base.Build();
+	}
+
+	internal override void Dispose()
+	{
+		News -= Told;
+		base.Dispose();
+	}
+
+	private void Told()
+	{
+		Show();
+		Owner?.Soon();   // (the moment of the next turn is another one now)
+	}
+
+	// (while Windows is asked: the moment at which that has taken too long, and nothing before it. The answer itself comes by News.)
+	protected override long Again(long now) => _began != 0 ? _trouble.Length > 0 ? now + Every : Math.Max(now + 50, _began + Patience + 50) : now + (_disks != null ? Every : _trouble.Length > 0 ? 30000 : 3000);
+
+	// For the tests: time that goes by.
+	internal static void Pass(int ms) => _asked -= ms;
 
 	private FrameworkElement Small(List<DiskFact> l)
 	{
@@ -1012,7 +1292,7 @@ internal sealed class DisksView : TechView
 		StackPanel s = new StackPanel { VerticalAlignment = Tone.Tiles ? VerticalAlignment.Top : VerticalAlignment.Center };
 		s.Children.Add(Figure(hot != null ? hot.Warm + "\u00B0" : l.Count.ToString(CultureInfo.InvariantCulture), 40.0));
 		s.Children.Add(Text(hot != null ? "warmest disk" + (hot.Letters.Length > 0 ? ", " + hot.Letters.Split(' ')[0] : "") : l.Count == 1 ? "disk" : "disks", Tone.Small + 1.0));
-		s.Children.Add(Put(bad != null ? Said(false, (bad.Letters.Length > 0 ? bad.Letters.Split(' ')[0] + " " : "") + bad.HealthWord.ToLowerInvariant()) : Said(well == l.Count ? true : null, well == l.Count ? "All healthy" : well + " of " + l.Count + " healthy"), 0.0, 6.0));
+		s.Children.Add(Put(bad != null ? Said(false, (bad.Letters.Length > 0 ? bad.Letters.Split(' ')[0] + " " : "") + bad.HealthWord.ToLowerInvariant()) : !Made && _trouble.Length > 0 ? Said(null, "Not up to date") : Said(well == l.Count ? true : null, well == l.Count ? "All healthy" : well + " of " + l.Count + " healthy"), 0.0, 6.0));
 		FrameworkElement p = Press(Put(s, 6.0, 0.0, 6.0), "Copy the facts of the disks", delegate { CopyAll(); }, tip: false);
 		p.ToolTip = string.Join("\n", l.Select(d => d.Name + "  " + d.HealthWord + (d.Warm != null ? ", " + d.WarmWord : ""))) + "\nClick to copy all as text.";
 		return Put(p, -6.0, 0.0, -6.0);
@@ -1071,7 +1351,14 @@ internal sealed class DisksView : TechView
 		{
 			if (!Made)
 			{
-				(_disks, _asked) = (null, 0);
+				if (_began != 0)   // (one that hangs is not followed by a second)
+				{
+					Say("Still asking\u2026");
+					return;
+				}
+				Forget();
+				Show();
+				Ask();
 				Owner?.Soon();
 			}
 		}));

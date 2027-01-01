@@ -24,6 +24,21 @@ public static class NetInfo
 
 	private static DateTime _publicIpExpiresUtc;
 
+	private static int _networks;
+
+	// Goes up when an address of this PC has changed.
+	internal static int Networks => Volatile.Read(ref _networks);
+
+	// In place of the answer from the internet, for the tests.
+	internal static Func<Task<string>>? Fake;
+
+	// Another network, a VPN that came or went: the address of the one before is not this one's. Also not an answer that is still on its way.
+	internal static void ForgetPublicIp()
+	{
+		Interlocked.Increment(ref _networks);
+		_cachedPublicIp = null;
+	}
+
 	private static string FormatSpeed(long bitsPerSec)
 	{
 		if (bitsPerSec <= 0)
@@ -97,26 +112,32 @@ public static class NetInfo
 		return PublicIpAsync(CancellationToken.None);
 	}
 
-	public static async Task<string?> PublicIpAsync(CancellationToken cancellationToken)
+	// fresh: asked now, whatever was said before.
+	public static async Task<string?> PublicIpAsync(CancellationToken cancellationToken, bool fresh = false)
 	{
-		if (!string.IsNullOrWhiteSpace(_cachedPublicIp) && DateTime.UtcNow < _publicIpExpiresUtc)
+		if (!fresh && !string.IsNullOrWhiteSpace(_cachedPublicIp) && DateTime.UtcNow < _publicIpExpiresUtc)
 		{
 			return _cachedPublicIp;
 		}
 		await PublicIpGate.WaitAsync(cancellationToken);
 		try
 		{
-			if (!string.IsNullOrWhiteSpace(_cachedPublicIp) && DateTime.UtcNow < _publicIpExpiresUtc)
+			if (!fresh && !string.IsNullOrWhiteSpace(_cachedPublicIp) && DateTime.UtcNow < _publicIpExpiresUtc)
 			{
 				return _cachedPublicIp;
 			}
-			string value = (await Http.GetStringAsync("https://api.ipify.org", cancellationToken)).Trim();
+			int network = Networks;
+			string value = (Fake is { } fake ? await fake() : await AskPublicIp(cancellationToken)).Trim();
 			if (!IPAddress.TryParse(value, out _))
 			{
 				return null;
 			}
-			_cachedPublicIp = value;
 			_publicIpExpiresUtc = DateTime.UtcNow.AddMinutes(10.0);
+			_cachedPublicIp = value;
+			if (network != Networks)
+			{
+				_cachedPublicIp = null;
+			}
 			return value;
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -131,6 +152,15 @@ public static class NetInfo
 		{
 			PublicIpGate.Release();
 		}
+	}
+
+	// (closed after the answer: a connection that is kept goes on through the network it was made in, also when a VPN has come)
+	private static async Task<string> AskPublicIp(CancellationToken cancellationToken)
+	{
+		using HttpRequestMessage ask = new HttpRequestMessage(HttpMethod.Get, "https://api.ipify.org");
+		ask.Headers.ConnectionClose = true;
+		using HttpResponseMessage says = await Http.SendAsync(ask, cancellationToken);
+		return await says.EnsureSuccessStatusCode().Content.ReadAsStringAsync(cancellationToken);
 	}
 
 	private static bool IsVirtualAdapter(NetworkInterface ni)

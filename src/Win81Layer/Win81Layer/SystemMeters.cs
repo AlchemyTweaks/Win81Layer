@@ -1048,6 +1048,8 @@ internal static unsafe class ServiceTable
 		}
 	}
 
+	internal static void Forget(IEnumerable<string> names) { lock (Known) { foreach (string n in names) { Known.Remove(n); } } }
+
 	internal static List<Service> Read() => Read(false);
 
 	internal static List<Service> Read(bool drivers)

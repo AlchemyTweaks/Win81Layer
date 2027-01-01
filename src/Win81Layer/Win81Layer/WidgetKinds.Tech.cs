@@ -41,12 +41,18 @@ internal abstract class TechView : WidgetView
 
 	private bool _reading, _gone, _first = true, _soon;
 
+	// So many short turns are left for a card that stood there unseen until its glass was made.
+	private int _looks, _waited;
+
 	internal override bool Titled => true;
 
 	internal override bool OnlyWhenSeen => true;
 
+	// A test lets a card ask as it does on the desktop; what it asks is a fake there.
+	internal bool Live;
+
 	// Nothing may be asked of Windows or of the network.
-	protected bool Made => Sample || SettingsStore.ReadOnlyDiagnostics;
+	protected bool Made => !Live && (Sample || SettingsStore.ReadOnlyDiagnostics);
 
 	internal static readonly DateTime MadeNow = new DateTime(2026, 12, 27, 10, 9, 0);
 
@@ -56,6 +62,9 @@ internal abstract class TechView : WidgetView
 
 	// What a card has read stays when it is built again in another size or style.
 	protected T State<T>() where T : class, new() => (T)States.GetValue(Item, static _ => new T());
+
+	// What the user has chosen. Null: he never chose. Empty: he wants none. (WidgetItem.Get says null to both.)
+	protected string? Own(string name) => Item.Set.TryGetValue(name, out string? s) ? s : null;
 
 	internal override FrameworkElement Build()
 	{
@@ -95,9 +104,25 @@ internal abstract class TechView : WidgetView
 			_soon = false;
 			return now + 60;
 		}
-		// (a covered card is called when the window over it goes; until then it need not even be looked at)
 		long at = Again(now);
-		return at != long.MaxValue && Owner is { } w && !w.Seen() ? Math.Max(at, now + 60000) : at;
+		if (at == long.MaxValue || Owner is not { } w || w.Seen())
+		{
+			_looks = 0;
+			return at;
+		}
+		// (one that waits for its glass is not covered: it can be seen in a moment, and nothing tells it when. Should the glass not come
+		// within 15 seconds, it is not looked at so often any more.)
+		if (w.Waits)
+		{
+			_looks = _waited++ < 60 ? 4 : 0;
+		}
+		if (_looks > 0)
+		{
+			_looks--;
+			return Math.Min(at, now + 250);
+		}
+		// (a covered card is called when the window over it goes; until then it need not even be looked at)
+		return Math.Max(at, now + 60000);
 	}
 
 	internal override void Dispose()
@@ -108,10 +133,11 @@ internal abstract class TechView : WidgetView
 
 	protected bool Gone => _gone;
 
-	// One reading at a time, away from the window.
-	protected void Read<T>(Func<T> read, Action<T> then) => Later(() => Task.FromResult(read()), then);
+	// One reading at a time, away from the window. always: what comes after it in any case, also when the reading failed or the card was
+	// built again meanwhile. What other cards, or the next one in this place, wait for belongs there.
+	protected void Read<T>(Func<T> read, Action<T> then, Action? always = null) => Later(() => Task.FromResult(read()), then, always);
 
-	protected void Later<T>(Func<Task<T>> read, Action<T> then)
+	protected void Later<T>(Func<Task<T>> read, Action<T> then, Action? always = null)
 	{
 		if (_reading)
 		{
@@ -136,9 +162,16 @@ internal abstract class TechView : WidgetView
 			_ = ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 			{
 				_reading = false;
-				if (ok && !_gone)
+				try
 				{
-					then(got);
+					if (ok && !_gone)
+					{
+						then(got);
+					}
+				}
+				finally
+				{
+					always?.Invoke();
 				}
 			});
 		});
@@ -290,6 +323,9 @@ internal abstract class TechView : WidgetView
 	// Days and hours, hours and minutes, minutes: two units at most.
 	internal static string Span(TimeSpan t) => t.TotalDays >= 1.0 ? (int)t.TotalDays + " d " + t.Hours + " h" : t.TotalHours >= 1.0 ? t.Hours + " h " + t.Minutes + " min" : Math.Max(0, t.Minutes) + " min";
 
+	// The time between two moments of this PC's clock, also when summer time begins or ends between them.
+	internal static TimeSpan Between(DateTime from, DateTime to) => to.ToUniversalTime() - from.ToUniversalTime();
+
 	// "Fri 1 Jan, 15:53"; with the year when it is not this one.
 	internal static string When(DateTime t, DateTime now) => t.ToString(t.Year == now.Year ? "ddd d MMM, HH:mm" : "d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
 
@@ -374,6 +410,7 @@ internal sealed class PcFacts
 {
 	internal string Name = "", Edition = "", Version = "", Build = "", Model = "", Board = "", Maker = "", Bios = "", Processor = "", Memory = "", Certificates = "";
 
+	// Started: made up. On a real PC it is worked out anew each time it is shown, see Runs.
 	internal DateTime? Installed, Started, BiosDate, LogFrom;
 
 	internal bool? Uefi, SecureBoot, FastStart, Tpm;
@@ -389,6 +426,34 @@ internal sealed class PcFacts
 	internal List<string> Waits = new List<string>();
 
 	internal List<string> Files = new List<string>();
+
+	// The clock, and how long Windows has run (GetTickCount64: the time since it started, sleep included).
+	internal static Func<(DateTime Utc, long Ms)> Clock = static () => (DateTime.UtcNow, Environment.TickCount64);
+
+	// When Windows started, and how long ago. The clock may be put right, or change to summer time, while these facts are kept: what has
+	// run does not change by that, so the start is worked out from it each time and not kept.
+	internal (DateTime Began, TimeSpan Up)? Runs(DateTime now)
+	{
+		if (Started is DateTime s)
+		{
+			return (s, TechView.Between(s, now));
+		}
+		if (!_read)
+		{
+			return null;
+		}
+		(DateTime utc, long ms) = Clock();
+		return (utc.AddMilliseconds(-ms).ToLocalTime(), TimeSpan.FromMilliseconds(ms));
+	}
+
+	private bool _read;
+
+	// As if they had been read on this PC, for the tests.
+	internal PcFacts AsRead()
+	{
+		(Started, _read) = (null, true);
+		return this;
+	}
 
 	// ----- words
 
@@ -436,7 +501,7 @@ internal sealed class PcFacts
 		Add("PC", Name);
 		Add("Windows", Edition + (Version.Length > 0 ? " " + Version : "") + ", build " + Build);
 		Add("Installed or upgraded", Installed is DateTime i ? TechView.Exact(i) : "not known");
-		Add("Started", Started is DateTime s ? TechView.Exact(s) + ", up " + TechView.Span(now - s) : "not known");
+		Add("Started", Runs(now) is { } r ? TechView.Exact(r.Began) + ", up " + TechView.Span(r.Up) : "not known");
 		Add("Fast startup", FastStart switch { true => "on", false => "off", _ => "not known" });
 		Add("Restart pending", Waits.Count > 0 ? "yes, " + string.Join(", ", Waits) : "no");
 		if (Files.Count > 0)
@@ -478,7 +543,7 @@ internal sealed class PcFacts
 	// Everything but what changes while Windows runs: read once.
 	internal static PcFacts Read()
 	{
-		PcFacts f = new PcFacts { Name = Environment.MachineName, Processor = SystemInfo.Processor, Memory = SystemInfo.InstalledRam };
+		PcFacts f = new PcFacts { Name = Environment.MachineName, Processor = SystemInfo.Processor, Memory = SystemInfo.InstalledRam, _read = true };
 		// the same values winver shows
 		string build = Word(Current, "CurrentBuild");
 		int.TryParse(build, NumberStyles.None, CultureInfo.InvariantCulture, out int number);
@@ -486,8 +551,6 @@ internal sealed class PcFacts
 		f.Version = Word(Current, "DisplayVersion");
 		f.Build = build + (Value(Current, "UBR") is int ubr ? "." + ubr : "");
 		f.Installed = Value(Current, "InstallDate") is int at && at > 0 ? DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime : null;
-		// GetTickCount64: the time since Windows started, sleep included
-		f.Started = DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64).ToLocalTime();
 		// "Fast startup" needs the switch and a hibernation file (SYSTEM_POWER_CAPABILITIES.HiberFilePresent)
 		f.FastStart = Hibernates() is bool can ? can && Value(Session + @"\Power", "HiberbootEnabled") is 1 : null;
 		// Windows copies these from the firmware's SMBIOS tables at every start; the date there is always month/day/year
@@ -669,8 +732,9 @@ internal sealed class PcView : TechView
 		{
 			return;
 		}
-		string up = f.Started is DateTime s ? TechView.Span(Now - s) : "not known";
-		Fill(up + "|" + f.Waits.Count + "|" + f.Files.Count, () => Size == "S" ? Small(f, up) : Lines(f, up));
+		(DateTime Began, TimeSpan Up)? runs = f.Runs(Now);
+		string up = runs is { } r ? TechView.Span(r.Up) : "not known";
+		Fill(up + "|" + (runs is { } b ? Exact(b.Began) : "") + "|" + f.Waits.Count + "|" + f.Files.Count, () => Size == "S" ? Small(f, up) : Lines(f, up, runs?.Began));
 	}
 
 	protected override void Ask()
@@ -708,19 +772,19 @@ internal sealed class PcView : TechView
 		return Put(p, -6.0, -3.0, -6.0, -3.0);
 	}
 
-	private FrameworkElement Lines(PcFacts f, string up)
+	private FrameworkElement Lines(PcFacts f, string up, DateTime? began)
 	{
 		List<UIElement> l = new List<UIElement>();
 		bool large = Size == "L";
-		string started = f.Started is DateTime s ? When(s, Now) : "not known";
+		string started = began is DateTime s ? When(s, Now) : "not known";
 		string windows = f.Edition.StartsWith("Windows ", StringComparison.Ordinal) ? f.Edition.Substring(8) : f.Edition;
 		l.Add(Line("Windows", large ? windows + ", " + f.Version : windows + ", " + f.Version + ", " + f.Build, first: true, tip: f.Edition + " " + f.Version + ", build " + f.Build, copy: f.Edition + " " + f.Version + " (" + f.Build + ")"));
 		if (large)
 		{
 			l.Add(Line("Build", f.Build));
-			l.Add(Line("Started", started, tip: f.Started is DateTime t ? "Windows started on " + Long(t) + "." + (f.FastStart == true ? "\nFast startup is on: a shutdown does not count, only a restart does." : "") : null));
+			l.Add(Line("Started", started, tip: began is DateTime t ? "Windows started on " + Long(t) + "." + (f.FastStart == true ? "\nFast startup is on: a shutdown does not count, only a restart does." : "") : null));
 		}
-		l.Add(Line("Up", up, tip: "Since Windows started, on " + (f.Started is DateTime b ? Long(b) : "a day that is not known") + ". Time asleep is counted." + (f.FastStart == true ? "\nFast startup is on: a shutdown does not end it, only a restart does." : "")));
+		l.Add(Line("Up", up, tip: "Since Windows started, on " + (began is DateTime b ? Long(b) : "a day that is not known") + ". Time asleep is counted." + (f.FastStart == true ? "\nFast startup is on: a shutdown does not end it, only a restart does." : "")));
 		l.Add(Line("Restart", f.RestartShort, tip: f.RestartLong, copy: f.RestartLong, ink: f.Waits.Count > 0 ? Tone.Hot : null));
 		l.Add(f.Last is PcEnd e
 			? Line("Unexpected restart", (large ? When(e.When, Now) : e.When.ToString(e.When.Year == Now.Year ? "d MMM" : "d MMM yyyy", CultureInfo.InvariantCulture)) + Mid + e.Short, tip: "Windows ended without a shutdown and started again on " + Long(e.When) + ".\n" + e.Why, copy: Exact(e.When) + "  " + e.Why)
