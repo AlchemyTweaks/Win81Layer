@@ -706,6 +706,58 @@ internal static class RegKeys
 		return null;
 	}
 
+	// 0, or what Windows says when these rights are asked for. Nothing is done with them.
+	internal static int Asked(string path, int rights)
+	{
+		int e = Open(path, rights, out nint key);
+		if (e == 0)
+		{
+			RegCloseKey(key);
+		}
+		return e;
+	}
+
+	private static bool Shut(string path, int rights) => Asked(path, rights) is not 0 and not Gone;
+
+	// The first key at which Windows would refuse what has to be done when this key with all below it, as it is now (was; null: it is not there),
+	// becomes another one (will; null: all of it goes). To be asked before anything is begun: keys go from the inside out, so those that may go
+	// would be gone by the time that one of them is refused, and who may take a key away may not always make it again.
+	internal static string? Refused(string path, RegBranch? was, RegBranch? will)
+	{
+		if (was == null)
+		{
+			if (will == null)
+			{
+				return null;
+			}
+			string up = ParentOf(path);
+			while (!Exists(up))
+			{
+				up = ParentOf(up);
+			}
+			return Shut(up, 4) ? path : null;
+		}
+		if (will == null)
+		{
+			return Shut(ParentOf(path), 9) ? path : Held(path, was, default);
+		}
+		int same = was.Values.Count(v => will.Value(v.Name) is RegVal w && w.Name == v.Name && v.Same(w));
+		bool write = same < was.Values.Count || same < will.Values.Count, make = will.Subs.Exists(w => was.Sub(w.Name)?.Name != w.Name);
+		if (Shut(path, 0x20009 | (write ? 2 : 0) | (make ? 4 : 0) | (will.Guard == null ? 0 : ForGuard(path, will.Guard))))
+		{
+			return path;
+		}
+		foreach (RegBranch s in was.Subs)
+		{
+			// (one with other large and small letters goes as well, and is made again)
+			if (Refused(path + "\\" + s.Name, s, will.Sub(s.Name) is RegBranch w && w.Name == s.Name ? w : null) is string no)
+			{
+				return no;
+			}
+		}
+		return null;
+	}
+
 	internal enum Fill { All, New, Missing }
 
 	// Makes the key and all below it as this branch is, touching only what is different. Fill.New: only when there is no such key yet.
@@ -721,16 +773,17 @@ internal static class RegKeys
 		// then must not stay open to more people than before)
 		foreach ((string at, byte[] guard, bool made) in guards)
 		{
-			if (!made && (how == Fill.Missing || Guarded(at, out _) is byte[] now && now.AsSpan().SequenceEqual(guard)))
+			if (!made && (how == Fill.Missing || ForGuard(at, guard) == 0))
 			{
 				continue;   // (nobody has touched its rights, and who may change a key may not always give rights)
 			}
-			if (made)
+			Own own = OwnOf(guard);
+			if (made && own.Entries)
 			{
 				HandOn(at, guard);
 			}
-			int p = Protect(at, guard);
-			e = e != 0 ? e : p;
+			int p = own.Entries || own.Maker ? Protect(at, guard) : 0, q = own.Mark == null ? 0 : Mark(at, guard, own.Mark);
+			e = e != 0 ? e : p != 0 ? p : q;
 		}
 		return e;
 	}
@@ -751,6 +804,10 @@ internal static class RegKeys
 		if (wanted.Guard != null)
 		{
 			guards.Add((path, wanted.Guard, made));
+			if (made && OwnOf(wanted.Guard).Mark is byte[] mark)
+			{
+				Mark(path, wanted.Guard, mark);   // (at once: the keys below take it over when they are made, and not later. Whether it worked is asked at the end)
+			}
 		}
 		List<RegVal> has = Values(path, out e);
 		if (e != 0)
@@ -793,16 +850,80 @@ internal static class RegKeys
 		return e;
 	}
 
-	// Whether a key has these rights: the same entries in the same order. null: none of its own, then it has what the key above hands down,
-	// however Windows has marked that (a key that was just made does not carry the mark). Who owns it is not asked: Protect gives it back
-	// where that is allowed, and who may take a key away and make it again is not held back by that.
+	// What of the rights of a key is its own, and not simply what the key above it hands down.
+	private struct Own
+	{
+		internal bool Entries;   // it is closed to what comes from above, or has an entry that did not come from there
+
+		internal bool Maker;     // an entry came from above for whoever makes the key, and names that one by now: another maker would stand there instead
+
+		internal byte[]? Mark;   // how far Windows has to trust a program that may write into it (programs of little trust may write into few keys)
+	}
+
+	private static readonly byte[] WhoeverMakesIt = { 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0 };
+
+	// The administrators, Windows itself and its installer. (Keys that they made are made again by one of them, and nobody misses anything)
+	private static readonly byte[][] Usual =
+	{
+		new byte[] { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0 }, new byte[] { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 },
+		new byte[] { 1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109, 87, 0, 119, 110, 192, 2, 100, 135 }
+	};
+
+	// Whose: where at is the place in the head of the rights that says where it stands.
+	private static ReadOnlySpan<byte> SidAt(byte[] d, int at) => BitConverter.ToInt32(d, at) is int from && from > 0 ? Sid(d, from) : default;
+
+	private static ReadOnlySpan<byte> Sid(byte[] d, int from) => from + 8 <= d.Length && from + 8 + 4 * d[from + 1] is int to && to <= d.Length ? d.AsSpan(from, to - from) : default;
+
+	// How many entries the list has to which this place in the head points, and where they begin.
+	private static int Count(byte[] d, int list, out int at)
+	{
+		at = BitConverter.ToInt32(d, list) + 8;
+		return at > 8 && at <= d.Length ? BitConverter.ToUInt16(d, at - 4) : 0;
+	}
+
+	private static Own OwnOf(byte[] d)
+	{
+		Own own = default;
+		bool maker = false, named = false;
+		if ((d[2] & 4) != 0)
+		{
+			own.Entries = (d[3] & 0x10) != 0 || BitConverter.ToInt32(d, 16) == 0;
+			for (int i = Count(d, 16, out int at); i > 0 && at + 4 <= d.Length; i--, at += Math.Max((int)BitConverter.ToUInt16(d, at + 2), 4))
+			{
+				if ((d[at + 1] & 0x10) == 0)
+				{
+					own.Entries = true;
+					continue;
+				}
+				ReadOnlySpan<byte> who = Sid(d, at + 8);
+				maker |= who.SequenceEqual(WhoeverMakesIt);
+				// (made for this key alone. What is handed on to the keys below as well says so, and is the same for every maker)
+				named |= d[at + 1] == 0x10 && !who.SequenceEqual(Usual[0]) && !who.SequenceEqual(Usual[1]) && !who.SequenceEqual(Usual[2]);
+			}
+		}
+		own.Maker = maker && named;
+		if ((d[2] & 0x10) != 0)
+		{
+			for (int i = Count(d, 12, out int at); i > 0 && at + 4 <= d.Length; i--, at += Math.Max((int)BitConverter.ToUInt16(d, at + 2), 4))
+			{
+				if (d[at] == 0x11 && (d[at + 1] & 0x10) == 0)
+				{
+					own.Mark = d.AsSpan(at, Math.Min((int)BitConverter.ToUInt16(d, at + 2), d.Length - at)).ToArray();
+				}
+			}
+		}
+		return own;
+	}
+
+	// Whether a key has these rights: the same entries in the same order, and the same mark when there is one. null: none of its own, then it
+	// has what the key above hands down, however Windows has marked that (a key that was just made does not carry the mark). Who owns it is
+	// not asked: Protect gives it back where that is allowed, and who may take a key away and make it again is not held back by that.
 	internal static bool SameRights(byte[]? now, byte[]? wanted)
 	{
 		static (string Entries, bool Closed) Of(byte[] d)
 		{
-			int at = BitConverter.ToInt32(d, 16);
-			StringBuilder all = new StringBuilder(at > 0 ? "" : "none");
-			for (int i = at > 0 ? BitConverter.ToUInt16(d, at + 4) : 0, p = at + 8; i > 0 && p + 4 <= d.Length; i--)
+			StringBuilder all = new StringBuilder(BitConverter.ToInt32(d, 16) > 0 ? "" : "none");
+			for (int i = Count(d, 16, out int p); i > 0 && p + 4 <= d.Length; i--)
 			{
 				int size = BitConverter.ToUInt16(d, p + 2);
 				all.Append(Convert.ToHexString(d, p, Math.Min(size, d.Length - p))).Append(' ');
@@ -810,7 +931,24 @@ internal static class RegKeys
 			}
 			return (all.ToString(), (d[3] & 0x10) != 0);
 		}
-		return wanted == null || now != null && Of(now) == Of(wanted);
+		if (wanted == null || now == null)
+		{
+			return wanted == null;
+		}
+		Own own = OwnOf(wanted);
+		return (!own.Entries && !own.Maker || Of(now) == Of(wanted)) && (own.Mark == null || OwnOf(now).Mark is byte[] mark && mark.AsSpan().SequenceEqual(own.Mark));
+	}
+
+	// What has to be allowed so that a key that is there can be given these rights. 0: it has them.
+	private static int ForGuard(string path, byte[] guard)
+	{
+		byte[]? now = Guarded(path, out _);
+		if (now != null && SidAt(now, 4).SequenceEqual(SidAt(guard, 4)) && SameRights(now, guard))
+		{
+			return 0;
+		}
+		Own own = OwnOf(guard);
+		return (own.Entries || own.Maker ? 0x40000 : 0) | (own.Mark == null || now != null && OwnOf(now).Mark is byte[] had && had.AsSpan().SequenceEqual(own.Mark) ? 0 : 0x80000);
 	}
 
 	// Who owns a key and who may do what with it, as Windows keeps it.
@@ -826,40 +964,45 @@ internal static class RegKeys
 		return error == 0 ? d.AsSpan(0, size).ToArray() : null;
 	}
 
+	// (7: its owner, its group and the entries; 16: the mark, which Windows keeps apart from them)
 	private static int Guarded(nint key, out byte[] d, out int size)
 	{
 		size = 1024;
 		d = new byte[size];
-		int e = RegGetKeySecurity(key, 7, d, ref size);
+		int e = RegGetKeySecurity(key, 7 | 16, d, ref size);
 		if (e == 122)
 		{
 			d = new byte[size];
-			e = RegGetKeySecurity(key, 7, d, ref size);
+			e = RegGetKeySecurity(key, 7 | 16, d, ref size);
 		}
 		return e;
 	}
 
-	// Owner and rights of a key, when they are its own: closed to what the key above hands down, or with an entry that did not come from there.
+	// Owner and rights of a key, when something in them is its own.
 	private static byte[]? GuardOf(nint key, out bool told)
 	{
 		told = Guarded(key, out byte[] d, out int size) == 0;
-		if (!told || size < 20 || (d[2] & 4) == 0)
+		if (!told || size < 20)
 		{
 			return null;
 		}
-		int at = BitConverter.ToInt32(d, 16);
-		bool own = (d[3] & 0x10) != 0 || at == 0;
-		if (!own && at + 8 <= size)
+		Own own = OwnOf(d);
+		return own.Entries || own.Maker || own.Mark != null ? d.AsSpan(0, size).ToArray() : null;
+	}
+
+	private static int Mark(string path, byte[] guard, byte[] mark)
+	{
+		if (Guarded(path, out _) is byte[] now && OwnOf(now).Mark is byte[] had && had.AsSpan().SequenceEqual(mark))
 		{
-			int count = BitConverter.ToUInt16(d, at + 4);
-			at += 8;
-			for (int i = 0; i < count && at + 4 <= size && !own; i++)
-			{
-				own = (d[at + 1] & 0x10) == 0;
-				at += BitConverter.ToUInt16(d, at + 2);
-			}
+			return 0;
 		}
-		return own ? d.AsSpan(0, size).ToArray() : null;
+		int e = Open(path, 0x80000, out nint key);
+		if (e == 0)
+		{
+			e = RegSetKeySecurity(key, 16, guard);
+			RegCloseKey(key);
+		}
+		return e;
 	}
 
 	// The keys below a key that was made anew were made before it had its rights again, and have those of the key above it. This gives them

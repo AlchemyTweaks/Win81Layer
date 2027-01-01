@@ -41,6 +41,7 @@ internal static partial class RegDiagnostics
 			Known(t);
 			Changes(t);
 			Together(t);
+			Repairs(t);
 			Cut(t);
 			Renaming(t);
 			Import(t);
@@ -399,15 +400,26 @@ internal static partial class RegDiagnostics
 		try
 		{
 			Rights(tree + "\\a", "D:P(A;CI;KA;;;WD)(A;;KR;;;BG)");
-			Rights(tree + "\\b", "D:P(A;;KR;;;WD)");
+			Rights(tree + "\\b", "D:P(A;CI;KA;;;WD)");
 			Rights(tree, "D:P" + most);
 			string[] keys = { tree, tree + "\\a", tree + "\\b" }, had = keys.Select(Rights).ToArray();
+			// (somebody shuts it when it has been asked about already and one key has gone)
+			int looked = 0;
+			RegKeys.QaNames = l =>
+			{
+				if (l.Contains("b") && l.Contains("a") && ++looked == 2)
+				{
+					Rights(tree + "\\b", "D:P(A;;KR;;;WD)");
+				}
+			};
 			string? no = j.Do("delete the tree", new[] { RegStep.Key(tree, null) });
+			RegKeys.QaNames = null;
 			string[] has = keys.Select(Rights).ToArray();
 			t.Check("what was deleted until then comes back with its own rights when Windows refuses the rest", no != null && had[1].Contains(";BG)") && has.SequenceEqual(had) && RegKeys.Value(tree + "\\a", "v", out _) != null, no + " " + string.Join(" | ", had) + " is " + string.Join(" | ", has));
 		}
 		finally
 		{
+			RegKeys.QaNames = null;
 			Rights(tree + "\\b", "D:P(A;;KA;;;WD)");
 		}
 
@@ -433,7 +445,9 @@ internal static partial class RegDiagnostics
 		string? refused = j.Do("refused", new[] { RegStep.Value(put + "\\is not there", "x", RegVal.Of("x", 1u)) });
 		string? one = j.Next.Redo, anew = new RegJournal(RegJournal.Folder).Next.Redo;
 		RegKeys.Delete(below);
+		Rights(put, "D:P(A;;KR;;;WD)");   // (so that the key cannot be made again for its value)
 		RegJournal.Answer forced = j.Redo(anyway: true);
+		Rights(put, "D:P(A;CI;KA;;;WD)");
 		RegJournal fresh = new RegJournal(RegJournal.Folder);
 		string? two = j.Next.Redo, again = fresh.Next.Redo;
 		RegKeys.Create(below);
@@ -755,16 +769,24 @@ internal static partial class RegDiagnostics
 		string a = at + "\\name A", b = at + "\\name B";
 		RegKeys.Create(a);
 		one.Do("rename it", new[] { RegStep.Renamed(a, "name B") });
-		RegKeys.Create(a);   // (a program makes its key again)
+		// (a program makes its key again, and one in it that nobody may take away)
+		void Kept(string key, bool open)
+		{
+			RegKeys.Create(key + "\\kept");
+			Rights(key + "\\kept", open ? "D:P(A;CI;KA;;;WD)" : "D:P(A;;KR;;;WD)");
+		}
+		Kept(a, open: false);
 		bool Next(bool back, string what) => new[] { one, new RegJournal(RegJournal.Folder) }.All(x => (back ? x.Next.Undo : x.Next.Redo) == what && x.All[^1].What == what && x.All[^1].Done == back);
 		RegJournal.Answer asks = one.Undo(), forced = one.Undo(anyway: true);
-		bool stands = asks.Conflict != null && forced.Error?.Contains("already", StringComparison.Ordinal) == true && RegKeys.Exists(b) && Next(back: true, "rename it");
+		bool stands = asks.Conflict != null && forced.Error?.Contains(RegKeys.Why(RegKeys.Denied), StringComparison.Ordinal) == true && RegKeys.Exists(b) && Next(back: true, "rename it");
+		Kept(a, open: true);
 		RegKeys.Delete(a);
 		RegJournal.Answer undone = one.Undo();
 		bool again = undone is { Error: null, Conflict: null } && RegKeys.Exists(a) && !RegKeys.Exists(b);
-		RegKeys.Create(b);
+		Kept(b, open: false);
 		forced = one.Redo(anyway: true);
 		t.Check("an undo that fails leaves the change as done, and the next to undo", stands && again && forced.Error != null && Next(back: false, "rename it"), "undo " + stands + ", then " + again + ", redo " + forced.Error);
+		Kept(b, open: true);
 		RegKeys.Delete(b);
 
 		// HKEY_CLASSES_ROOT is two hives in one: what was in the user's comes back into the user's
@@ -1087,6 +1109,7 @@ internal static partial class RegDiagnostics
 		t.Check("bytes can be typed, put in, taken out and undone", hex.Data.AsSpan().SequenceEqual(wanted), RegText.Hex(hex.Data));
 		w.Save();
 		t.Check("and are saved", t.Until(() => RegKeys.Value(at, "Bytes", out _)!.Data.AsSpan().SequenceEqual(wanted)));
+		t.Until(() => w.QaPage.Length == 0);   // (its page closes a moment after it is there)
 		// a new value, renamed, deleted after a question
 		w.NewValue(RegVal.Multi);
 		t.Rest(30);

@@ -190,15 +190,24 @@ internal sealed partial class TskWindow
 		if (mine.Count > 0)
 		{
 			string name = NameOf(mine);
-			int other = 0;   // those that did not get their own rights again
+			int other = 0, over = 0;   // those that did not get their own rights again; that had a last time, and it was
 			Give(mine, "Putting back…", r =>
 			{
-				string? wrong = TskBook.PutBack(_host, r.Gone!, out bool plain);
-				other += plain ? 1 : 0;
+				string? wrong = TskBook.PutBack(_host, r.Gone!, out bool plain, out bool late);
+				(other, over) = (other + (plain ? 1 : 0), over + (wrong == null && late ? 1 : 0));
 				return wrong;
-			}, n => name + (n == 1 ? " is there again" : " are there again") + (other == 0 ? "." : ", but " + (other == n ? "" : other + " of them ") + "with the rights Windows gives by itself."), "put back", whole: true);
+			}, n => name + (n == 1 ? " is there again" : " are there again") + (other == 0 ? "." : ", but " + (other == n ? "" : other + " of them ") + "with the rights Windows gives by itself.") + (over == 0 ? "" : " " + (over == n ? Late : over + " of them had a start whose time is over. That one is off now.")), "put back", whole: true);
 		}
 	}
+
+	private const string Late = "A start of it whose time is over is off now.";
+
+	private static string Me => Environment.UserDomainName + "\\" + Environment.UserName;
+
+	internal static System.Security.Principal.SecurityIdentifier? QaFor;
+
+	// Who sits at the screen, when that is not the account of this window.
+	private static string? Person => (QaFor ?? ToolRun.For) is { } who ? ToolRun.NameOf(who) : null;
 
 	internal void Make()
 	{
@@ -208,7 +217,7 @@ internal sealed partial class TskWindow
 			NewCheck();   // (the time may have passed since the last letter: then that is said)
 			return;
 		}
-		string path = "\\" + n.Name.Trim(), xml = n.Xml(Environment.UserDomainName + "\\" + Environment.UserName);
+		string path = "\\" + n.Name.Trim(), xml = n.Xml(Me);
 		if (_all.Any(r => r.Gone == null && r.T.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
 		{
 			Say("There is a task called \"" + n.Name.Trim() + "\" already.");
@@ -217,7 +226,7 @@ internal sealed partial class TskWindow
 		Registered(path, xml, n.Logon, "made");
 	}
 
-	private void Registered(string path, string xml, int logon, string did)
+	private void Registered(string path, string xml, int logon, string did, string more = "")
 	{
 		_giving++;
 		_orders++;
@@ -235,7 +244,7 @@ internal sealed partial class TskWindow
 			Look(delegate
 			{
 				Reveal(path);
-				Say("\"" + name + "\" is " + did + ".");
+				Say("\"" + name + "\" is " + did + "." + more, more.Length > 0 ? 8.0 : 4.0);
 			});
 		});
 	}
@@ -276,14 +285,14 @@ internal sealed partial class TskWindow
 	{
 		try
 		{
-			TskTask t = new TskTask { Name = Path.GetFileNameWithoutExtension(file), Xml = TskWords.Told(File.ReadAllBytes(file)) };
+			TskTask t = new TskTask { Name = Path.GetFileNameWithoutExtension(file), Xml = TskAhead.Of(TskWords.Told(File.ReadAllBytes(file)), DateTime.Now, out bool over) };
 			TskWords.Fill(t);
 			TskWords.Ask(t, TskWords.Number);
-			return (t, wrong: "");
+			return (t, wrong: "", over);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
-			return (new TskTask(), ex.Message);
+			return (new TskTask(), ex.Message, false);
 		}
 	}, x =>
 	{
@@ -299,7 +308,11 @@ internal sealed partial class TskWindow
 			Say("There is a task called \"" + t.Name + "\" already.");
 			return;
 		}
-		ComingPage(t, delegate { Registered(path, t.Xml, t.LogonKind, "taken in"); });
+		ComingPage(t, delegate
+		{
+			string xml = TskAhead.Of(t.Xml, DateTime.Now, out bool over);   // (the page may have been open for a while)
+			Registered(path, xml, t.LogonKind, "taken in", over ? " " + Late : "");
+		}, x.Item3);
 	});
 
 	// ----- elsewhere

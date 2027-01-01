@@ -129,7 +129,7 @@ internal static class TskWords
 	// "every minute", "every 2 hours"
 	private static string Every(string iso) => Span(iso) is string s && s.StartsWith("1 ", StringComparison.Ordinal) && s.IndexOf(' ', 2) < 0 ? "every " + s.Substring(2) : "every " + Span(iso);
 
-	private static readonly XNamespace N = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+	internal static readonly XNamespace N = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
 	// A description as it stands in a file, without the line that says how its bytes are to be read: here it is text already, and the
 	// scheduler refuses a text that names anything but UTF-16 there.
@@ -146,9 +146,9 @@ internal static class TskWords
 		return s.StartsWith("<?xml", StringComparison.Ordinal) && s.IndexOf("?>", StringComparison.Ordinal) is > 0 and int end ? s.Substring(end + 2).TrimStart() : s;
 	}
 
-	private static string V(XElement? e, string name) => e?.Element(N + name)?.Value.Trim() ?? "";
+	internal static string V(XElement? e, string name) => e?.Element(N + name)?.Value.Trim() ?? "";
 
-	private static bool Yes(XElement? e, string name, bool usual) => V(e, name) switch { "true" or "1" => true, "false" or "0" => false, _ => usual };
+	internal static bool Yes(XElement? e, string name, bool usual) => V(e, name) switch { "true" or "1" => true, "false" or "0" => false, _ => usual };
 
 	internal static void Fill(TskTask t)
 	{
@@ -1040,16 +1040,18 @@ internal static class TskBook
 		try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
 	}
 
-	// plain: it is there again, but with the rights Windows gives by itself.
-	internal static string? PutBack(ITskHost host, Deleted d, out bool plain)
+	internal static string? PutBack(ITskHost host, Deleted d, out bool plain) => PutBack(host, d, out plain, out _);
+
+	// plain: it is there again, but with the rights Windows gives by itself. over: one of its starts had its last time already, and is off.
+	internal static string? PutBack(ITskHost host, Deleted d, out bool plain, out bool over)
 	{
-		plain = false;
+		(plain, over) = (false, false);
 		lock (Gate)
 		{
 			string xml;
 			try { xml = Text(d.File); }
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return "its copy cannot be read: " + ex.Message; }
-			(string? wrong, plain) = host.Back(d.Path, xml, d.Guard, d.Logon);
+			(string? wrong, plain) = host.Back(d.Path, TskAhead.Of(xml, DateTime.Now, out over), d.Guard, d.Logon);
 			if (wrong == null)
 			{
 				Forget(d.File);
@@ -1075,22 +1077,35 @@ internal sealed class TskNew
 
 	internal bool Highest;
 
+	internal string? For;   // who sits at the screen, when this window runs in another account: an administrator had to give a password
+
+	// (that one may have no administrator rights, and nobody is signed in when the PC starts: then it runs in the account of this window)
+	private bool Apart => For != null && (When == Start || Highest);
+
+	// Whose account it is, where that is not plain.
+	internal string Runs(string user) => For == null ? When == Start ? "It runs in your account before anyone signs in, so it can show no window." : ""
+		: When == Start ? "It runs in the account of " + user + " before anyone signs in, so it can show no window."
+		: Highest ? "It runs in the account of " + user + ", which has the rights for it. " + For + " sees no window of it."
+		: When == SignIn ? "It starts when " + For + " signs in, and runs in that account." : "It runs in the account of " + For + ", while that one is signed in.";
+
 	// Null: it can be made. Otherwise what is missing.
 	internal string? Wrong => Name.Trim().Length == 0 ? "Give it a name." : Name.AsSpan().IndexOfAny("\\/:*?\"<>|") >= 0 ? "A name cannot have \\ / : * ? \" < > | in it." : File.Trim().Length == 0 ? "Choose the program it runs." : When == Once && At <= DateTime.Now ? "This time is over." : null;
 
 	// (at the start of the PC nobody is signed in yet: then it runs in your account without a window)
-	internal int Logon => When == Start ? 2 : 3;
+	internal int Logon => When == Start || Apart ? 2 : 3;
 
 	// The next time this hour comes. (A start that is over already would be made up for at once.)
 	internal static DateTime Coming(TimeSpan clock) => DateTime.Today + clock is var t && t > DateTime.Now ? t : t.AddDays(1.0);
 
+	// user: the account of this window.
 	internal string Xml(string user)
 	{
+		string who = For ?? user;
 		XNamespace n = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 		string at = (When == Daily && At <= DateTime.Now ? Coming(At.TimeOfDay) : At).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
 		XElement trigger = When switch
 		{
-			SignIn => new XElement(n + "LogonTrigger", new XElement(n + "Enabled", "true"), new XElement(n + "UserId", user)),
+			SignIn => new XElement(n + "LogonTrigger", new XElement(n + "Enabled", "true"), new XElement(n + "UserId", who)),
 			Start => new XElement(n + "BootTrigger", new XElement(n + "Enabled", "true")),
 			Daily => new XElement(n + "CalendarTrigger", new XElement(n + "StartBoundary", at), new XElement(n + "Enabled", "true"), new XElement(n + "ScheduleByDay", new XElement(n + "DaysInterval", "1"))),
 			Once => new XElement(n + "TimeTrigger", new XElement(n + "StartBoundary", at), new XElement(n + "Enabled", "true")),
@@ -1107,9 +1122,9 @@ internal sealed class TskNew
 			exec.Add(new XElement(n + "WorkingDirectory", folder));
 		}
 		return new XElement(n + "Task", new XAttribute("version", "1.2"),
-			new XElement(n + "RegistrationInfo", new XElement(n + "Date", DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)), new XElement(n + "Author", user)),
+			new XElement(n + "RegistrationInfo", new XElement(n + "Date", DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)), new XElement(n + "Author", who)),
 			new XElement(n + "Triggers", trigger),
-			new XElement(n + "Principals", new XElement(n + "Principal", new XAttribute("id", "Author"), new XElement(n + "UserId", user), new XElement(n + "LogonType", When == Start ? "S4U" : "InteractiveToken"), new XElement(n + "RunLevel", Highest ? "HighestAvailable" : "LeastPrivilege"))),
+			new XElement(n + "Principals", new XElement(n + "Principal", new XAttribute("id", "Author"), new XElement(n + "UserId", Apart ? user : who), new XElement(n + "LogonType", Logon == 2 ? "S4U" : "InteractiveToken"), new XElement(n + "RunLevel", Highest ? "HighestAvailable" : "LeastPrivilege"))),
 			new XElement(n + "Settings", new XElement(n + "MultipleInstancesPolicy", "IgnoreNew"), new XElement(n + "DisallowStartIfOnBatteries", "false"), new XElement(n + "StopIfGoingOnBatteries", "false"), new XElement(n + "StartWhenAvailable", When is Daily or Once ? "true" : "false"), new XElement(n + "ExecutionTimeLimit", "PT0S"), new XElement(n + "Enabled", "true")),
 			new XElement(n + "Actions", new XAttribute("Context", "Author"), exec)).ToString();
 	}

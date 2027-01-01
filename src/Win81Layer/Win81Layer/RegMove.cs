@@ -23,6 +23,8 @@ internal sealed class RegGoing
 
 	internal (int Keys, long Bytes)? Large;   // it is so large that there is a question first, and nothing was done
 
+	internal bool Half;                   // a part was done, and could be neither finished nor taken back
+
 	internal CancellationToken Token => _stop.Token;
 
 	internal bool Stopped => _stop.IsCancellationRequested;

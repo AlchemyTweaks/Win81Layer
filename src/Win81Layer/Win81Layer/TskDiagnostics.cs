@@ -13,7 +13,7 @@ using System.Windows.Controls;
 namespace Win81Layer;
 
 // Reads the real tasks of this PC and changes only ones that do not exist.
-internal static class TskDiagnostics
+internal static partial class TskDiagnostics
 {
 	internal sealed class Fake : ITskHost
 	{
@@ -172,6 +172,8 @@ internal static class TskDiagnostics
 		Book(t);
 		Kept(t);
 		TskBook.QaKept = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();   // (from here on in memory)
+		Ahead(t);
+		Persons(t);
 		Window(t);
 		Form(t);
 		Apart(t);
@@ -584,10 +586,16 @@ internal static class TskDiagnostics
 			return r.ReadToEnd();
 		}
 		bool there = t.Until(() => Held(file) == f.All[backup].Xml);
+		// (all of it can be there a moment before it is let go, and until then nobody else can read it)
+		static bool Free(string file)
+		{
+			try { File.ReadAllBytes(file); return true; } catch (IOException) { return false; }
+		}
+		there &= t.Until(() => Free(file));
 		static string Plain(IEnumerable<string> s) => string.Join(" | ", s).Replace("\u200B", "");
 		w.Import(file);
 		t.Until(() => w.QaCover.Contains("A task from a file"));
-		t.Check("a file says what it will do before it is let in", there && Plain(w.QaCover).Contains(@"C:\Program Files\Fabrikam\backup.exe") && Plain(w.QaCover).Contains("--all --to \"D:\\Backup\"") && w.QaCover.Contains("Every day at 03:00") && !f.All.ContainsKey(@"\Brought in"), Plain(w.QaCover));
+		t.Check("a file says what it will do before it is let in", there && Plain(w.QaCover).Contains(@"C:\Program Files\Fabrikam\backup.exe") && Plain(w.QaCover).Contains("--all --to \"D:\\Backup\"") && w.QaCover.Contains("Every day at 03:00") && !f.All.ContainsKey(@"\Brought in"), there + " " + Plain(w.QaCover) + " " + w.QaCard);
 		Press(w.QaPart<FilesButton>("Take it in"));
 		t.Check("and is taken in", t.Until(() => f.All.ContainsKey(@"\Brought in") && w.QaShown == @"\Brought in"), w.QaCard);
 

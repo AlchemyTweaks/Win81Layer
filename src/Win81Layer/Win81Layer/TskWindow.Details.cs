@@ -176,7 +176,7 @@ internal sealed partial class TskWindow
 
 	// A task from a file, before it is let in: all it does and with which words, because it may come from anywhere. (A question at the
 	// bottom has no room for that: what does not fit there would be agreed to without being seen.)
-	private void ComingPage(TskTask t, Action take)
+	private void ComingPage(TskTask t, Action take, bool over)
 	{
 		StackPanel p = new StackPanel { Width = 520.0, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(Edge, 4.0, Edge, 24.0) };
 		p.Children.Add(Para(t.Name, 17.0, L.Ink, strong: true));
@@ -188,6 +188,10 @@ internal sealed partial class TskWindow
 		Does(p, t, 4000);
 		p.Children.Add(Head("What starts it"));
 		p.Children.Add(Lines(t.When.Length == 0 ? new UIElement?[] { Alone("Nothing by itself: it is started by hand or by a program.", 0xE8B0) } : t.When.Select(w => (UIElement?)Alone(w, SignOf(w))).ToArray()));
+		if (over)
+		{
+			p.Children.Add(Quiet("A start whose time is over comes in switched off. Otherwise Windows would make up for it at once."));
+		}
 		if (t.Account.Length > 0)
 		{
 			p.Children.Add(Head("How it runs"));
@@ -317,6 +321,7 @@ internal sealed partial class TskWindow
 	internal void NewOne(TskNew? with = null)
 	{
 		_new = with ?? new TskNew();
+		_new.For = Person;
 		NewPage();
 	}
 
@@ -398,8 +403,8 @@ internal sealed partial class TskWindow
 		time.TextChanged += delegate { Moment(); };
 		p.Children.Add(_newAt);
 		RegTick high = new RegTick(L, "With administrator rights, without being asked each time", _new.Highest) { Margin = new Thickness(1.0, 12.0, 0.0, 0.0) };
-		high.Checked += delegate { _new.Highest = true; };
-		high.Unchecked += delegate { _new.Highest = false; };
+		high.Checked += delegate { _new.Highest = true; NewCheck(); };
+		high.Unchecked += delegate { _new.Highest = false; NewCheck(); };
 		p.Children.Add(high);
 		_newSays = Para("", 12.5, L.Ink2, above: 14.0);
 		p.Children.Add(_newSays);
@@ -437,7 +442,7 @@ internal sealed partial class TskWindow
 		_newDay.Visibility = _new.When == TskNew.Once ? Visibility.Visible : Visibility.Collapsed;
 		string? wrong = _new.Wrong ?? (timed && !_newTime ? _new.When == TskNew.Once ? "Write the day as 2027-01-31 and the time as 09:00." : "Write the time as 09:00." : null);
 		_newMake.IsEnabled = wrong == null;
-		_newSays.Text = wrong ?? (_new.When == TskNew.Start ? "It runs in your account before anyone signs in, so it can show no window." : "");
+		_newSays.Text = wrong ?? _new.Runs(Me);
 		_newSays.Visibility = _newSays.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 	}
 }

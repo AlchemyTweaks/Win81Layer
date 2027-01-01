@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
@@ -177,7 +178,7 @@ internal sealed class RegStep
 		case RegAct.Value:
 			return RegVal.Same(RegKeys.Value(Path, Name, out _), before ? Was : Is);
 		case RegAct.Rename:
-			return RegKeys.Exists(before ? Path : NewPath) && !RegKeys.Exists(before ? NewPath : Path) || Path.Equals(NewPath, StringComparison.OrdinalIgnoreCase);
+			return RegKeys.Exists(before ? Path : NewPath) && (Path.Equals(NewPath, StringComparison.OrdinalIgnoreCase) || !RegKeys.Exists(before ? NewPath : Path));
 		default:
 			if (!(before ? HadKey : HasKey))
 			{
@@ -186,6 +187,9 @@ internal sealed class RegStep
 			return RegBranch.Same(RegKeys.Branch(Path, new List<string>(), out _), before ? WasBranch : IsBranch);
 		}
 	}
+
+	// Whether the registry is as this step found it, the rights of a key too.
+	internal bool Untouched() => Act == RegAct.Branch && HadKey ? RegBranch.Same(RegKeys.Branch(Path, new List<string>(), out _), WasBranch, all: true) : Stands(before: true);
 
 	internal int Apply() => Act switch
 	{
@@ -340,7 +344,7 @@ internal sealed class RegJournal
 		internal DateTime Ended;        // when the journal says that it was over
 	}
 
-	private enum Kind : byte { Change = 1, Undone = 2, Redone = 3, Failed = 4, PutBack = 5, Moving = 6, Stage = 7, Moved = 8 }
+	private enum Kind : byte { Change = 1, Undone = 2, Redone = 3, Failed = 4, PutBack = 5, Moving = 6, Stage = 7, Moved = 8, Passed = 9 }
 
 	private const int Large = 256 * 1024;
 
@@ -524,6 +528,10 @@ internal sealed class RegJournal
 		case Kind.PutBack:
 			c.PutBack = true;
 			break;
+		case Kind.Passed:
+			_undo.Remove(c);
+			_redo.Remove(c);
+			break;
 		}
 	}
 
@@ -556,7 +564,7 @@ internal sealed class RegJournal
 		return s;
 	}
 
-	private byte[] Pack(Change c) => RegPack.Bytes(w =>
+	internal byte[] Pack(Change c) => RegPack.Bytes(w =>
 	{
 		w.Write((byte)Kind.Change);
 		w.Write(c.Id);
@@ -678,9 +686,14 @@ internal sealed class RegJournal
 	}
 
 	// Does it, and returns what went wrong in words (then nothing has changed). Steps that change nothing are left out.
-	internal string? Do(string what, IEnumerable<RegStep> steps, RegGoing? going = null)
+	internal string? Do(string what, IEnumerable<RegStep> steps, RegGoing? going = null) => Do(what, steps, going, out _);
+
+	// half: Windows took one part and refused the next one, and the way back as well. Then the change stands in the list, and can be undone.
+	private string? Do(string what, IEnumerable<RegStep> steps, RegGoing? going, out bool half)
 	{
 		Change c = new Change { What = what, When = DateTime.Now };
+		string? left = null;
+		half = false;
 		List<RegMove> moves = new List<RegMove>();
 		lock (this)
 		{
@@ -751,6 +764,10 @@ internal sealed class RegJournal
 				{
 					throw new ArgumentException("other names and other changes are never one change");
 				}
+				if (Refused(c.Steps) is string shut)
+				{
+					return shut;
+				}
 				c.Id = Math.Max(_next, DateTime.UtcNow.Ticks);   // (never one that another window has given)
 				_next = c.Id + 1L;
 				if (moves.Count > 0)
@@ -763,13 +780,22 @@ internal sealed class RegJournal
 				else
 				{
 					_log.Add(Pack(c));
-					(int at, int error) = Run(c.Steps);
+					(RegStep? at, int error, half) = Run(c.Steps);
 					_all.Add(c);
 					_undo.Add(c);
 					if (error != 0)
 					{
-						Note(Kind.Failed, c);
-						return Short(c.Steps[at]) + ": " + RegKeys.Why(error) + ".";
+						left = Short(at!) + ": " + RegKeys.Why(error) + ".";
+						if (!half)
+						{
+							Note(Kind.Failed, c);
+							return left;
+						}
+						left += Halfway("Undo");
+						if (going != null)
+						{
+							going.Half = true;
+						}
 					}
 				}
 				_redo.Clear();
@@ -781,33 +807,67 @@ internal sealed class RegJournal
 			}
 		}
 		Changed?.Invoke(c);
+		return left;
+	}
+
+	// What Windows would refuse of these steps, in words, null: nothing. Asked for all of them before the first is done: a key that has gone by the
+	// time that another step is refused can often not be made again, because the key above it is the one that may not be written to.
+	// (Another name for a key is looked at by RegMove)
+	private static string? Refused(List<RegStep> steps)
+	{
+		string asked = "";
+		foreach (RegStep s in steps)
+		{
+			if (s.Act == RegAct.Branch && RegKeys.Refused(s.Path, s.WasBranch, s.IsBranch) is string shut)
+			{
+				return RegKeys.Short(shut) + ": " + RegKeys.Why(RegKeys.Denied) + ".";
+			}
+			if (s.Act != RegAct.Value || s.Path == asked)
+			{
+				continue;
+			}
+			// (a key that another step makes, or makes anew, is not there yet)
+			if (RegKeys.Asked(asked = s.Path, 2) is int e && e != 0 && !steps.Exists(b => b.Act == RegAct.Branch && b.HasKey && RegKeys.Below(s.Path, b.Path)))
+			{
+				return Short(s) + ": " + RegKeys.Why(e) + ".";
+			}
+		}
 		return null;
 	}
 
+	private static string Halfway(string back) => " A part of it is done all the same, and Windows refused the way back too. " + back + " brings back what was there, when your rights are enough for it.";
+
 	private static string Short(RegStep s) => s.Act == RegAct.Value ? "\"" + RegText.NameOf(s.Name) + "\"" : RegKeys.Short(s.Path);
 
-	// All of them or none: after an error what was done is taken back.
-	private static (int At, int Error) Run(List<RegStep> steps)
+	// All of them or none: after an error what was done is taken back. Half: that was refused too, and something is not as it was before.
+	// Keys that only go are the last: when something is refused all the same, they are still there. (No other step waits for a key to be gone: one that
+	// is taken away and written anew is one step)
+	private static (RegStep? At, int Error, bool Half) Run(List<RegStep> steps)
 	{
+		static bool Goes(RegStep s) => s.Act == RegAct.Branch && !s.HasKey;
+		steps = steps.Where(s => !Goes(s)).Concat(steps.Where(Goes)).ToList();
 		for (int i = 0; i < steps.Count; i++)
 		{
 			int e = steps[i].Apply();
 			if (e != 0)
 			{
+				bool half = false;
 				for (int k = i; k >= 0; k--)
 				{
 					if (k < i || steps[k].Act == RegAct.Branch)
 					{
-						steps[k].Back().Apply();
+						// (a key that was refused at once says so here too, and nothing has happened to it)
+						half |= steps[k].Back().Apply() != 0 && !steps[k].Untouched();
 					}
 				}
-				return (i, e);
+				return (steps[i], e, half);
 			}
 		}
-		return (0, 0);
+		return (null, 0, false);
 	}
 
-	internal sealed record Answer(string? Error, string? Conflict, Change? Done, Moving? Cut = null);
+	// Lost: what it is about is not there any more, so it will never work. It can only be left out. Away: it is not there now, and may be again.
+	internal sealed record Answer(string? Error, string? Conflict, Change? Done, Moving? Cut = null, bool Lost = false, bool Away = false);
 
 	// The last change that stands, back to what was before. Something else has changed the same since: Conflict, and nothing is done.
 	internal Answer Undo(bool anyway = false, RegGoing? going = null) => Step(back: true, anyway, going);
@@ -817,6 +877,7 @@ internal sealed class RegJournal
 	private Answer Step(bool back, bool anyway, RegGoing? going)
 	{
 		Change? c;
+		string? left = null;
 		lock (this)
 		{
 			try
@@ -831,22 +892,39 @@ internal sealed class RegJournal
 				{
 					return new Answer(null, null, c, half);
 				}
-				bool stands = Stands(c, before: !back);
-				if (!anyway && !stands)
+				if (Away(c) is string away)
 				{
-					return new Answer(null, c.What, c);
+					return new Answer(away, null, c, Away: true);
 				}
+				bool stands = Stands(c, before: !back);
 				List<RegStep> steps = back ? Enumerable.Reverse(c.Steps).Select(s => s.Back()).ToList() : c.Steps;
 				if (!stands)
 				{
+					if (Lost(steps) is string lost)
+					{
+						return new Answer(lost, null, c, Lost: true);   // (there is nothing to be asked about)
+					}
+					if (!anyway)
+					{
+						return new Answer(null, c.What, c);
+					}
+					if (Fitted(steps, out string? unfit) is not List<RegStep> fitted)
+					{
+						return new Answer(unfit, null, c);
+					}
 					// what is there now is not what we know: it becomes a change of its own, so that it is not lost
 					Note(back ? Kind.Undone : Kind.Redone, c);
-					string? wrong = Do((back ? "Undo: " : "Redo: ") + c.What, steps.Select(Fresh).ToList(), going);
-					if (wrong != null)
+					int had = _all.Count;
+					string? wrong = Do((back ? "Undo: " : "Redo: ") + c.What, fitted, going, out bool partly);
+					if (wrong != null && !partly)
 					{
 						Note(back ? Kind.Redone : Kind.Undone, c);   // (nothing has changed: it stands as before, and is the next one again)
 					}
-					return new Answer(wrong, null, c);
+					else if (_all.Count == had)
+					{
+						Changed?.Invoke(c);   // (there was nothing to be done for it, so nobody has been told)
+					}
+					return new Answer(wrong, null, c, Lost: Gone(wrong));
 				}
 				if (steps.Exists(s => s.Act == RegAct.Rename))
 				{
@@ -868,10 +946,19 @@ internal sealed class RegJournal
 				}
 				else
 				{
-					(int at, int error) = Run(steps);
+					if (Refused(steps) is string shut)
+					{
+						return new Answer(shut, null, c, Lost: Gone(shut));
+					}
+					(RegStep? at, int error, bool torn) = Run(steps);
 					if (error != 0)
 					{
-						return new Answer(Short(steps[at]) + ": " + RegKeys.Why(error) + ".", null, c);
+						left = Short(at!) + ": " + RegKeys.Why(error) + ".";
+						if (!torn)
+						{
+							return new Answer(left, null, c, Lost: Gone(left));
+						}
+						left += Halfway(back ? "Redo" : "Undo");   // (that way leads back to what is known)
 					}
 					Note(back ? Kind.Undone : Kind.Redone, c);
 				}
@@ -883,7 +970,141 @@ internal sealed class RegJournal
 			}
 		}
 		Changed?.Invoke(c);
-		return new Answer(null, null, c);
+		return new Answer(left, null, c);
+	}
+
+	private static bool Gone(string? wrong) => wrong != null && wrong.EndsWith(": " + RegKeys.Why(RegKeys.Gone) + ".", StringComparison.Ordinal);
+
+	// The keys that should get their names back are gone, in words. null: something can be done.
+	private static string? Lost(List<RegStep> steps) => steps.Count > 0 && steps.TrueForAll(s => s.Act == RegAct.Rename && !RegKeys.Exists(s.Path)) ? Short(steps[0]) + ": " + RegKeys.Why(RegKeys.Gone) + "." : null;
+
+	// The hive of one of these keys that is not there now, null: none. Only hives lie directly below these two, and they come and go, with the person
+	// whose settings they are or with whoever loads them. So nothing in one that is missing has been deleted or changed, and nothing can be done to it.
+	private static string? Unloaded(IEnumerable<string> paths)
+	{
+		HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		return paths.Where(p => p.StartsWith("HKEY_USERS\\", StringComparison.OrdinalIgnoreCase) || p.StartsWith("HKEY_LOCAL_MACHINE\\", StringComparison.OrdinalIgnoreCase))
+			.Select(p => p.IndexOf('\\', p.IndexOf('\\') + 1) is int end && end > 0 ? p.Substring(0, end) : p).FirstOrDefault(h => seen.Add(h) && !RegKeys.Exists(h));
+	}
+
+	// The same for a change, in words.
+	private static string? Away(Change c)
+	{
+		if (Unloaded(c.Steps.Select(s => s.Path)) is not string hive)
+		{
+			return null;
+		}
+		const string classes = "_Classes";   // (a part of the settings of the same person, in a hive of its own)
+		string name = RegKeys.NameOf(hive), sid = name.EndsWith(classes, StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - classes.Length) : name;
+		if (!sid.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase))
+		{
+			return RegKeys.Short(hive) + " is not there now.";
+		}
+		string who = sid;
+		try
+		{
+			who = RegKeys.NameOf(ToolRun.NameOf(new SecurityIdentifier(sid)));
+		}
+		catch (ArgumentException)
+		{
+		}
+		return "These settings are not there now, because " + (who == sid ? "the person they belong to" : who) + " is not signed in.";
+	}
+
+	// The topmost of the keys that have to be made so that this one is there. "": none.
+	private static string Missing(string path, Func<string, bool> there)
+	{
+		if (there(path))
+		{
+			return "";
+		}
+		while (RegKeys.ParentOf(path) is { Length: > 0 } up && !there(up))
+		{
+			path = up;
+		}
+		return path;
+	}
+
+	// Steps for what somebody else has changed since. null: that cannot be done (wrong).
+	// A key that is there under both its names, because its program has made the old one again, cannot simply get its name back: what it holds
+	// goes to the other name, and then it goes itself. A value whose key is not there any more takes the key with it, and where the value
+	// should go, it has gone with the key.
+	private static List<RegStep>? Fitted(List<RegStep> steps, out string? wrong)
+	{
+		List<RegStep> all = new List<RegStep>(), made = new List<RegStep>();
+		wrong = null;
+		bool both = steps.Exists(s => s.Act == RegAct.Rename && !s.Path.Equals(s.NewPath, StringComparison.OrdinalIgnoreCase) && RegKeys.Exists(s.Path) && RegKeys.Exists(s.NewPath));
+		foreach (RegStep s in steps)
+		{
+			if (s.Act == RegAct.Rename)
+			{
+				if (!RegKeys.Exists(s.Path))
+				{
+					continue;   // (one of two places has lost it: below HKEY_CLASSES_ROOT a key can be in both)
+				}
+				if (!both)
+				{
+					all.Add(Fresh(s));
+					continue;
+				}
+				List<string> unread = new List<string>(), hidden = new List<string>();
+				RegBranch? now = RegKeys.Branch(s.Path, unread, out int e, hidden: hidden);
+				wrong = now == null ? RegKeys.Short(s.Path) + ": " + RegKeys.Why(e) + "." : RegMove.Unfit(s.Path, unread, hidden, now);
+				if (wrong != null)
+				{
+					return null;
+				}
+				now!.Name = s.Name;
+				all.Add(RegStep.Key(s.NewPath, now));
+				all.Add(RegStep.Key(s.Path, null));
+			}
+			else if (s.Act == RegAct.Branch || steps.Exists(b => b.Act == RegAct.Branch && RegKeys.Below(s.Path, b.Path)) || Missing(s.Path, RegKeys.Exists) is not { Length: > 0 } top)
+			{
+				all.Add(Fresh(s));
+			}
+			else
+			{
+				RegStep? root = made.Find(m => m.Path.Equals(top, StringComparison.OrdinalIgnoreCase));
+				if (s.Is == null)
+				{
+					(root == null ? null : Find(root, s.Path))?.Values.RemoveAll(v => v.Name.Equals(s.Name, StringComparison.OrdinalIgnoreCase));
+					continue;
+				}
+				if (root == null)
+				{
+					made.Add(root = RegStep.Key(top, new RegBranch(RegKeys.NameOf(top))));
+				}
+				Inside(root, s.Path).Put(s.Is);
+			}
+		}
+		made.AddRange(all);   // (the keys first: another step may be about one below them)
+		return made;
+	}
+
+	// A change that cannot be undone (done again), or not now, is left out, so that the one before it is the next. Nothing else is said about it: it
+	// is as done as before, and stands in the list with its "Put back".
+	internal void Skip(long id, bool back)
+	{
+		Change? c;
+		lock (this)
+		{
+			try
+			{
+				Read();
+				c = (back ? _undo : _redo).LastOrDefault();
+				if (c == null || c.Id != id)
+				{
+					return;
+				}
+				Note(Kind.Passed, c);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				Logger.Log("Reg: a change could not be left out: " + ex.Message);
+				return;
+			}
+		}
+		Changed?.Invoke(new Change());   // (what comes next is another one, and no key has changed)
 	}
 
 	// ----- keys that get another name
@@ -967,7 +1188,7 @@ internal sealed class RegJournal
 		}));
 	}
 
-	private byte[] Pack(Moving m) => RegPack.Bytes(w =>
+	internal byte[] Pack(Moving m) => RegPack.Bytes(w =>
 	{
 		w.Write((byte)Kind.Moving);
 		w.Write(m.Id);
@@ -1059,9 +1280,9 @@ internal sealed class RegJournal
 
 	private Moving? CutOff(long id)
 	{
-		if (!_open.TryGetValue(id, out Moving? m) || Busy(id))
+		if (!_open.TryGetValue(id, out Moving? m) || Busy(id) || Unloaded(m.Moves.Select(x => x.From)) != null)
 		{
-			return null;
+			return null;   // (where neither key can be seen, nothing can be said about them)
 		}
 		if (m.Change == null)
 		{
@@ -1147,8 +1368,12 @@ internal sealed class RegJournal
 	private static bool Stands(Change c, bool before)
 	{
 		HashSet<(string, string)> seen = new HashSet<(string, string)>();
-		return (before ? c.Steps : Enumerable.Reverse(c.Steps)).All(s => s.Act == RegAct.Value && !seen.Add((s.Path.ToUpperInvariant(), s.Name.ToUpperInvariant())) || s.Stands(before));
+		return (before ? c.Steps : Enumerable.Reverse(c.Steps)).All(s => s.Act == RegAct.Value && !seen.Add((s.Path.ToUpperInvariant(), s.Name.ToUpperInvariant())) || s.Stands(before) && Takes(c, s, before));
 	}
+
+	// A value that is not there, as it was left, may be so because its key has gone. Then it cannot just be written there again.
+	private static bool Takes(Change c, RegStep s, bool before) => s.Act != RegAct.Value || (before ? s.Was : s.Is) != null || (before ? s.Is : s.Was) == null || RegKeys.Exists(s.Path)
+		|| c.Steps.Exists(b => b.Act == RegAct.Branch && RegKeys.Below(s.Path, b.Path));
 
 	private static RegStep Fresh(RegStep s) => s.Act switch { RegAct.Value => RegStep.Value(s.Path, s.Name, s.Is), RegAct.Branch => RegStep.Key(s.Path, s.IsBranch), _ => RegStep.Renamed(s.Path, s.Name) };
 
@@ -1168,12 +1393,33 @@ internal sealed class RegJournal
 				{
 					return new Answer(null, null, c, half);
 				}
-				if (!anyway && !Stands(c, before: false))
+				if (Away(c) is string away)
+				{
+					return new Answer(away, null, c, Away: true);
+				}
+				List<RegStep> steps = Enumerable.Reverse(c.Steps).Select(s => s.Back()).ToList();
+				if (Stands(c, before: false))
+				{
+					steps = steps.ConvertAll(Fresh);
+				}
+				else if (Lost(steps) is string lost)
+				{
+					return new Answer(lost, null, c);
+				}
+				else if (!anyway)
 				{
 					return new Answer(null, c.What, c);
 				}
+				else if (Fitted(steps, out string? unfit) is List<RegStep> fitted)
+				{
+					steps = fitted;
+				}
+				else
+				{
+					return new Answer(unfit, null, c);
+				}
 				int had = _all.Count;
-				string? error = Do("Put back: " + c.What, Enumerable.Reverse(c.Steps).Select(s => Fresh(s.Back())).ToList(), going);
+				string? error = Do("Put back: " + c.What, steps, going);
 				if (error == null)
 				{
 					Change? by = _all.Count > had ? _all[^1] : null;
@@ -1190,6 +1436,36 @@ internal sealed class RegJournal
 				return new Answer(ex.Message, null, null);
 			}
 		}
+	}
+
+	// The branch in memory that stands for this key, made when it is missing.
+	private static RegBranch Inside(RegStep root, string path)
+	{
+		RegBranch b = root.IsBranch ??= new RegBranch(RegKeys.NameOf(root.Path));
+		if (path.Length > root.Path.Length)
+		{
+			foreach (string part in path.Substring(root.Path.Length + 1).Split('\\'))
+			{
+				RegBranch? next = b.Sub(part);
+				if (next == null)
+				{
+					b.Subs.Add(next = new RegBranch(part));
+				}
+				b = next;
+			}
+		}
+		return b;
+	}
+
+	// The same, null when a key on the way to it is missing.
+	private static RegBranch? Find(RegStep root, string path)
+	{
+		RegBranch? b = root.IsBranch;
+		foreach (string part in path.Substring(root.Path.Length).Split('\\', StringSplitOptions.RemoveEmptyEntries))
+		{
+			b = b?.Sub(part);
+		}
+		return b;
 	}
 
 	// What a .reg file asks for, as steps against the registry as it is now. Later lines win over earlier ones, as when regedit does it.
@@ -1213,34 +1489,7 @@ internal sealed class RegJournal
 			}
 			return null;
 		}
-		// the branch in memory that stands for this key, made when it is missing
-		static RegBranch Inside(RegStep root, string path)
-		{
-			RegBranch b = root.IsBranch ??= new RegBranch(RegKeys.NameOf(root.Path));
-			if (path.Length > root.Path.Length)
-			{
-				foreach (string part in path.Substring(root.Path.Length + 1).Split('\\'))
-				{
-					RegBranch? next = b.Sub(part);
-					if (next == null)
-					{
-						b.Subs.Add(next = new RegBranch(part));
-					}
-					b = next;
-				}
-			}
-			return b;
-		}
 		// whether a key, and a value in it, will be there when all that is planned so far is done
-		static RegBranch? Find(RegStep root, string path)
-		{
-			RegBranch? b = root.IsBranch;
-			foreach (string part in path.Substring(root.Path.Length).Split('\\', StringSplitOptions.RemoveEmptyEntries))
-			{
-				b = b?.Sub(part);
-			}
-			return b;
-		}
 		bool There(string path) => Root(path) is RegStep s ? Find(s, path) != null : Exists(path);
 		bool Has(string path, string name) => Root(path) is RegStep s ? Find(s, path)?.Value(name) != null
 			: values.TryGetValue((path.ToUpperInvariant(), name.ToUpperInvariant()), out RegStep? v) ? v.Is != null
@@ -1296,11 +1545,7 @@ internal sealed class RegJournal
 				{
 					continue;
 				}
-				string top = w.Path;
-				while (RegKeys.ParentOf(top) is { Length: > 0 } up && !Exists(up))
-				{
-					top = up;
-				}
+				string top = Missing(w.Path, Exists);
 				steps.Add(root = roots[top] = RegStep.Key(top, new RegBranch(RegKeys.NameOf(top))));
 			}
 			if (root != null)

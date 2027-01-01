@@ -182,11 +182,15 @@ internal sealed partial class RegWindow
 
 		internal RegVal Now = Unset;
 
+		internal RegVal First = Unset;   // what the page began with
+
 		internal bool Key;            // a new key
 
 		internal bool Default;        // the value without a name gets its data: there is no name to ask for
 
 		internal bool Bad;            // what stands in the field is no number
+
+		internal bool Typed => Bad || Old == null && !Default && Name.Length > 0 || !First.Same(Now);
 	}
 
 	private Draft? _draft;
@@ -204,12 +208,14 @@ internal sealed partial class RegWindow
 			return;
 		}
 		_draft = new Draft { Path = _path, Name = v.Name, Old = v == Unset ? null : v, Default = v.Name.Length == 0, Now = v == Unset ? RegVal.Of("", "") : v };
+		_draft.First = _draft.Now;
 		Show("edit");
 	}
 
 	internal void NewValue(uint type)
 	{
 		_draft = new Draft { Path = _path, Now = RegText.As(RegVal.Of("", ""), type) };
+		_draft.First = _draft.Now;
 		Show("edit");
 	}
 
@@ -442,7 +448,7 @@ internal sealed partial class RegWindow
 				{
 					Show("");
 					Go(at);
-				});
+				}, d);
 			});
 			return;
 		}
@@ -471,7 +477,7 @@ internal sealed partial class RegWindow
 				_want = d.Name;
 				Load(again: true);
 				_list.Keys.Focus();
-			});
+			}, d);
 		});
 	}
 
@@ -566,7 +572,7 @@ internal sealed partial class RegWindow
 		{
 			List<string> unread = new List<string>();
 			RegBranch? b = RegKeys.Branch(path, unread, out int e);
-			return (e, unread, link: b != null && RegKeys.HoldsLink(b), size: b?.Size() ?? default);
+			return (e, unread, link: b != null && RegKeys.HoldsLink(b), size: b?.Size() ?? default, back: RegKeys.Refused(path, null, b) == null);
 		}, r =>
 		{
 			if (r.e != 0)
@@ -586,7 +592,7 @@ internal sealed partial class RegWindow
 			}
 			bool large = r.size.Bytes > LargeBranch;
 			string holds = r.size.Keys + r.size.Values == 0 ? "It is empty." : "It holds " + RegText.Many(r.size.Keys, "key", "keys") + " and " + RegText.Many(r.size.Values, "value", "values") + (large ? ", " + RegText.Size(r.size.Bytes) : "") + ".";
-			Ask("Delete the key \"" + name + "\"? " + holds + (large ? " A .reg file of it is written first." : "") + " Undo brings it back." + (RegKeys.Warning(path) is string w ? " " + w : ""), ("Delete", delegate
+			Ask("Delete the key \"" + name + "\"? " + holds + (large ? " A .reg file of it is written first." : "") + (r.back ? " Undo brings it back." : " You may not make keys in the one above it, so with your rights Undo does not bring it back.") + (RegKeys.Warning(path) is string w ? " " + w : ""), ("Delete", delegate
 			{
 				if (!large)
 				{
@@ -658,6 +664,8 @@ internal sealed partial class RegWindow
 
 	internal static ManualResetEventSlim? QaHold;   // a test holds the writing up with it
 
+	internal static bool? QaAlone;
+
 	// Nobody would be told that the file is not there. And as administrator this process ends with its window, in the middle of it.
 	protected override bool MayClose()
 	{
@@ -665,8 +673,15 @@ internal sealed partial class RegWindow
 		{
 			// (before the old key begins to go that is at once)
 			_goings.ForEach(g => g.Cancel());
-			_leaving = true;
+			(_leaving, _unread) = (true, false);
 			Say("A key is just getting its new name. The window closes when that is done.");
+			return false;
+		}
+		if (_goings.Count > 0 && (QaAlone ?? ToolRun.On))
+		{
+			// (a key would be left half deleted, or half put back)
+			(_leaving, _unread) = (true, false);
+			Say("The registry is just being changed. The window closes when that is done.");
 			return false;
 		}
 		if (Volatile.Read(ref _writing) == 0)

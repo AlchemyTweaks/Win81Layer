@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -27,6 +28,10 @@ internal sealed partial class RegWindow : SmallApp
 	internal static void Open(string? path = null)
 	{
 		RegWindow? w = All<RegWindow>().FirstOrDefault(x => x.IsVisible);
+		if (path != null && ToolRun.For is { } who && !All<SmallApp>().Any())
+		{
+			path = Theirs(path, who.Value, RegKeys.Exists);   // (the first window of this process: the address comes from the one that could not do it)
+		}
 		if (w == null)
 		{
 			w = new RegWindow(path);
@@ -151,6 +156,8 @@ internal sealed partial class RegWindow : SmallApp
 
 	private readonly List<RegGoing> _goings = new List<RegGoing>();
 
+	private bool _unread;   // something went wrong, or there is a question, since the window was to be closed
+
 	private DispatcherTimer? _goingPulse;
 
 	private Border? _goingCard;
@@ -179,23 +186,35 @@ internal sealed partial class RegWindow : SmallApp
 			}
 		}, r =>
 		{
+			bool unread = _unread;
 			_goings.Remove(g);
 			GoingShown();
 			if (r.Wrong != null)
 			{
 				Logger.Log("Reg: " + r.Wrong);
 				Say("That did not work: " + r.Wrong.Message, 7.0);
+				_unread = true;
 			}
 			else if (g.Large is (int keys, long bytes))
 			{
 				Ask("It holds " + RegText.Many(keys, "key", "keys") + " with " + RegText.Size(bytes) + ". The new name is given by making a copy and taking the old key away: programs that have it open do not follow to the new name, and the time of its last change is new. Go on?", ("Rename it", () => Long(work, then, agreed: true)));
+				_unread = true;
 			}
 			else
 			{
 				then(r.Result);
 			}
+			if (g.Stopped)
+			{
+				_unread = unread;   // (that it was cancelled needs no reader)
+			}
 			if (_leaving && _goings.Count == 0)
 			{
+				if (_unread)
+				{
+					(_leaving, _unread) = (false, false);   // (what went wrong is read first. Closing it again closes it)
+					return;
+				}
 				Close();
 			}
 		});
@@ -364,13 +383,63 @@ internal sealed partial class RegWindow : SmallApp
 	{
 		_count.Text = _nothing.Length > 0 ? "" : RegText.Many(_info.Values, "value", "values") + "  ·  " + RegText.Many(_info.Subs, "key", "keys");
 		_written.Text = _info.Written == default ? "" : "Written " + _info.Written.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-		string? warning = RegKeys.Warning(_path), known = RegKnown.Of(_path);
-		_warn.Text = known != null && warning != null ? known + " " + warning : warning ?? known ?? "";
+		string? warning = RegKeys.Warning(_path), known = RegKnown.Of(_path), whose = Whose(_path);
+		bool care = warning != null || whose != null;
+		_warn.Text = string.Join(" ", new[] { whose, known, warning }.Where(x => x != null));
 		_warn.ToolTip = _warn.Text.Length > 0 ? _warn.Text : null;
-		_warn.Foreground = warning != null ? L.Ink : L.Ink2;
-		_warn.Margin = new Thickness(warning != null ? 0.0 : 18.0, 0.0, 0.0, 0.0);
-		_warnSign.Visibility = warning != null ? Visibility.Visible : Visibility.Collapsed;
+		_warn.Foreground = care ? L.Ink : L.Ink2;
+		_warn.Margin = new Thickness(care ? 0.0 : 18.0, 0.0, 0.0, 0.0);
+		_warnSign.Visibility = care ? Visibility.Visible : Visibility.Collapsed;
 	}
+
+	// ----- whose settings
+
+	internal static SecurityIdentifier? QaFor;
+
+	private static (SecurityIdentifier Who, string Mine, string Theirs)? _people;   // (Windows may have to ask for a name elsewhere, so once)
+
+	internal string QaWarn => _warn.Text;
+
+	// When this window runs in another account than that of the person at the screen: whose settings these are. Null: it is plain.
+	private static string? Whose(string path)
+	{
+		if ((QaFor ?? ToolRun.For) is not { } who || !RegKeys.Below(path, Mine) && !RegKeys.Below(path, Hives + who.Value))
+		{
+			return null;
+		}
+		if (_people?.Who != who)
+		{
+			// (without the name of the PC, unless it makes the difference: the line is short)
+			string me = Environment.UserDomainName + "\\" + Environment.UserName, other = ToolRun.NameOf(who), mePlain = RegKeys.NameOf(me), otherPlain = RegKeys.NameOf(other);
+			_people = mePlain.Equals(otherPlain, StringComparison.OrdinalIgnoreCase) ? (who, me, other) : (who, mePlain, otherPlain);
+		}
+		(_, string mine, string theirs) = _people!.Value;
+		return RegKeys.Below(path, Mine) ? "These are the settings of " + mine + ", not of " + theirs + "." : "These are the settings of " + theirs + ".";
+	}
+
+	private const string Mine = "HKEY_CURRENT_USER", Hives = "HKEY_USERS\\", Merged = "HKEY_CLASSES_ROOT\\";
+
+	// The address that a window in another account was given, for that person's own settings: what is called HKEY_CURRENT_USER there is another
+	// one here.
+	internal static string Theirs(string text, string sid, Func<string, bool> there)
+	{
+		if (RegKeys.Parse(text) is not (string path, var value))
+		{
+			return text;
+		}
+		if (RegKeys.Below(path, Mine))
+		{
+			path = Hives + sid + path.Substring(Mine.Length);
+		}
+		else if (path.StartsWith(Merged, StringComparison.Ordinal) && Hives + sid + "\\Software\\Classes\\" + path.Substring(Merged.Length) is string own && there(own))
+		{
+			path = own;   // (what that person has of their own is seen there before what everybody has)
+		}
+		return Address(path, value);
+	}
+
+	// A key and a value in it, in a form that Visit takes however odd the name is.
+	private static string Address(string path, string? value) => value is { Length: > 0 } && !value.Contains('"') ? "reg query \"" + path + "\" /v \"" + value + "\"" : path;
 
 	// ----- where we are
 
@@ -635,12 +704,35 @@ internal sealed partial class RegWindow : SmallApp
 		ChangesAgain();
 	});
 
-	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Registry, _path);
+	private string? _unsaved;   // the address of what stands in the value page, while it is being said that it could not be saved
 
-	private void Undo(bool back, bool anyway = false) => Long(g => back ? Journal.Undo(anyway, g) : Journal.Redo(anyway, g), a => Answered(a, back ? "Undone: " : "Done again: ", () => Undo(back, anyway: true)));
+	// (that page can be open for another key than the one that is looked at, and anything else that is refused is about this one)
+	protected override (string Tool, string? Where)? AsAdmin => (ToolRun.Registry, QaOffered = _unsaved ?? _path);
+
+	protected override bool HasWork => _draft is { Typed: true };
+
+	internal string? QaOffered;
+
+	internal (string? Where, bool Work) QaAsAdmin => (AsAdmin?.Where, HasWork);
+
+	internal void QaUndo() => Undo(back: true);
+
+	private void Undo(bool back, bool anyway = false) => Long(g => back ? Journal.Undo(anyway, g) : Journal.Redo(anyway, g), a =>
+	{
+		if (a is { Error: string wrong, Done: RegJournal.Change c } && (a.Lost || a.Away))
+		{
+			_unread = true;
+			Ask(Sentence(wrong) + " So \"" + c.What + "\" cannot be " + (back ? "undone" : "done again") + (a.Away ? " now" : " any more") + ". Leave it out? "
+				+ (back ? (a.Away ? "It can be put back later from the list of changes. " : "") + "Undo goes on with the change before it, when there is one." : "Redo goes on with the next one, when there is one."),
+				("Leave it out", () => Off(() => { Journal.Skip(c.Id, back); return true; }, delegate { })));
+			return;
+		}
+		Answered(a, back ? "Undone: " : "Done again: ", () => Undo(back, anyway: true));
+	});
 
 	private void Answered(RegJournal.Answer a, string word, Action anyway)
 	{
+		_unread |= a.Cut != null || a.Error != null || a.Conflict != null;
 		if (a.Cut != null)
 		{
 			AskCut(a.Cut, a.Error ?? "");
@@ -662,15 +754,19 @@ internal sealed partial class RegWindow : SmallApp
 	private static string Sentence(string s) => s.Length == 0 ? s : char.ToUpper(s[0]) + s.Substring(1);
 
 	// Every change goes this way: written down first, done afterwards, told when it did not work.
-	private void Do(string what, Func<IEnumerable<RegStep>> steps, Action? then = null) => Long(g => Journal.Do(what, steps(), g) is string e ? (Wrong: e, Cut: g.Word.Length > 0 && Journal.Cut is RegJournal.Moving m && m.Change?.What == what ? m : null) : (Wrong: (string?)null, Cut: (RegJournal.Moving?)null), r =>
+	// of: what stands in the value page, when that is what is to be saved.
+	private void Do(string what, Func<IEnumerable<RegStep>> steps, Action? then = null, Draft? of = null) => Long(g => Journal.Do(what, steps(), g) is string e ? (Wrong: e, Cut: g.Word.Length > 0 && Journal.Cut is RegJournal.Moving m && m.Change?.What == what ? m : null, g.Half) : (Wrong: (string?)null, Cut: (RegJournal.Moving?)null, Half: false), r =>
 	{
+		_unread |= r.Wrong != null;
 		if (r.Cut != null)
 		{
 			AskCut(r.Cut, r.Wrong!);
 		}
 		else if (r.Wrong != null)
 		{
-			Say("Nothing was changed. " + Sentence(r.Wrong), 8.0);
+			_unsaved = of == null ? null : Address(of.Path, of.Old?.Name);
+			Say((r.Half ? "" : "Nothing was changed. ") + Sentence(r.Wrong), r.Half ? 14.0 : 8.0);
+			_unsaved = null;
 		}
 		else
 		{

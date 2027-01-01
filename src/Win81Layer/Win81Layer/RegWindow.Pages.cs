@@ -774,6 +774,8 @@ internal sealed partial class RegWindow
 
 	internal string QaPath => _path;
 
+	internal string QaPage => _page;
+
 	internal ListSource<RegVal> QaValues => _values;
 
 	internal RegHex? QaHex => _hex;
