@@ -213,6 +213,10 @@ public partial class TaskbarWindow
 		{
 			if (!taken || used)
 			{
+				if (taken)
+				{
+					CopyUnder();   // (Start or a flyout was called by a key, over a window)
+				}
 				SetHiddenState(hide: false);
 			}
 			else if (left < long.MaxValue)
