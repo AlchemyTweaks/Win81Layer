@@ -512,7 +512,7 @@ internal sealed class WidgetStage : Grid
 		}
 		FrameworkElement body = (FrameworkElement)Children[0];
 		Moves++;
-		if (!slides)
+		if (!slides || Motion.Still)
 		{
 			put();
 			body.BeginAnimation(OpacityProperty, Motion.Anim(0.0, 1.0, Motion.Tok.FadeOutLong));
