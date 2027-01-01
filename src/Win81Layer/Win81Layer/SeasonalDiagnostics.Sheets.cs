@@ -385,6 +385,8 @@ internal static partial class SeasonalDiagnostics
 		{
 			Lay(_sheetScale);
 		}
+		// (while the render thread draws the windows of the test, a letter here and there comes out a shade otherwise)
+		FilesDiagnostics.Drawn();
 		RenderTargetBitmap r = new RenderTargetBitmap((int)Math.Ceiling(Math.Max(1.0, w) * _sheetScale), (int)Math.Ceiling(Math.Max(1.0, h) * _sheetScale), 96.0 * _sheetScale, 96.0 * _sheetScale, PixelFormats.Pbgra32);
 		r.Render(v);
 		r.Freeze();

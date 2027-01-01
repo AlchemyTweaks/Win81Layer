@@ -1061,6 +1061,12 @@ internal static class FilesDiagnostics
 	{
 		w.UpdateLayout();
 		Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+		Drawn();
+	}
+
+	// WPF's render thread is through with all it was given.
+	internal static void Drawn()
+	{
 		_complete ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("CompleteRender", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 		_context ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("From", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
 		_complete!.Invoke(_context, null);
