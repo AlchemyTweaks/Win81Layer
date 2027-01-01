@@ -124,12 +124,26 @@ internal static class VmDiagnostics
 			}
 			string[] ours = WebPictures.All().Select(i => i.Path).ToArray();
 			t.Check("the collection is in its place", ours.Length > 0, ours.Length + " in " + WebPictures.Folder);
-			string Now() => string.Join(" ", DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.Path));
+			// (Windows tells of a new picture some time after it took it, in a slow machine seconds later: what has stayed the same for a while counts)
+			string Now()
+			{
+				string last = "";
+				for (long from = Environment.TickCount64, since = from; Environment.TickCount64 - from < 9000 && Environment.TickCount64 - since < 1500; System.Threading.Thread.Sleep(100))
+				{
+					string is_ = string.Join(" ", DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.Path));
+					if (is_ != last)
+					{
+						(last, since) = (is_, Environment.TickCount64);
+					}
+				}
+				return last;
+			}
 			string One(Action before)
 			{
 				string a = ours.Length > 0 ? OwnArt.SetFile(ours[0]) : OwnArt.Set(OwnArt.All[0]);
 				string shown = Now();
 				before();
+				Now();
 				string b = OwnArt.PutBack();
 				return (a + b).Length > 0 ? "said: " + a + b : shown == Now() ? "nothing changed: " + shown : "";
 			}
@@ -139,18 +153,19 @@ internal static class VmDiagnostics
 				return;
 			}
 			DesktopWallpaperApi.SetAll(mine);
+			Now();
 			string said = One(() => { });
 			t.Check("an own picture comes back", said == "" && Now().Equals(mine, StringComparison.OrdinalIgnoreCase), said + " " + Now());
 			DesktopWallpaperApi.SetAll(two);
-			System.Threading.Thread.Sleep(3000);
+			Now();
 			File.Delete(two);
 			said = One(() => { });
 			t.Check("an own picture whose file is gone comes back", said == "" && Now().StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.Exists(Now()), said + " " + Now());
 			DesktopWallpaperApi.SetAll(mine);
+			Now();
 			said = One(() => DesktopWallpaperApi.SetPicture(mine));
 			t.Check("what was chosen since stays", Now().Equals(mine, StringComparison.OrdinalIgnoreCase), said + " " + Now());
 			DesktopWallpaperApi.SetPlain();
-			System.Threading.Thread.Sleep(1000);
 			string plain = Now();
 			said = One(() => { });
 			t.Check("a plain colour comes back", said == "" && plain.Trim().Length == 0 && Now() == plain, said + " [" + plain + "] [" + Now() + "]");

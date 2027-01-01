@@ -263,6 +263,7 @@ internal sealed class PlayEngine : IDisposable
 			Logger.Log($"Player: failed: {error} 0x{code:X8}");
 			Failed?.Invoke(Missing(item) ?? error switch
 			{
+				_ when PlayFacts.Songs.Contains(System.IO.Path.GetExtension(Path)) && waveOutGetNumDevs() == 0 => "This PC has no sound output now. Connect speakers or headphones, then open the file again.",   // (Windows then calls the file itself unsupported)
 				MediaPlayerError.SourceNotSupported => ext.Length > 0 ? $"Windows cannot play this {ext} file: a codec for it is missing on this PC, or the file is damaged." : "Windows cannot play this file.",
 				MediaPlayerError.DecodingError => "The file is damaged, or it is stored in a way Windows has no decoder for.",
 				MediaPlayerError.NetworkError => "The file cannot be reached.",
@@ -270,6 +271,9 @@ internal sealed class PlayEngine : IDisposable
 			});
 		});
 	}
+
+	[System.Runtime.InteropServices.DllImport("winmm.dll", ExactSpelling = true)]
+	private static extern uint waveOutGetNumDevs();
 
 	private void OnEnded(MediaPlayer p, object e)
 	{
