@@ -1210,8 +1210,9 @@ public sealed partial class PcSettingsWindow
 		t.Tag = (Action<bool>)delegate(bool v)
 		{
 			quiet = true;
+			SwitchMotion.Still = true;
 			t.IsChecked = v;
-			quiet = false;
+			SwitchMotion.Still = quiet = false;
 		};
 		return t;
 	}
@@ -1232,7 +1233,7 @@ public sealed partial class PcSettingsWindow
 	// Slides the thumb to its new end (Motion Micro, 130 ms; instantly with Motion Off).
 	private static void SlideThumb(ToggleButton t, bool on)
 	{
-		if (!Motion.Enabled || t.Template?.FindName("Thumb", t) is not Border thumb)
+		if (!Motion.Enabled || SwitchMotion.Has(t) || t.Template?.FindName("Thumb", t) is not Border thumb)
 		{
 			return;
 		}

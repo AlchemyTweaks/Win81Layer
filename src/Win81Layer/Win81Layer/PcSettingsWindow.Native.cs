@@ -1235,7 +1235,13 @@ public sealed partial class PcSettingsWindow
 	{
 		bool wasHidden = _undoBar!.Visibility != Visibility.Visible;
 		_undoBar.Visibility = Visibility.Visible;
-		if (wasHidden && Motion.Enabled)
+		if (MacTokens.NewNow)
+		{
+			// (also when it was just going: then it turns round)
+			Springs.Fade(_undoBar, 1.0, from: wasHidden ? 0.0 : null);
+			Springs.To(UndoAt(_undoBar), TranslateTransform.YProperty, 0.0, MacTokens.Now.Springs.Move, 0.1, from: wasHidden ? 32.0 : null);
+		}
+		else if (wasHidden && Motion.Enabled)
 		{
 			TranslateTransform rise = new TranslateTransform(0.0, Motion.Distance(32.0));
 			_undoBar.RenderTransform = rise;
@@ -1251,6 +1257,15 @@ public sealed partial class PcSettingsWindow
 		_undoTimer.Start();
 	}
 
+	private static TranslateTransform UndoAt(Border bar)
+	{
+		if (bar.RenderTransform is not TranslateTransform { IsFrozen: false } t)
+		{
+			bar.RenderTransform = t = new TranslateTransform();
+		}
+		return t;
+	}
+
 	private void HideUndoBar()
 	{
 		_undoTimer?.Stop();
@@ -1264,6 +1279,15 @@ public sealed partial class PcSettingsWindow
 			return;
 		}
 		Border bar = _undoBar;
+		if (MacTokens.NewNow)
+		{
+			if (Motion.AllowScale)
+			{
+				Springs.To(UndoAt(bar), TranslateTransform.YProperty, 32.0, MacTokens.Now.Springs.Leave, 0.1);
+			}
+			Springs.Fade(bar, 0.0, () => bar.Visibility = Visibility.Collapsed);
+			return;
+		}
 		TranslateTransform t = bar.RenderTransform as TranslateTransform ?? new TranslateTransform();
 		bar.RenderTransform = t;
 		DoubleAnimation exit = new DoubleAnimation(0.0, Motion.Distance(32.0), Motion.Dur(Motion.Cat.EdgeExit)) { EasingFunction = Motion.Ease(Motion.Cat.EdgeExit) };

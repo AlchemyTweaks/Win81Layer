@@ -42,10 +42,95 @@ public sealed partial class PcSettingsWindow : Window
 
 		internal bool Animate = true;
 
+		// The new design of the macOS style: the next page comes from the side the step goes to while the one before fades away
+		// to the other side. A step in the middle of that takes both over where they are.
+		private readonly Grid _pages = new Grid();
+
+		private UIElement? _page;
+
+		internal new UIElement? Child
+		{
+			get => _page;
+			set
+			{
+				UIElement? last = _page;
+				_page = value;
+				if (!MacTokens.NewNow)
+				{
+					_pages.Children.Clear();
+					base.Child = value;
+					return;
+				}
+				if (!ReferenceEquals(base.Child, _pages))
+				{
+					base.Child = null;
+					if (last != null && !ReferenceEquals(last, value))
+					{
+						_pages.Children.Add(last);
+					}
+					base.Child = _pages;
+				}
+				if (ReferenceEquals(last, value))
+				{
+					return;
+				}
+				if (!Animate || !Motion.Enabled || !IsLoaded || value == null)
+				{
+					_pages.Children.Clear();
+					if (value != null)
+					{
+						_pages.Children.Add(value);
+					}
+					return;
+				}
+				MacSprings s = MacTokens.Now.Springs;
+				if (_pages.Children.Contains(value))
+				{
+					// (the page that was just leaving is asked for again: it comes back from where it is)
+					value.IsHitTestVisible = true;
+					value.ClearValue(KeyboardNavigation.TabNavigationProperty);
+				}
+				else
+				{
+					_pages.Children.Add(value);
+					value.Opacity = 0.0;
+					At(value).X = Motion.AllowScale ? Far * Direction : 0.0;
+				}
+				foreach (UIElement page in _pages.Children)
+				{
+					UIElement old = page;
+					if (ReferenceEquals(old, value))
+					{
+						continue;
+					}
+					old.IsHitTestVisible = false;
+					KeyboardNavigation.SetTabNavigation(old, KeyboardNavigationMode.None);
+					if (Motion.AllowScale)
+					{
+						Springs.To(At(old), TranslateTransform.XProperty, -Far * Direction, s.Move, 0.1);
+					}
+					Springs.Fade(old, 0.0, () => _pages.Children.Remove(old));
+				}
+				Springs.Fade(value, 1.0);
+				Springs.To(At(value), TranslateTransform.XProperty, 0.0, s.Move, 0.1);
+			}
+		}
+
+		private const double Far = 16.0;
+
+		private static TranslateTransform At(UIElement page)
+		{
+			if (page.RenderTransform is not TranslateTransform { IsFrozen: false } t)
+			{
+				page.RenderTransform = t = new TranslateTransform();
+			}
+			return t;
+		}
+
 		protected override void OnVisualChildrenChanged(DependencyObject visualAdded, DependencyObject visualRemoved)
 		{
 			base.OnVisualChildrenChanged(visualAdded, visualRemoved);
-			if (visualAdded is not UIElement el || !Animate || !Motion.Enabled)
+			if (visualAdded is not UIElement el || MacTokens.NewNow || !Animate || !Motion.Enabled)
 			{
 				return;
 			}
@@ -1921,7 +2006,7 @@ public sealed partial class PcSettingsWindow : Window
 	private void PlayOpen()
 	{
 		_root.Opacity = 1.0;
-		if (!Motion.Enabled)
+		if (!Motion.Enabled || MacTokens.NewNow)   // (there Windows alone brings a window)
 		{
 			_root.RenderTransform = null;
 			return;

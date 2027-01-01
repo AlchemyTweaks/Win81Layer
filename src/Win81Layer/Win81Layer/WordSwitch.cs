@@ -42,6 +42,10 @@ internal sealed class WordSwitch : ToggleButton
 	private void Glide()
 	{
 		_knob.Target = IsChecked == true ? 1.0 : 0.0;
+		if (MacTokens.NewNow)
+		{
+			_knob.To(_knob.Target, MacTokens.Now.Springs.Control);
+		}
 		if (!IsLoaded || Motion.Mode is not (MotionMode.Authentic or MotionMode.Fast))
 		{
 			_knob.Jump(_knob.Target);
@@ -57,6 +61,8 @@ internal sealed class WordSwitch : ToggleButton
 		InvalidateVisual();
 		return !_knob.Resting;
 	}
+
+	internal double QaKnob => _knob.Value;
 
 	private bool _mouse;
 
