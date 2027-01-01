@@ -20,13 +20,16 @@ internal sealed record RegVal(string Name, uint Type, byte[] Data)
 
 	internal static bool Same(RegVal? a, RegVal? b) => a == null ? b == null : a.Same(b);
 
-	internal static RegVal Of(string name, string s, uint type = Sz) => new RegVal(name, type, Encoding.Unicode.GetBytes(s + "\0"));
+	internal static RegVal Of(string name, string s, uint type = Sz) => new RegVal(name, type, Units(s + "\0"));
 
 	internal static RegVal Of(string name, uint n) => new RegVal(name, Dword, BitConverter.GetBytes(n));
 
 	internal static RegVal Of(string name, ulong n) => new RegVal(name, Qword, BitConverter.GetBytes(n));
 
-	internal static RegVal Of(string name, IEnumerable<string> lines) => new RegVal(name, Multi, Encoding.Unicode.GetBytes(string.Concat(lines.Select(l => l + "\0")) + "\0"));
+	internal static RegVal Of(string name, IEnumerable<string> lines) => new RegVal(name, Multi, Units(string.Concat(lines.Select(l => l + "\0")) + "\0"));
+
+	// (the letters as they are: an encoding would make something else of half a pair)
+	internal static byte[] Units(string s) => MemoryMarshal.AsBytes(s.AsSpan()).ToArray();
 }
 
 // A key with everything below it, held in memory.
@@ -35,6 +38,10 @@ internal sealed class RegBranch
 	internal string Name;
 
 	internal byte[]? Guard;   // who may do what with it, when that is its own and not simply what the key above hands down
+
+	internal string Class = "";   // a word kept with the key itself: nobody sees it, and Windows has a few that it cannot do without
+
+	internal bool Volatile;       // it goes when Windows ends
 
 	internal readonly List<RegVal> Values = new List<RegVal>();
 
@@ -74,14 +81,15 @@ internal sealed class RegBranch
 		return (keys, values, bytes);
 	}
 
-	// The same keys, values and bytes, in whatever order Windows gives them.
-	internal static bool Same(RegBranch? a, RegBranch? b)
+	// The same keys, values and bytes, in whatever order Windows gives them. all: a is also in its classes, in whether it goes when Windows
+	// ends, and in the rights that b has of its own, as b is.
+	internal static bool Same(RegBranch? a, RegBranch? b, bool all = false)
 	{
 		if (a == null || b == null)
 		{
 			return a == b;
 		}
-		if (a.Values.Count != b.Values.Count || a.Subs.Count != b.Subs.Count)
+		if (a.Values.Count != b.Values.Count || a.Subs.Count != b.Subs.Count || all && (a.Class != b.Class || a.Volatile != b.Volatile || !RegKeys.SameRights(a.Guard, b.Guard)))
 		{
 			return false;
 		}
@@ -102,7 +110,7 @@ internal sealed class RegBranch
 		{
 			subs[s.Name] = s;
 		}
-		return a.Subs.All(s => subs.TryGetValue(s.Name, out RegBranch? other) && other.Name == s.Name && Same(s, other));
+		return a.Subs.All(s => subs.TryGetValue(s.Name, out RegBranch? other) && other.Name == s.Name && Same(s, other, all));
 	}
 }
 
@@ -118,7 +126,7 @@ internal static class RegKeys
 		("HKU", "HKEY_USERS", unchecked((int)0x80000003)), ("HKCC", "HKEY_CURRENT_CONFIG", unchecked((int)0x80000005)), ("HKPD", "HKEY_PERFORMANCE_DATA", unchecked((int)0x80000004))
 	};
 
-	internal const int Denied = 5, Gone = 2, NoMore = 259, MoreData = 234, DeletedKey = 1018, ChildVolatile = 1021;
+	internal const int Denied = 5, Gone = 2, NoMore = 259, MoreData = 234, DeletedKey = 1018, ChildVolatile = 1021, Already = 183, Cancelled = 1223;
 
 	internal static string Why(int error) => error switch
 	{
@@ -249,11 +257,14 @@ internal static class RegKeys
 
 	internal const int Read_ = 0x20019, Write_ = 0x2001F, Delete_ = 0x10000, Notify_ = 0x10;
 
+	// A name can have a zero in it. Every call here ends at that and would take another key or value for it, the one with the shorter name.
+	private const int NoName = 87;
+
 	internal static int Open(string path, int rights, out nint key, bool link = false)
 	{
 		(nint root, string sub) = Split(path);
 		key = 0;
-		return root == 0 ? Gone : RegOpenKeyExW(root, sub, link ? 8 : 0, rights | 0x100, out key);
+		return path.Contains('\0') ? NoName : root == 0 ? Gone : RegOpenKeyExW(root, sub, link ? 8 : 0, rights | 0x100, out key);
 	}
 
 	internal static bool Exists(string path)
@@ -296,6 +307,9 @@ internal static class RegKeys
 		return names;
 	}
 
+	// The name of a key as it is stored, null: there is no such key.
+	internal static string? Spelled(string path) => Names(ParentOf(path), out _, sorted: false).Find(n => n.Equals(NameOf(path), StringComparison.OrdinalIgnoreCase));
+
 	// 2 before 10, and no difference between large and small letters.
 	internal static int Order(string a, string b) => StrCmpLogicalW(a, b) is int c && c != 0 ? c : string.CompareOrdinal(a, b);
 
@@ -307,11 +321,23 @@ internal static class RegKeys
 			int length = 260, e = RegEnumKeyExW(key, i, name, ref length, 0, 0, 0, 0);
 			if (e != 0)
 			{
+				QaNames?.Invoke(names);
 				return e == NoMore ? 0 : e;
 			}
-			names.Add(new string(name, 0, length));
+			Add(names, new string(name, 0, length));
 		}
 		return 0;
+	}
+
+	internal static Action<List<string>>? QaNames;   // what Windows might have said instead
+
+	// (they come in their order: when another program makes a key before this place meanwhile, the last one comes once more)
+	internal static void Add(List<string> names, string name)
+	{
+		if (names.Count == 0 || names[^1] != name)
+		{
+			names.Add(name);
+		}
 	}
 
 	internal static bool HasSubs(string path)
@@ -394,8 +420,39 @@ internal static class RegKeys
 		}
 	}
 
+	// The name of a value as it is stored. Windows finds it whether the letters are large or small.
+	internal static unsafe string Stored(string path, string name)
+	{
+		if (Open(path, 1, out nint key) != 0)
+		{
+			return name;
+		}
+		char[] all = new char[16384];
+		string? stored = null;
+		for (int i = 0; stored == null; i++)
+		{
+			int length = all.Length, size = 0, e;
+			fixed (char* n = all)
+			{
+				e = RegEnumValueW(key, i, n, ref length, 0, out _, null, ref size);
+			}
+			if (e is not 0 and not MoreData)
+			{
+				break;
+			}
+			stored = all.AsSpan(0, length).Equals(name, StringComparison.OrdinalIgnoreCase) ? new string(all, 0, length) : null;
+		}
+		RegCloseKey(key);
+		return stored ?? name;
+	}
+
 	internal static unsafe RegVal? Value(string path, string name, out int error)
 	{
+		error = name.Contains('\0') ? NoName : 0;
+		if (error != 0)
+		{
+			return null;
+		}
 		error = Open(path, 1, out nint key);
 		if (error != 0)
 		{
@@ -432,28 +489,36 @@ internal static class RegKeys
 	}
 
 	// A key with all below it. Links to other keys are kept as links and never followed. What could not be read is named.
-	internal static RegBranch? Branch(string path, List<string> unread, out int error, CancellationToken stop = default)
+	// link: the key itself too is taken as the link that it may be, as it has to be where something is changed. Whoever only wants to see
+	// what is in it says false. hidden: the keys whose rights or class Windows does not tell.
+	internal static RegBranch? Branch(string path, List<string> unread, out int error, CancellationToken stop = default, bool link = true, List<string>? hidden = null, RegGoing? going = null)
 	{
-		error = Open(path, 0x20009, out nint key, link: true);
+		error = Open(path, 0x20009, out nint key, link);
 		if (error == Denied)
 		{
-			error = Open(path, 9, out key, link: true);
+			error = Open(path, 9, out key, link);
 		}
 		if (error != 0)
 		{
 			return null;
 		}
 		RegBranch top = new RegBranch(NameOf(path));
-		Branch(key, top, path, unread, stop);
+		Branch(key, top, path, unread, stop, hidden, going);
 		RegCloseKey(key);
 		return top;
 	}
 
-	private static void Branch(nint key, RegBranch into, string path, List<string> unread, CancellationToken stop)
+	private static void Branch(nint key, RegBranch into, string path, List<string> unread, CancellationToken stop, List<string>? hidden, RegGoing? going)
 	{
 		List<string> names = new List<string>();
-		into.Guard = GuardOf(key);
-		if ((Values(key, into.Values, stop) | Names(key, names, stop)) != 0)
+		going?.Tick();
+		into.Guard = GuardOf(key, out bool told);
+		(into.Class, into.Volatile, bool known) = KindOf(key);
+		if (!told || !known)
+		{
+			hidden?.Add(path);
+		}
+		if ((Values(key, into.Values, stop) | Names(key, names, stop)) != 0 || into.Values.Exists(v => v.Name.Contains('\0')))
 		{
 			unread.Add(path);
 		}
@@ -462,6 +527,11 @@ internal static class RegKeys
 			if (stop.IsCancellationRequested)
 			{
 				return;
+			}
+			if (name.Contains('\0'))
+			{
+				unread.Add(path + "\\" + name.Replace('\0', '\u2400'));
+				continue;
 			}
 			RegBranch sub = new RegBranch(name);
 			into.Subs.Add(sub);
@@ -478,9 +548,34 @@ internal static class RegKeys
 				}
 				continue;
 			}
-			Branch(k, sub, path + "\\" + name, unread, stop);
+			Branch(k, sub, path + "\\" + name, unread, stop, hidden, going);
 			RegCloseKey(k);
 		}
+	}
+
+	private static unsafe (string Class, bool Volatile, bool Known) KindOf(nint key)
+	{
+		char* few = stackalloc char[128];
+		int length = 128;
+		string kind = "";
+		int e = RegQueryInfoKeyW(key, (nint)few, (nint)(&length), 0, out _, out _, 0, out _, out _, out _, 0, out _);
+		if (e == 0)
+		{
+			kind = new string(few, 0, length);
+		}
+		else if (e == MoreData)
+		{
+			char[] many = new char[32767];   // (one more, and its size in bytes is 0 for Windows)
+			length = many.Length;
+			fixed (char* m = many)
+			{
+				e = RegQueryInfoKeyW(key, (nint)m, (nint)(&length), 0, out _, out _, 0, out _, out _, out _, 0, out _);
+				kind = e == 0 ? new string(m, 0, length) : "";
+			}
+		}
+		int* flags = stackalloc int[3];
+		bool asked = NtQueryKey(key, 5, flags, 12, out _) == 0;
+		return (kind, asked && (flags[1] & 1) != 0, asked && e == 0);
 	}
 
 	internal static bool HoldsLink(RegBranch b) => b.Values.Exists(v => v.Type == RegVal.Link) || b.Subs.Exists(HoldsLink);
@@ -489,6 +584,10 @@ internal static class RegKeys
 
 	internal static int Set(string path, RegVal v)
 	{
+		if (v.Name.Contains('\0'))
+		{
+			return NoName;
+		}
 		int e = Open(path, 2, out nint key);
 		if (e == 0)
 		{
@@ -504,6 +603,10 @@ internal static class RegKeys
 
 	internal static int Unset(string path, string name)
 	{
+		if (name.Contains('\0'))
+		{
+			return NoName;
+		}
 		int e = Open(path, 2, out nint key);
 		if (e == 0)
 		{
@@ -513,20 +616,22 @@ internal static class RegKeys
 		return e == Gone ? 0 : e;
 	}
 
-	internal static int Create(string path) => Create(path, out _);
+	internal static int Create(string path, string kind = "", bool passing = false) => Create(path, kind, passing, out _);
 
-	private static int Create(string path, out bool made)
+	// kind and passing count only when it is made: its class, and whether it goes when Windows ends.
+	internal static int Create(string path, string kind, bool passing, out bool made)
 	{
 		made = false;
 		(nint root, string sub) = Split(path);
-		if (root == 0 || sub.Length == 0)
+		if (root == 0 || sub.Length == 0 || path.Contains('\0'))
 		{
-			return root == 0 ? 87 : 0;
+			return root == 0 || sub.Length > 0 ? NoName : 0;
 		}
-		int e = RegCreateKeyExW(root, sub, 0, 0, 0, 0x20000 | 0x100, 0, out nint key, out int what);
+		string? word = kind.Length == 0 ? null : kind;
+		int e = RegCreateKeyExW(root, sub, 0, word, passing ? 1 : 0, 0x20000 | 0x100, 0, out nint key, out int what);
 		if (e == ChildVolatile)
 		{
-			e = RegCreateKeyExW(root, sub, 0, 0, 1, 0x20000 | 0x100, 0, out key, out what);
+			e = RegCreateKeyExW(root, sub, 0, word, 1, 0x20000 | 0x100, 0, out key, out what);
 		}
 		if (e == 0)
 		{
@@ -537,19 +642,23 @@ internal static class RegKeys
 	}
 
 	// The key and all below it. Stops at the first key that Windows does not let go.
-	internal static int Delete(string path)
+	internal static int Delete(string path, RegGoing? going = null)
 	{
+		if (path.Contains('\0'))
+		{
+			return NoName;
+		}
 		int e = Open(ParentOf(path), 9, out nint parent);
 		if (e != 0)
 		{
 			return e;
 		}
-		e = Delete(parent, NameOf(path));
+		e = Delete(parent, NameOf(path), going);
 		RegCloseKey(parent);
 		return e == Gone ? 0 : e;
 	}
 
-	private static int Delete(nint parent, string name)
+	private static int Delete(nint parent, string name, RegGoing? going)
 	{
 		int e = RegOpenKeyExW(parent, name, 8, 9 | 0x100, out nint key);
 		if (e != 0)
@@ -560,74 +669,155 @@ internal static class RegKeys
 		e = Names(key, names, default);
 		foreach (string n in names)
 		{
-			if (e == 0)
+			if (e == 0 && !n.Contains('\0'))
 			{
-				e = Delete(key, n);
+				e = Delete(key, n, going);
+				e = e == Gone ? 0 : e;   // (somebody else was quicker. What is left all the same keeps Windows from letting this key go)
 			}
 		}
 		RegCloseKey(key);
-		return e != 0 ? e : RegDeleteKeyExW(parent, name, 0x100, 0);
-	}
-
-	internal static int Rename(string path, string to)
-	{
-		int e = Open(ParentOf(path), 0x2001F, out nint parent);
 		if (e != 0)
 		{
 			return e;
 		}
-		string from = NameOf(path);
-		if (from.Equals(to, StringComparison.OrdinalIgnoreCase))
-		{
-			string between = to + " " + Guid.NewGuid().ToString("N").Substring(0, 8);   // (Windows does not change only the size of letters)
-			e = RegRenameKey(parent, from, between);
-			from = e == 0 ? between : from;
-		}
-		e = e != 0 ? e : RegRenameKey(parent, from, to);
-		RegCloseKey(parent);
-		return e;
+		going?.Tick();
+		return RegDeleteKeyExW(parent, name, 0x100, 0);
 	}
 
-	// Makes the key and all below it as this branch is, touching only what is different.
-	internal static int Become(string path, RegBranch wanted)
+	// The first key of these that Windows would not let go, null: none.
+	internal static string? Held(string path, RegBranch b, CancellationToken stop)
 	{
-		List<(string Path, byte[] Guard, bool Made)> guards = new List<(string, byte[], bool)>();
-		int e = Become(path, wanted, guards);
-		// (when all keys are there: rights that do not let us make keys would stand in the way before. The outer ones first, because they
-		// hand theirs on, and what a key below has of its own comes after that)
-		foreach ((string at, byte[] guard, bool made) in guards)
+		int e = Open(path, Delete_, out nint key, link: true);
+		if (e == 0)
 		{
-			if (e == 0)
+			RegCloseKey(key);
+		}
+		if (e != 0 && e != Gone)
+		{
+			return path;
+		}
+		foreach (RegBranch s in b.Subs)
+		{
+			if (!stop.IsCancellationRequested && Held(path + "\\" + s.Name, s, stop) is string held)
 			{
-				if (made)
-				{
-					HandOn(at, guard);
-				}
-				e = Protect(at, guard);
+				return held;
 			}
 		}
+		return null;
+	}
+
+	// 0, or what Windows says when these rights are asked for. Nothing is done with them.
+	internal static int Asked(string path, int rights)
+	{
+		int e = Open(path, rights, out nint key);
+		if (e == 0)
+		{
+			RegCloseKey(key);
+		}
 		return e;
 	}
 
-	private static int Become(string path, RegBranch wanted, List<(string, byte[], bool)> guards)
+	private static bool Shut(string path, int rights) => Asked(path, rights) is not 0 and not Gone;
+
+	// The first key at which Windows would refuse what has to be done when this key with all below it, as it is now (was; null: it is not there),
+	// becomes another one (will; null: all of it goes). To be asked before anything is begun: keys go from the inside out, so those that may go
+	// would be gone by the time that one of them is refused, and who may take a key away may not always make it again.
+	internal static string? Refused(string path, RegBranch? was, RegBranch? will)
 	{
-		int e = Create(path, out bool made);
-		if (e != 0)
+		if (was == null)
 		{
-			return e;
+			if (will == null)
+			{
+				return null;
+			}
+			string up = ParentOf(path);
+			while (!Exists(up))
+			{
+				up = ParentOf(up);
+			}
+			return Shut(up, 4) ? path : null;
+		}
+		if (will == null)
+		{
+			return Shut(ParentOf(path), 9) ? path : Held(path, was, default);
+		}
+		int same = was.Values.Count(v => will.Value(v.Name) is RegVal w && w.Name == v.Name && v.Same(w));
+		bool write = same < was.Values.Count || same < will.Values.Count, make = will.Subs.Exists(w => was.Sub(w.Name)?.Name != w.Name);
+		if (Shut(path, 0x20009 | (write ? 2 : 0) | (make ? 4 : 0) | (will.Guard == null ? 0 : ForGuard(path, will.Guard))))
+		{
+			return path;
+		}
+		foreach (RegBranch s in was.Subs)
+		{
+			// (one with other large and small letters goes as well, and is made again)
+			if (Refused(path + "\\" + s.Name, s, will.Sub(s.Name) is RegBranch w && w.Name == s.Name ? w : null) is string no)
+			{
+				return no;
+			}
+		}
+		return null;
+	}
+
+	internal enum Fill { All, New, Missing }
+
+	// Makes the key and all below it as this branch is, touching only what is different. Fill.New: only when there is no such key yet.
+	// Fill.Missing: only what is missing is put there, and what somebody has written there since stays.
+	internal static int Become(string path, RegBranch wanted, Fill how = Fill.All, RegGoing? going = null) => Become(path, wanted, how, going, out _);
+
+	internal static int Become(string path, RegBranch wanted, Fill how, RegGoing? going, out bool made_)
+	{
+		List<(string Path, byte[] Guard, bool Made)> guards = new List<(string, byte[], bool)>();
+		int e = Become(path, wanted, guards, how, going, out made_);
+		// (when all keys are there: rights that do not let us make keys would stand in the way before. The outer ones first, because they
+		// hand theirs on, and what a key below has of its own comes after that. All of them, also after an error: what was made anew until
+		// then must not stay open to more people than before)
+		foreach ((string at, byte[] guard, bool made) in guards)
+		{
+			if (!made && (how == Fill.Missing || ForGuard(at, guard) == 0))
+			{
+				continue;   // (nobody has touched its rights, and who may change a key may not always give rights)
+			}
+			Own own = OwnOf(guard);
+			if (made && own.Entries)
+			{
+				HandOn(at, guard);
+			}
+			int p = own.Entries || own.Maker ? Protect(at, guard) : 0, q = own.Mark == null ? 0 : Mark(at, guard, own.Mark);
+			e = e != 0 ? e : p != 0 ? p : q;
+		}
+		return e;
+	}
+
+	private static int Become(string path, RegBranch wanted, List<(string, byte[], bool)> guards, Fill how, RegGoing? going, out bool made)
+	{
+		made = false;
+		going?.Tick();
+		if (going is { Stopped: true })
+		{
+			return Cancelled;
+		}
+		int e = Create(path, wanted.Class, wanted.Volatile, out made);
+		if (e != 0 || how == Fill.New && !made)
+		{
+			return e != 0 ? e : Already;
 		}
 		if (wanted.Guard != null)
 		{
 			guards.Add((path, wanted.Guard, made));
+			if (made && OwnOf(wanted.Guard).Mark is byte[] mark)
+			{
+				Mark(path, wanted.Guard, mark);   // (at once: the keys below take it over when they are made, and not later. Whether it worked is asked at the end)
+			}
 		}
 		List<RegVal> has = Values(path, out e);
 		if (e != 0)
 		{
 			return e;
 		}
+		bool missing = how == Fill.Missing;
 		foreach (RegVal v in has)
 		{
-			RegVal? w = wanted.Value(v.Name);
+			RegVal? w = missing ? v : wanted.Value(v.Name);
 			if ((w == null || w.Name != v.Name) && (e = Unset(path, v.Name)) != 0)
 			{
 				return e;
@@ -635,13 +825,13 @@ internal static class RegKeys
 		}
 		foreach (RegVal v in wanted.Values)
 		{
-			RegVal? h = has.Find(x => x.Name == v.Name);
-			if (!v.Same(h) && (e = Set(path, v)) != 0)
+			RegVal? h = has.Find(x => missing ? x.Name.Equals(v.Name, StringComparison.OrdinalIgnoreCase) : x.Name == v.Name);
+			if (!(missing && h != null || v.Same(h)) && (e = Set(path, v)) != 0)
 			{
 				return e;
 			}
 		}
-		foreach (string name in Names(path, out e))
+		foreach (string name in missing ? new List<string>() : Names(path, out e))
 		{
 			RegBranch? w = wanted.Sub(name);
 			if ((w == null || w.Name != name) && (e = Delete(path + "\\" + name)) != 0)
@@ -655,12 +845,112 @@ internal static class RegKeys
 			{
 				return e;
 			}
-			e = Become(path + "\\" + s.Name, s, guards);
+			e = Become(path + "\\" + s.Name, s, guards, how, going, out _);
 		}
 		return e;
 	}
 
-	// Owner and rights of a key, when they are its own: closed to what the key above hands down, or with an entry that did not come from there.
+	// What of the rights of a key is its own, and not simply what the key above it hands down.
+	private struct Own
+	{
+		internal bool Entries;   // it is closed to what comes from above, or has an entry that did not come from there
+
+		internal bool Maker;     // an entry came from above for whoever makes the key, and names that one by now: another maker would stand there instead
+
+		internal byte[]? Mark;   // how far Windows has to trust a program that may write into it (programs of little trust may write into few keys)
+	}
+
+	private static readonly byte[] WhoeverMakesIt = { 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0 };
+
+	// The administrators, Windows itself and its installer. (Keys that they made are made again by one of them, and nobody misses anything)
+	private static readonly byte[][] Usual =
+	{
+		new byte[] { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0 }, new byte[] { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 },
+		new byte[] { 1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109, 87, 0, 119, 110, 192, 2, 100, 135 }
+	};
+
+	// Whose: where at is the place in the head of the rights that says where it stands.
+	private static ReadOnlySpan<byte> SidAt(byte[] d, int at) => BitConverter.ToInt32(d, at) is int from && from > 0 ? Sid(d, from) : default;
+
+	private static ReadOnlySpan<byte> Sid(byte[] d, int from) => from + 8 <= d.Length && from + 8 + 4 * d[from + 1] is int to && to <= d.Length ? d.AsSpan(from, to - from) : default;
+
+	// How many entries the list has to which this place in the head points, and where they begin.
+	private static int Count(byte[] d, int list, out int at)
+	{
+		at = BitConverter.ToInt32(d, list) + 8;
+		return at > 8 && at <= d.Length ? BitConverter.ToUInt16(d, at - 4) : 0;
+	}
+
+	private static Own OwnOf(byte[] d)
+	{
+		Own own = default;
+		bool maker = false, named = false;
+		if ((d[2] & 4) != 0)
+		{
+			own.Entries = (d[3] & 0x10) != 0 || BitConverter.ToInt32(d, 16) == 0;
+			for (int i = Count(d, 16, out int at); i > 0 && at + 4 <= d.Length; i--, at += Math.Max((int)BitConverter.ToUInt16(d, at + 2), 4))
+			{
+				if ((d[at + 1] & 0x10) == 0)
+				{
+					own.Entries = true;
+					continue;
+				}
+				ReadOnlySpan<byte> who = Sid(d, at + 8);
+				maker |= who.SequenceEqual(WhoeverMakesIt);
+				// (made for this key alone. What is handed on to the keys below as well says so, and is the same for every maker)
+				named |= d[at + 1] == 0x10 && !who.SequenceEqual(Usual[0]) && !who.SequenceEqual(Usual[1]) && !who.SequenceEqual(Usual[2]);
+			}
+		}
+		own.Maker = maker && named;
+		if ((d[2] & 0x10) != 0)
+		{
+			for (int i = Count(d, 12, out int at); i > 0 && at + 4 <= d.Length; i--, at += Math.Max((int)BitConverter.ToUInt16(d, at + 2), 4))
+			{
+				if (d[at] == 0x11 && (d[at + 1] & 0x10) == 0)
+				{
+					own.Mark = d.AsSpan(at, Math.Min((int)BitConverter.ToUInt16(d, at + 2), d.Length - at)).ToArray();
+				}
+			}
+		}
+		return own;
+	}
+
+	// Whether a key has these rights: the same entries in the same order, and the same mark when there is one. null: none of its own, then it
+	// has what the key above hands down, however Windows has marked that (a key that was just made does not carry the mark). Who owns it is
+	// not asked: Protect gives it back where that is allowed, and who may take a key away and make it again is not held back by that.
+	internal static bool SameRights(byte[]? now, byte[]? wanted)
+	{
+		static (string Entries, bool Closed) Of(byte[] d)
+		{
+			StringBuilder all = new StringBuilder(BitConverter.ToInt32(d, 16) > 0 ? "" : "none");
+			for (int i = Count(d, 16, out int p); i > 0 && p + 4 <= d.Length; i--)
+			{
+				int size = BitConverter.ToUInt16(d, p + 2);
+				all.Append(Convert.ToHexString(d, p, Math.Min(size, d.Length - p))).Append(' ');
+				p += Math.Max(size, 4);
+			}
+			return (all.ToString(), (d[3] & 0x10) != 0);
+		}
+		if (wanted == null || now == null)
+		{
+			return wanted == null;
+		}
+		Own own = OwnOf(wanted);
+		return (!own.Entries && !own.Maker || Of(now) == Of(wanted)) && (own.Mark == null || OwnOf(now).Mark is byte[] mark && mark.AsSpan().SequenceEqual(own.Mark));
+	}
+
+	// What has to be allowed so that a key that is there can be given these rights. 0: it has them.
+	private static int ForGuard(string path, byte[] guard)
+	{
+		byte[]? now = Guarded(path, out _);
+		if (now != null && SidAt(now, 4).SequenceEqual(SidAt(guard, 4)) && SameRights(now, guard))
+		{
+			return 0;
+		}
+		Own own = OwnOf(guard);
+		return (own.Entries || own.Maker ? 0x40000 : 0) | (own.Mark == null || now != null && OwnOf(now).Mark is byte[] had && had.AsSpan().SequenceEqual(own.Mark) ? 0 : 0x80000);
+	}
+
 	// Who owns a key and who may do what with it, as Windows keeps it.
 	internal static byte[]? Guarded(string path, out int error)
 	{
@@ -674,38 +964,45 @@ internal static class RegKeys
 		return error == 0 ? d.AsSpan(0, size).ToArray() : null;
 	}
 
+	// (7: its owner, its group and the entries; 16: the mark, which Windows keeps apart from them)
 	private static int Guarded(nint key, out byte[] d, out int size)
 	{
 		size = 1024;
 		d = new byte[size];
-		int e = RegGetKeySecurity(key, 7, d, ref size);
+		int e = RegGetKeySecurity(key, 7 | 16, d, ref size);
 		if (e == 122)
 		{
 			d = new byte[size];
-			e = RegGetKeySecurity(key, 7, d, ref size);
+			e = RegGetKeySecurity(key, 7 | 16, d, ref size);
 		}
 		return e;
 	}
 
-	private static byte[]? GuardOf(nint key)
+	// Owner and rights of a key, when something in them is its own.
+	private static byte[]? GuardOf(nint key, out bool told)
 	{
-		if (Guarded(key, out byte[] d, out int size) != 0 || size < 20 || (d[2] & 4) == 0)
+		told = Guarded(key, out byte[] d, out int size) == 0;
+		if (!told || size < 20)
 		{
 			return null;
 		}
-		int at = BitConverter.ToInt32(d, 16);
-		bool own = (d[3] & 0x10) != 0 || at == 0;
-		if (!own && at + 8 <= size)
+		Own own = OwnOf(d);
+		return own.Entries || own.Maker || own.Mark != null ? d.AsSpan(0, size).ToArray() : null;
+	}
+
+	private static int Mark(string path, byte[] guard, byte[] mark)
+	{
+		if (Guarded(path, out _) is byte[] now && OwnOf(now).Mark is byte[] had && had.AsSpan().SequenceEqual(mark))
 		{
-			int count = BitConverter.ToUInt16(d, at + 4);
-			at += 8;
-			for (int i = 0; i < count && at + 4 <= size && !own; i++)
-			{
-				own = (d[at + 1] & 0x10) == 0;
-				at += BitConverter.ToUInt16(d, at + 2);
-			}
+			return 0;
 		}
-		return own ? d.AsSpan(0, size).ToArray() : null;
+		int e = Open(path, 0x80000, out nint key);
+		if (e == 0)
+		{
+			e = RegSetKeySecurity(key, 16, guard);
+			RegCloseKey(key);
+		}
+		return e;
 	}
 
 	// The keys below a key that was made anew were made before it had its rights again, and have those of the key above it. This gives them
@@ -752,7 +1049,7 @@ internal static class RegKeys
 
 	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegOpenKeyExW(nint key, string sub, int options, int rights, out nint opened);
 
-	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegCreateKeyExW(nint key, string sub, int zero, nint kind, int options, int rights, nint security, out nint opened, out int what);
+	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegCreateKeyExW(nint key, string sub, int zero, string? kind, int options, int rights, nint security, out nint opened, out int what);
 
 	[DllImport("advapi32.dll", ExactSpelling = true)] private static extern int RegCloseKey(nint key);
 
@@ -776,7 +1073,7 @@ internal static class RegKeys
 
 	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegDeleteKeyExW(nint key, string sub, int rights, int zero);
 
-	private static int RegRenameKey(nint key, string sub, string name) => 50;   // (the one of Windows stopped the whole PC with a blue screen on 2027-01-01: never again)
+	[DllImport("ntdll.dll", ExactSpelling = true)] private static extern unsafe int NtQueryKey(nint key, int what, int* to, int size, out int needs);
 
 	[DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int StrCmpLogicalW(string a, string b);
 }

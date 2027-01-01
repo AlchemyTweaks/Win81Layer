@@ -524,6 +524,9 @@ public partial class App : System.Windows.Application
 	// The running shell itself, not a test or a maintenance command.
 	internal bool IsRunningShell => _isPrimary && !SettingsStore.ReadOnlyDiagnostics;
 
+	// Whether the bars of this screen are away for something that fills it.
+	internal bool BarsAwayOn(System.Drawing.Rectangle screen) => _taskbar?.Bars.Any(b => b.AwayOn(screen)) == true;
+
 	private bool _restarting;
 
 	// Look.Premium is read once at start.
@@ -2088,6 +2091,7 @@ public partial class App : System.Windows.Application
 					}
 					FilesOnly.Remove();
 					OwnOutside.Leave();
+					SnapNative.Follow(false);
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -3126,6 +3130,7 @@ public partial class App : System.Windows.Application
 			Logger.Log("Self-heal (--healed): acquired the shell from the degraded instance.");
 		}
 		BootTimeline.Mark("mutex");
+		Program.Stand(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));   // (never in the launcher's own folder)
 		// Lighter rendering (PC settings > Launcher > Performance): set before the shell's first window, read once.
 		ApplyProcessRenderMode(SettingsStore.FastSnapshot);
 		object obj = _003C_003Ec._003C_003E9__30_2;
@@ -3837,11 +3842,13 @@ public partial class App : System.Windows.Application
 		BootTimeline.Mark("first heartbeat");
 		_shellClock.Start();
 		UiStallWatch.Start(((DispatcherObject)this).Dispatcher);
+		ClockWatch.Begin(((DispatcherObject)this).Dispatcher);
 		SystemEvents.DisplaySettingsChanged += delegate
 		{
 			EveningLight.ScreensChanged();
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
+				ShowTools.ScreensChanged();
 				TaskbarManager? taskbar = _taskbar;
 				if (taskbar != null && taskbar.IsActive)
 				{
@@ -5042,6 +5049,7 @@ public partial class App : System.Windows.Application
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
 		try { OtherFrames.Tick(); } catch (Exception ex) { ShellClock.LogFailure("title bars of other programs", ex); }
 		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
+		try { ShowTools.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("keys for presentations", ex); }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
 		try { BootCover.Tick(now, inputIdleMs, mode == ShellClock.Mode.Asleep, AnyShellSurfaceOpen, _taskbar); } catch (Exception ex) { ShellClock.LogFailure("boot cover assets", ex); }
@@ -5422,8 +5430,13 @@ public partial class App : System.Windows.Application
 
 	internal void ApplySnapLayouts(bool on)
 	{
-		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics)
+		if (!_isPrimary || SettingsStore.ReadOnlyDiagnostics)
 		{
+			return;
+		}
+		if (_safeMode)
+		{
+			SnapNative.Follow(false);   // (ours does not run, and the last run may have ended without a word)
 			return;
 		}
 		on &= !ShellProfileManager.StandsBack(SettingsStore.FastSnapshot);
@@ -5437,6 +5450,7 @@ public partial class App : System.Windows.Application
 			SnapLayouts.Instance?.Dispose();
 			SnapLayouts.Instance = null;
 		}
+		Task.Run(() => SnapNative.Follow(SnapLayouts.Instance is { Running: true }));   // (asked there: the last of several has the last word)
 	}
 
 	private static void SnapSide(bool left)
@@ -6053,6 +6067,10 @@ public partial class App : System.Windows.Application
 		// a note still being written goes to the file with the card
 		try { Widgets.Apply(false); } catch { }
 		try { SnapLayouts.Instance?.Dispose(); } catch { }
+		if (!_restarting && !_sessionEnding)   // (at the end of a session it stays off: ours comes back with the next sign-in, and Explorer reads it before us)
+		{
+			SnapNative.Follow(false);
+		}
 		try { _shellClock?.Dispose(); } catch { }
 		try { Slipstream.Stop(); } catch { }
 		try { WorkModes.Stop(_restarting); } catch { }
@@ -6078,6 +6096,7 @@ public partial class App : System.Windows.Application
 			bool barsComeBack = _restarting && SettingsStore.FastSnapshot.TaskbarEnabled;   // then Windows' own bar does not show in between
 			try { _taskbar?.Deactivate(barsComeBack); } catch (Exception ex3) { Logger.Log("taskbar Deactivate failed: " + ex3.Message); }
 			try { if (!barsComeBack) { AppBar.ShowNativeTaskbar(); } } catch (Exception ex4) { Logger.Log("ShowNativeTaskbar failed: " + ex4.Message); }
+			try { AskWait.Leave(); } catch (Exception ex9) { Logger.Log("what was copied before: " + ex9.Message); }
 		}
 		// Last-breath "exiting" only now: it is a synchronous write-through file write, and the panic hotkey / tray Exit
 		// must get the native shell back first. (On the session-end path the restore is skipped, so this stays early

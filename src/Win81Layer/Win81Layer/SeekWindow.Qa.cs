@@ -56,6 +56,12 @@ internal sealed partial class SeekWindow
 
 	internal void QaPress(Key key, bool ctrl = false, bool shift = false, bool alt = false) => Pressed(key, ctrl, shift, alt);
 
+	internal void QaEnter(bool show = false) => Entered(show ? ShowPicked : OpenPicked);
+
+	internal System.Windows.Controls.ContextMenu? QaMenu() => RowMenu();
+
+	internal (bool InList, bool AtFoot) QaOffers => (_offer.IsVisible, _renew.IsVisible);
+
 	internal void QaHelp() => Help();
 
 	internal void QaTake(int word) => ((SeekHelp)((System.Windows.Controls.Border)_help!).Child).Take(word);

@@ -55,6 +55,10 @@ internal static partial class SeasonalDiagnostics
 		SettingsStore.DiagnosticsOverride = RestSettings(SettingsStore.Load());
 		ShellTheme.ForceForTest(true);
 		DarkRest.Sync();
+		if (Environment.GetEnvironmentVariable("WIDGET_ONLY") == "tech")
+		{
+			return WidgetTechDiagnostics.Run(outDir, Scene, SavePng, LoadPng, Overflow);
+		}
 
 		// the file
 		WidgetBook book = new WidgetBook { Locked = true };
@@ -186,6 +190,8 @@ internal static partial class SeasonalDiagnostics
 		Check("slack-fits", wrong.Count == 0, string.Join(" | ", wrong));
 		WidgetDiagnostics.Dress(usual, true);
 		WidgetDiagnostics.Behaviour(outDir, LoadPng(scene), SavePng, Check);
+		WorkDiagnostics.Run(outDir, scene, LoadPng(scene), SavePng, Overflow, Check);
+		WidgetDiagnostics.Dress(usual, true);
 
 		// live content, menus, and the windows themselves, beyond the edge of every screen
 		// a set that came without places: every card gets its own
@@ -227,7 +233,7 @@ internal static partial class SeasonalDiagnostics
 			}
 		}
 		Check("no-card-in-front", !cardInFront, "asked while each card was open");
-		Check("focus-untouched", GetForegroundWindow() == front, WidgetDiagnostics.Front());
+		Check("focus-untouched", GetForegroundWindow() == front || !WidgetDiagnostics.OursInFront(), WidgetDiagnostics.Front());   // (somebody works at this PC meanwhile)
 		// words, Enter, and they go once to the chosen browser; the field is empty again. A browser that is gone: the usual one
 		List<string> opened = new List<string>();
 		SearchView.OpenForTest = (b, link) => opened.Add((b?.Name ?? "-") + " " + link);

@@ -591,9 +591,12 @@ internal sealed partial class PlayWindow : SmallApp
 
 	private long _leftAt;
 
+	// The clock goes while something plays and is seen; the screen stays on for a film that is seen. Down on the bar one only listens.
+	internal static (bool Clock, bool Screen) Needs(bool plays, bool video, bool away) => (plays && !away, plays && video && !away);
+
 	private void Ticks()
 	{
-		bool film = _engine is { Plays: true, Video: true }, on = _engine is { Plays: true } && WindowState != WindowState.Minimized && !IsOver;
+		(bool on, bool film) = Needs(_engine is { Plays: true }, _engine is { Video: true }, WindowState == WindowState.Minimized || IsOver);
 		if (on != _tick.IsEnabled)
 		{
 			if (on)

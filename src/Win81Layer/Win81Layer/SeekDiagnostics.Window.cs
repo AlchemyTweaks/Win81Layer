@@ -52,6 +52,9 @@ internal static partial class SeekDiagnostics
 			Use(t, made, told);
 			t.Check("closed: nothing of the lists is held", t.Until(() => SeekRoom.Held == held), (SeekRoom.Held - held) + " bytes");
 			Missing(t, made);
+			Faults(t, made, told);
+			Lost(t, made);
+			Rights(t, made);
 			Opening(t, large);
 			Weight(t, large.Folder, new[] { 'C', 'D' }, "a million made-up names");
 		}
@@ -84,7 +87,7 @@ internal static partial class SeekDiagnostics
 		}
 		t.Until(() => w.QaSettled);
 		// (how many of them are answered depends on who is faster; that none comes late does not)
-		t.Check("typed fast: the last one stands, none comes late", w.QaCount == Count(o => NameQuery.Fold(o.Name).Contains("invoice")) && came[^1] == "invoice" && came.Distinct().Select(c => Array.IndexOf(typed, c)).SequenceEqual(came.Distinct().Select(c => Array.IndexOf(typed, c)).Order()), came.Count + " answers");
+		t.Check("typed fast: the last one stands, none comes late", w.QaCount == Count(o => NameQuery.Fold(o.Name).Contains("invoice")) && came[^1] == "invoice" && came.Distinct().Select(c => Array.IndexOf(typed, c)).SequenceEqual(came.Distinct().Select(c => Array.IndexOf(typed, c)).Order()), came.Count + " answers, " + w.QaCount + " files");
 		using (System.Threading.CancellationTokenSource off = new System.Threading.CancellationTokenSource())
 		{
 			off.Cancel();
@@ -96,7 +99,7 @@ internal static partial class SeekDiagnostics
 
 		// groups and drives
 		Type(t, w, "report");
-		t.Until(() => w.QaSide.QaCounts.Values.All(n => n >= 0));
+		t.Until(() => w.QaSide.QaCounts["Everything"] == reports);   // (until they are there, those of the search before stand at the side)
 		Dictionary<string, long> counts = w.QaSide.QaCounts;
 		int pictures = made.All.Count(o => !o.Folder && NameQuery.Fold(o.Name).Contains("report") && Path.GetExtension(o.Name) is ".jpg" or ".png" && NameQuery.Fold(o.Name).Contains("report"));
 		t.Check("the counts at the side", counts["Everything"] == reports && counts["Pictures"] == pictures && counts["All drives"] == reports && counts["C:"] + counts["D:"] == reports, string.Join(", ", counts.Select(c => c.Key + " " + c.Value)));

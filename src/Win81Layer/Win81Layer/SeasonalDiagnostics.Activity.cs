@@ -192,11 +192,19 @@ internal static partial class SeasonalDiagnostics
 					"dwm " + ProcessActs.CareOf(model.All.Values.First(p => p.Row.Name == "dwm.exe")) + ", explorer " + (model.All.Values.FirstOrDefault(p => p.Row.Name == "explorer.exe") is Proc ex ? ProcessActs.CareOf(ex).ToString() : "-"));
 
 				// what can be done to a process, on ours
-				bool held1 = ProcessActs.Suspend(child, true);
-				table.Refresh();
-				bool still = table.Rows.First(r => r.Pid == ping.Pid).Suspended, on = ProcessActs.Suspend(child, false);
-				table.Refresh();
-				n.Check("suspend", held1 && still && on && !table.Rows.First(r => r.Pid == ping.Pid).Suspended);
+				// (Windows holds a thread when it is next due to run: on a busy PC that is not at once)
+				bool Held(bool want)
+				{
+					bool so = false;
+					Until(() => { table.Refresh(); return so = table.Rows.First(r => r.Pid == ping.Pid).Suspended == want; }, 2000);
+					return so;
+				}
+				sw.Restart();
+				bool held1 = ProcessActs.Suspend(child, true), still = Held(true);
+				long tookHold = sw.ElapsedMilliseconds;
+				sw.Restart();
+				bool on = ProcessActs.Suspend(child, false), goes = Held(false);
+				n.Check("suspend", held1 && still && on && goes, $"held {held1}, seen as held {still} after {tookHold} ms; let go {on}, seen as running {goes} after {sw.ElapsedMilliseconds} ms");
 				bool below = ProcessActs.SetPriority(child, 0x4000u);
 				(ulong was, ulong all) = ProcessActs.Processors(child);
 				bool cores = ProcessActs.SetProcessors(child, 1uL);
@@ -332,6 +340,18 @@ internal static partial class SeasonalDiagnostics
 					// (what System writes behind files that were closed long ago has no name anywhere)
 					int unnamed = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry && e.Pid != 4u && string.IsNullOrEmpty(e.Path)), wide = all.Take(got).Count(e => e.Kind is EventKind.Files or EventKind.Registry && e.Pid != 4u);
 					n.Check("live-names", unnamed < wide * 0.1, $"{all.Take(got).Count(e => e.Pid == 4u)} of System; {unnamed} of {wide} without a name; {got} events, lost {live.Lost}");
+					static string Whose(uint id)
+					{
+						try { using Process p = Process.GetProcessById((int)id); return p.ProcessName; } catch (Exception) { return "a process that is gone"; }
+					}
+					if (unnamed >= wide * 0.05)
+					{
+						// (whose they are and what was asked: without it a failure tells nothing)
+						foreach (var g in all.Take(got).Where(e => e.Kind is EventKind.Files or EventKind.Registry && e.Pid != 4u && string.IsNullOrEmpty(e.Path)).GroupBy(e => (e.Pid, e.Op)).OrderByDescending(g => g.Count()).Take(6))
+						{
+							n.Say($"     without a name: {g.Count()} x {LiveEvents.NameOf(g.Key.Op)} of {Whose(g.Key.Pid)}, {g.Select(e => e.Tid).Distinct().Count()} threads");
+						}
+					}
 					using Process self = Process.GetCurrentProcess();
 					TimeSpan c0 = self.TotalProcessorTime;
 					long e0 = live.Next;

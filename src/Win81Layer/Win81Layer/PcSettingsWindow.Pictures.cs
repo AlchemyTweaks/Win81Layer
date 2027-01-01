@@ -137,11 +137,11 @@ public partial class PcSettingsWindow
 
 	private static readonly Dictionary<string, int> RowSigns = new Dictionary<string, int>(StringComparer.Ordinal)
 	{
-		["taskbar.logofolder"] = 0xE838, ["taskbar.lock"] = 0xE72E, ["taskbar.icons"] = 0xE71D, ["taskbar.widgetadd"] = 0xE710, ["taskbar.screenshot"] = 0xE722, ["taskbar.acextra"] = 0xE707,
+		["taskbar.publicaddress"] = 0xE909, ["taskbar.logofolder"] = 0xE838, ["taskbar.lock"] = 0xE72E, ["taskbar.icons"] = 0xE71D, ["taskbar.widgetadd"] = 0xE710, ["taskbar.screenshot"] = 0xE722, ["taskbar.acextra"] = 0xE707,
 		["appearance.colors"] = 0xE790, ["appearance.rest"] = 0xE708, ["appearance.background"] = 0xE91B, ["appearance.pictures"] = 0xE8B9, ["appearance.accountpicture"] = 0xE77B, ["appearance.pointers"] = 0xE8B0, ["appearance.icons"] = 0xE8B7,
 		["appearance.iconshape"] = 0xE71A, ["appearance.deskfolders"] = 0xE8B7, ["appearance.iconfolder"] = 0xE838, ["appearance.shellicons"] = 0xE74D, ["appearance.appicons"] = 0xE71D, ["appearance.sounds"] = 0xE767,
 		["appearance.soundfolder"] = 0xE838, ["appearance.motion"] = 0xE916, ["appearance.wincolors"] = 0xE790, ["appearance.themes"] = 0xE771, ["appearance.picturefit"] = 0xE9A6, ["appearance.wallpaper81"] = 0xE91B,
-		["frames.optimize"] = 0xE945, ["launcher.diagnostics"] = 0xE9D9,
+		["frames.optimize"] = 0xE945, ["launcher.diagnostics"] = 0xE9D9, ["programs.show"] = 0xE786,
 		["files.only"] = 0xE8B7, ["files.begin"] = 0xE80F, ["files.open"] = 0xE8A7, ["files.same"] = 0xE8A9, ["files.forget"] = 0xE777, ["files.native"] = 0xEC50, ["files.options"] = 0xE713,
 		["start.weathercity"] = 0xE81D, ["start.weatherunits"] = 0xE706, ["start.news"] = 0xE8A1, ["start.newsfeed"] = 0xE71B, ["start.newsapp"] = 0xE8A7, ["start.google"] = 0xE715, ["start.searchfiles"] = 0xE8A5,
 		["start.searchengine"] = 0xE774, ["start.explore"] = 0xE707, ["start.windows"] = 0xE713, ["taskbar.windows"] = 0xE713

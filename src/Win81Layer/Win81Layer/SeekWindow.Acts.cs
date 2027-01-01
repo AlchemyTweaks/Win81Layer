@@ -27,13 +27,19 @@ internal sealed partial class SeekWindow
 		return b == null ? new List<string>() : _list.Picked(Much + 1).Where(b.Alive).Select(r => b.Path(r)).Where(p => p != null).Select(p => p!).ToList();
 	}
 
-	// The paths of what is chosen, and nothing when they are too many.
-	private bool Some(out List<string> paths)
+	// The paths of what is chosen, and nothing when they are too many, or when one of them would reach another file (bare: as text only, where
+	// that does not matter).
+	private bool Some(out List<string> paths, bool bare = false)
 	{
 		paths = Paths();
 		if (paths.Count > Much)
 		{
 			Say("That is too many at once. Choose up to " + Much.ToString("N0", CultureInfo.CurrentCulture) + ", or export the list (Ctrl+E).");
+			return false;
+		}
+		if (!bare && FileShell.Odd(paths) is string odd)
+		{
+			Say(odd, 6.0);
 			return false;
 		}
 		return paths.Count > 0;
@@ -49,21 +55,37 @@ internal sealed partial class SeekWindow
 		act();
 	}
 
-	private bool _wait;   // Enter was faster than the answer
+	private Action? _wait;   // Enter was faster than the answer: what it is to do with the first row when that comes, and only for the same words
 
-	private void OpenFirst()
+	// Enter in the field: with what is chosen, otherwise with the first row.
+	private void Entered(Action act)
+	{
+		if (_list.Picks.Count > 0 && _settled)
+		{
+			act();
+		}
+		else
+		{
+			WithFirst(act);
+		}
+	}
+
+	private void WithFirst(Action act)
 	{
 		if (!_settled && (_list.V == null || !_list.V.For.Same(Wish)))
 		{
-			_wait = true;
+			_wait = act;
 			return;
 		}
 		if (_list.Count > 0)
 		{
 			_list.Take(0, false, false);
-			OpenPicked();
+			act();
 		}
 	}
+
+	// The one of the chosen ones that was touched last, or the first of them; -1: none that can be seen.
+	private int One => _list.Focus_ >= 0 && _list.Picks.Has(_list.Focus_) && _list.V?.RowOf(_list.Focus_) >= 0 ? _list.Focus_ : _list.Picked(1).FirstOrDefault(-1);
 
 	private void OpenPicked()
 	{
@@ -120,7 +142,7 @@ internal sealed partial class SeekWindow
 
 	private void CopyPaths()
 	{
-		if (Some(out List<string> paths))
+		if (Some(out List<string> paths, bare: true))
 		{
 			Do("path", paths, () => FileShell.CopyPaths(paths, quoted: false));
 			Say(paths.Count == 1 ? "The path is copied." : paths.Count + " paths are copied.", 2.0);
@@ -135,7 +157,7 @@ internal sealed partial class SeekWindow
 			return;
 		}
 		SeekBase b = _list.V!.Base;
-		bool strange = _list.Picked(Much).Any(r => PlaceOf(b, r) is NamesFile.System or NamesFile.Programs);
+		bool strange = _list.Picked(Much).Any(r => PlaceOf(b, r) is NamesFile.System or NamesFile.Programs or NamesFile.Deep) || paths.Any(Theirs);
 		void All() => Do(forever ? "delete for good" : "recycle", paths, () =>
 		{
 			FileShell.Recycle(paths, forever);
@@ -150,13 +172,26 @@ internal sealed partial class SeekWindow
 		Ask((strange ? paths.Count == 1 ? "It belongs to Windows or to a program. " : "Some belong to Windows or to programs. " : "") + "Move " + what + " to the Recycle Bin?", ("To the Recycle Bin", All));
 	}
 
+	// In a folder at the top of a drive that is not the user's. The mark of the file does not tell it always: a cache, or AppData, is marked
+	// as that also inside Windows, and ProgramData as AppData is.
+	private static bool Theirs(string path)
+	{
+		int end = path.IndexOf('\\', 3);
+		return NamesFile.PlaceIn(NamesFile.Own, Encoding.UTF8.GetBytes(end < 0 ? path.Substring(3) : path.Substring(3, end - 3)), root: true) != NamesFile.Own;
+	}
+
 	private static unsafe byte PlaceOf(SeekBase b, int r) => r >= b.Total ? b.Items[r - b.Total].Place : b.DriveOf(r) is SeekBase.Drive d ? d.Names.Traits[r - d.Base].Place : (byte)0;
 
 	private void Rename()
 	{
-		int n = _list.Focus_ >= 0 && _list.Picks.Has(_list.Focus_) ? _list.Focus_ : _list.Picked(1).FirstOrDefault(-1);
+		int n = One;
 		if (n < 0 || _list.V!.Base.Path(n) is not string path)
 		{
+			return;
+		}
+		if (FileShell.Odd(new[] { path }) is string odd)
+		{
+			Say(odd, 6.0);
 			return;
 		}
 		_list.Edit(n, name => Do("rename to " + name, new List<string> { path }, () => Task.Run(() => FileShell.TryRename(path, name)).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
@@ -207,17 +242,17 @@ internal sealed partial class SeekWindow
 			return null;
 		}
 		System.Drawing.Point at = System.Windows.Forms.Cursor.Position;
-		int first = _list.Focus_ >= 0 && _list.Picks.Has(_list.Focus_) ? _list.Focus_ : _list.Picked(1)[0];
+		int first = One;
 		SeekBase b = _list.V!.Base;
-		if (b.Path(first) is not string path)
+		if (first < 0 || b.Path(first) is not string path)
 		{
 			return null;
 		}
 		bool folder = b.Folder(first);
 		void Native() => WindowsMenu.Show(paths, ground: false, at.X, at.Y, System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift));
 		return paths.Count > 1
-			? FileContextMenu.Build(new DesktopPick(path, folder, paths), Native, Properties)
-			: FileContextMenu.Build(path, folder, OpenPicked, Native, new FileContextMenu.Here(Rename, null, null, null, () => FileBrowser.InWindows(Path.GetDirectoryName(path) ?? "", path), ShowPicked));
+			? FileContextMenu.Build(new DesktopPick(path, folder, paths), Native, Properties, delete: Delete)
+			: FileContextMenu.Build(path, folder, OpenPicked, Native, new FileContextMenu.Here(Rename, null, null, null, () => FileBrowser.InWindows(Path.GetDirectoryName(path) ?? "", path), ShowPicked, Delete));
 	}
 
 	private ContextMenu MoreMenu() => Menu(

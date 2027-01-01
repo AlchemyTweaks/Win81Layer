@@ -75,6 +75,9 @@ internal static class Habits
 
 		public Dictionary<string, double> Pages { get; set; } = new Dictionary<string, double>(StringComparer.Ordinal);
 
+		// minutes in front, by day and program, of the last two weeks: for the card "Screen time"
+		public Dictionary<int, Dictionary<string, double>> Screen { get; set; } = new Dictionary<int, Dictionary<string, double>>();
+
 		// proposals the user put away, until this many days have been learned
 		public Dictionary<string, int> Quiet { get; set; } = new Dictionary<string, int>(StringComparer.Ordinal);
 	}
@@ -157,6 +160,7 @@ internal static class Habits
 		b.Picks ??= new Dictionary<string, Dictionary<string, double>>();
 		b.Pages ??= new Dictionary<string, double>();
 		b.Quiet ??= new Dictionary<string, int>();
+		b.Screen = new Dictionary<int, Dictionary<string, double>>((b.Screen ?? new Dictionary<int, Dictionary<string, double>>()).Where(x => x.Value != null));
 		return b;
 	}
 
@@ -595,10 +599,9 @@ internal static class Habits
 			Day(at);
 			string? before = _front;
 			long stayed = ms - _frontMs;
-			CountMinutes(ms);
+			CountMinutes(ms, at);
 			_front = key;
-			_frontMs = ms;
-			_away = false;
+			_frontMs = ms;   // (a window that comes up by itself does not say that somebody is there: that is for the clock to say)
 			int part = PartOf(at);
 			int day = DayOf(at);
 			Entry e = Of(key);
@@ -628,18 +631,51 @@ internal static class Habits
 		Save();
 	}
 
-	// The minute the user leaves and comes back (shell clock): time in front of an empty chair is not use.
-	internal static void Away(bool away)
+	// What was in front when nobody was there any more, and the last moment somebody was.
+	private static string? _left;
+
+	private static long _leftMs;
+
+	private static bool _slept, _plays;
+
+	// The moment the user leaves and comes back (shell clock): time in front of an empty chair is not use.
+	internal static void Away(bool away) => Away(away, Environment.TickCount64, DateTime.Now, away ? ShellClock.InputIdleMs() : 0L, ShellClock.Current?.CurrentMode ?? (away ? ShellClock.Mode.Idle : ShellClock.Mode.Active));
+
+	// now: on the clock of the PC in milliseconds; at: the same moment; idle: how long no key and no mouse was touched.
+	internal static void Away(bool away, long now, DateTime at, long idle, ShellClock.Mode mode)
 	{
 		lock (Gate)
 		{
-			long now = Environment.TickCount64;
 			if (away && !_away)
 			{
-				CountMinutes(now - ShellClock.IdleAfterMs);
+				// Until the last touch it was use. How soon the clock calls it a pause differs: 15 seconds while it saves power, otherwise a
+				// minute, and at once when the PC is locked. (A game is played without keys and mouse too: all of it counts.)
+				idle = _plays ? 0L : Math.Clamp(idle, 0L, Math.Max(0L, now - _frontMs));
+				CountMinutes(now - idle, at.AddMilliseconds(-idle));
+				(_left, _leftMs, _slept, _away) = (_front, now - idle, false, true);
 			}
-			_away = away;
-			_frontMs = now;
+			else if (!away && _away)
+			{
+				_away = false;
+				if (_slept || now - _leftMs >= ShellClock.IdleAfterMs)
+				{
+					_frontMs = now;
+				}
+				else if (_frontMs > _leftMs)
+				{
+					// back within the minute, so it was no pause; another window has come in the meantime
+					(string? front, long from) = (_front, _frontMs);
+					(_front, _frontMs) = (_left, _leftMs);
+					CountMinutes(from, at.AddMilliseconds(from - now));
+					(_front, _frontMs) = (front, from);
+				}
+				else
+				{
+					_frontMs = _leftMs;
+				}
+			}
+			_slept |= away && mode == ShellClock.Mode.Asleep;
+			_plays = !away && mode == ShellClock.Mode.Playing;
 		}
 		if (away)
 		{
@@ -647,13 +683,59 @@ internal static class Habits
 		}
 	}
 
-	private static void CountMinutes(long ms)
+	private static void CountMinutes(long ms, DateTime at)
 	{
 		if (_front != null && !_away && ms > _frontMs)
 		{
-			Of(_front).Minutes += Math.Min(240.0, (ms - _frontMs) / 60000.0);
+			double minutes = Math.Min(240.0, (ms - _frontMs) / 60000.0);
+			Of(_front).Minutes += minutes;
+			CountDay(_book.Screen, _front, minutes, at);
 			_dirty = true;
 		}
+	}
+
+	// The same minutes by the day; a stretch over midnight is parted.
+	internal static void CountDay(Dictionary<int, Dictionary<string, double>> screen, string key, double minutes, DateTime until)
+	{
+		double today = Math.Min(minutes, until.TimeOfDay.TotalMinutes);
+		foreach ((int day, double part) in new[] { (DayOf(until), today), (DayOf(until) - 1, minutes - today) })
+		{
+			if (part > 0.0)
+			{
+				if (!screen.TryGetValue(day, out Dictionary<string, double>? apps))
+				{
+					screen[day] = apps = new Dictionary<string, double>(StringComparer.Ordinal);
+				}
+				apps[key] = apps.GetValueOrDefault(key) + part;
+			}
+		}
+	}
+
+	// A day's screen time, the longest first, with the stretch that is still going on. back: 0 is today.
+	internal static List<ScreenView.Used> ScreenOf(DateTime now, int back)
+	{
+		lock (Gate)
+		{
+			int day = DayOf(now) - back;
+			Dictionary<string, double> apps = new Dictionary<string, double>(_book.Screen.GetValueOrDefault(day) ?? new Dictionary<string, double>(), StringComparer.Ordinal);
+			if (_front != null && !_away && _loaded)
+			{
+				Dictionary<int, Dictionary<string, double>> on = new Dictionary<int, Dictionary<string, double>> { [day] = apps };
+				CountDay(on, _front, Math.Clamp((Environment.TickCount64 - _frontMs) / 60000.0, 0.0, 240.0), now);
+			}
+			return apps.OrderByDescending(a => a.Value).Select(a => new ScreenView.Used(a.Key, _shelf.ByKey.TryGetValue(a.Key, out AppEntry? e) ? e.Name : _book.Apps.TryGetValue(a.Key, out Entry? had) ? had.Name : a.Key.Substring(a.Key.IndexOf(':') + 1), a.Value)).ToList();
+		}
+	}
+
+	internal static void ForgetScreen()
+	{
+		lock (Gate)
+		{
+			_book.Screen.Clear();
+			_frontMs = Environment.TickCount64;
+			_dirty = true;
+		}
+		Save(now: true);
 	}
 
 	private static Entry Of(string key)
@@ -678,6 +760,7 @@ internal static class Habits
 		{
 			_book.Day = day;
 			_book.Seen++;
+			Trim(_book.Screen, day);
 			Fade(_book, Math.Pow(0.5, 1.0 / HalfLifeDays));
 			_book.Used += 1.0;
 		}
@@ -686,6 +769,17 @@ internal static class Habits
 		{
 			_book.Mark = mark;
 			_book.Days[part] += 1.0;
+		}
+	}
+
+	// The two weeks of screen time that are kept: the newest fourteen days there are, whatever date the PC has. One with an empty battery
+	// starts with any, and must not throw the others away. Days after today go only when the days before it bear the date out.
+	internal static void Trim(Dictionary<int, Dictionary<string, double>> screen, int day)
+	{
+		int near = screen.Keys.Count(d => d >= day - 13 && d < day), ahead = screen.Keys.Count(d => d > day);
+		foreach (int old in screen.Keys.Where(d => d > day && near > ahead).Concat(screen.Keys.Where(d => d <= day || near <= ahead).OrderByDescending(d => d).Skip(14)).ToArray())
+		{
+			screen.Remove(old);
 		}
 	}
 
@@ -899,6 +993,25 @@ internal static class Habits
 	internal static List<string> Pages(int max) => Ask(b => b.Pages.Where(p => p.Value >= 1.5).OrderByDescending(p => p.Value).Take(max).Select(p => p.Key).ToList());
 
 	// ----- checks (--looktest)
+
+	// What is counted for each program in a book of its own, with a clock of its own: what has the clock in milliseconds, the time and the book.
+	internal static Dictionary<string, double> QaCounted(DateTime from, Action<Action<string, int>, Action<bool, int, int, ShellClock.Mode>> what)
+	{
+		lock (Gate)
+		{
+			(Book book, string? front, long frontMs, bool away, string? left, long leftMs, bool slept, bool plays, bool loaded, bool dirty) = (_book, _front, _frontMs, _away, _left, _leftMs, _slept, _plays, _loaded, _dirty);
+			(_book, _front, _frontMs, _away, _left, _leftMs, _slept, _plays, _loaded) = (new Book(), null, 1000000L, false, null, 0L, false, false, true);
+			try
+			{
+				what((key, s) => Turn(key, 1000000L + s * 1000L, from.AddSeconds(s)), (gone, s, idle, mode) => Away(gone, 1000000L + s * 1000L, from.AddSeconds(s), idle * 1000L, mode));
+				return _book.Screen.Values.SelectMany(d => d).GroupBy(d => d.Key).ToDictionary(g => g.Key, g => Math.Round(g.Sum(d => d.Value) * 60.0, 3));
+			}
+			finally
+			{
+				(_book, _front, _frontMs, _away, _left, _leftMs, _slept, _plays, _loaded, _dirty) = (book, front, frontMs, away, left, leftMs, slept, plays, loaded, dirty);
+			}
+		}
+	}
 
 	internal static (bool Ok, string Note) Qa()
 	{

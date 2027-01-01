@@ -27,7 +27,7 @@ internal sealed unsafe class NamesFile : IDisposable
 		public uint Magic, Version;
 		public int Count, Wide;
 		public ulong Journal;
-		public long Next, NameBytes, WideBytes, Made, Left;
+		public long Next, NameBytes, WideBytes, Made, Disk;   // Disk: the serial number of the disk; 0: not known (always so in lists from before it was written)
 	}
 
 	private const uint Magic = 0x534D414E, Version = 2, Oldest = 1;   // (1: the same file, with other places for some folders; it is made new in a quiet minute)
@@ -65,7 +65,8 @@ internal sealed unsafe class NamesFile : IDisposable
 
 	private static long SizeOf(in Header h) => sizeof(Header) + 4L * h.Count * 4 + 4 + 4L * h.Wide * 2 + 4 + h.NameBytes + h.WideBytes;
 
-	internal static NamesFile? Open(string path)
+	// letter: the drive it is wanted for; a list of another disk that had this letter once is none then.
+	internal static NamesFile? Open(string path, char letter = '\0')
 	{
 		MemoryMappedFile? map = null;
 		MemoryMappedViewAccessor? view = null;
@@ -83,7 +84,7 @@ internal sealed unsafe class NamesFile : IDisposable
 			byte* p = null;
 			view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
 			Header h = *(Header*)p;
-			if (h.Magic != Magic || h.Version is < Oldest or > Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size)
+			if (h.Magic != Magic || h.Version is < Oldest or > Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size || !Whole(p) || (letter != '\0' && !Fits(h, letter)))
 			{
 				view.SafeMemoryMappedViewHandle.ReleasePointer();
 				view.Dispose();
@@ -103,7 +104,21 @@ internal sealed unsafe class NamesFile : IDisposable
 		}
 	}
 
+	// A list that a power failure cut short has its full length, with zeros from somewhere on: then its ends do not say what its head says.
+	internal static bool Whole(byte* p)
+	{
+		Header h = *(Header*)p;
+		uint* at = (uint*)(p + sizeof(Header)) + 2L * h.Count, wide = at + 2L * h.Count + 1 + h.Wide;
+		byte* names = (byte*)(wide + h.Wide + 1);
+		// (the last letter of the last name; a name without letters has none)
+		static bool Ends(uint* from, long count, byte* of, long bytes) => from[count] == bytes && (count == 0 || from[count - 1] + 2L > bytes || of[bytes - 2] != 0);
+		return Ends(at, h.Count, names, h.NameBytes) && Ends(wide, h.Wide, names + h.NameBytes, h.WideBytes);
+	}
+
 	internal static bool Old(Header h) => h.Version < Version;
+
+	// Two backup disks can take turns as E:. Asked without any rights; where one of the two numbers is not known the list is taken as it is.
+	internal static bool Fits(in Header h, char letter) => h.Disk == 0L || Volume.Serial(letter) is not uint now || now == h.Disk;
 
 	// Only its first lines, to see how old it is.
 	internal static Header? Peek(string path)
@@ -183,6 +198,8 @@ internal sealed unsafe class NamesFile : IDisposable
 		internal byte[] Names = new byte[1 << 23];
 
 		internal int Count;
+
+		internal int Unread;   // places in the table of the drive that could not be read
 
 		internal long Bytes;
 
@@ -291,7 +308,7 @@ internal sealed unsafe class NamesFile : IDisposable
 			}
 		}
 
-		internal void Write(string folder, char letter, ulong journal, long next, long left)
+		internal void Write(string folder, char letter, ulong journal, long next, long disk)
 		{
 			List<uint> wideIndex = new List<uint>(), wideAt = new List<uint>();
 			MemoryStream wide = new MemoryStream();
@@ -306,7 +323,7 @@ internal sealed unsafe class NamesFile : IDisposable
 				}
 			}
 			wideAt.Add((uint)wide.Length);
-			Header h = new Header { Magic = Magic, Version = Version, Count = Count, Wide = wideIndex.Count, Journal = journal, Next = next, NameBytes = Bytes, WideBytes = wide.Length, Made = DateTime.UtcNow.Ticks, Left = left };
+			Header h = new Header { Magic = Magic, Version = Version, Count = Count, Wide = wideIndex.Count, Journal = journal, Next = next, NameBytes = Bytes, WideBytes = wide.Length, Made = DateTime.UtcNow.Ticks, Disk = disk };
 			Directory.CreateDirectory(folder);
 			string? last = Latest(folder, letter);
 			long number = last == null ? 1 : long.Parse(global::System.IO.Path.GetFileNameWithoutExtension(last).AsSpan(2)) + 1;
@@ -325,6 +342,7 @@ internal sealed unsafe class NamesFile : IDisposable
 				f.Write(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(wideAt)));
 				f.Write(Names.AsSpan(0, (int)Bytes));
 				f.Write(wide.GetBuffer().AsSpan(0, (int)wide.Length));
+				f.Flush(true);   // (on the disk before it takes the place of the list before it)
 			}
 			File.Move(draft, path);
 			Clean(folder, letter);
@@ -376,6 +394,19 @@ internal static unsafe class Volume
 
 	internal static SafeFileHandle Open(char letter) => CreateFileW(@"\\.\" + letter + ":", 0x80000000u, 7u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
 
+	internal static Func<char, uint?>? QaSerial;   // the tests: disks that are made up
+
+	// The number a disk got when it was formatted. null: it does not say one.
+	internal static uint? Serial(char letter)
+	{
+		if (QaSerial != null)
+		{
+			return QaSerial(letter);
+		}
+		uint serial;
+		return GetVolumeInformationW(letter + ":\\", null, 0u, &serial, null, null, null, 0u) && serial != 0u ? serial : null;
+	}
+
 	internal static bool Journal(SafeFileHandle volume, out JournalFacts facts)
 	{
 		long* data = stackalloc long[10];
@@ -399,16 +430,42 @@ internal static unsafe class Volume
 		public ushort NameLength, NameAt;
 	}
 
-	// All names of the drive, in rising order of their numbers. next: where the journal stood before.
-	internal static bool ReadAll(SafeFileHandle volume, long next, NamesFile.Maker into)
+	// One piece of the table, from the number in ask on: how many bytes came, and why none did.
+	internal delegate uint Piece(long* ask, byte* into, uint room, out int error);
+
+	internal static bool ReadAll(SafeFileHandle volume, long next, NamesFile.Maker into) => ReadAll((long* ask, byte* b, uint room, out int error) =>
 	{
+		bool good = DeviceIoControl(volume, 0x000900B3u, ask, 24u, b, room, out uint got, IntPtr.Zero);
+		error = good ? 0 : Marshal.GetLastPInvokeError();
+		return good ? got : 0u;
+	}, next, into);
+
+	// All names of the drive, in rising order of their numbers. next: where the journal stood before. False: it was not read to its end, and
+	// what there is of it is no list. A spot that cannot be read is stepped over, for a disk with one bad place still has all its other files.
+	internal static bool ReadAll(Piece read, long next, NamesFile.Maker into)
+	{
+		const int End = 38, Crc = 23, Device = 1117, Corrupt = 1392, Most = 64;
 		long* ask = stackalloc long[3] { 0, 0, long.MaxValue };
+		long over = 64L;
 		byte[] buffer = new byte[1 << 20];
 		double span = Math.Log(1.0 + Math.Max(1, next));
 		fixed (byte* b = buffer)
 		{
-			while (DeviceIoControl(volume, 0x000900B3u, ask, 24u, b, (uint)buffer.Length, out uint got, IntPtr.Zero) && got > 8)
+			while (true)
 			{
+				uint got = read(ask, b, (uint)buffer.Length, out int error);
+				if (error is Crc or Device or Corrupt && into.Unread < Most)
+				{
+					into.Unread++;
+					ask[0] += over;
+					over = Math.Min(over * 2L, 4096L);
+					continue;
+				}
+				if (error != 0 || got <= 8)
+				{
+					return error is 0 or End;
+				}
+				over = 64L;
 				for (uint at = 8; at + sizeof(Record) - 4 <= got;)
 				{
 					Record* r = (Record*)(b + at);
@@ -426,18 +483,18 @@ internal static unsafe class Volume
 				}
 				if (*(long*)b == ask[0])
 				{
-					break;
+					return true;
 				}
 				ask[0] = *(long*)b;
 			}
-			return Marshal.GetLastPInvokeError() == 38 || into.Count > 0;   // ERROR_HANDLE_EOF
 		}
 	}
 
 	private static byte KindOf(uint attributes) => (byte)(((attributes & 0x10) != 0 ? NamesFile.Dir : 0) | ((attributes & 0x6) != 0 ? NamesFile.Hidden : 0));
 
 	// What came, went and was named anew from there on. The place up to which it has read, or -1: the journal is gone.
-	internal static long Changes(SafeFileHandle volume, ulong journal, long from, Dictionary<uint, FileNames.Change> into)
+	// linked: files that got or lost one of several names, and their kind. The journal does not say which names are left.
+	internal static long Changes(SafeFileHandle volume, ulong journal, long from, Dictionary<uint, FileNames.Change> into, Dictionary<uint, byte>? linked = null)
 	{
 		long* ask = stackalloc long[5];
 		byte[] buffer = global::System.Buffers.ArrayPool<byte>.Shared.Rent(1 << 18);
@@ -448,7 +505,7 @@ internal static unsafe class Volume
 				while (true)
 				{
 					ask[0] = from;
-					ask[1] = 0x100 | 0x200 | 0x2000;   // made, deleted, new name
+					ask[1] = 0x100 | 0x200 | 0x2000 | (linked != null ? 0x10000 : 0);   // made, deleted, new name, other names beside it
 					ask[2] = ask[3] = 0;
 					ask[4] = (long)journal;
 					if (!DeviceIoControl(volume, 0x000900BBu, ask, 40u, b, 1u << 18, out uint got, IntPtr.Zero))
@@ -463,7 +520,11 @@ internal static unsafe class Volume
 							break;
 						}
 						uint rec = (uint)(r->File & 0xFFFFFFFFFFFF);
-						if (r->Major == 2 && rec >= 24)
+						if (r->Major == 2 && rec >= 24 && linked != null && (r->Reason & 0x10000) != 0)
+						{
+							linked[rec] = KindOf(r->Attributes);
+						}
+						if (r->Major == 2 && rec >= 24 && (r->Reason & 0x2300) != 0)
 						{
 							into[rec] = (r->Reason & 0x200) != 0
 								? new FileNames.Change(0, "", default, true)
@@ -486,6 +547,7 @@ internal static unsafe class Volume
 		}
 	}
 
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool GetVolumeInformationW(string root, char* name, uint nameRoom, uint* serial, uint* longest, uint* flags, char* system, uint systemRoom);
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
 	[DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(SafeFileHandle device, uint code, void* input, uint inputSize, void* output, uint outputSize, out uint got, nint overlapped);
 }

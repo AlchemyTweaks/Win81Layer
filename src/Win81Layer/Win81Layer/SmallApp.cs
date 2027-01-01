@@ -121,6 +121,11 @@ internal abstract class SmallApp : Window
 		};
 		PreviewKeyDown += delegate(object _, KeyEventArgs e)
 		{
+			// (a word that is still being put together, in Japanese, Chinese or Korean: its Enter, Esc and arrows belong to the input method)
+			if (e.Key == Key.ImeProcessed && (e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase || InEditor(e.OriginalSource)))
+			{
+				return;
+			}
 			Key key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
 			ModifierKeys m = Keyboard.Modifiers;
 			if (key == Key.Escape && _card is { IsVisible: true })
@@ -158,6 +163,10 @@ internal abstract class SmallApp : Window
 		ShellTheme.Changed += Recolour;
 		Open_.Add(this);
 	}
+
+	// The page of the notepad. (By itself, so that the other programs do not load its engine for a key.)
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private static bool InEditor(object on) => on is ICSharpCode.AvalonEdit.Editing.TextArea;
 
 	// The last line of every program's constructor: the frame and Fill. (Not done by the constructor above, which runs before the
 	// program's own fields are there.)
@@ -250,21 +259,65 @@ internal abstract class SmallApp : Window
 	// In the middle of the screen the pointer is on, a little further for each one that is open already; then to the front.
 	internal void Present(bool activate = true)
 	{
-		System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-		double k = MonitorDpi.ScaleFor(s);
+		(System.Drawing.Rectangle s, double k) = UnderPointer;
 		WindowStartupLocation = WindowStartupLocation.Manual;
 		(Width, Height) = (Math.Min(Width, s.Width / k - 40.0), Math.Min(Height, s.Height / k - 40.0));
 		int before = Open_.Count(w => w != this && w.Id == Id && w.IsVisible) % 6;
 		Left = s.Left / k + Math.Round((s.Width / k - Width) / 2.0) + before * 26.0;
 		Top = s.Top / k + Math.Round((s.Height / k - Height) / 2.0) + before * 26.0;
 		ShowActivated = activate;
-		Show();
+		ShowAt(this, k);
 		OwnApps.Used(Id);
 		if (activate)
 		{
 			Activate();
 		}
 	}
+
+	internal static (System.Drawing.Rectangle Work, double Scale)? QaScreen;   // the tests: a screen that is made up
+
+	// The screen the pointer is on, without the bars, and its scaling.
+	internal static (System.Drawing.Rectangle Work, double Scale) UnderPointer
+	{
+		get
+		{
+			if (QaScreen is { } made)
+			{
+				return made;
+			}
+			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+			return (s, MonitorDpi.ScaleFor(s));
+		}
+	}
+
+	// Shows a window whose Left and Top were counted with the scaling k. WPF takes the two for the first screen they fit into, and where the
+	// screens have different scaling that can be another one than was meant. So the place is compared in pixels when the window has its
+	// handle and is not seen yet, and once more when it stands (Windows gives it a new size on a screen of another scaling). Where all have
+	// the same scaling it is right from the beginning, and nothing is done.
+	internal static void ShowAt(Window w, double k)
+	{
+		int x = (int)Math.Round(w.Left * k), y = (int)Math.Round(w.Top * k);
+		void Right()
+		{
+			nint h = new WindowInteropHelper(w).Handle;
+			if (h != 0 && w.WindowState == WindowState.Normal && GetWindowRect(h, out Box at) && (Math.Abs(at.Left - x) > 1 || Math.Abs(at.Top - y) > 1))
+			{
+				SetWindowPos(h, 0, x, y, 0, 0, 0x0015);   // (its size, its place among the windows and the keyboard stay as they are)
+			}
+		}
+		w.SourceInitialized += delegate { Right(); };
+		w.Show();
+		Right();
+	}
+
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+	private struct Box { public int Left, Top, Right, Bottom; }
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool GetWindowRect(nint window, out Box at);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
 	internal void Front()
 	{
@@ -416,6 +469,8 @@ internal abstract class SmallApp : Window
 
 	private Border? _card;
 
+	private bool _asks;   // it holds a question, not only a word
+
 	private DispatcherTimer? _said;
 
 	protected void Ask(string text, params (string Word, Action Act)[] answers)
@@ -442,11 +497,27 @@ internal abstract class SmallApp : Window
 		d.Children.Add(t);
 		_card!.Child = d;
 		_card.Visibility = Visibility.Visible;
+		_asks = true;
 		all[0].Focus();
+	}
+
+	// What it asked about is not there any more: the question goes, and nothing is done.
+	protected void DropAsk()
+	{
+		if (_asks && _card != null)
+		{
+			bool keys = _card.IsKeyboardFocusWithin;
+			Gone(null, EventArgs.Empty);
+			if (keys)
+			{
+				BackToWork();
+			}
+		}
 	}
 
 	protected void EndAsk()
 	{
+		_asks = false;
 		if (_card != null)
 		{
 			_card.Child = null;
@@ -462,6 +533,9 @@ internal abstract class SmallApp : Window
 	// What this window is called on the command line of a process with administrator rights, and what it should show there.
 	protected virtual (string Tool, string? Where)? AsAdmin => null;
 
+	// Something has been begun here that the new window would not have: then this one stays.
+	protected virtual bool HasWork => false;
+
 	protected void Say(string text, double seconds = 4.0)
 	{
 		if (IsOver || _card == null)
@@ -472,10 +546,16 @@ internal abstract class SmallApp : Window
 		{
 			Ask(text.TrimEnd() + " Open this window again as administrator?", ("As administrator", delegate
 			{
-				if (ToolRun.Rise(tool, where))
+				if (!ToolRun.Rise(tool, where))
 				{
-					Close();
+					return;
 				}
+				if (HasWork)
+				{
+					Say("This window stays open too: what you have begun is still here.");
+					return;
+				}
+				Close();
 			}));
 			return;
 		}
@@ -483,6 +563,7 @@ internal abstract class SmallApp : Window
 		(t.TextWrapping, t.TextTrimming) = (TextWrapping.Wrap, TextTrimming.None);
 		_card.Child = t;
 		_card.Visibility = Visibility.Visible;
+		_asks = false;
 		_said ??= new DispatcherTimer(DispatcherPriority.Background);
 		_said.Stop();
 		_said.Interval = TimeSpan.FromSeconds(seconds);
@@ -493,6 +574,7 @@ internal abstract class SmallApp : Window
 
 	private void Gone(object? sender, EventArgs e)
 	{
+		_asks = false;
 		_said?.Stop();
 		if (_card != null)
 		{

@@ -70,6 +70,9 @@ internal abstract class WidgetView
 
 	internal virtual bool OnlyWhenSeen => false;
 
+	// In front of the windows for a moment, as long as no game or film fills the screen (after a change: Owner.Order()).
+	internal virtual bool Forward => false;
+
 	// How far from the right edge the cross that closes the card stands, in the middle of its height; null: in the corner.
 	internal virtual double? CrossAt => null;
 
@@ -356,7 +359,7 @@ internal abstract class WidgetView
 		if (button != null && click != null)
 		{
 			TextBlock word = Text(button, Tone.Normal, Tone.Tiles ? Tone.Ink : Tone.Accent, Strong, HorizontalAlignment.Center);
-			s.Children.Add(Put(Press(Put(word, 14.0, 4.0, 14.0, 5.0), button, click, 14.0, Tone.Lift, tip: false), 0.0, 8.0, across: HorizontalAlignment.Center));
+			s.Children.Add(Put(Press(Put(word, 14.0, 4.0, 14.0, 5.0), button, click, Tone.Mac ? 14.0 : null, Tone.Lift, tip: false), 0.0, 8.0, across: HorizontalAlignment.Center));
 		}
 		return s;
 	}

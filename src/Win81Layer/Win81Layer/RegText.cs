@@ -113,8 +113,8 @@ internal static class RegText
 
 	internal const string NoData = "(no data)";
 
-	// What the list shows. Never longer than this, however much is stored.
-	internal static string Show(RegVal? v, int most = 400)
+	// What the list shows. Never longer than this, however much is stored. real: how much that is, when only its beginning is at hand.
+	internal static string Show(RegVal? v, int most = 400, long real = 0L)
 	{
 		if (v == null)
 		{
@@ -125,7 +125,7 @@ internal static class RegText
 		case RegVal.Sz or RegVal.Expand or RegVal.Link: return Cut(Str(v.Data), most);
 		case RegVal.Multi: return Cut(string.Join("  |  ", Lines(v.Data)), most);
 		case RegVal.Dword or RegVal.DwordBig or RegVal.Qword when Number(v) is ulong n: return "0x" + n.ToString(v.Type == RegVal.Qword ? "x16" : "x8") + "  (" + n + ")";
-		default: return v.Data.Length == 0 ? NoData : Hex(v.Data.AsSpan(0, Math.Min(v.Data.Length, most / 3))) + (v.Data.Length > most / 3 ? " …  (" + Size(v.Data.Length) + ")" : "");
+		default: return v.Data.Length == 0 ? NoData : Hex(v.Data.AsSpan(0, Math.Min(v.Data.Length, most / 3))) + (v.Data.Length > most / 3 ? " …  (" + Size(Math.Max(real, v.Data.Length)) + ")" : "");
 		}
 	}
 
@@ -200,6 +200,19 @@ internal static class RegText
 		return batch ? arg.Replace("%", "%%") : arg;
 	}
 
+	// Half of a pair of characters, which the registry takes and no command does: a script in UTF-8 and the clipboard both lose it.
+	private static bool Half(string s)
+	{
+		for (int i = 0; i < s.Length; i++)
+		{
+			if (char.IsSurrogate(s[i]) && !(char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[++i])))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// For the prompt, or for a batch file. Null: a line for cmd.exe cannot hold this.
 	internal static string? RegExe(string path, RegVal? v, bool batch = false)
 	{
@@ -216,7 +229,7 @@ internal static class RegText
 				RegVal.Sz or RegVal.Expand when text.EndsWith('\0') && text.IndexOf('\0') == text.Length - 1 => "/d " + Arg(text.TrimEnd('\0'), batch),
 				RegVal.Multi when text.EndsWith("\0\0", StringComparison.Ordinal) && Lines(v.Data) is var l && l.TrueForAll(x => x.Length > 0 && !x.Contains("\\0")) && l.Count > 0 => "/d " + Arg(string.Join("\\0", l), batch),
 				RegVal.Dword or RegVal.Qword when Number(v) is ulong n => "/d " + (n < 10UL ? n.ToString() : "0x" + n.ToString("x")),
-				RegVal.Binary or RegVal.None when v.Data.Length > 0 => "/d " + Hex(v.Data, ""),
+				RegVal.Binary when v.Data.Length > 0 => "/d " + Hex(v.Data, ""),   // (of REG_NONE it stores the letters it is given, not the bytes they stand for)
 				_ => null
 			};
 			if (data == null)
@@ -226,35 +239,69 @@ internal static class RegText
 			line = "reg add " + key + " " + (v.Name.Length == 0 ? "/ve" : "/v " + Arg(v.Name, batch)) + " /t " + TypeName(v.Type) + " " + data + " /f";
 		}
 		// (cmd takes no line of more than 8191 letters, and a break ends it)
-		return line.Length > 8000 || (v?.Name + text + path).AsSpan().IndexOfAny('\r', '\n') >= 0 ? null : line;
+		return line.Length > 8000 || (v?.Name + text + path).AsSpan().IndexOfAny('\r', '\n') >= 0 || Half(line) ? null : line;
 	}
 
-	private static string Ps(string s) => s.AsSpan().IndexOfAny("\r\n\0") < 0 ? "'" + s.Replace("'", "''").Replace("\u2018", "\u2018\u2018").Replace("\u2019", "\u2019\u2019") + "'"
-		: "\"" + s.Replace("`", "``").Replace("$", "`$").Replace("\"", "`\"").Replace("\r", "`r").Replace("\n", "`n").Replace("\0", "`0") + "\"";
+	// A text as PowerShell reads it. It takes the quotation marks of printed books for its own, all of them.
+	internal static string Ps(string s)
+	{
+		bool plain = s.AsSpan().IndexOfAny("\r\n\0") < 0;
+		StringBuilder b = new StringBuilder(plain ? "'" : "\"");
+		foreach (char c in s)
+		{
+			if (plain)
+			{
+				b.Append(c).Append(c is '\'' or (>= '\u2018' and <= '\u201B') ? c.ToString() : "");
+			}
+			else
+			{
+				b.Append(c is '`' or '$' or '"' or (>= '\u201C' and <= '\u201E') ? "`" + c : c switch { '\r' => "`r", '\n' => "`n", '\0' => "`0", _ => c.ToString() });
+			}
+		}
+		return b.Append(plain ? '\'' : '"').ToString();
+	}
 
-	// Makes the key when it is missing, then the value. Names that New-ItemProperty would take for a pattern go through .NET, and so does
-	// all of a key with a / in its name: PowerShell would make two keys of that one.
-	internal static string PowerShell(string path, RegVal? v)
+	// A key with a / in its name, as .NET has it: its root, and the path below that. PowerShell's own commands would make two keys of such a
+	// name, or find another one. Null: they can be used.
+	internal static (string Root, string Sub)? Slashed(string path)
 	{
 		int cut = path.IndexOf('\\');
-		bool slash = cut > 0 && path.Contains('/');
-		string key = slash ? "[void][Microsoft.Win32.Registry]::" + path.Substring(0, cut) switch { "HKEY_CLASSES_ROOT" => "ClassesRoot", "HKEY_LOCAL_MACHINE" => "LocalMachine", "HKEY_USERS" => "Users", "HKEY_CURRENT_CONFIG" => "CurrentConfig", _ => "CurrentUser" } + ".CreateSubKey(" + Ps(path.Substring(cut + 1)) + ")"
+		return cut > 0 && path.Contains('/') && Array.Find(Nets, n => n.Root == path.Substring(0, cut)).Net is string net ? ("[Microsoft.Win32.Registry]::" + net, path.Substring(cut + 1)) : null;
+	}
+
+	internal static readonly (string Root, string Net)[] Nets = { ("HKEY_CLASSES_ROOT", "ClassesRoot"), ("HKEY_CURRENT_USER", "CurrentUser"), ("HKEY_LOCAL_MACHINE", "LocalMachine"), ("HKEY_USERS", "Users"), ("HKEY_CURRENT_CONFIG", "CurrentConfig") };
+
+	// Makes the key when it is missing, then the value. Names that New-ItemProperty would take for a pattern go through .NET, and so does
+	// all of a key with a / in its name. Null: what is stored there cannot be written exactly so from PowerShell.
+	internal static string? PowerShell(string path, RegVal? v)
+	{
+		if (Half(path))
+		{
+			return null;
+		}
+		(string Root, string Sub)? slashed = Slashed(path);
+		string key = slashed is var (root, sub) ? "[void]" + root + ".CreateSubKey(" + Ps(sub) + ")"
 			: "$key = " + Ps("Registry::" + path) + "\r\nif (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }";
 		if (v == null)
 		{
 			return key;
 		}
-		(string kind, string data) = v.Type switch
+		// (.NET ends a text and a list of them itself, and takes only data that is of the type: anything else would become something else)
+		List<string> lines = v.Type != RegVal.Multi ? new List<string>() : v.Data.Length == 4 && Lines(v.Data).Count == 0 ? new List<string> { "" } : Lines(v.Data);
+		(string kind, string? data) = v.Type switch
 		{
-			RegVal.Sz => ("String", Ps(Str(v.Data))),
-			RegVal.Expand => ("ExpandString", Ps(Str(v.Data))),
-			RegVal.Multi => ("MultiString", "([string[]]@(" + string.Join(", ", Lines(v.Data).Select(Ps)) + "))"),
+			RegVal.Sz or RegVal.Expand when RegVal.Of(v.Name, Str(v.Data), v.Type).Same(v) => (v.Type == RegVal.Sz ? "String" : "ExpandString", Ps(Str(v.Data))),
+			RegVal.Multi when RegVal.Of(v.Name, lines).Same(v) => ("MultiString", "([string[]]@(" + string.Join(", ", lines.Select(Ps)) + "))"),
 			RegVal.Dword when Number(v) is ulong n => ("DWord", n <= int.MaxValue ? n.ToString() : "0x" + n.ToString("x8")),
 			RegVal.Qword when Number(v) is ulong n => ("QWord", n <= long.MaxValue ? n.ToString() : "0x" + n.ToString("x16")),
-			RegVal.None => ("None", "([byte[]]@(" + string.Join(",", v.Data.Select(b => "0x" + b.ToString("x2"))) + "))"),
-			_ => ("Binary", "([byte[]]@(" + string.Join(",", v.Data.Select(b => "0x" + b.ToString("x2"))) + "))")
+			RegVal.None or RegVal.Binary => (v.Type == RegVal.None ? "None" : "Binary", "([byte[]]@(" + string.Join(",", v.Data.Select(b => "0x" + b.ToString("x2"))) + "))"),
+			_ => ("", null)
 		};
-		bool plain = !slash && v.Name.Length > 0 && v.Name.AsSpan().IndexOfAny("*?[]`\\/") < 0 && !v.Name.Equals("(default)", StringComparison.OrdinalIgnoreCase) && v.Type != RegVal.None;
+		if (data == null || Half(v.Name + data))
+		{
+			return null;
+		}
+		bool plain = slashed == null && v.Name.Length > 0 && v.Name.AsSpan().IndexOfAny("*?[]`\\/") < 0 && !v.Name.Equals("(default)", StringComparison.OrdinalIgnoreCase) && v.Type != RegVal.None;
 		return plain ? key + "\r\nNew-ItemProperty -LiteralPath $key -Name " + Ps(v.Name) + " -PropertyType " + kind + " -Value " + data + " -Force | Out-Null"
 			: "[Microsoft.Win32.Registry]::SetValue(" + Ps(path) + ", " + Ps(v.Name) + ", " + data + ", '" + kind + "')";
 	}

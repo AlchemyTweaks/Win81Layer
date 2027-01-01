@@ -642,12 +642,16 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}));
 		pg.Add(DrillRow("taskbar.icons", TrayCount(), delegate { Navigate("taskbar/icons", null, push: true); }));
+		pg.Add(ToggleRow("taskbar.publicaddress", s.PublicAddress, delegate(bool on)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.PublicAddress = on; });
+		}, "Asks api.ipify.org each time the panel opens. Off: only when you click Show there."));
 		pg.Header("Windows");
 		pg.Add(ToggleRow("taskbar.snap", s.SnapLayouts, delegate(bool on)
 		{
 			SettingsStore.Update(delegate(AppSettings x) { x.SnapLayouts = on; });
 			HostApp?.ApplySnapLayouts(on);
-		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard.", secondary: "Choose places at the screen edges, or with Win+Z"));
+		}, "Drag a window to the top edge and choose its place, or to a side: the launcher then offers your other windows for the rest of the screen. Win+Z does the same with the keyboard. While this is on, the bar that Windows itself shows at the top edge is off; it comes back when you turn this off or leave the launcher.", secondary: "Choose places at the screen edges, or with Win+Z"));
 		pg.Header("Widgets");
 		pg.Add(ToggleRow("taskbar.widgets", s.DesktopWidgets, delegate(bool on)
 		{

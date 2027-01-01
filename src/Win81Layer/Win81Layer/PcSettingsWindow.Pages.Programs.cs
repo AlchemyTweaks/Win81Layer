@@ -48,6 +48,7 @@ public partial class PcSettingsWindow
 		{
 			pg.Add(ToggleRow("programs.askapp", s.AskInApp, delegate(bool v) { HubSettings.Update(x => x.AskInApp = v); }, secondary: "Otherwise the chat opens in your browser"));
 		}
+		pg.Add(ShowDrill());
 		pg.Header("Advanced");
 		pg.Add(ToolRow("programs.reg", "reg", "regedit", () => RegWindow.Open(), "Search in seconds, favourites, comparing with a file, and every change can be put back"));
 		pg.Add(ToolRow("programs.pol", "pol", "gpedit.msc", () => PolWindow.Open(), "All policies of Windows with a search, what each one writes, and a way back"));

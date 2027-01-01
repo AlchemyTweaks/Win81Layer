@@ -96,23 +96,30 @@ internal static class FileUndo
 		return null;
 	});
 
-	internal static void Copied(IReadOnlyList<string> made)
+	// joined: names of which several folders were put together. There is no way back for them, and that is said when it is asked for: without
+	// a step of its own the one before it would be undone, which nobody meant.
+	internal static void Copied(IReadOnlyList<string> made, IReadOnlyList<string>? joined = null)
 	{
-		if (made.Count > 0)
+		int all = made.Count + (joined?.Count ?? 0);
+		if (all > 0)
 		{
-			Add(made.Count == 1 ? "copy" : "copy of " + made.Count + " items", () =>
+			Add(all == 1 ? "copy" : "copy of " + all + " items", () =>
 			{
 				FileShell.RecycleNow(made.Where(There).ToArray(), false);
-				return null;
+				return Together(joined);
 			});
 		}
 	}
 
-	internal static void Moved(IReadOnlyList<(string From, string To)> moved)
+	private static string? Together(IReadOnlyList<string>? joined) => joined is not { Count: > 0 } ? null
+		: (joined.Count == 1 ? "The folders called \u201C" + joined[0] + "\u201D" : "Folders of the same name (\u201C" + joined[0] + "\u201D and " + (joined.Count - 1) + " more)") + " were put together, and that cannot be taken apart again.";
+
+	internal static void Moved(IReadOnlyList<(string From, string To)> moved, IReadOnlyList<string>? joined = null)
 	{
-		if (moved.Count > 0)
+		int all = moved.Count + (joined?.Count ?? 0);
+		if (all > 0)
 		{
-			Add(moved.Count == 1 ? "move" : "move of " + moved.Count + " items", () =>
+			Add(all == 1 ? "move" : "move of " + all + " items", () =>
 			{
 				(string From, string To)[] can = moved.Where(m => There(m.To) && !There(m.From)).ToArray();
 				foreach (string dir in can.Select(m => Path.GetDirectoryName(m.From)!).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -120,8 +127,10 @@ internal static class FileUndo
 					Directory.CreateDirectory(dir);
 				}
 				FileShell.MoveEach(can.Select(m => (m.To, m.From)).ToArray());
-				Moved(can.Where(m => There(m.From)).Select(m => (m.To, m.From)).ToArray());
-				return can.Length < moved.Count ? (moved.Count - can.Length) + " could not go back: something else is in their place, or they are gone." : null;
+				(string From, string To)[] back = can.Where(m => There(m.From)).ToArray();   // (what Windows did, not what it was asked to do)
+				Moved(back.Select(m => (m.To, m.From)).ToArray());
+				string? left = back.Length < moved.Count ? (moved.Count - back.Length) + " could not go back: something else is in their place, they are gone, or Windows did not allow it." : null;
+				return left != null && Together(joined) is string too ? left + " " + too : left ?? Together(joined);
 			});
 		}
 	}

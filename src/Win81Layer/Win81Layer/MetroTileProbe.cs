@@ -94,7 +94,7 @@ internal static class MetroTileProbe
 			Save(Render(visual), "Agenda-" + name + "-TEST-DATA.png");
 			checks["Agenda:" + name] = visual.AccessibleName.Contains(name == "SIGNED-OUT" ? "Sign in" : name == "EMPTY" ? "No upcoming" : "unavailable");
 		}
-		checks["NaftemporikiHomepageNormalized"] = NewsFeedService.NormalizeUrl("https://www.naftemporiki.gr/") == NewsFeedService.DefaultUrl;
+		checks["NaftemporikiHomepageNormalized"] = NewsFeedService.NormalizeUrl("https://www.naftemporiki.gr/") == NewsFeedService.GreekUrl;
 		checks["InvalidSchemeRejected"] = NewsFeedService.NormalizeUrl("file:///C:/Windows/win.ini") == null && NewsFeedService.NormalizeUrl("javascript:alert(1)") == null;
 		checks["PrivateAddressesRejected"] = new[] { "127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "fc00::1" }.All(a => !NewsFeedService.PublicAddress(IPAddress.Parse(a)));
 		string rss = "<rss version='2.0'><channel><title>QA</title><link>https://example.org/</link><description>QA</description><item><title>Greek Ελληνικά &amp; test</title><link>https://example.org/1</link><description>&lt;b&gt;Text&lt;/b&gt;</description></item><item><title>Duplicate</title><link>https://example.org/1</link></item><item><title>Unsafe</title><link>javascript:alert(1)</link></item></channel></rss>";
@@ -121,14 +121,14 @@ internal static class MetroTileProbe
 		Stopwatch network = Stopwatch.StartNew();
 		NewsFeedService.Feed? live = null;
 		string? providerError = null;
-		try { live = await NewsFeedService.GetAsync(NewsFeedService.DefaultUrl, force: true); }
+		try { live = await NewsFeedService.GetAsync(NewsFeedService.GreekUrl, force: true); }
 		catch (Exception ex) { providerError = ex.Message; }
 		network.Stop();
 		if (live != null)
 		{
 			Save(Render(MetroLiveTileArt.Build(LiveKind.News, TileSize.Large, DateTimeOffset.Now, news: live)), "News-Large-LIVE-DATA.png");
 			checks["LiveNaftemporikiFeed"] = live.Articles.Length > 0 && live.Title.Contains("ΝΑΥΤΕΜΠΟΡΙΚΗ", StringComparison.OrdinalIgnoreCase);
-			checks["NewsDiskCache"] = NewsFeedService.Cached(NewsFeedService.DefaultUrl)?.Articles.FirstOrDefault()?.Url == live.Articles[0].Url;
+			checks["NewsDiskCache"] = NewsFeedService.Cached(NewsFeedService.GreekUrl)?.Articles.FirstOrDefault()?.Url == live.Articles[0].Url;
 		}
 		else checks["LiveNaftemporikiFeed"] = false;
 		checks["MutableStateUnchanged"] = before.OrderBy(x => x.Key).SequenceEqual(StateHashes().OrderBy(x => x.Key));
@@ -136,7 +136,7 @@ internal static class MetroTileProbe
 		File.WriteAllText(Path.Combine(Root, "METRO-TILES-QA-LATEST.json"), JsonSerializer.Serialize(new {
 			SchemaVersion = 1, GeneratedUtc = DateTimeOffset.UtcNow, Passed = passed,
 			LauncherDllSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Win81Layer.dll")))),
-			Checks = checks, Samples = samples, Provider = new { Url = NewsFeedService.DefaultUrl, Articles = live?.Articles.Length, ElapsedMs = network.ElapsedMilliseconds, Error = providerError },
+			Checks = checks, Samples = samples, Provider = new { Url = NewsFeedService.GreekUrl, Articles = live?.Articles.Length, ElapsedMs = network.ElapsedMilliseconds, Error = providerError },
 			GoogleAccountSignedIn = GoogleAuth.IsSignedIn, AgendaRuntimeScope = "synthetic events, parser and protected cache; no real calendar request in this isolated probe",
 			BeforeState = before, AfterState = StateHashes()
 		}, new JsonSerializerOptions { WriteIndented = true }));

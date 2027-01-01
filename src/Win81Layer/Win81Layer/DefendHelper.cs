@@ -29,6 +29,9 @@ internal static class DefendHelper
 
 	private const int PatienceMs = 60000;
 
+	// What the one who tells needs on the pipe when it is not the user who made it: opening it to write asks for the two Read rights too.
+	internal const PipeAccessRights Teller = PipeAccessRights.Write | PipeAccessRights.ReadAttributes | PipeAccessRights.ReadPermissions | PipeAccessRights.Synchronize;
+
 	internal static ProcessStartInfo Line(string what, string answer, string[] paths)
 	{
 		ProcessStartInfo p = new ProcessStartInfo(ProgramFile.Here) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory };
@@ -51,7 +54,7 @@ internal static class DefendHelper
 		// (an administrator of another name may be the one who says yes)
 		PipeSecurity who = new PipeSecurity();
 		who.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
-		who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.Write | PipeAccessRights.Synchronize, AccessControlType.Allow));
+		who.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), Teller, AccessControlType.Allow));
 		using NamedPipeServerStream pipe = NamedPipeServerStreamAcl.Create(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, who);
 		using CancellationTokenSource stop = new CancellationTokenSource();
 		Task<string> heard = Hear(pipe, stop.Token);
@@ -60,9 +63,9 @@ internal static class DefendHelper
 			using Process? p = Process.Start(Line(what, name, paths));
 			if (p == null || !p.WaitForExit(PatienceMs))
 			{
-				return new DefendSaid(DefendAnswer.Silent);
+				return new DefendSaid(DefendAnswer.Silent, Heard: false);
 			}
-			return Parsed(Enum.IsDefined((DefendAnswer)p.ExitCode) ? (DefendAnswer)p.ExitCode : DefendAnswer.Silent, heard.Wait(1500) ? heard.Result : "");
+			return Parsed(Enum.IsDefined((DefendAnswer)p.ExitCode) ? (DefendAnswer)p.ExitCode : DefendAnswer.Silent, Text(heard));
 		}
 		catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
 		{
@@ -75,7 +78,19 @@ internal static class DefendHelper
 		}
 	}
 
-	private static async Task<string> Hear(NamedPipeServerStream pipe, CancellationToken stop)
+	private static string? Text(Task<string> heard)
+	{
+		try
+		{
+			return heard.Wait(1500) ? heard.Result : null;
+		}
+		catch (AggregateException)
+		{
+			return null;
+		}
+	}
+
+	internal static async Task<string> Hear(NamedPipeServerStream pipe, CancellationToken stop)
 	{
 		await pipe.WaitForConnectionAsync(stop).ConfigureAwait(false);
 		using StreamReader r = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
@@ -86,8 +101,13 @@ internal static class DefendHelper
 	internal static string Written(DefendSaid said) => string.Join("\n", new[] { "w\t" + said.Why.Replace('\r', ' ').Replace('\n', ' ') }
 		.Concat(said.List == null ? Array.Empty<string>() : said.List.Select(p => "l\t" + p).Prepend("l")).Concat((said.Had ?? Array.Empty<string>()).Select(p => "h\t" + p)));
 
-	internal static DefendSaid Parsed(DefendAnswer answer, string text)
+	// text: null or empty when it did not arrive. The answer itself came with the exit code.
+	internal static DefendSaid Parsed(DefendAnswer answer, string? text)
 	{
+		if (string.IsNullOrEmpty(text))
+		{
+			return new DefendSaid(answer, Heard: false);
+		}
 		string[] lines = text.Split('\n');
 		string[] Of(string what) => lines.Where(l => l.StartsWith(what, StringComparison.Ordinal)).Select(l => l.Substring(what.Length)).ToArray();
 		return new DefendSaid(answer, Of("w\t").FirstOrDefault() ?? "", lines.Contains("l") ? Of("l\t") : null, Of("h\t"));
@@ -119,7 +139,7 @@ internal static class DefendHelper
 
 	internal static bool Named(string name) => name.Length == Pipe.Length + 32 && name.StartsWith(Pipe, StringComparison.Ordinal) && name.Skip(Pipe.Length).All(char.IsAsciiHexDigitLower);
 
-	private static void Tell(string name, DefendSaid said)
+	internal static void Tell(string name, DefendSaid said)
 	{
 		try
 		{

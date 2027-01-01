@@ -286,7 +286,7 @@ internal sealed partial class SvcWindow
 				p.Children.Add(Quiet("Windows stops it when " + string.Join(", or when ", m.Stoppers) + "."));
 			}
 		}
-		if (one ? _before.TryGetValue(all[0].S.Name, out ServiceTable.Starts was) : false)
+		if (one ? _before.TryGetValue(all[0].S.Book, out ServiceTable.Starts was) : false)
 		{
 			p.Children.Add(Back("Changed here. Before: " + WordOf(ServiceTable.StartWords[(int)was]).ToLowerInvariant() + ".", delegate { Starts(all, was); }, "Put back how it started"));
 		}
@@ -430,7 +430,7 @@ internal sealed partial class SvcWindow
 		int needed = all.Count(r => r.Needed), others = all.Count(r => !r.S.OfWindows);
 		if (needed > 0)
 		{
-			p.Children.Add(Warned(needed == all.Count ? "Windows needs all of them." : "Windows needs " + Names(all.Where(r => r.Needed).Select(r => r.S.Title).ToList(), 4) + ".", SvcArt.Mood.Half, 0xEA18));
+			p.Children.Add(Warned(needed == all.Count && !all.Any(r => ServiceTable.Wireless(r.S)) ? "Windows needs all of them." : Cares(all.Where(r => r.Needed), static r => r.S.Title), SvcArt.Mood.Half, 0xEA18));
 		}
 		if (all.Any(r => SvcCare.Left(r.S) == null))
 		{

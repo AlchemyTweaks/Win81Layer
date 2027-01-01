@@ -81,8 +81,12 @@ internal static partial class DesktopWallpaperApi
 			return true;
 		}
 
+		// Something that happens while a picture is being set.
+		internal Action? Meanwhile;
+
 		public void SetWallpaper(string? monitorId, string wallpaper)
 		{
+			Meanwhile?.Invoke();
 			if (wallpaper.Length == 0 ? !TakesNone : !File.Exists(wallpaper))
 			{
 				throw new FileNotFoundException("no such picture");

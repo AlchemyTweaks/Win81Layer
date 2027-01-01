@@ -37,7 +37,7 @@ internal sealed partial class RegWindow
 			TaskbarContextMenu.Leaf("Search in it…", 0xE721, delegate { _query.Here = true; Show("search"); }), TaskbarContextMenu.Sub("Compare", compare.ToArray()), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Leaf("Who may change it", 0xE72E, delegate { Show("rights"); }), TaskbarContextMenu.Leaf("Export…", ExportKey), TaskbarContextMenu.Leaf("Import…", AskImport), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Sub("Copy", TaskbarContextMenu.Leaf("Name", delegate { CopyText(RegKeys.NameOf(p)); }), TaskbarContextMenu.Leaf("Address", delegate { CopyText(p); }), TaskbarContextMenu.Leaf("Short address", delegate { CopyText(RegKeys.Short(p)); }),
-				TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { if (RegText.RegExe(p, null) is string line) { CopyText(line); } else { Say("A line for reg.exe cannot hold this name. The command for PowerShell can."); } }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyText(RegText.PowerShell(p, null)); })),
+				TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { CopyKeyAs(p, powerShell: false); }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyKeyAs(p, powerShell: true); })),
 			TaskbarContextMenu.Leaf(_places.Rows.Contains(p) ? "Remove from the favourites" : "Add to the favourites", 0xE734, delegate { Favourite(p); }));
 	}
 
@@ -141,15 +141,11 @@ internal sealed partial class RegWindow
 			CopyText(b.Append("\r\n").ToString());
 			return;
 		}
-		if (how == "ps")
-		{
-			CopyText(string.Join("\r\n", all.Select(v => RegText.PowerShell(_path, v))));
-			return;
-		}
-		List<string?> lines = all.ConvertAll(v => RegText.RegExe(_path, v));
+		bool powerShell = how == "ps";
+		List<string?> lines = all.ConvertAll(v => powerShell ? RegText.PowerShell(_path, v) : RegText.RegExe(_path, v));
 		if (lines.Contains(null))
 		{
-			Say("A line for reg.exe cannot hold " + (all.Count == 1 ? "this data" : "the data of all of them") + ". The command for PowerShell can.", 7.0);
+			Say((powerShell ? "A command for PowerShell" : "A line for reg.exe") + " cannot hold " + (all.Count == 1 ? "this data" : "the data of all of them") + "." + Elsewhere(_path, all, powerShell), 7.0);
 			lines.RemoveAll(l => l == null);
 		}
 		if (lines.Count > 0)
@@ -157,6 +153,22 @@ internal sealed partial class RegWindow
 			CopyText(string.Join("\r\n", lines));
 		}
 	}
+
+	private void CopyKeyAs(string path, bool powerShell)
+	{
+		if ((powerShell ? RegText.PowerShell(path, null) : RegText.RegExe(path, null)) is string line)
+		{
+			CopyText(line);
+		}
+		else
+		{
+			Say((powerShell ? "A command for PowerShell" : "A line for reg.exe") + " cannot hold this name." + Elsewhere(path, new List<RegVal>(), powerShell));
+		}
+	}
+
+	// What can hold that which such a command cannot. (A text in a .reg file always ends at its first zero, as Windows has it.)
+	private static string Elsewhere(string path, List<RegVal> all, bool powerShell) => !powerShell && RegText.PowerShell(path, null) != null && all.TrueForAll(v => RegText.PowerShell(path, v) != null) ? " The command for PowerShell can."
+		: all.TrueForAll(v => v.Type != RegVal.Sz || RegVal.Of(v.Name, RegText.Str(v.Data)).Same(v)) ? " A .reg file can." : "";
 
 	// ----- changing a value
 
@@ -170,11 +182,15 @@ internal sealed partial class RegWindow
 
 		internal RegVal Now = Unset;
 
+		internal RegVal First = Unset;   // what the page began with
+
 		internal bool Key;            // a new key
 
 		internal bool Default;        // the value without a name gets its data: there is no name to ask for
 
 		internal bool Bad;            // what stands in the field is no number
+
+		internal bool Typed => Bad || Old == null && !Default && Name.Length > 0 || !First.Same(Now);
 	}
 
 	private Draft? _draft;
@@ -192,12 +208,14 @@ internal sealed partial class RegWindow
 			return;
 		}
 		_draft = new Draft { Path = _path, Name = v.Name, Old = v == Unset ? null : v, Default = v.Name.Length == 0, Now = v == Unset ? RegVal.Of("", "") : v };
+		_draft.First = _draft.Now;
 		Show("edit");
 	}
 
 	internal void NewValue(uint type)
 	{
 		_draft = new Draft { Path = _path, Now = RegText.As(RegVal.Of("", ""), type) };
+		_draft.First = _draft.Now;
 		Show("edit");
 	}
 
@@ -430,7 +448,7 @@ internal sealed partial class RegWindow
 				{
 					Show("");
 					Go(at);
-				});
+				}, d);
 			});
 			return;
 		}
@@ -459,7 +477,7 @@ internal sealed partial class RegWindow
 				_want = d.Name;
 				Load(again: true);
 				_list.Keys.Focus();
-			});
+			}, d);
 		});
 	}
 
@@ -512,9 +530,9 @@ internal sealed partial class RegWindow
 	internal void RenameKey(string to)
 	{
 		string path = _path;
-		if (to.Length == 0 || to.Contains('\\'))
+		if (RegMove.Named(to) is string wrong)
 		{
-			Say("The name of a key cannot be empty and cannot have a \\ in it.");
+			Say(wrong);
 			return;
 		}
 		if (!RegKeys.Fixed(path))
@@ -554,7 +572,7 @@ internal sealed partial class RegWindow
 		{
 			List<string> unread = new List<string>();
 			RegBranch? b = RegKeys.Branch(path, unread, out int e);
-			return (e, unread, link: b != null && RegKeys.HoldsLink(b), size: b?.Size() ?? default);
+			return (e, unread, link: b != null && RegKeys.HoldsLink(b), size: b?.Size() ?? default, back: RegKeys.Refused(path, null, b) == null);
 		}, r =>
 		{
 			if (r.e != 0)
@@ -574,7 +592,7 @@ internal sealed partial class RegWindow
 			}
 			bool large = r.size.Bytes > LargeBranch;
 			string holds = r.size.Keys + r.size.Values == 0 ? "It is empty." : "It holds " + RegText.Many(r.size.Keys, "key", "keys") + " and " + RegText.Many(r.size.Values, "value", "values") + (large ? ", " + RegText.Size(r.size.Bytes) : "") + ".";
-			Ask("Delete the key \"" + name + "\"? " + holds + (large ? " A .reg file of it is written first." : "") + " Undo brings it back." + (RegKeys.Warning(path) is string w ? " " + w : ""), ("Delete", delegate
+			Ask("Delete the key \"" + name + "\"? " + holds + (large ? " A .reg file of it is written first." : "") + (r.back ? " Undo brings it back." : " You may not make keys in the one above it, so with your rights Undo does not bring it back.") + (RegKeys.Warning(path) is string w ? " " + w : ""), ("Delete", delegate
 			{
 				if (!large)
 				{
@@ -640,15 +658,59 @@ internal sealed partial class RegWindow
 		}
 	}
 
+	private int _writing;   // how many files are being written at this moment
+
+	private bool _leaving;
+
+	internal static ManualResetEventSlim? QaHold;   // a test holds the writing up with it
+
+	internal static bool? QaAlone;
+
+	// Nobody would be told that the file is not there. And as administrator this process ends with its window, in the middle of it.
+	protected override bool MayClose()
+	{
+		if (Naming)
+		{
+			// (before the old key begins to go that is at once)
+			_goings.ForEach(g => g.Cancel());
+			(_leaving, _unread) = (true, false);
+			Say("A key is just getting its new name. The window closes when that is done.");
+			return false;
+		}
+		if (_goings.Count > 0 && (QaAlone ?? ToolRun.On))
+		{
+			// (a key would be left half deleted, or half put back)
+			(_leaving, _unread) = (true, false);
+			Say("The registry is just being changed. The window closes when that is done.");
+			return false;
+		}
+		if (Volatile.Read(ref _writing) == 0)
+		{
+			return true;
+		}
+		if (!_leaving)
+		{
+			Ask("A file is still being written. It would not be kept.", ("Close anyway", delegate
+			{
+				_leaving = true;
+				_closed.Cancel();
+				Close();   // (when it has ended meanwhile. Otherwise its end closes the window, and nothing of it is left behind)
+			}));
+		}
+		return false;
+	}
+
 	// The ending of the name says what is written.
 	internal void Export(string path, string file, List<RegVal>? only = null)
 	{
+		Interlocked.Increment(ref _writing);
 		Off(() =>
 		{
 			List<string> unread = new List<string>();
 			int left = 0, e = 0;
 			try
 			{
+				QaHold?.Wait(5000);
 				if (Path.GetExtension(file).ToLowerInvariant() is var kind && kind is ".ps1" or ".cmd" or ".bat")
 				{
 					e = RegFile.Script(path, file, kind == ".ps1", only, unread, out left, _closed.Token);
@@ -659,16 +721,28 @@ internal sealed partial class RegWindow
 				}
 				else
 				{
-					File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + path + "]\r\n" + string.Concat(only.Select(RegFile.Line)) + "\r\n", new UnicodeEncoding(false, true));
+					File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + path + "]\r\n" + string.Concat(only.Select(RegFile.Line)) + "\r\n", RegFile.Plain);
 				}
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
 				return (e, unread, left, wrong: ex.Message);
 			}
+			finally
+			{
+				Interlocked.Decrement(ref _writing);
+			}
 			return (e, unread, left, wrong: "");
-		}, r => Say(r.wrong.Length > 0 ? "Nothing was written: " + r.wrong : r.e != 0 ? "Nothing was written: " + RegKeys.Why(r.e) + "." : Path.GetFileName(file) + " is written." + (r.unread.Count > 0 ? " " + RegText.Many(r.unread.Count, "key", "keys") + " could not be read with your rights and " + (r.unread.Count == 1 ? "is" : "are") + " not in it." : "")
-			+ (r.left > 0 ? " " + RegText.Many(r.left, "value does", "values do") + " not fit into such commands and " + (r.left == 1 ? "is" : "are") + " only named in it. A .reg file or PowerShell can hold " + (r.left == 1 ? "it." : "them.") : ""), r.unread.Count > 0 || r.left > 0 || r.wrong.Length > 0 ? 9.0 : 4.0));
+		}, r =>
+		{
+			if (_leaving)
+			{
+				Close();
+				return;
+			}
+			Say(r.wrong.Length > 0 ? "Nothing was written: " + r.wrong : r.e != 0 ? "Nothing was written: " + RegKeys.Why(r.e) + "." : Path.GetFileName(file) + " is written." + (r.unread.Count > 0 ? " " + RegText.Many(r.unread.Count, "key", "keys") + " could not be read with your rights and " + (r.unread.Count == 1 ? "is" : "are") + " not in it." : "")
+				+ (r.left > 0 ? " " + RegText.Many(r.left, "value does", "values do") + " not fit into such commands and " + (r.left == 1 ? "is" : "are") + " only named in it. A .reg file can hold " + (r.left == 1 ? "it." : "them.") : ""), r.unread.Count > 0 || r.left > 0 || r.wrong.Length > 0 ? 9.0 : 4.0);
+		});
 	}
 
 	private void AskImport()
@@ -688,7 +762,9 @@ internal sealed partial class RegWindow
 	internal void ShowImport(string file) => Off(() =>
 	{
 		RegFile.Read_ r = RegFile.Load(file);
-		return new Coming(file, r, r.IsReg ? RegDiff.Preview(r.Wishes, RegJournal.Plan(r.Wishes)) : new List<RegOther>());
+		List<RegFile.Wish> placed = new List<RegFile.Wish>();
+		List<RegStep> steps = r.IsReg ? RegJournal.Plan(r.Wishes, placed) : new List<RegStep>();
+		return new Coming(file, r, RegDiff.Preview(placed, steps));
 	}, c =>
 	{
 		if (!c.Read.IsReg)

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Win81Layer;
 
@@ -13,6 +14,8 @@ namespace Win81Layer;
 internal static class PutAllBack
 {
 	internal const string Switch = "--put-all-back";
+
+	private const int DefenderMs = 20000;
 
 	internal static bool Run(string report)
 	{
@@ -46,6 +49,7 @@ internal static class PutAllBack
 		Step("icons", () => { SystemIcons81.Restore(); return ""; });
 		Step("colours of windows", () => DesktopComposition.PutColoursBack() ? "Windows' own" : "never changed");
 		Step("title bars of other programs", () => OtherFrames.PutBack() is int n and > 0 ? n + " windows as Windows has them" : "never changed");
+		Step("bar of arrangements at the top", () => { bool had = SnapNative.Changed; SnapNative.Follow(false); return SnapNative.Changed ? throw new InvalidOperationException("the setting of Windows could not be written") : had ? "Windows' own" : "never changed"; });
 		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });
 		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
@@ -66,7 +70,6 @@ internal static class PutAllBack
 		Step("Notes in the place of Notepad", () => { bool had = OwnNotepad.IsSet; return OwnNotepad.PutBack() ? had ? "Windows' own" : "never changed" : throw new InvalidOperationException("administrator rights are needed"); });
 		Step("Notepad and calculator of other programs", () => { bool had = OwnOutside.IsSet; OwnOutside.Forget(); return had ? "Windows' own" : "never changed"; });
 		Step("for programs of the administrator", ElevatedToo.Remove);
-		Step("left out of Defender's checks", Defend.PutBack);
 		Step("start with Windows", () =>
 		{
 			Autostart.SetEnabled(false);
@@ -84,9 +87,22 @@ internal static class PutAllBack
 				said.Add("note  " + Path.GetFileName(file) + ": " + ex.Message);
 			}
 		}
+		Step("left out of Defender's checks", () => Defender(DefenderMs));   // (last: it may be waited for)
+		AppsKept.Write();   // (what is no longer noted: this process ends before that is written by itself)
 		said.Insert(0, good ? "everything is back" : "not everything is back");
 		File.WriteAllLines(report, said);
 		return good;
+	}
+
+	// Not waited for without an end: Defender may not answer at all, and the report has to be written.
+	internal static string Defender(int ms)
+	{
+		if (Defend.Ours.Length + Defend.Maybe.Length == 0)
+		{
+			return "never changed";
+		}
+		Task<string> asked = Task.Run(Defend.PutBack);
+		return Task.WaitAny(new Task[] { asked }, ms) == 0 ? asked.GetAwaiter().GetResult() : throw new InvalidOperationException("Defender does not answer: " + string.Join(", ", Defend.Ours.Concat(Defend.Maybe)));
 	}
 
 	// What the steps would change of the user's own choices.

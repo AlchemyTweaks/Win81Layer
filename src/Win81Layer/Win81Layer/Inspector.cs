@@ -196,7 +196,7 @@ internal static class Inspector
 
 	private static unsafe void Surroundings(uint pid)
 	{
-		nint h = OpenProcess(0x0410u, false, pid);   // ask and read
+		nint h = Guard(pid) ? 0 : OpenProcess(0x0410u, false, pid);   // ask and read
 		if (h == 0)
 		{
 			return;
@@ -386,6 +386,9 @@ internal static class Inspector
 		}
 	}
 
+	// The antivirus refuses to be looked into, and writes down who tried.
+	private static bool Guard(uint pid) => SlipstreamEase.Guard(Path.GetFileNameWithoutExtension(ProcessPaths.Ask(pid) ?? ""));
+
 	private static readonly Dictionary<uint, string> Programs = new Dictionary<uint, string>();
 
 	private static string Who(uint pid)
@@ -399,7 +402,7 @@ internal static class Inspector
 
 	private static unsafe void Handles(uint pid)
 	{
-		nint h = OpenProcess(0x0440u, false, pid);   // ask, and borrow handles
+		nint h = Guard(pid) ? 0 : OpenProcess(0x0440u, false, pid);   // ask, and borrow handles
 		if (h == 0)
 		{
 			Say("!", "Windows does not let this program be looked into.");
@@ -501,7 +504,7 @@ internal static class Inspector
 				}
 				if (!open.TryGetValue(pid, out nint h))
 				{
-					open[pid] = h = OpenProcess(0x0040u, false, pid);
+					open[pid] = h = Guard(pid) ? 0 : OpenProcess(0x0040u, false, pid);
 				}
 				if (h != 0 && DuplicateHandle(h, (nint)value, GetCurrentProcess(), out nint mine, 0u, false, 2u))
 				{

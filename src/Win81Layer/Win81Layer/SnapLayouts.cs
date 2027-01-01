@@ -44,7 +44,9 @@ internal sealed class SnapLayouts : IDisposable
 
 	private bool _far;
 
-	private bool _held;   // known to be held by its title bar and not by an edge
+	private bool _held;   // held by its title bar and not by an edge, as far as is known
+
+	private bool _edge, _sure;   // it was asked and said "an edge"; the window itself has shown that it is being moved
 
 	private SnapBar? _bar;
 
@@ -62,6 +64,8 @@ internal sealed class SnapLayouts : IDisposable
 		_poll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15.0) };
 		_poll.Tick += delegate { Follow(); };
 	}
+
+	internal bool Running => _hook != IntPtr.Zero;
 
 	internal void Start()
 	{
@@ -128,7 +132,7 @@ internal sealed class SnapLayouts : IDisposable
 			return;
 		}
 		_moving = hwnd;
-		_sizing = _held = false;
+		_sizing = _held = _edge = _sure = false;
 		Point at = _from = Cursor();
 		_far = false;
 		_began = Environment.TickCount64;
@@ -136,10 +140,12 @@ internal sealed class SnapLayouts : IDisposable
 		_poll.Start();
 		if (IsZoomed(hwnd))
 		{
-			_held = true;
+			_held = _sure = true;
 			return;   // a maximized window has no edge to pull; taken by its top it would answer like one once it is smaller
 		}
-		// an edge is being pulled, not the window: asked off this thread, the answer comes long before the pointer is anywhere
+		// An edge may be pulled and not the window: asked off this thread. The answer is about where the pointer is by now, and a window pulled up
+		// quickly has it on its upper edge already; so what the window does next decides (Follow). Where it stands still until it is let
+		// go (an outline is dragged) the pointer tells: Windows gives it arrows with two ends while an edge is pulled.
 		Task.Run(delegate
 		{
 			nint where = SendMessageTimeout(hwnd, 0x84u, IntPtr.Zero, (nint)((at.Y << 16) | (at.X & 0xFFFF)), 2u, 150u, out nint hit) == IntPtr.Zero ? 0 : hit;
@@ -148,12 +154,13 @@ internal sealed class SnapLayouts : IDisposable
 			{
 				_ui.BeginInvoke((Action)delegate
 				{
-					if (_moving != hwnd)
+					if (_moving != hwnd || _sure)
 					{
 						return;
 					}
-					_held = !edge;
-					if (edge)
+					_edge = edge && !(_outlineOnly && !TwoEnded());
+					_held = !_edge;
+					if (_edge && _outlineOnly)
 					{
 						_sizing = true;
 						EndDrag();
@@ -197,7 +204,7 @@ internal sealed class SnapLayouts : IDisposable
 
 	internal void QaBegin(nint hwnd, bool outline = false)
 	{
-		_held = false;
+		_held = _edge = _sure = false;
 		_outlineOnly = outline;
 		_far = true;
 		_moving = hwnd;
@@ -224,7 +231,41 @@ internal sealed class SnapLayouts : IDisposable
 		{
 			return;   // the end event is on its way
 		}
+		if (!_sure && !_outlineOnly)
+		{
+			bool? moves = FrameOf(_moving, out Rectangle now) ? Moves(_before, now) : null;
+			if (moves == false)
+			{
+				_sizing = true;
+				EndDrag();
+				return;
+			}
+			if (moves == true)
+			{
+				_held = _sure = true;
+			}
+			else if (_edge)
+			{
+				return;   // not a pixel yet
+			}
+		}
 		Track(Cursor());
+	}
+
+	// The pointer is one of Windows' four arrows with two ends (the same four whatever pictures the pointers have).
+	private static bool TwoEnded()
+	{
+		CURSORINFO c = new CURSORINFO { Size = Marshal.SizeOf<CURSORINFO>() };
+		return GetCursorInfo(ref c) && c.Cursor != IntPtr.Zero && Enumerable.Range(32642, 4).Any(id => LoadCursorW(IntPtr.Zero, id) == c.Cursor);
+	}
+
+	// A window that is moved takes two opposite sides along (also when it gets its own size back on the way); pulled by an edge or a corner
+	// it keeps one of each two. Null: nothing has happened yet.
+	internal static bool? Moves(Rectangle was, Rectangle now)
+	{
+		static bool Off(int a, int b) => Math.Abs(a - b) > 2;
+		bool l = Off(was.Left, now.Left), r = Off(was.Right, now.Right), t = Off(was.Top, now.Top), b = Off(was.Bottom, now.Bottom);
+		return l && r || t && b ? true : l || r || t || b ? false : null;
 	}
 
 	// One step of the drag (also driven by the look test).
@@ -257,7 +298,7 @@ internal sealed class SnapLayouts : IDisposable
 		if (!up)
 		{
 			// Windows brings its own in the first moments of a drag
-			if (QaArea == null && (Environment.TickCount64 - _began < 150 || NativeChoiceIsUp(60)))
+			if (QaArea == null && (Environment.TickCount64 - _began < 150 || (!SnapNative.Silent && NativeChoiceIsUp(60))))
 			{
 				return;   // Windows shows its own today
 			}
@@ -722,6 +763,12 @@ internal sealed class SnapLayouts : IDisposable
 	[DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint h);
 
 	[DllImport("user32.dll")] private static extern short GetAsyncKeyState(int k);
+
+	[StructLayout(LayoutKind.Sequential)] private struct CURSORINFO { public int Size, Flags; public nint Cursor; public int X, Y; }
+
+	[DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO c);
+
+	[DllImport("user32.dll")] private static extern nint LoadCursorW(nint inst, nint name);
 
 	[DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint h, int n);
 

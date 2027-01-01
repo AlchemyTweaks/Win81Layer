@@ -18,9 +18,11 @@ internal static class SvcDiagnostics
 	{
 		internal sealed class One
 		{
-			internal string Name = "", Title = "", About = "", Path = "", Company = "";
+			internal string Name = "", Title = "", About = "", Path = "", Company = "", Template = "";
 
 			internal int State = 1, Takes, Start = 2;   // Start as in ServiceTable.StartWords
+
+			internal int Made;   // of a copy that somebody got at the sign-in: how it starts itself, whatever becomes of the one it was made from (that is Start)
 
 			internal uint Pid, Exit;
 
@@ -66,7 +68,7 @@ internal static class SvcDiagnostics
 		{
 			lock (All)
 			{
-				return All.Where(o => o.Driver == drivers).Select(o => new ServiceTable.Service(o.Name, o.Title, o.State, o.Pid, o.Start < 0 ? "With Windows" : ServiceTable.StartWords[o.Start], "", o.Path, o.About, o.Takes, o.Driver, o.Company, o.Path.Split(" /")[0].Split(" -")[0].Trim('"'))).ToList();
+				return All.Where(o => o.Driver == drivers).Select(o => new ServiceTable.Service(o.Name, o.Title, o.State, o.Pid, o.Start < 0 ? "With Windows" : ServiceTable.StartWords[o.Start], "", o.Path, o.About, o.Takes, o.Driver, o.Company, o.Path.Split(" /")[0].Split(" -")[0].Trim('"'), false, o.Template)).ToList();
 			}
 		}
 
@@ -100,7 +102,7 @@ internal static class SvcDiagnostics
 			{
 				return 5;
 			}
-			if (o.Start == 3)
+			if ((o.Template.Length > 0 ? o.Made : o.Start) == 3)
 			{
 				return 1058;
 			}
@@ -158,9 +160,9 @@ internal static class SvcDiagnostics
 			}
 			lock (All)
 			{
-				if (!Was.TryAdd(o.Name, (Starts)o.Start) && Was[o.Name] == to)
+				if (!Was.TryAdd(s.Book, (Starts)o.Start) && Was[s.Book] == to)
 				{
-					Was.Remove(o.Name);
+					Was.Remove(s.Book);
 				}
 				o.Start = (int)to;
 			}
@@ -197,7 +199,10 @@ internal static class SvcDiagnostics
 		Real(t);
 		Lists(t);
 		Book(t);
+		Starting(t);
+		Hands(t);
 		Window(t);
+		Each(t);
 		Actual(t);
 		if (!t.More.Contains("quick"))
 		{
@@ -283,6 +288,172 @@ internal static class SvcDiagnostics
 		t.Check("its line, there and back", SvcRecovery.Of(odd.Line)?.Line == odd.Line && SvcRecovery.Of("x") == null && SvcRecovery.Of("1|2|3|4|5") == null);
 	}
 
+	// ----- what is written down before a start is changed: a Windows that is only made up, and the list in memory
+
+	private static void Starting(AppsDiagnostics.Test t)
+	{
+		static ServiceTable.Service One(string name, string template = "") => new ServiceTable.Service(name, name, 1, 0u, ServiceTable.StartWords[(int)Starts.Automatic], "", "", "", 0, Template: template);
+		static string Text(AutoDiagnostics.Memory m, string name) => m.Files.TryGetValue(name, out byte[]? b) ? System.Text.Encoding.UTF8.GetString(b) : "";
+		Dictionary<string, Starts> windows = new Dictionary<string, Starts> { ["NwOne"] = Starts.Automatic, ["NwTwo"] = Starts.Later, ["NwMail"] = Starts.ByHand };
+		AutoDiagnostics.Memory kept = new AutoDiagnostics.Memory();
+		string then = "";   // what was written down at the moment of the change
+		int puts = 0;
+		(ServiceTable.QaKept, ServiceTable.QaWindows) = (kept, (name => ServiceTable.StartWords[(int)windows[name]], (name, to) =>
+		{
+			(then, puts) = (Text(kept, "services.txt"), puts + 1);
+			windows[name] = to;
+			return null;
+		}));
+		try
+		{
+			string? w = ServiceTable.SetStart(One("NwOne"), Starts.Off);
+			t.Check("how it started is written down before it is changed", w == null && then.Contains("NwOne|Automatic") && windows["NwOne"] == Starts.Off && ServiceTable.Before()["NwOne"] == Starts.Automatic, w ?? then);
+			w = ServiceTable.SetStart(One("NwMail_4f2a1", "NwMail"), Starts.Off);
+			t.Check("of a copy that each user has it is the one they are made from", w == null && windows["NwMail"] == Starts.Off && ServiceTable.Before()["NwMail"] == Starts.ByHand && ServiceTable.Before().Count == 2, w ?? Text(kept, "services.txt"));
+
+			// The power went while the list was written: it has its length and nothing in it.
+			byte[] zeros = new byte[kept.Files["services.txt"].Length];
+			kept.Files["services.txt"] = zeros;
+			puts = 0;
+			w = ServiceTable.SetStart(One("NwTwo"), Starts.Off);
+			string[] names = kept.Files.Keys.ToArray();
+			t.Check("a damaged list is no empty one: nothing is changed and it is put aside", w != null && w.Contains("damaged") && puts == 0 && windows["NwTwo"] == Starts.Later && names.Length == 1 && names[0].StartsWith("damaged ", StringComparison.Ordinal) && kept.Files[names[0]].SequenceEqual(zeros), (w ?? "done") + " | " + string.Join(", ", names));
+			w = ServiceTable.SetStart(One("NwTwo"), Starts.Off);
+			t.Check("and the next try begins a new one", w == null && windows["NwTwo"] == Starts.Off && ServiceTable.Before().Count == 1 && ServiceTable.Before()["NwTwo"] == Starts.Later && kept.Files.Count == 2, w ?? Text(kept, "services.txt"));
+			w = ServiceTable.SetStart(One("NwTwo"), Starts.Later);
+			t.Check("as it was leaves nothing to remember", w == null && windows["NwTwo"] == Starts.Later && ServiceTable.Before().Count == 0);
+
+			// The list of everybody and the own one of before.
+			kept.Files.Clear();
+			kept.Files["services.txt"] = System.Text.Encoding.UTF8.GetBytes("NwOne|Automatic\r\nNwTwo|ByHand\r\n");
+			kept.Places = (_, _) => AutoShared.Everyone;
+			ServiceTable.SetStart(One("NwTwo"), Starts.Off);
+			w = ServiceTable.SetStart(One("NwMail_4f2a1", "NwMail"), Starts.Automatic);
+			Dictionary<string, Starts> both = ServiceTable.Before();
+			t.Check("what is changed now goes where every account finds it, and the older list still counts", w == null && both.Count == 3 && both["NwOne"] == Starts.Automatic && both["NwTwo"] == Starts.ByHand && Text(kept, AutoShared.Everyone + "services.txt") == "NwMail|Off\r\n", Text(kept, AutoShared.Everyone + "services.txt"));
+			kept.Full = true;
+			puts = 0;
+			windows["NwNew"] = Starts.Automatic;
+			w = ServiceTable.SetStart(One("NwNew"), Starts.Off);
+			t.Check("what cannot be written down is not changed", puts == 0 && w != null, w ?? "done");
+		}
+		catch (KeyNotFoundException ex)
+		{
+			t.Check("the made up Windows knows them all", false, ex.Message);
+		}
+		finally
+		{
+			(ServiceTable.QaKept, ServiceTable.QaWindows) = (null, null);
+		}
+		int through = AutoShared.QaThrough;
+		Fake f = new Fake();
+		SvcRecovery was = f.Recovery("Spooler")!;
+		SvcBook.Set(f, "Spooler", was.With(0, SvcRecovery.Nothing));
+		string text = System.IO.File.ReadAllText(SvcBook.QaFile!);
+		bool refused = false;
+		try { SvcBook.Parsed(new string('\0', text.Length)); } catch (InvalidDataException) { refused = true; }
+		t.Check("the list of what is done on a failure is written through to the disk, and a damaged one is no empty one", AutoShared.QaThrough == through + 1 && SvcBook.Parsed(text)["Spooler"].Line == was.Line && SvcBook.Parsed("").Count == 0 && refused, text.Trim());
+		SvcBook.Set(f, "Spooler", was);
+	}
+
+	// ----- the drivers that this PC cannot do without
+
+	private static void Hands(AppsDiagnostics.Test t)
+	{
+		static ServiceTable.Service Driver(string name, Starts start, bool filter = false) => new ServiceTable.Service(name, name, 4, 0u, ServiceTable.StartWords[(int)start], "", "", "", 1, true, "", "", filter);
+		t.Check("what a Bluetooth keyboard goes through is held or asked about, unless it is off", new[] { "HidBth", "mshidumdf", "WUDFRd" }.All(n => SvcCare.Left(Driver(n, Starts.ByHand)) != null && SvcCare.Left(Driver(n, Starts.Off)) == null)
+			&& new[] { "BTHUSB", "BTHPORT", "BthEnum", "BthLEEnum" }.All(n => SvcCare.Left(Driver(n, Starts.ByHand)) == null && SvcCare.Of(Driver(n, Starts.ByHand)) == SvcCare.Keyboard() && SvcCare.Of(Driver(n, Starts.Off)) == null));
+		t.Check("keyboard, mouse and USB are left alone here too, unless they are off", new[] { "kbdclass", "i8042prt", "mouclass", "HidUsb", "USBXHCI", "USBHUB3", "mpsdrv" }.All(n => SvcCare.Left(Driver(n, Starts.ByHand)) != null && SvcCare.Left(Driver(n, Starts.Off)) == null) && SvcCare.Left(Driver("nwkeys", Starts.ByHand, filter: true)) != null && SvcCare.Left(Driver("nwkeys", Starts.Off, filter: true)) == null && SvcCare.Left(Driver("nwkeys", Starts.ByHand)) == null);
+
+		ServiceTable.Forget();
+		int asked = ServiceTable.QaFilters;
+		List<ServiceTable.Service> services = ServiceTable.Read(), drivers = ServiceTable.Read(true);
+		int once = ServiceTable.QaFilters - asked;
+		ServiceTable.Read(true);
+		string[] filters = drivers.Where(d => d.Filter).Select(d => d.Name + (d.Start == "With Windows" ? "" : " (" + d.Start.ToLowerInvariant() + ")")).ToArray();
+		t.Check("the filters of this PC, looked up once", once == 1 && ServiceTable.QaFilters == asked + 1 && filters.Length > 2 && drivers.First(d => d.Name.Equals("kbdclass", StringComparison.OrdinalIgnoreCase)) is { Filter: true } k && ServiceTable.Fixed(k) != null && services.All(s => !s.Filter), string.Join(", ", filters) + "; left alone: " + drivers.Count(d => SvcCare.Left(d) != null) + " of " + drivers.Count);
+
+		using Microsoft.Win32.RegistryKey book = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services")!;
+		ServiceTable.Service[] each = services.Where(s => s.Template.Length > 0).ToArray();
+		static int Number(string start) => start == "With Windows" ? 0 : Array.IndexOf(ServiceTable.StartWords, start) switch { 0 or 1 => 2, 2 => 3, 3 => 4, _ => -1 };
+		string[] wrong = each.Where(s => { using Microsoft.Win32.RegistryKey? k = book.OpenSubKey(s.Template); return !s.Name.StartsWith(s.Template + "_", StringComparison.OrdinalIgnoreCase) || k?.GetValue("Start") is not int n || n != Number(s.Start); }).Select(s => s.Name + " " + s.Start).ToArray();
+		t.Check("the copies that each user has show how the one they are made from starts", each.Length > 3 && wrong.Length == 0, each.Length + " of them: " + string.Join(", ", each.Select(s => s.Template)) + (wrong.Length > 0 ? " | " + string.Join(", ", wrong) : ""));
+	}
+
+	// ----- the window over a service that each user has a copy of
+
+	private static void Each(AppsDiagnostics.Test t)
+	{
+		Fake f = new Fake();
+		f.All.Add(new Fake.One { Name = "NwMail_4f2a1", Template = "NwMail", Title = "Northwind Mail_4f2a1", State = 4, Start = 0, About = "Mail for the one who is signed in.", Company = "Northwind", Path = "\"C:\\Program Files\\Northwind\\mail.exe\"", Takes = 1, Pid = 4444u });
+		SvcWindow w = t.Show(new SvcWindow(host: f), 1100.0, 700.0);
+		t.Until(() => w.QaNames.Count == 15);
+		w.Reveal("NwMail_4f2a1");
+		t.Until(() => w.QaShown == "NwMail_4f2a1");
+		w.QaStarts("NwMail_4f2a1", Starts.Off);
+		t.Until(() => w.QaParts["Changed here"] == 1);
+		t.Check("it is known by the one it is made from, and says when it counts", f.Was.Keys.SequenceEqual(new[] { "NwMail" }) && w.QaParts["Changed here"] == 1 && w.QaCard.Contains("until the next sign-in"), string.Join(", ", f.Was.Keys) + " " + w.QaCard);
+
+		// Until then it goes by how it was made, and is ordered about like any other.
+		Fake.One copy = f.Of("NwMail_4f2a1");
+		f.Did.Clear();
+		w.Orders(SvcOrder.Restart);
+		bool again = t.Until(() => f.Did.Count == 2 && w.QaState(copy.Name) == "Running" && w.QaCard.Contains("started again"), 3000);
+		w.Orders(SvcOrder.Stop);
+		t.Until(() => w.QaState(copy.Name) == "Stopped" && w.QaCard.Contains("is stopped"), 3000);
+		w.Orders(SvcOrder.Start);
+		bool on = t.Until(() => w.QaState(copy.Name) == "Running" && w.QaCard.Contains("is started"), 3000);
+		t.Check("the copy of this sign-in is started and restarted without a question, and the \"off\" stays", again && on && f.Did.SequenceEqual(new[] { "stop NwMail_4f2a1", "start NwMail_4f2a1", "stop NwMail_4f2a1", "start NwMail_4f2a1" }) && copy.Start == 3 && f.Was["NwMail"] == Starts.Automatic, string.Join(", ", f.Did) + " | " + w.QaCard);
+
+		// The one of the next sign-in is made off: Windows refuses, and nothing is changed for that.
+		(copy.Made, copy.State, copy.Takes, copy.Pid) = (3, 1, 0, 0u);
+		f.Did.Clear();
+		w.Look(anew: true);
+		t.Until(() => w.QaState(copy.Name) == "Stopped", 3000);
+		w.Orders(SvcOrder.Start);
+		bool told = t.Until(() => w.QaCard.Contains("was not started"), 3000);
+		t.Check("one that was made off says when it can be started", told && w.QaCard.Contains("Choose how it starts, and after the next sign-in") && f.Did.Count == 0 && copy.Start == 3, w.QaCard);
+		w.QaPutBack("NwMail_4f2a1");
+		t.Check("and put back", t.Until(() => w.QaParts["Changed here"] == 0 && f.Was.Count == 0 && w.QaCard.Contains("as it was before"), 3000), w.QaCard);
+		w.Orders(SvcOrder.Start);
+		t.Until(() => w.QaCard.Contains("was not started"), 3000);
+		t.Check("and does not send round in a circle once that is done", w.QaCard.Contains("was changed since") && !w.QaCard.Contains("Choose") && copy.Start == 0, w.QaCard);
+		ServiceTable.Service one = new ServiceTable.Service("a_1", "a", 1, 0u, ServiceTable.StartWords[3], "", "", "", 0);
+		t.Check("the key Start of the other page goes by the same", !one.CanStart && (one with { Template = "a" }).CanStart && (one with { Start = "By hand" }).CanStart && !(one with { Template = "a", State = 4 }).CanStart);
+
+		// Bluetooth: somebody can want it off, and somebody else has nothing but a keyboard that hangs on it.
+		f.All.Add(new Fake.One { Name = "BTHUSB", Title = "Bluetooth Radio USB Driver", State = 4, Company = "Microsoft Corporation", Path = @"C:\Windows\System32\drivers\bthusb.sys", Driver = true });
+		f.All.Add(new Fake.One { Name = "WUDFRd", Title = "User-mode Driver Framework Reflector", State = 4, Company = "Microsoft Corporation", Path = @"C:\Windows\System32\drivers\wudfrd.sys", Driver = true });
+		w.Show(drivers: true);
+		t.Until(() => w.QaNames.Count == 4, 3000);
+		w.Reveal("BTHUSB");
+		t.Until(() => w.QaShown == "BTHUSB", 3000);
+		bool says = w.QaPage.Contains(SvcCare.Keyboard());
+		w.QaStarts("BTHUSB", Starts.Off);
+		bool asks = t.Until(() => w.QaCard.Contains(SvcCare.Keyboard()), 3000) && f.Of("BTHUSB").Start == 2;
+		string card = w.QaCard;
+		if (!t.More.Contains("quick"))
+		{
+			t.Rest(60);
+			t.Save(t.Shot(w), "bluetooth");
+		}
+		w.QaAnswer("Switch off");
+		t.Check("Bluetooth is switched off after a question about the keyboard", says && asks && t.Until(() => f.Of("BTHUSB").Start == 3, 3000), card);
+		t.Until(() => w.QaCard.Contains("\" is off"), 3000);   // (it says so a moment later, and would do it over what is said next)
+		w.QaStarts("WUDFRd", Starts.Off);
+		t.Rest(50);
+		t.Check("what every keyboard of that kind goes through is not", f.Of("WUDFRd").Start == 2 && w.QaCard.Contains("Keyboard, mouse or USB"), w.QaCard);
+		t.Until(() => w.QaStart("BTHUSB") == "Off", 3000);
+		w.QaPutBack("BTHUSB");
+		t.Until(() => w.QaStart("BTHUSB") == "By hand", 3000);
+		w.QaPick("BTHUSB", "WUDFRd");
+		t.Until(() => w.QaPage.Contains("2 drivers"), 3000);
+		t.Check("and of several it says which", w.QaPage.Contains("Windows needs User-mode Driver Framework Reflector. " + SvcCare.Keyboard("Bluetooth Radio USB Driver")), string.Join(" | ", w.QaPage.Take(8)));
+		w.Show(drivers: false);   // (the next window opens with what this one showed last)
+		w.Close();
+		t.Rest(50);
+	}
+
 	// ----- the window over services that do not exist
 
 	private static void Window(AppsDiagnostics.Test t)
@@ -340,6 +511,7 @@ internal static class SvcDiagnostics
 		w.QaPutBack("ContosoUpdate");
 		t.Until(() => w.QaStart("ContosoUpdate") == "Automatic" && w.QaParts["Changed here"] == 0);
 		t.Check("put back", f.Of("ContosoUpdate").Start == 0 && f.Was.Count == 0);
+		t.Until(() => w.QaCard.Contains("as it was before"));   // (it says so a moment later, and would do it over what is said next)
 		w.QaStarts("Themes", Starts.Off);
 		t.Until(() => w.QaCard.Length > 0 && w.QaCard.Contains("Themes"));
 		t.Check("one of Windows is asked about", w.QaCard.Contains("part of Windows") && f.Of("Themes").Start == 0, w.QaCard);
@@ -398,6 +570,8 @@ internal static class SvcDiagnostics
 
 		// quiet
 		w.Live(false);
+		GC.Collect();
+		GC.WaitForPendingFinalizers();   // (the text boxes of the pages shown before say goodbye when they are collected: that is not this window at rest)
 		t.Rest(400);
 		(double rest, string what) = QuietCount.During(300, 2500);
 		t.Check("nothing moves while it rests", rest < 3.0, $"{rest:0.0} a second {what}");

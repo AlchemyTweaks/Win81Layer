@@ -130,6 +130,25 @@ internal sealed class SeekQuery : IDisposable
 		Go(Root);
 	}
 
+	// After a search: patterns that took too long with too many names, said once.
+	internal void Tell()
+	{
+		void Go(SeekTest? t)
+		{
+			if (t is Rule { Gave: true } && !Trouble.Contains(TooLong))
+			{
+				Trouble.Insert(0, TooLong);
+			}
+			foreach (SeekTest p in t?.Parts ?? Array.Empty<SeekTest>())
+			{
+				Go(p);
+			}
+		}
+		Go(Root);
+	}
+
+	internal const string TooLong = "This pattern takes too long, so not all names were looked at";
+
 	// Beside what was typed: a group and a drive chosen at the side.
 	internal void Also(SeekTest t)
 	{
@@ -139,6 +158,8 @@ internal sealed class SeekQuery : IDisposable
 	// ----- reading it
 
 	internal static DateTime? QaNow;
+
+	internal static bool QaUsual;   // the tests: patterns as they were before, to compare how long they take
 
 	internal static SeekQuery Of(string text)
 	{
@@ -414,12 +435,25 @@ internal sealed class SeekQuery : IDisposable
 			}
 			try
 			{
-				return new Rule(s, new Regex(s, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50.0)));
+				return new Rule(s, Made(s));
 			}
 			catch (ArgumentException ex)
 			{
 				return Missing("This pattern has a mistake" + (ex is RegexParseException at ? " near place " + (at.Offset + 1) : "") + ": " + s);
 			}
+		}
+
+		// One that takes each letter of a name once, so that no pattern can keep it busy for ever. Looking ahead, looking back and \1 are not
+		// possible with it: those get the usual kind, with a limit for each name.
+		private static Regex Made(string s)
+		{
+			const RegexOptions Plain = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+			if (!QaUsual)
+			{
+				try { return new Regex(s, Plain | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(50.0)); }
+				catch (NotSupportedException) { }
+			}
+			return new Regex(s, Plain, TimeSpan.FromMilliseconds(50.0));
 		}
 
 		private SeekTest? Endings(string s)
@@ -724,6 +758,12 @@ internal sealed class SeekQuery : IDisposable
 
 		internal Rule(string pattern, Regex rule) => (_rule, Piece) = (rule, Plain(pattern));
 
+		private const int Enough = 20;   // so many names that it did not come to an end with, and it is given up
+
+		private int _late;
+
+		internal bool Gave => System.Threading.Volatile.Read(ref _late) >= Enough;
+
 		internal override int Cost => 200;
 
 		// The longest run of plain letters that the pattern cannot do without. null when that is not plain to see.
@@ -770,6 +810,10 @@ internal sealed class SeekQuery : IDisposable
 		[SkipLocalsInit]
 		internal override unsafe bool Is(ref SeekEntry e)
 		{
+			if (_late >= Enough)
+			{
+				return false;
+			}
 			byte* t = e.Raw(out int n);
 			char* c = stackalloc char[1024];
 			int m = Encoding.UTF8.GetChars(t, Math.Min(n, 1000), c, 1024);
@@ -779,6 +823,7 @@ internal sealed class SeekQuery : IDisposable
 			}
 			catch (RegexMatchTimeoutException)
 			{
+				System.Threading.Interlocked.Increment(ref _late);
 				return false;   // (a pattern that never comes to an end with this name)
 			}
 		}
@@ -812,7 +857,8 @@ internal sealed class SeekQuery : IDisposable
 
 	private sealed class Large(long from, long to) : SeekTest
 	{
-		internal override bool Is(ref SeekEntry e) => !e.Folder && e.Fact.Size is long s && s >= from && s < to;
+		// (without size and date: they are not known, which is not the same as nothing in it)
+		internal override bool Is(ref SeekEntry e) => !e.Folder && e.Fact is var f && (f.Size != 0L || f.When != 0u) && f.Size >= from && f.Size < to;
 	}
 
 	private sealed class When(uint from, uint to) : SeekTest
@@ -883,7 +929,7 @@ internal sealed class SeekQuery : IDisposable
 		{
 			if (!e.Folder)
 			{
-				return e.Fact.Size == 0L;
+				return e.Fact is { Size: 0L, When: not 0u };   // (no date: it is not known)
 			}
 			return (e.At < 0 || ((byte*)_has[e.Drive.No].P)[e.At] == 0) && !_items.Contains((e.Drive.No, e.Item?.Rec ?? e.Drive.Names.Rec[e.At]));
 		}

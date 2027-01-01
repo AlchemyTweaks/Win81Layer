@@ -450,10 +450,13 @@ internal sealed class WidgetWindow : Window
 			{
 				View.Refresh();
 				Late = false;
+				(_far, _looks) = (0L, 0);
 			}
 			else
 			{
+				Due = Covered(now, View.Next(now), !Late);
 				Late = true;
+				return;
 			}
 			Due = View.Next(now);
 			if (idle && Due != long.MaxValue && Due - now < 10000)
@@ -466,6 +469,19 @@ internal sealed class WidgetWindow : Window
 			Logger.Log("Widgets: " + Kind.Id + ": " + ex.Message);
 			Due = now + 60000;
 		}
+	}
+
+	// When a covered card is looked at next, and how many looks soon after each other are left.
+	private long _far;
+
+	private int _looks;
+
+	// A covered card shows nothing, so it is not woken for what it would show: twice a minute at most. Before that time it is only asked
+	// (Widgets.Uncovered) when a window has just gone or got smaller; it may still lie there while it fades, so two more looks follow soon.
+	private long Covered(long now, long next, bool asked)
+	{
+		_looks = _looks > 0 ? _looks - 1 : asked && now + 50 < _far ? 2 : 0;
+		return _looks > 0 ? now + (_looks == 2 ? 700 : 2000) : _far = next == long.MaxValue ? next : Math.Max(next, now + 30000);
 	}
 
 	// ----- place
@@ -616,7 +632,7 @@ internal sealed class WidgetWindow : Window
 
 	// ----- order
 
-	private bool InFront => Widgets.Raised || (Item.Front && !Widgets.IsFull(Item));
+	internal bool InFront => Widgets.Raised || ((Item.Front || View.Forward) && !Widgets.IsFull(Item));
 
 	internal void Order()
 	{
@@ -643,7 +659,13 @@ internal sealed class WidgetWindow : Window
 	// Whether any of it can be seen: the middle and near the corners.
 	internal bool Seen()
 	{
-		nint own = Handle;
+		// (asked while the card is still being built: it is about to come. Handle would make the window here, before it
+		// knows that it never takes the focus and draws without the graphics card)
+		nint own = new WindowInteropHelper(this).Handle;
+		if (own == 0)
+		{
+			return true;
+		}
 		int dx = _at.Width / 5, dy = _at.Height / 5;
 		return Hit(_at.X + _at.Width / 2, _at.Y + _at.Height / 2) || Hit(_at.X + dx, _at.Y + dy) || Hit(_at.Right - dx, _at.Y + dy) || Hit(_at.X + dx, _at.Bottom - dy) || Hit(_at.Right - dx, _at.Bottom - dy);
 
@@ -777,18 +799,23 @@ internal sealed class WidgetWindow : Window
 
 	protected override void OnDragOver(DragEventArgs e)
 	{
-		e.Effects = View.Takes(e.Data) ? DragDropEffects.Link | (e.AllowedEffects & DragDropEffects.Copy) : DragDropEffects.None;
+		e.Effects = Answer(View.Takes(e.Data), e.AllowedEffects);
 		e.Handled = true;
 	}
 
 	protected override void OnDrop(DragEventArgs e)
 	{
+		// (said before anything else: what is not said counts as everything the source allows, and after "moved" it may delete its own)
+		e.Effects = Answer(View.Takes(e.Data), e.AllowedEffects);
 		e.Handled = true;
-		if (View.Takes(e.Data))
+		if (e.Effects != DragDropEffects.None)
 		{
 			View.Take(e.Data);
 		}
 	}
+
+	// What a card says to something that is dropped on it. It only remembers where the thing is: nothing is ever moved here.
+	internal static DragDropEffects Answer(bool takes, DragDropEffects allowed) => !takes ? DragDropEffects.None : (allowed & DragDropEffects.Link) != 0 ? DragDropEffects.Link : allowed & DragDropEffects.Copy;
 
 	// ----- what comes over the mouse
 

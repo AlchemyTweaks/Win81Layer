@@ -368,6 +368,8 @@ internal static partial class SeasonalDiagnostics
 		Rule("habits-in-start", learnOk, learn);
 		(bool placesOk, string places) = SnapDiagnostics.Places();
 		Rule("snap-places", placesOk, places);
+		(bool nativeSnapOk, string nativeSnap) = SnapDiagnostics.Native();
+		Rule("snap-native-bar", nativeSnapOk, nativeSnap);
 		(bool snapOk, string snap) = SnapDiagnostics.Windows();
 		Rule("snap-windows", snapOk, snap);
 		SnapDiagnostics.Pictures(outDir);

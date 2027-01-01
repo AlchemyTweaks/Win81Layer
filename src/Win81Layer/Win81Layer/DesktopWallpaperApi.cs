@@ -278,6 +278,20 @@ internal static partial class DesktopWallpaperApi
 	}
 
 	// The screens Windows lists: those connected, and one that is not but has a picture of its own assigned (its place is empty then).
+	// (a screen with a picture of its own stays in Windows' list while it is not connected; then it has no place)
+	private static bool Connected(IDesktopWallpaper dw, string id)
+	{
+		try
+		{
+			RECT r = dw.GetMonitorRECT(id);
+			return r.Right > r.Left;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
 	private static List<string> AttachedMonitors(IDesktopWallpaper dw)
 	{
 		List<string> ids = new List<string>();
@@ -581,11 +595,12 @@ internal static partial class DesktopWallpaperApi
 	// picked outside the launcher in the meantime is kept. Returns restored | kept-user | partial | failed:reason.
 	public static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs) => RestoreIfOurs(snap, isOurs, out _);
 
-	// "waiting": Windows did not take the picture of a screen that is not connected.
-	internal static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs, out bool waiting)
+	// "waiting": the screens that are not connected and still wait for their picture, because Windows did not take it now or because
+	// they will come back with one of ours.
+	internal static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs, out List<string> waiting)
 	{
 		GuardWrites();
-		waiting = false;
+		List<string> wait = waiting = new List<string>();
 		int restored = 0;
 		int kept = 0;
 		bool others = false;          // another screen shows a picture of the user's own: nothing may go to every screen
@@ -608,7 +623,25 @@ internal static partial class DesktopWallpaperApi
 					// With ours on every screen the first picture goes to all of them: a screen that is not here and has none of its own shows
 					// the common one when it comes back, and that would still be ours. Then each gets its own where that is another.
 					bool common = false;
-					if (!allSolid && File.Exists(firstPath) && attached.Count > 0 && attached.All(id => isOurs(SafeGet(dw, id))))
+					Dictionary<string, string> had = attached.ToDictionary(id => id, id => SafeGet(dw, id), StringComparer.OrdinalIgnoreCase);
+					// One that is not connected now: Windows keeps a picture for it too and shows it when it comes back.
+					List<MonitorWallpaper> away = snap.Monitors.Where(m => !m.Older && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)).ToList();
+					bool Away(MonitorWallpaper m)
+					{
+						try
+						{
+							dw.SetWallpaper(m.MonitorId, string.IsNullOrEmpty(m.Path) ? OneColour(snap.BackgroundColor) : m.Usable);
+							return true;
+						}
+						catch (Exception ex)
+						{
+							Logger.Log("Desktop picture: Windows takes none for a screen that is not connected: " + ex.Message);
+							return false;
+						}
+					}
+					// (first they: if one of them does not get its own, the picture for all would cover ours on it, and with that the sign that it still waits)
+					if (!allSolid && File.Exists(firstPath) && attached.Count > 0 && had.Values.All(isOurs)
+						&& away.Concat(snap.Monitors.Where(m => attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase) && !Connected(dw, m.MonitorId))).ToList().TrueForAll(m => Away(m)))
 					{
 						ours.AddRange(attached);
 						try
@@ -662,22 +695,36 @@ internal static partial class DesktopWallpaperApi
 							}
 							catch (Exception ex)
 							{
-								failed = ex.Message;   // (a picture that is gone: the other screens still get theirs)
+								// (a picture that is gone: the other screens still get theirs, and this one shows ours again, so that the next try finds it)
+								if (Connected(dw, id))
+								{
+									failed = ex.Message;
+								}
+								else
+								{
+									wait.Add(id);
+								}
+								if (common)
+								{
+									try
+									{
+										dw.SetWallpaper(id, had[id]);
+									}
+									catch (Exception again)
+									{
+										Logger.Log("Desktop picture: nor does it show ours again: " + again.Message);
+									}
+								}
 							}
 						}
 					}
-					// One that is not connected now: Windows keeps a picture for it too and shows it when it comes back.
-					foreach (MonitorWallpaper away in snap.Monitors.Where(m => anyOurs && !allSolid && !m.Older && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)))
+					if (anyOurs && !allSolid)
 					{
-						try
+						wait.AddRange(away.Where(m => !Away(m)).Select(m => m.MonitorId));
+						// (one whose picture may be out of date shows the common one when it comes back; where there is none it shows ours)
+						if (!common)
 						{
-							dw.SetWallpaper(away.MonitorId, string.IsNullOrEmpty(away.Path) ? OneColour(snap.BackgroundColor) : away.Usable);
-							Logger.Log("Desktop picture: a screen that is not connected has its own again");
-						}
-						catch (Exception ex)
-						{
-							waiting = true;
-							Logger.Log("Desktop picture: Windows takes none for a screen that is not connected: " + ex.Message);
+							wait.AddRange(snap.Monitors.Where(m => m.Older && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)).Select(m => m.MonitorId));
 						}
 					}
 					if (restored > 0 || (allSolid && anyOurs))

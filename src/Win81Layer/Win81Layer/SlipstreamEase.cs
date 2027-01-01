@@ -28,11 +28,15 @@ internal static class SlipstreamEase
 		"lghub", "logi", "lcore", "razer", "rz", "synapse", "corsair", "icue", "cue", "hyperx", "ngenuity", "wooting", "roccat", "glorious", "pulsar", "armoury", "asus", "msicenter", "dragoncenter", "vantage", "lenovo", "ds4windows", "dualsense", "rewasd", "xpadder", "joytokey", "autohotkey", "interception", "x360ce", "vigem", "tobii", "trackir", "opentrack", "simhub",
 		"vrserver", "vrmonitor", "vrcompositor", "oculus", "ovr", "virtualdesktop", "alvr", "sunshine", "parsec", "moonlight", "losslessscaling",
 		"exitlag", "gearup", "noping", "mudfish", "wtfast", "wireguard", "openvpn", "nordvpn", "protonvpn", "expressvpn", "tailscale", "zerotier", "cloudflare",
-		"ccsvc", "sepm", "smc", "msmp", "mpdefender", "avp", "avg", "avast", "mbam", "ekrn", "bdservice", "sophos",
 		"win81", "hone"
 	};
 
-	internal static bool Kept(string stem) => Keep.Any(k => stem.StartsWith(k, StringComparison.OrdinalIgnoreCase));
+	// Security programs. They also note down everyone who asks to look into them, so nothing here ever asks.
+	private static readonly string[] Guards = { "ccsvc", "sepm", "sepwsc", "smc", "msmp", "mpdefender", "securityhealth", "avp", "avg", "avast", "mbam", "ekrn", "bdservice", "sophos" };
+
+	internal static bool Kept(string stem) => Keep.Any(k => stem.StartsWith(k, StringComparison.OrdinalIgnoreCase)) || Guard(stem);
+
+	internal static bool Guard(string stem) => Guards.Any(k => stem.StartsWith(k, StringComparison.OrdinalIgnoreCase));
 
 	// Which of the running programs step back for this game. path: where a program lies (null: Windows does not say, so it is
 	// left alone). loud: programs that play or record sound now.

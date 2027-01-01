@@ -290,6 +290,11 @@ internal sealed partial class PhotosWindow
 		if (_stage.Sheet is PhotosSheet s)
 		{
 			_stage.Put(s, QuartersOf(s.Path), again: true);
+			if (_film?.Shown is { } runs)
+			{
+				_stage.PutFilm(runs);   // (it goes on: only what is around it is new)
+			}
+			_stage.Settle();
 		}
 	}
 

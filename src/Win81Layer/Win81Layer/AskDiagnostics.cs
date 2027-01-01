@@ -21,7 +21,13 @@ internal static class AskDiagnostics
 	{
 		internal readonly List<string> Opened = new List<string>();
 
-		internal bool App, Busy;
+		// (Held: the clipboard can not be read. Deaf: so many times nothing can be brought back. Gone: the assistant's own program does
+		// not open. Slow: reading takes until this is set.)
+		internal bool App, Busy, Held, Gone, Part;
+
+		internal int Deaf;
+
+		internal System.Threading.ManualResetEventSlim? Slow;
 
 		internal int Longest = AskWho.LinkMost;
 
@@ -38,17 +44,25 @@ internal static class AskDiagnostics
 
 		public int Most(bool inApp) => inApp ? AskWho.ShellMost : Longest;
 
-		public void Open(string link, bool inApp) => Opened.Add((inApp ? "app " : "web ") + link);
+		public void Open(string link, bool inApp, Action? failed = null)
+		{
+			Opened.Add((inApp ? "app " : "web ") + link);
+			if (inApp && Gone)
+			{
+				failed?.Invoke();
+			}
+		}
 
 		public AskKept Keep()
 		{
 			Reads++;
+			Slow?.Wait(8000);
 			List<(uint, byte[])> all = new List<(uint, byte[])>();
 			if (!Secret && !Odd && On.Length > 0)
 			{
 				all.Add((13, Encoding.Unicode.GetBytes(On)));
 			}
-			return new AskKept(all, Odd, Secret);
+			return new AskKept(Held ? new List<(uint, byte[])>() : all, Odd, Secret, Held, Part);
 		}
 
 		public uint Put(string? words, string[]? files)
@@ -61,9 +75,9 @@ internal static class AskDiagnostics
 			return ++Number;
 		}
 
-		public bool GiveBack(AskKept kept, uint still)
+		public bool GiveBack(AskKept kept, uint still, int patienceMs = AskDesk.PatienceMs)
 		{
-			if (Number != still || kept.Empty)
+			if (Number != still || kept.Empty || Deaf-- > 0)
 			{
 				return false;
 			}
@@ -80,9 +94,11 @@ internal static class AskDiagnostics
 		Desk desk = new Desk();
 		AskDesk.Qa = desk;
 		AppSettings s = SettingsStore.DiagnosticsOverride!;
+		AskWait.AgainMs = 20;
 		try
 		{
 			Plans(t);
+			Kept(t);
 			Menus(t, s);
 			Windows_(t, desk, s);
 			Rest(t, desk, s);
@@ -91,6 +107,8 @@ internal static class AskDiagnostics
 		finally
 		{
 			AskDesk.Qa = null;
+			AskWait.AgainMs = 2000;
+			(AskSend.Exists, AskSend.QaTell) = (File.Exists, null);
 			(s.AskWho, s.AskInApp) = ("", true);
 		}
 	}
@@ -138,6 +156,33 @@ internal static class AskDiagnostics
 		t.Check("the beginning of a long text", AskAssistant.Beginning("  a \r\n\r\n\tb  ") == "a b" && AskAssistant.Beginning(new string('x', 1000000)).Length == 401 && AskAssistant.Beginning("") == "");
 	}
 
+	// What is kept of a clipboard, with made-up ones: the real one is never read in a test.
+	private static void Kept(AppsDiagnostics.Test t)
+	{
+		byte[] four = new byte[4], one = { 1, 0, 0, 0 };
+		uint Kind(string name) => AskDesk.KindOf(name);
+		AskKept Of(Func<bool>? late, params (uint Kind, string Name)[] there) => AskDesk.Taken(there, k => k == Kind("CanIncludeInClipboardHistory") ? one : k == 13 ? Encoding.Unicode.GetBytes("text\0") : four, late ?? (() => false));
+		(uint, string) N(string name) => (Kind(name), name);
+		t.Check("nothing on it: nothing to keep", Of(null) is { Empty: true, Lost: false, Busy: false });
+		AskKept k = Of(null, (13, ""), N("HTML Format"), N("DataObject"), N("Ole Private Data"));
+		t.Check("text and its form are kept, without a warning about OLE's own kinds", k is { All.Count: 2, Lost: false, Part: false } && AskWait.Former(k) == "Done brings back what you had copied before.");
+		k = Of(null, N("Shell IDList Array"), N("Preferred DropEffect"), N("FileGroupDescriptorW"), N("FileContents"), N("CanIncludeInClipboardHistory"));
+		t.Check("only side marks (a file in a ZIP file): said to be lost, and never written back", k is { Empty: true, Lost: true } && AskWait.Former(k).Contains("could not be kept"), AskWait.Former(k));
+		k = Of(null, (15, ""), N("Preferred DropEffect"), N("FileContents"), N("FileNameW"));
+		t.Check("files of the disk are kept whole", k is { All.Count: 3, Lost: false, Part: false });
+		k = Of(null, N("Biff12"), N("XML Spreadsheet"), N("HTML Format"), (13, ""), (8, ""), (17, ""));
+		t.Check("cells: kept as text and a picture, and said so", k is { All.Count: 3, Lost: false, Part: true } && AskWait.Former(k).EndsWith("but only as text or a picture.", StringComparison.Ordinal), AskWait.Former(k));
+		t.Check("a mail with a file: the same", Of(null, (13, ""), N("FileContents")).Part);
+		int asked = 0;
+		k = Of(() => ++asked > 2, (13, ""), N("HTML Format"), N("Rich Text Format"), N("PNG"));
+		t.Check("a program that takes long for each kind: no more is asked, and nothing half is kept", k is { Empty: true, Lost: true } && asked == 3);
+		AskLaid laid = AskLaid.Of(13, Encoding.Unicode.GetBytes("words\0"));
+		t.Check("our own words are known again, also when Windows rounds up, and others are not taken for them", laid.Is(Encoding.Unicode.GetBytes("words\0\0\0")) && !laid.Is(Encoding.Unicode.GetBytes("wordz\0")) && !laid.Is(Encoding.Unicode.GetBytes("words and more\0")) && !laid.Is(four) && !laid.Is(null));
+		t.Check("a program that is registered but gone does not count", AskView.Runs("\"" + Path.Combine(Environment.SystemDirectory, "notepad.exe") + "\" \"%1\"") && !AskView.Runs("\"C:\\Nowhere\\Claude.exe\" \"%1\"") && !AskView.Runs("") && !AskView.Runs(null));
+		System.ComponentModel.Win32Exception no = new System.ComponentModel.Win32Exception(2, "An error occurred trying to start process 'claude://claude.ai/new?q=my%20secret'");
+		t.Check("the log gets the kind of an error and not its words", WebOpen.Kind(no) == "error 2" && WebOpen.Kind(new IOException("my secret")) == "IOException");
+	}
+
 	private static MenuItem[] Rows(ItemsControl m) => m.Items.OfType<MenuItem>().Where(r => r.Visibility == Visibility.Visible).ToArray();
 
 	private static int Asks(ItemsControl m) => Rows(m).Count(r => r.Header is string h && h.StartsWith("Ask ", StringComparison.Ordinal));
@@ -172,6 +217,7 @@ internal static class AskDiagnostics
 				editor.Select(5, 5);
 				page = notes.QaMenus()[4];
 				t.Check("notepad: words are picked", Asks(page) == 1);
+				t.Check("notepad: a word that is being put together keeps its keys", RunDiagnostics.Takes(notes, editor.TextArea, Key.F3, ime: false) && !RunDiagnostics.Takes(notes, editor.TextArea, Key.F3, ime: true));
 				editor.Text = "";
 			}
 			else
@@ -201,6 +247,11 @@ internal static class AskDiagnostics
 		w.QaType("Why?");
 		t.Check("it says what will happen", w.QaSays == "Opens ChatGPT in the browser with this in it.", w.QaSays);
 		t.Check("nothing happens before Enter", desk.Opened.Count == 0 && desk.Reads == 0);
+		TextBox line = PcSettingsWindow.Descendants<TextBox>(w).First();
+		t.Check("Enter and Esc of an input method pass through: nothing opens, nothing closes", !RunDiagnostics.Takes(w, line, Key.Enter, ime: true) && !RunDiagnostics.Takes(w, line, Key.Escape, ime: true) && !w.IsOver && desk.Opened.Count == 0);
+		AskWindow name = t.Show(new AskWindow("Rename", "", "OK", "Cancel", "New name", "holiday.jpg", 7, kind: StyleKind.Mac, glass: false));
+		line = PcSettingsWindow.Descendants<TextBox>(name).First();
+		t.Check("... and in every question with a line to type", !RunDiagnostics.Takes(name, line, Key.Enter, ime: true) && !RunDiagnostics.Takes(name, line, Key.Escape, ime: true) && !name.IsOver && RunDiagnostics.Takes(name, line, Key.Escape, ime: false) && name.IsOver && !name.Yes);
 		w.QaKey(Key.Escape);
 		t.Check("Esc: nothing at all", w.IsOver && desk.Opened.Count == 0 && desk.On == "what I had copied");
 		w = Ask(t, "chatgpt", "some words");
@@ -215,7 +266,7 @@ internal static class AskDiagnostics
 		Away(t);
 		t.Check("its place: lower right, above the bar", AskCard.Place(new System.Drawing.Rectangle(0, 0, 1920, 1040), 1.0, 372.0, 130.0) == (1532.0, 894.0) && AskCard.Place(new System.Drawing.Rectangle(1920, 0, 3840, 2080), 2.0, 372.0, 130.0) == (2492.0, 894.0));
 		AskCard.Shown!.QaPress("Done");
-		t.Check("Done: what was copied before is back", t.Until(() => desk.On == "what I had copied") && AskCard.Shown == null && !AskWait.QaWaits);
+		t.Check("Done: what was copied before is back", t.Until(() => desk.On == "what I had copied" && !AskWait.QaWaits) && AskCard.Shown == null);
 
 		w = Ask(t, "gemini", "first");
 		w.QaGo();
@@ -226,6 +277,56 @@ internal static class AskDiagnostics
 		t.Check("a second one before the first was pasted: one card", t.Until(() => AskCard.Shown != null && AskCard.Shown != one) && desk.On == "second");
 		AskCard.Shown!.QaTimeOver();
 		t.Check("... and what was there at the very beginning comes back, also by itself", t.Until(() => desk.On == "what I had copied"), desk.On);
+
+		// the clipboard is held by another program at the wrong moment
+		w = Ask(t, "gemini", "first");
+		w.QaGo();
+		t.Until(() => AskCard.Shown != null);
+		desk.Deaf = 3;
+		AskCard.Shown!.QaPress("Done");
+		t.Check("busy at Done: tried again until it is back", t.Until(() => desk.On == "what I had copied" && !AskWait.QaWaits), desk.On);
+		desk.Deaf = 0;
+		w = Ask(t, "gemini", "first");
+		w.QaGo();
+		t.Until(() => AskCard.Shown != null);
+		one = AskCard.Shown!;
+		desk.Busy = true;
+		w = Ask(t, "gemini", "second");
+		w.QaGo();
+		t.Check("busy at a second question: said, and the first card still stands", t.Until(() => w.QaCard.Length > 0) && AskCard.Shown == one && desk.On == "first", w.QaCard);
+		desk.Busy = false;
+		w.QaGo();
+		t.Until(() => w.IsOver && AskCard.Shown != null && AskCard.Shown != one);
+		AskCard.Shown!.QaPress("Done");
+		t.Check("... then it works, and Done brings back what was there before both", t.Until(() => desk.On == "what I had copied"), desk.On);
+		(desk.Held, desk.Number) = (true, desk.Number + 1);
+		desk.Opened.Clear();
+		w = Ask(t, "gemini", "words");
+		w.QaGo();
+		t.Check("what can not be read is not replaced either", t.Until(() => w.QaCard.Length > 0) && desk.On == "what I had copied" && desk.Opened.Count == 0 && AskCard.Shown == null, w.QaCard);
+		w.Close();
+		desk.Held = false;
+		using (desk.Slow = new System.Threading.ManualResetEventSlim())
+		{
+			int reads = desk.Reads;
+			w = Ask(t, "gemini", "words");
+			w.QaGo();
+			t.Until(() => desk.Reads > reads);
+			w.Close();
+			desk.Slow.Set();
+			t.Rest(120);
+			t.Check("closed while the clipboard was being read: nothing is put there and nothing opens", desk.On == "what I had copied" && desk.Opened.Count == 0 && AskCard.Shown == null, desk.On);
+		}
+		desk.Slow = null;
+		w = Ask(t, "gemini", "words");
+		w.QaGo();
+		t.Until(() => AskCard.Shown != null);
+		bool had = desk.On == "words";
+		AskWait.Leave();
+		t.Check("the launcher starts anew while something waits: what was there is back before that", had && desk.On == "what I had copied", desk.On);
+		AskCard.Shown!.End();
+		t.Rest(60);
+		t.Check("... and only once", desk.On == "what I had copied" && !AskWait.QaWaits);
 
 		w = Ask(t, "gemini", "words");
 		w.QaGo();
@@ -270,9 +371,40 @@ internal static class AskDiagnostics
 		desk.Opened.Clear();
 		w.QaGo();
 		t.Check("Claude's own program", desk.Opened.Single() == "app claude://claude.ai/new?q=words", string.Join(" ", desk.Opened));
+		desk.Gone = true;
+		desk.Opened.Clear();
+		w = Ask(t, "claude", "my secret");
+		w.QaGo();
+		t.Check("it does not open: the browser does, and the words wait on the clipboard and not in its history", t.Until(() => AskCard.Shown != null) && desk.Opened.Count == 2 && desk.Opened[1] == "web https://claude.ai/new" && desk.On == "my secret", string.Join(" ", desk.Opened));
+		AskCard.Shown!.QaPress("Done");
+		t.Until(() => desk.On != "my secret");
+		desk.Opened.Clear();
+		w = Ask(t, "claude", "", @"C:\A\one.pdf");
+		w.QaGo();
+		t.Check("... the same with a file, which waits already", t.Until(() => AskCard.Shown != null) && desk.Opened.SequenceEqual(new[] { "app claude://claude.ai/new", "web https://claude.ai/new" }) && desk.On == @"C:\A\one.pdf", string.Join(" ", desk.Opened));
+		AskCard.Shown!.QaPress("Done");
+		t.Until(() => !AskWait.QaWaits);
+		desk.Gone = false;
 		s.AskInApp = false;
 		t.Check("not wanted: the browser", !AskSend.InApp(AskWho.Of("claude")!));
 		(desk.App, s.AskInApp) = (false, true);
+
+		// from the menu: which files there are is looked up away from the windows, and folders are answered with a word
+		s.AskWho = "gemini";
+		List<string> told = new List<string>();
+		int here = Environment.CurrentManagedThreadId, looked = 0;
+		bool away = true;
+		AskSend.QaTell = (title, text) => told.Add(title + ": " + text);
+		AskSend.Exists = f =>
+		{
+			looked++;
+			away &= Environment.CurrentManagedThreadId != here;
+			return false;
+		};
+		AskSend.Files(new[] { @"C:\Work\Plans", @"C:\Work\Pictures" });
+		t.Check("only folders picked: that is said", t.Until(() => told.Count == 1) && told[0].Contains("Only files can go along") && looked == 2 && !SmallApp.All<AskAssistant>().Any(), string.Join(" ", told));
+		t.Check("files are looked for on a thread of their own", away);
+		s.AskWho = "";
 		t.Check("in a test the real desk does nothing", AskDesk.Real.Put("x", null) == 0 && AskDesk.Real.Keep() is { Empty: true } && !AskDesk.Real.GiveBack(new AskKept(new List<(uint, byte[])> { (13, new byte[2]) }, false, false), AskDesk.Real.Now()));
 	}
 
@@ -389,6 +521,7 @@ internal static class AskDiagnostics
 		Sheet(t, "cards", 0.0,
 			(k, g) => AskWait.Begin(AskPlan.Make(AskWho.Of("gemini")!, false, "Compare them", "", files.Take(3).ToArray(), AskWho.LinkMost), kept, 1, k, g, show: false),
 			(k, g) => AskWait.Begin(AskPlan.Make(AskWho.Of("perplexity")!, false, "", text, Array.Empty<string>(), 0), kept, 1, k, g, show: false),
-			(k, g) => DefendMenu.Card(true, new[] { @"D:\Projects\Alchemy" }, k, g));
+			(k, g) => DefendMenu.Card(true, new[] { @"D:\Projects\Alchemy" }, new DefendSaid(DefendAnswer.Done), k, g),
+			(k, g) => DefendMenu.Card(true, new[] { @"D:\Projects\Alchemy" }, new DefendSaid(DefendAnswer.Done, Heard: false), k, g));
 	}
 }

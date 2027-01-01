@@ -48,6 +48,7 @@ internal static class VmDiagnostics
 		}
 		Services(t);
 		Tasks(t);
+		AutoVm.Run(t, (exe, line) => Tool(exe, line));
 	}
 
 	// What Defender leaves out, with the real one: its state, one folder in, read back, out again, read back.
@@ -96,6 +97,7 @@ internal static class VmDiagnostics
 		t.Check("a file waits", n != 0 && System.Windows.Clipboard.ContainsFileDropList() && System.Windows.Clipboard.GetFileDropList()[0]!.EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase) && !System.Windows.Clipboard.ContainsText());
 		t.Check("and goes again", desk.GiveBack(kept, n) && System.Windows.Clipboard.GetText() == "what was there \u03b1" && System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.Html) && !System.Windows.Clipboard.ContainsFileDropList());
 		n = desk.Put("words", null);
+		t.Check("words of ours are not for the other PCs of the user", System.Windows.Clipboard.GetData("CanUploadToCloudClipboard") is MemoryStream { Length: 4 } no && no.ToArray().All(b => b == 0));
 		System.Windows.Clipboard.SetText("newer");
 		t.Check("something newer stays", !desk.GiveBack(kept, n) && System.Windows.Clipboard.GetText() == "newer");
 		System.Windows.DataObject secret = new System.Windows.DataObject();

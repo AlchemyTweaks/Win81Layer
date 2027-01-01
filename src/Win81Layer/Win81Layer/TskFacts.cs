@@ -129,7 +129,7 @@ internal static class TskWords
 	// "every minute", "every 2 hours"
 	private static string Every(string iso) => Span(iso) is string s && s.StartsWith("1 ", StringComparison.Ordinal) && s.IndexOf(' ', 2) < 0 ? "every " + s.Substring(2) : "every " + Span(iso);
 
-	private static readonly XNamespace N = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+	internal static readonly XNamespace N = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
 	// A description as it stands in a file, without the line that says how its bytes are to be read: here it is text already, and the
 	// scheduler refuses a text that names anything but UTF-16 there.
@@ -146,9 +146,9 @@ internal static class TskWords
 		return s.StartsWith("<?xml", StringComparison.Ordinal) && s.IndexOf("?>", StringComparison.Ordinal) is > 0 and int end ? s.Substring(end + 2).TrimStart() : s;
 	}
 
-	private static string V(XElement? e, string name) => e?.Element(N + name)?.Value.Trim() ?? "";
+	internal static string V(XElement? e, string name) => e?.Element(N + name)?.Value.Trim() ?? "";
 
-	private static bool Yes(XElement? e, string name, bool usual) => V(e, name) switch { "true" or "1" => true, "false" or "0" => false, _ => usual };
+	internal static bool Yes(XElement? e, string name, bool usual) => V(e, name) switch { "true" or "1" => true, "false" or "0" => false, _ => usual };
 
 	internal static void Fill(TskTask t)
 	{
@@ -162,9 +162,11 @@ internal static class TskWords
 		(t.Author, t.About, t.Made) = (Text(V(about, "Author")), Text(V(about, "Description")), V(about, "Date"));
 		t.Account = V(who, "UserId") is { Length: > 0 } user ? user : V(who, "GroupId");
 		t.Highest = V(who, "RunLevel") == "HighestAvailable";
-		(t.Password, t.Hidden) = (V(who, "LogonType") is "Password", Yes(set, "Hidden", false));
-		t.LogonKind = V(who, "GroupId").Length > 0 ? 4 : V(who, "LogonType") switch { "Password" => 1, "S4U" => 2, "InteractiveToken" => 3, "InteractiveTokenOrPassword" => 6, _ => V(who, "UserId").ToUpperInvariant() is "S-1-5-18" or "S-1-5-19" or "S-1-5-20" or "SYSTEM" or "LOCALSYSTEM" or @"NT AUTHORITY\SYSTEM" or @"NT AUTHORITY\LOCALSERVICE" or @"NT AUTHORITY\NETWORKSERVICE" ? 5 : 0 };
-		t.Service = t.LogonKind == 5;
+		(t.Password, t.Hidden) = (V(who, "LogonType") is "Password" or "InteractiveTokenOrPassword", Yes(set, "Hidden", false));
+		bool system = V(who, "UserId").ToUpperInvariant() is "S-1-5-18" or "S-1-5-19" or "S-1-5-20" or "SYSTEM" or "LOCALSYSTEM" or @"NT AUTHORITY\SYSTEM" or @"NT AUTHORITY\LOCALSERVICE" or @"NT AUTHORITY\NETWORKSERVICE";
+		t.LogonKind = V(who, "GroupId").Length > 0 ? 4 : V(who, "LogonType") switch { "Password" => 1, "S4U" => 2, "InteractiveToken" => 3, "InteractiveTokenOrPassword" => 6, _ => system ? 5 : 0 };
+		// (the account says what it may do, whatever stands beside it about the way it signs in)
+		t.Service = system || V(who, "UserId").ToUpperInvariant() is @"NT AUTHORITY\LOCAL SERVICE" or @"NT AUTHORITY\NETWORK SERVICE";
 		t.When = top.Element(N + "Triggers")?.Elements().Select(Trigger).Where(w => w.Length > 0).Distinct().ToArray() ?? Array.Empty<string>();
 		List<string> only = new List<string>();
 		if (Yes(set, "DisallowStartIfOnBatteries", true))
@@ -193,6 +195,23 @@ internal static class TskWords
 		}
 		t.Only = only.ToArray();
 		t.Acts = top.Element(N + "Actions")?.Elements().Select(Act).ToArray() ?? Array.Empty<TskAct>();
+	}
+
+	// A file may name the system in the language of another Windows. Asked only for one that comes from a file: it can take a while for
+	// an account that lies elsewhere.
+	internal static void Ask(TskTask t, Func<string, string?> number)
+	{
+		if (!t.Service && t.Account.Length > 0 && !t.Account.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) && number(t.Account) == "S-1-5-18")
+		{
+			(t.Service, t.Account) = (true, "S-1-5-18");
+		}
+	}
+
+	// The number Windows knows an account by.
+	internal static string? Number(string account)
+	{
+		try { return new System.Security.Principal.NTAccount(account).Translate(typeof(System.Security.Principal.SecurityIdentifier)).Value; }
+		catch (Exception ex) when (ex is System.Security.Principal.IdentityNotMappedException or ArgumentException or SystemException) { return null; }
 	}
 
 	private static TskAct Act(XElement a)
@@ -444,7 +463,10 @@ internal interface ITskHost
 
 	string? Delete(string path);
 
-	string? Register(string path, string xml, string? guard, int logon);
+	string? Register(string path, string xml, int logon);
+
+	// One that was deleted, as it was. Plain: it is there, but with the rights Windows gives by itself and not with its own.
+	(string? Wrong, bool Plain) Back(string path, string xml, string? guard, int logon);
 }
 
 // The task scheduler of this PC, through its own interface. Everything here may be called from any thread that is not the window's.
@@ -557,7 +579,7 @@ internal sealed class TskReal : ITskHost
 
 	internal static string Why(Exception ex) => unchecked((uint)ex.HResult) switch
 	{
-		0x80070005u => RegKeys.Why(RegKeys.Denied), 0x80070002u => "it is not there any more", 0x80041326u => "it is off", 0x8004131Fu => "it is running already", 0x8004130Bu => "it does not run", 0x800700B7u => "there is one with this name already",
+		0x80070005u or 0x8007051Bu or 0x80070522u => RegKeys.Why(RegKeys.Denied), 0x80070002u => "it is not there any more", 0x80041326u => "it is off", 0x8004131Fu => "it is running already", 0x8004130Bu => "it does not run", 0x800700B7u => "there is one with this name already",
 		0x8004130Fu or 0x8007052Eu => Password, 0x80041309u or 0x8004131Au or 0x80041316u or 0x80041317u or 0x80041318u or 0x80041319u => "Windows does not understand its description", _ => ex.Message.TrimEnd('.', ' ', '\r', '\n')
 	};
 
@@ -600,40 +622,74 @@ internal sealed class TskReal : ITskHost
 		}
 	}
 
-	public string? Delete(string path) => Do(path, _ => Service().GetFolder(path.LastIndexOf('\\') is > 0 and int cut ? path.Substring(0, cut) : "\\").DeleteTask(path.Substring(path.LastIndexOf('\\') + 1), 0));
+	public string? Delete(string path) => Do(path, _ => Away(Service(), path));
 
-	public string? Register(string path, string xml, string? guard, int logon)
+	private static void Away(ITaskService s, string path) => s.GetFolder(path.LastIndexOf('\\') is > 0 and int cut ? path.Substring(0, cut) : "\\").DeleteTask(path.Substring(path.LastIndexOf('\\') + 1), 0);
+
+	public string? Register(string path, string xml, int logon) => Put(path, root =>
+	{
+		root.RegisterTask(path, xml, Create, null, null, logon, null);
+		return (null, false);
+	}).Wrong;
+
+	public (string? Wrong, bool Plain) Back(string path, string xml, string? guard, int logon) => Put(path, root =>
+		Again(path, guard, (flags, rights) => root.RegisterTask(path, xml, flags, null, null, logon, rights), () => root.GetTask(path).GetSecurityDescriptor(7), () => Away(Service(), path), ToolRun.CanRise));
+
+	private static (string? Wrong, bool Plain) Put(string path, Func<ITaskFolder, (string?, bool)> how)
 	{
 		if (ToolRun.Testing)
 		{
-			return "tests change nothing";
+			return ("tests change nothing", false);
 		}
 		try
 		{
-			ITaskFolder root = Service().GetFolder("\\");
-			root.RegisterTask(path, xml, 2, null, null, logon, null);
-			if (guard != null)
-			{
-				// who may use it: given again only when Windows did not give it the same by itself
-				try
-				{
-					if (root.GetTask(path).GetSecurityDescriptor(7) != guard)
-					{
-						root.RegisterTask(path, xml, 6, null, null, logon, guard);
-					}
-				}
-				catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or ArgumentException)
-				{
-					Logger.Log("Tasks: " + path + ": it is back without its own rights: " + ex.Message);
-				}
-			}
-			return null;
+			return how(Service().GetFolder("\\"));
 		}
 		catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException or ArgumentException)
 		{
 			Logger.Log("Tasks: " + path + ": " + ex.Message);
-			return Why(ex);
+			return (Why(ex), false);
 		}
+	}
+
+	// (what Windows calls them: make it, and only if there is none; make it or change it; add no right for its account; do not start one
+	// that runs whenever it is made or changed)
+	internal const int Create = 2, Change = 6, AsGiven = 16, Still = 32;
+
+	// It is made as it was, and then who may use it: that only when Windows did not give it the same by itself. When that is refused and
+	// an administrator could do it, the task just made goes again: its copy is still here, and with it nothing is lost.
+	internal static (string? Wrong, bool Plain) Again(string path, string? guard, Action<int, string?> register, Func<string> rights, Action away, bool canRise)
+	{
+		register(Create | Still, null);
+		if (guard == null)
+		{
+			return (null, false);
+		}
+		try
+		{
+			if (rights() != guard)
+			{
+				register(Change | AsGiven | Still, guard);
+			}
+			return (null, false);
+		}
+		catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException or ArgumentException)
+		{
+			Logger.Log("Tasks: " + path + ": its own rights are refused: " + ex.Message);
+		}
+		if (canRise)
+		{
+			try
+			{
+				away();
+				return (RegKeys.Why(RegKeys.Denied), false);
+			}
+			catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException or ArgumentException)
+			{
+				Logger.Log("Tasks: " + path + ": it stays without them: " + ex.Message);
+			}
+		}
+		return (null, true);
 	}
 
 	// Its last runs as Windows wrote them down. Null: this log is off, as it is on most PCs.
@@ -764,7 +820,7 @@ internal static class TskBook
 
 	private static string[] Lines(string file) => QaKept != null ? QaKept.GetValueOrDefault(file)?.Split("\r\n", StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>() : File.Exists(file) ? File.ReadAllLines(file) : Array.Empty<string>();
 
-	internal static string Text(string file) => QaKept == null ? File.ReadAllText(file) : QaKept.TryGetValue(file, out string? s) ? s : throw new FileNotFoundException(file);
+	internal static string Text(string file) => QaKept == null ? File.ReadAllText(file) : file.Length == 0 || file.Contains('\0') ? throw new ArgumentException("no name of a file") : QaKept.TryGetValue(file, out string? s) ? s : throw new FileNotFoundException(file);
 
 	// By its path: whether it was on before the first change here.
 	internal static Dictionary<string, bool> Before()
@@ -797,9 +853,18 @@ internal static class TskBook
 			QaKept[file] = string.Join("\r\n", lines);
 			return;
 		}
-		Directory.CreateDirectory(Folder);
-		File.WriteAllLines(file + ".new", lines);
+		Through(file + ".new", string.Concat(lines.Select(l => l + "\r\n")), new UTF8Encoding(false));
 		File.Move(file + ".new", file, true);
+	}
+
+	// As far as the disk itself: the task is changed right after it, and when the power goes then, this must not be what is missing.
+	private static void Through(string file, string text, Encoding letters)
+	{
+		Directory.CreateDirectory(Folder);
+		using FileStream f = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None);
+		f.Write(letters.GetPreamble());
+		f.Write(letters.GetBytes(text));
+		f.Flush(true);
 	}
 
 	// Null: done. What it was is written down first, and that is asked of Windows: the list may show what it was a while ago.
@@ -912,12 +977,19 @@ internal static class TskBook
 			{
 				return "its description could not be read, so it was not deleted: " + wrong;
 			}
+			// (the list may show what it was a while ago: how it signs in is taken from what is kept)
+			TskTask now = new TskTask { Path = t.Path, Xml = xml };
+			TskWords.Fill(now);
+			if (now.Password && !t.Password)
+			{
+				return "it was changed meanwhile and runs with a password now. Look at it again first";
+			}
 			string name = string.Concat(t.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c == '|' ? '_' : c)), file = Path.Combine(Folder, (name.Length > 80 ? name.Substring(0, 80) : name) + " " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + ".xml");
 			try
 			{
 				string[] before = GoneLines();
 				Keep(file, xml);
-				Write(Gone, before.Prepend(new Deleted(DateTime.Now, t.Path, file, t.LogonKind, guard).Line));
+				Write(Gone, before.Prepend(new Deleted(DateTime.Now, t.Path, file, now.LogonKind, guard).Line));
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
@@ -955,8 +1027,7 @@ internal static class TskBook
 			QaKept[file] = xml;
 			return;
 		}
-		Directory.CreateDirectory(Folder);
-		File.WriteAllText(file, xml, Encoding.Unicode);
+		Through(file, xml, Encoding.Unicode);
 	}
 
 	private static void Away(string file)
@@ -969,20 +1040,24 @@ internal static class TskBook
 		try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
 	}
 
-	internal static string? PutBack(ITskHost host, Deleted d)
+	internal static string? PutBack(ITskHost host, Deleted d, out bool plain) => PutBack(host, d, out plain, out _);
+
+	// plain: it is there again, but with the rights Windows gives by itself. over: one of its starts had its last time already, and is off.
+	internal static string? PutBack(ITskHost host, Deleted d, out bool plain, out bool over)
 	{
+		(plain, over) = (false, false);
 		lock (Gate)
 		{
 			string xml;
 			try { xml = Text(d.File); }
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "its copy cannot be read: " + ex.Message; }
-			string? wrong = host.Register(d.Path, xml, d.Guard, d.Logon);
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return "its copy cannot be read: " + ex.Message; }
+			(string? wrong, plain) = host.Back(d.Path, TskAhead.Of(xml, DateTime.Now, out over), d.Guard, d.Logon);
 			if (wrong == null)
 			{
 				Forget(d.File);
 			}
 			Logger.Log("Tasks: " + d.Path + ": put back: " + (wrong ?? "done"));
-			return wrong != null && d.Logon == 1 ? wrong + ". Export it here and import it in Windows' own list, which asks for the password." : wrong;
+			return wrong != null && d.Logon is 1 or 6 ? wrong + ". Export it here and import it in Windows' own list, which asks for the password." : wrong;
 		}
 	}
 }
@@ -1002,22 +1077,35 @@ internal sealed class TskNew
 
 	internal bool Highest;
 
+	internal string? For;   // who sits at the screen, when this window runs in another account: an administrator had to give a password
+
+	// (that one may have no administrator rights, and nobody is signed in when the PC starts: then it runs in the account of this window)
+	private bool Apart => For != null && (When == Start || Highest);
+
+	// Whose account it is, where that is not plain.
+	internal string Runs(string user) => For == null ? When == Start ? "It runs in your account before anyone signs in, so it can show no window." : ""
+		: When == Start ? "It runs in the account of " + user + " before anyone signs in, so it can show no window."
+		: Highest ? "It runs in the account of " + user + ", which has the rights for it. " + For + " sees no window of it."
+		: When == SignIn ? "It starts when " + For + " signs in, and runs in that account." : "It runs in the account of " + For + ", while that one is signed in.";
+
 	// Null: it can be made. Otherwise what is missing.
 	internal string? Wrong => Name.Trim().Length == 0 ? "Give it a name." : Name.AsSpan().IndexOfAny("\\/:*?\"<>|") >= 0 ? "A name cannot have \\ / : * ? \" < > | in it." : File.Trim().Length == 0 ? "Choose the program it runs." : When == Once && At <= DateTime.Now ? "This time is over." : null;
 
 	// (at the start of the PC nobody is signed in yet: then it runs in your account without a window)
-	internal int Logon => When == Start ? 2 : 3;
+	internal int Logon => When == Start || Apart ? 2 : 3;
 
 	// The next time this hour comes. (A start that is over already would be made up for at once.)
 	internal static DateTime Coming(TimeSpan clock) => DateTime.Today + clock is var t && t > DateTime.Now ? t : t.AddDays(1.0);
 
+	// user: the account of this window.
 	internal string Xml(string user)
 	{
+		string who = For ?? user;
 		XNamespace n = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 		string at = (When == Daily && At <= DateTime.Now ? Coming(At.TimeOfDay) : At).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
 		XElement trigger = When switch
 		{
-			SignIn => new XElement(n + "LogonTrigger", new XElement(n + "Enabled", "true"), new XElement(n + "UserId", user)),
+			SignIn => new XElement(n + "LogonTrigger", new XElement(n + "Enabled", "true"), new XElement(n + "UserId", who)),
 			Start => new XElement(n + "BootTrigger", new XElement(n + "Enabled", "true")),
 			Daily => new XElement(n + "CalendarTrigger", new XElement(n + "StartBoundary", at), new XElement(n + "Enabled", "true"), new XElement(n + "ScheduleByDay", new XElement(n + "DaysInterval", "1"))),
 			Once => new XElement(n + "TimeTrigger", new XElement(n + "StartBoundary", at), new XElement(n + "Enabled", "true")),
@@ -1034,9 +1122,9 @@ internal sealed class TskNew
 			exec.Add(new XElement(n + "WorkingDirectory", folder));
 		}
 		return new XElement(n + "Task", new XAttribute("version", "1.2"),
-			new XElement(n + "RegistrationInfo", new XElement(n + "Date", DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)), new XElement(n + "Author", user)),
+			new XElement(n + "RegistrationInfo", new XElement(n + "Date", DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)), new XElement(n + "Author", who)),
 			new XElement(n + "Triggers", trigger),
-			new XElement(n + "Principals", new XElement(n + "Principal", new XAttribute("id", "Author"), new XElement(n + "UserId", user), new XElement(n + "LogonType", When == Start ? "S4U" : "InteractiveToken"), new XElement(n + "RunLevel", Highest ? "HighestAvailable" : "LeastPrivilege"))),
+			new XElement(n + "Principals", new XElement(n + "Principal", new XAttribute("id", "Author"), new XElement(n + "UserId", Apart ? user : who), new XElement(n + "LogonType", Logon == 2 ? "S4U" : "InteractiveToken"), new XElement(n + "RunLevel", Highest ? "HighestAvailable" : "LeastPrivilege"))),
 			new XElement(n + "Settings", new XElement(n + "MultipleInstancesPolicy", "IgnoreNew"), new XElement(n + "DisallowStartIfOnBatteries", "false"), new XElement(n + "StopIfGoingOnBatteries", "false"), new XElement(n + "StartWhenAvailable", When is Daily or Once ? "true" : "false"), new XElement(n + "ExecutionTimeLimit", "PT0S"), new XElement(n + "Enabled", "true")),
 			new XElement(n + "Actions", new XAttribute("Context", "Author"), exec)).ToString();
 	}

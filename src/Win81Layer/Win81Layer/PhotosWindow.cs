@@ -132,13 +132,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			FileUndo.Said = Undone;
 			Fresh();
 		};
-		StateChanged += delegate
-		{
-			if (_film != null)
-			{
-				_film.Rests = WindowState == WindowState.Minimized;
-			}
-		};
+		StateChanged += delegate { Seen_(!Down); };
 		if (path != null)
 		{
 			Look(path, newFolder: true);
@@ -150,6 +144,32 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		Loaded += delegate { _stage.Focus(); };
 		SourceInitialized += delegate { HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(Tips); };
+	}
+
+	private bool Down => WindowState == WindowState.Minimized;
+
+	// Down on the bar nobody sees it: a film rests, a slide show waits where it is, and the screen may go off.
+	private void Seen_(bool seen)
+	{
+		if (_film != null)
+		{
+			_film.Rests = !seen;
+		}
+		if (_show == null)
+		{
+			return;
+		}
+		(bool screen, bool starts, _showRests) = PhotosRules.Show(!seen, _show.IsEnabled || _showWaits, _showRests);
+		if (!seen)
+		{
+			_show.Stop();
+			_showWaits = false;
+		}
+		else if (starts)
+		{
+			_show.Start();
+		}
+		StayOn.Ask(this, screen);
 	}
 
 	private const double EdgeWide = 96.0;
@@ -236,7 +256,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			string folder = Path.GetDirectoryName(path) ?? path;
 			if (!folder.Equals(_folder, StringComparison.OrdinalIgnoreCase) || !Find())
 			{
-				(_folder, _all, _at) = (folder, new List<Shot>(), -1);
+				(_folder, _all, _at, _unreached) = (folder, new List<Shot>(), -1, false);
 				ReadFolder();
 			}
 		}
@@ -250,9 +270,9 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			Put(have);
 		}
-		else if (_bad.TryGetValue(path, out string? why))
+		else if (_bad.Remove(path, out string? why))
 		{
-			Trouble(why);
+			Trouble(why);   // (said at once, and read once more: it may have been a drive that was away, or a file that was still being copied)
 		}
 		else if (!again)
 		{
@@ -340,18 +360,35 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 	}
 
+	private bool _listing, _unreached;   // the folder is being read; it could not be, the last time
+
 	private void ReadFolder()
 	{
 		_stop.Cancel();
 		CancellationToken stop = (_stop = new CancellationTokenSource()).Token;
+		_listing = true;
 		string folder = _folder, opened = Path.GetFileName(_path);
 		Task.Run(() => List(folder, opened, stop)).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
 		{
-			if (IsOver || stop.IsCancellationRequested || !t.IsCompletedSuccessfully)
+			if (IsOver || stop.IsCancellationRequested)
 			{
 				return;
 			}
-			(_all, _folderAt) = t.Result;
+			_listing = false;
+			if (!t.IsCompletedSuccessfully || t.Result is not { } read)
+			{
+				// (what is known of it stays: a drive that is away for a moment is no empty folder)
+				_pending = 0;
+				if (!_unreached)
+				{
+					_unreached = true;
+					Say("The folder cannot be reached.");   // (once, not each time the window comes to the front)
+				}
+				return;
+			}
+			_unreached = false;
+			(_all, _folderAt) = read;
+			_bad.Clear();
 			int was = _at;
 			if (!Find() && _all.Count > 0)
 			{
@@ -376,13 +413,48 @@ internal sealed partial class PhotosWindow : SmallApp
 				Ask();
 			}
 			Marks();
+			// (the list has other times than what was read: the files are asked themselves, for a list can be behind)
+			List<(string, DateTime)> doubt = _sheets.Where(s => Path.GetFileName(s.Key) is string name && _all.Find(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } shot && shot.Changed != s.Value.Changed).Select(static s => (s.Key, s.Value.Changed)).ToList();
+			if (doubt.Count > 0)
+			{
+				Task.Run(() => PhotosRules.Old(doubt, PhotosWic.TimeOf)).ContinueWith(o => Dispatcher.BeginInvoke((Action)delegate
+				{
+					if (o.IsCompletedSuccessfully && !IsOver)
+					{
+						Forget(o.Result);
+					}
+				}));
+			}
 		}));
+	}
+
+	private readonly HashSet<string> _writing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // this window itself is just writing them
+
+	// Another program has written these files since they were read: what was read of them is of no use any more, nor how they were turned.
+	private bool Forget(List<(string Path, DateTime Changed)> old)
+	{
+		bool any = false;
+		foreach ((string path, DateTime changed) in old)
+		{
+			if (!_writing.Contains(path) && _sheets.TryGetValue(path, out PhotosSheet? s) && s.Changed == changed)
+			{
+				_sheets.Remove(path);
+				_turned.Remove(path);
+				any = true;
+			}
+		}
+		if (any)
+		{
+			Ask();
+		}
+		return any;
 	}
 
 	// For the tests: a folder that is only in memory.
 	internal static Func<string, IReadOnlyList<(string Name, long Size, DateTime Changed)>?>? QaFolder;
 
-	private static (List<Shot>, DateTime) List(string folder, string opened, CancellationToken stop)
+	// Nothing: it could not be read.
+	private static (List<Shot>, DateTime)? List(string folder, string opened, CancellationToken stop)
 	{
 		List<Shot> all = new List<Shot>();
 		DateTime at = default;
@@ -406,6 +478,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
 		{
 			Logger.Log("Photos: the folder: " + ex.Message);
+			return null;
 		}
 		all.Sort(static (a, b) => FileReader.Names(a.Name, b.Name) is int c && c != 0 ? c : string.CompareOrdinal(a.Name, b.Name));
 		return (all, at);
@@ -414,27 +487,27 @@ internal sealed partial class PhotosWindow : SmallApp
 	// The window is in front again: pictures may have come and gone, or been changed by another program.
 	private void Fresh()
 	{
-		if (_folder.Length == 0 || _all.Count == 0)
+		if (_folder.Length == 0 || _listing)
 		{
 			return;
 		}
-		string folder = _folder, path = _path;
-		DateTime had = _folderAt, was = _stage.Sheet?.Path == path ? _stage.Sheet.Changed : default;
-		Task.Run(() => (Directory.GetLastWriteTimeUtc(folder) != had, was != default && File.Exists(path) && File.GetLastWriteTimeUtc(path) != was)).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
+		if (_bad.Count > 0)
+		{
+			_bad.Clear();   // (the drive may be back)
+			Ask();
+		}
+		string folder = _folder;
+		DateTime had = _folderAt;
+		List<(string, DateTime)> read = _sheets.Select(static s => (s.Key, s.Value.Changed)).ToList();   // (all of them: the next one was read ahead)
+		Task.Run(() => (Directory.GetLastWriteTimeUtc(folder) != had, PhotosRules.Old(read, PhotosWic.TimeOf))).ContinueWith(t => Dispatcher.BeginInvoke((Action)delegate
 		{
 			if (!t.IsCompletedSuccessfully || IsOver || folder != _folder)
 			{
 				return;
 			}
-			if (t.Result.Item2 && path == _path)
+			if (Forget(t.Result.Item2) || t.Result.Item1)
 			{
-				_sheets.Remove(path);
-				_turned.Remove(path);
-				Ask();
-			}
-			if (t.Result.Item1)
-			{
-				ReadFolder();
+				ReadFolder();   // (also for the strip, which shows the old one as well)
 			}
 		}));
 	}
@@ -542,6 +615,10 @@ internal sealed partial class PhotosWindow : SmallApp
 				Trouble(trouble);
 				QaCame?.Invoke("trouble");
 			}
+			else if (_showWaits && _at >= 0)
+			{
+				ShowNext();   // (it waited for this one: it does not stand still because of it)
+			}
 			return;
 		}
 		if (_reader.Early)
@@ -639,7 +716,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		if (s.Film && _film == null)
 		{
-			_film = new PhotosFilm();
+			_film = new PhotosFilm { Rests = Down };
 			_film.Begin(s.Path, first =>
 			{
 				if (_stage.Sheet?.Path == s.Path)
@@ -743,18 +820,22 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			EndCrop();
 		}
-		int q = (((QuartersOf(_path) + quarters) % 4) + 4) % 4;
-		if (q == 0)
-		{
-			_turned.Remove(_path);
-		}
-		else
-		{
-			_turned[_path] = q;
-		}
+		Turned(_path, PhotosRules.Left(QuartersOf(_path), -quarters));
 		DropSharp();
 		_stage.Turn(quarters);
 		Marks();
+	}
+
+	private void Turned(string path, int quarters)
+	{
+		if (quarters == 0)
+		{
+			_turned.Remove(path);
+		}
+		else
+		{
+			_turned[path] = quarters;
+		}
 	}
 
 	private bool CanSave => _path.Length > 0 && QuartersOf(_path) != 0 && _stage.Sheet?.Path == _path && !_saving;
@@ -775,6 +856,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		string path = _path;
 		int quarters = QuartersOf(path);
 		_saving = true;
+		_writing.Add(path);
 		FileShell.Work("photos: save", delegate
 		{
 			string? trouble = null;
@@ -790,6 +872,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			Dispatcher.BeginInvoke((Action)delegate
 			{
 				_saving = false;
+				_writing.Remove(path);
 				if (IsOver)
 				{
 					return;
@@ -797,10 +880,11 @@ internal sealed partial class PhotosWindow : SmallApp
 				if (trouble != null)
 				{
 					Say(trouble, 8.0);
+					Fresh();
 				}
 				else
 				{
-					_turned.Remove(path);
+					Turned(path, PhotosRules.Left(QuartersOf(path), quarters));   // (turned once more while it was saved: that one is left)
 					_sheets.Remove(path);
 					_folderAt = default;
 					Say("Saved");
@@ -827,7 +911,11 @@ internal sealed partial class PhotosWindow : SmallApp
 		bool shows = _show is { IsEnabled: true };
 		_show?.Stop();
 		bool yes = ask.ShowDialog(this) == true;
-		if (shows)
+		if (shows && Down)
+		{
+			_showRests = true;
+		}
+		else if (shows)
 		{
 			_show?.Start();
 		}
@@ -861,7 +949,7 @@ internal sealed partial class PhotosWindow : SmallApp
 				Say(Path.GetFileName(path) + " has " + s.Pages + " pages, and only this one would be left. Choose another name.", 8.0);
 				return;
 			}
-			Ask("This replaces the original picture. What is cut off and the size it had are lost.", ("Replace", delegate { Start(); }));
+			Ask("This replaces the original picture. What is cut off and the size it had are lost." + PhotosRules.Lost(s.Noted, s.Bits, s.Print, s.Toned), ("Replace", delegate { Start(); }));
 			_answer = FocusManager.GetFocusedElement(this) as FilesButton;
 			return;
 		}
@@ -870,36 +958,41 @@ internal sealed partial class PhotosWindow : SmallApp
 		void Start()
 		{
 			Say("Saving\u2026", 60.0);
+			_writing.Add(to);
 			FileShell.Work("photos: a copy", delegate
 			{
 				string? trouble = null;
 				try
 				{
-					PhotosKeep.Copy(path, page, to, quarters, part, w, h, CancellationToken.None, lean);
+					PhotosKeep.Copy(path, page, to, quarters, part, w, h, CancellationToken.None, lean, s.Changed);
 				}
 				catch (Exception ex)
 				{
 					Logger.Log("Photos: a copy: " + ex.Message);
-					trouble = "The copy could not be saved: " + ex.Message;
+					trouble = ex is PhotosTrouble ? ex.Message : "The copy could not be saved: " + ex.Message;
 				}
 				Dispatcher.BeginInvoke((Action)delegate
 				{
+					_writing.Remove(to);
 					if (IsOver)
 					{
 						return;
 					}
 					Say(trouble ?? "Saved as " + Path.GetFileName(to), trouble != null ? 8.0 : 4.0);
-					if (trouble == null)
+					if (trouble != null)
+					{
+						Fresh();
+						QaCame?.Invoke("refused");
+					}
+					else
 					{
 						if (_crop != null && path == _path)
 						{
 							EndCrop();
 						}
-						if (to.Equals(path, StringComparison.OrdinalIgnoreCase))
-						{
-							_turned.Remove(path);
-							_sheets.Remove(path);
-						}
+						// (the original, turned once more meanwhile, or another picture of the folder that is a new one now)
+						Turned(to, to.Equals(path, StringComparison.OrdinalIgnoreCase) ? PhotosRules.Left(QuartersOf(path), quarters) : 0);
+						_sheets.Remove(to);
 						if (Path.GetDirectoryName(to)?.Equals(_folder, StringComparison.OrdinalIgnoreCase) == true)
 						{
 							ReadFolder();
@@ -1091,7 +1184,7 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	internal static double ShowSeconds = 4.0;
 
-	private bool _showWaits;
+	private bool _showWaits, _showRests;   // for a picture that is on its way; until the window is seen again
 
 	internal bool Shows => _show != null;
 
@@ -1115,6 +1208,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		_fullRise?.Go(false);
 		_show = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromSeconds(ShowSeconds) };
 		_show.Tick += delegate { ShowNext(); };
+		_showRests = false;
 		_show.Start();
 		StayOn.Ask(this, true);
 		FullNow();
@@ -1124,6 +1218,11 @@ internal sealed partial class PhotosWindow : SmallApp
 	{
 		if (_show == null || _at < 0)
 		{
+			return;
+		}
+		if (Down)
+		{
+			Seen_(false);
 			return;
 		}
 		string next = PathOf((_at + 1) % _all.Count);
@@ -1146,7 +1245,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			_show.Stop();
 			_show = null;
-			_showWaits = false;
+			_showWaits = _showRests = false;
 			StayOn.Ask(this, false);
 			FullNow();
 		}
@@ -1246,7 +1345,7 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	private void Pause()
 	{
-		if (_show!.IsEnabled)
+		if (_show!.IsEnabled || _showWaits)
 		{
 			_show.Stop();
 			_showWaits = false;
@@ -1297,4 +1396,8 @@ internal sealed partial class PhotosWindow : SmallApp
 	internal bool QaCanSave => CanSave;
 
 	internal bool QaHas(string path) => _sheets.ContainsKey(path);
+
+	internal DateTime? QaTime(string path) => _sheets.GetValueOrDefault(path)?.Changed;
+
+	internal void QaFresh() => Fresh();
 }

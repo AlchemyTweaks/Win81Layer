@@ -338,6 +338,23 @@ internal static class RunDiagnostics
 		t.Note("first letter: " + string.Join(", ", first));
 	}
 
+	// A key as WPF gives it on while an input method (Japanese, Chinese, Korean) puts a word together. Does the window take it for
+	// itself? Then the input method never gets it.
+	internal static bool Takes(Window w, UIElement on, Key key, bool ime)
+	{
+		KeyEventArgs e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+		if (ime)
+		{
+			typeof(KeyEventArgs).GetMethod("MarkImeProcessed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(e, null);
+			if (e.Key != Key.ImeProcessed || e.ImeProcessedKey != key)
+			{
+				throw new InvalidOperationException("the key was not marked");
+			}
+		}
+		on.RaiseEvent(e);
+		return e.Handled;
+	}
+
 	private static void Window(AppsDiagnostics.Test t)
 	{
 		List<(string Text, bool Admin)> started = new List<(string, bool)>();
@@ -357,6 +374,10 @@ internal static class RunDiagnostics
 		w.QaPress(Key.Up);
 		w.QaPress(Key.Up);
 		t.Check("And lead back to what was typed", w.QaLine == "regedit", w.QaLine);
+		Key[] words = { Key.Enter, Key.Escape, Key.Down, Key.Up, Key.Tab };
+		System.Windows.Controls.TextBox line = PcSettingsWindow.Descendants<System.Windows.Controls.TextBox>(w).First();
+		t.Check("A word that is being put together keeps its Enter, Esc, arrows and Tab", !words.Any(k => Takes(w, line, k, ime: true)) && !w.IsOver && started.Count == 0 && w.QaLine == "regedit", w.QaLine);
+		t.Check("Without one they are the window's, and where nothing is typed too", Takes(w, line, Key.Down, ime: false) && Takes(w, line, Key.Up, ime: false) && Takes(w, w, Key.Down, ime: true) && Takes(w, w, Key.Up, ime: true) && w.QaLine == "regedit", w.QaLine);
 		w.QaType("surely-nothing-like-this");
 		t.Check("Unknown is said", t.Until(() => w.QaWhat.StartsWith("Nothing is known", StringComparison.Ordinal)), w.QaWhat);
 		w.QaType("cmd /k ver");

@@ -151,14 +151,15 @@ internal sealed class AskCard : Window
 		{
 			Fit();
 		}
-		if (SettingsStore.ReadOnlyDiagnostics && !VmDiagnostics.Running)
+		double k = 1.0;
+		if (SettingsStore.ReadOnlyDiagnostics && !VmDiagnostics.Running && SmallApp.QaScreen == null)
 		{
 			(Left, Top) = (-6000.0, -6000.0);   // (a test never puts anything on the screen of the user)
 		}
 		else
 		{
-			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-			(Left, Top) = Place(s, MonitorDpi.ScaleFor(s), Width, Height);
+			(System.Drawing.Rectangle s, k) = SmallApp.UnderPointer;
+			(Left, Top) = Place(s, k, Width, Height);
 		}
 		bool moves = Motion.Enabled;
 		if (moves)
@@ -166,7 +167,7 @@ internal sealed class AskCard : Window
 			_page.Opacity = 0.0;
 			_up.Y = 10.0;
 		}
-		Show();
+		SmallApp.ShowAt(this, k);
 		_end.Start();
 		Tell();
 		if (moves)

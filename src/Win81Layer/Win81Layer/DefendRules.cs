@@ -56,7 +56,7 @@ internal static class DefendRules
 	internal static bool Same(string a, string b) => string.Equals(Plain(a), Plain(b), StringComparison.OrdinalIgnoreCase);
 
 	// Null: it may be left out. Otherwise the reason, in words for the user.
-	internal static string? Why(string path, DefendPlaces places, Func<string, bool>? far = null)
+	internal static string? Why(string path, DefendPlaces places, Func<string, bool>? far = null, Func<string, bool>? mounted = null)
 	{
 		string p = Plain(path);
 		if (p.StartsWith("\\\\", StringComparison.Ordinal))
@@ -79,11 +79,15 @@ internal static class DefendRules
 		{
 			return "This is on the network. Defender's list is for places on this PC.";
 		}
-		if (In(p, places.Windows))
+		if ((mounted ?? Mounted)(p))
+		{
+			return $"{p} is a whole drive that is shown in a folder. Defender would find nothing on it any more. Choose a folder in it.";
+		}
+		if (places.Windows.Any(w => In(p, w)))
 		{
 			return "This belongs to Windows itself. Defender has to go on checking it.";
 		}
-		if (In(places.Windows, p))
+		if (places.Windows.Any(w => In(w, p)))
 		{
 			return "Windows itself is in it. Defender has to go on checking that.";
 		}
@@ -95,9 +99,9 @@ internal static class DefendRules
 			}
 		}
 		// the other users of this PC: their folders are not ours to open either
-		if (places.Profiles.Length > 3 && In(p, places.Profiles))
+		foreach (string users in places.Profiles.Where(u => In(p, u)))
 		{
-			string[] parts = p.Substring(Plain(places.Profiles).Length).Split('\\', StringSplitOptions.RemoveEmptyEntries);
+			string[] parts = p.Substring(Plain(users).Length).Split('\\', StringSplitOptions.RemoveEmptyEntries);
 			if (parts.Length < 2)
 			{
 				return "This is the whole folder of a user. Choose a folder or a file in it.";
@@ -105,6 +109,11 @@ internal static class DefendRules
 			if (parts.Length == 2 && parts[1].ToLowerInvariant() is "downloads" or "desktop" or "documents" or "appdata")
 			{
 				return $"{parts[1]} as a whole is where harmful files arrive or hide first. Choose a folder or a file in it.";
+			}
+			// (and the three in it, of every user: Local, LocalLow and Roaming, and the temporary files)
+			if (parts[1].Equals("AppData", StringComparison.OrdinalIgnoreCase) && (parts.Length == 3 || parts.Length == 4 && parts[2].Equals("Local", StringComparison.OrdinalIgnoreCase) && parts[3].Equals("Temp", StringComparison.OrdinalIgnoreCase)))
+			{
+				return $"{parts[^1]} as a whole is where harmful files arrive or hide first. Choose a folder or a file in it.";
 			}
 		}
 		return null;
@@ -119,6 +128,56 @@ internal static class DefendRules
 		catch (Exception)
 		{
 			return true;
+		}
+	}
+
+	// Is this where a drive stands in a folder, with or without a letter of its own?
+	private static bool Mounted(string path)
+	{
+		StringBuilder b = new StringBuilder(path.Length + 8);
+		return GetVolumePathNameW(path, b, (uint)b.Capacity) && Same(b.ToString(), path);
+	}
+
+	// Is a part of the way there a link? (Windows knows that without opening anything.)
+	// Of many files in one folder the way to it is looked at once.
+	internal static bool Linked(string path)
+	{
+		string p = Plain(path);
+		if (p.StartsWith("\\\\", StringComparison.Ordinal) || p.Length < 4 || Far(p))
+		{
+			return false;
+		}
+		if (IsLink(p))
+		{
+			return true;
+		}
+		string folder = Path.GetDirectoryName(p) ?? "";
+		Way? way = _way;
+		if (way == null || way.Folder != folder || Environment.TickCount64 - way.At > 2000)
+		{
+			bool linked = false;
+			for (string? at = folder; !linked && at is { Length: > 3 }; at = Path.GetDirectoryName(at))
+			{
+				linked = IsLink(at);
+			}
+			_way = way = new Way(folder, linked, Environment.TickCount64);
+		}
+		return way.Linked;
+	}
+
+	private sealed record Way(string Folder, bool Linked, long At);
+
+	private static Way? _way;
+
+	private static bool IsLink(string at)
+	{
+		try
+		{
+			return new FileInfo(at).Attributes is var a && (int)a != -1 && a.HasFlag(FileAttributes.ReparsePoint);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return false;
 		}
 	}
 
@@ -143,6 +202,9 @@ internal static class DefendRules
 
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 	private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint like);
+
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+	private static extern bool GetVolumePathNameW(string path, StringBuilder volume, uint length);
 
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 	private static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file, StringBuilder name, uint length, uint flags);

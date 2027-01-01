@@ -13,8 +13,10 @@ What the installation changes
   - its bar and Start menu take the place of Windows' own while it runs
   - folders open in its own windows, also from the desktop and from other programs, only when you
     choose its file windows in its settings
-  - texts, photos, music and films open in its own programs, and its notepad takes the place of
-    Windows' own, only when you choose so in its settings, each by itself
+  - texts, photos, music and films that you open from it (its desktop, its file windows, its search,
+    its Start) open in its own programs, unless you chose another program for them. Each can be
+    switched off in its settings. Files opened from other programs stay with the program you had
+  - its notepad for every program that starts Windows' own: only when you choose so in its settings
   - its desktop pictures: C:\Windows\Web\Alchemy. Your own desktop picture is not changed
   - icons, sounds, pointers and colours of Windows, only when you choose others in its settings
     (or when your own look came with this package: a folder named "look" beside Install.cmd)
@@ -25,18 +27,32 @@ Microsoft Defender
   (C:\Users\<you>\Win81Layer\Launcher-x64, or Launcher-arm64). The installation never leaves out
   anything else.
   What it is for: Defender then never takes the launcher for something harmful by mistake.
-  The risk: a harmful file that something else puts into this folder would not be found.
-  To refuse: answer N. The launcher works without it, and you are not asked again.
+  The risk: a harmful file that something else puts into this folder would not be found. And where
+  Windows asks before it gives administrator rights (User Account Control, on in most PCs), the risk is
+  greater: every program you run can write into this folder, and a part of the launcher is started from
+  it with administrator rights, so such a file could get them without that question.
+  To refuse: answer N, or press Enter alone. The launcher works without it, and you are not asked again.
   To take it back at any time: PC settings of the launcher, Privacy & security, Defender; or Windows
   Security, Virus & threat protection, Manage settings, Exclusions. Uninstall.cmd takes it back too.
   Without questions (setup.ps1 -Quiet) it only happens when -DefenderExclusion is given as well.
   With another antivirus nothing is changed: the installation only names the folder to allow there by
   hand, should that antivirus complain.
 
+Administrator rights
+  The installation has them, and the part that starts the launcher and watches over it. The desktop itself
+  runs with your normal rights, unless you have switched off Windows' question for administrator rights.
+  Every program you run can write into the launcher's folder (the risk named above is there without an
+  exclusion too, only smaller). A harmful program that is already on the PC could use that.
+
 What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not
 delete the folder by hand: only the uninstaller tells Windows that its own programs are back in place.
+When something could not be put back, Uninstall.cmd names it, also when you run it a second time; until all
+is done the entry in Installed apps stays, as "Alchemy Launcher (not finished)".
+When you choose not to keep your settings, copies of your own desktop pictures and of scheduled tasks you
+deleted stay all the same; it names their folders.
 
-If the shell does not come up well on a PC, the installation takes itself back.
+If the shell does not come up well on a PC, the installation takes itself back; after an update the version
+before runs again. Leave its window open until it says how it went.
 In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.
 Ctrl+Alt+Shift+R opens the rescue page, also on a black screen: it reads its choices aloud, and the
 numbers 1 to 7 are enough.

@@ -264,12 +264,15 @@ internal static class StartupItems
 
 	private const string Packages = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
 
-	private static (RegistryKey Hive, string Path) SwitchOf(Kind k) => k switch
+	// Where the password of an administrator was typed to open this window, HKEY_CURRENT_USER is theirs and not that of the one in front of it.
+	internal static (RegistryKey Hive, string Path) Mine(string path, AutoPerson? who) => who == null ? (Registry.CurrentUser, path) : (Registry.Users, who.Sid + "\\" + path);
+
+	internal static (RegistryKey Hive, string Path) SwitchOf(Kind k, AutoPerson? who) => k switch
 	{
-		Kind.UserRun => (Registry.CurrentUser, Approved + "Run"),
+		Kind.UserRun => Mine(Approved + "Run", who),
 		Kind.AllRun => (Registry.LocalMachine, Approved + "Run"),
 		Kind.AllRun32 => (Registry.LocalMachine, Approved + "Run32"),
-		Kind.UserFolder => (Registry.CurrentUser, Approved + "StartupFolder"),
+		Kind.UserFolder => Mine(Approved + "StartupFolder", who),
 		_ => (Registry.LocalMachine, Approved + "StartupFolder")
 	};
 
@@ -303,18 +306,20 @@ internal static class StartupItems
 	internal static List<Item> Read()
 	{
 		List<Item> all = new List<Item>();
-		foreach ((RegistryKey hive, string path, Kind kind) in new[] { (Registry.CurrentUser, Run, Kind.UserRun), (Registry.LocalMachine, Run, Kind.AllRun), (Registry.LocalMachine, Run32, Kind.AllRun32) })
+		AutoPerson? who = AutoPerson.Now;
+		(RegistryKey me, string run) = Mine(Run, who);
+		foreach ((RegistryKey hive, string path, Kind kind) in new[] { (me, run, Kind.UserRun), (Registry.LocalMachine, Run, Kind.AllRun), (Registry.LocalMachine, Run32, Kind.AllRun32) })
 		{
 			try
 			{
 				using RegistryKey? k = hive.OpenSubKey(path);
-				(RegistryKey h, string p) = SwitchOf(kind);
+				(RegistryKey h, string p) = SwitchOf(kind, who);
 				using RegistryKey? s = h.OpenSubKey(p);
 				foreach (string name in k?.GetValueNames() ?? Array.Empty<string>())
 				{
 					if (name.Length > 0 && k!.GetValue(name) is string command && command.Length > 0)
 					{
-						all.Add(new Item(name, ProgramOf(command), kind, name, IsOn(s?.GetValue(name) as byte[])));
+						all.Add(new Item(name, ProgramOf(who?.Expand(command) ?? command), kind, name, IsOn(s?.GetValue(name) as byte[])));
 					}
 				}
 			}
@@ -326,9 +331,9 @@ internal static class StartupItems
 		{
 			try
 			{
-				(RegistryKey h, string p) = SwitchOf(kind);
+				(RegistryKey h, string p) = SwitchOf(kind, who);
 				using RegistryKey? s = h.OpenSubKey(p);
-				string dir = Environment.GetFolderPath(folder);
+				string dir = who != null && kind == Kind.UserFolder ? who.Startup : Environment.GetFolderPath(folder);
 				foreach (string f in Directory.Exists(dir) ? Directory.GetFiles(dir) : Array.Empty<string>())
 				{
 					string file = Path.GetFileName(f);
@@ -344,7 +349,8 @@ internal static class StartupItems
 		}
 		try
 		{
-			using RegistryKey? k = Registry.CurrentUser.OpenSubKey(Packages);
+			(RegistryKey hive, string packages) = Mine(Packages, who);
+			using RegistryKey? k = hive.OpenSubKey(packages);
 			foreach (string package in k?.GetSubKeyNames() ?? Array.Empty<string>())
 			{
 				using RegistryKey? p = k!.OpenSubKey(package);
@@ -393,11 +399,12 @@ internal static class StartupItems
 		{
 			if (item.Kind == Kind.Packaged)
 			{
-				using RegistryKey? t = Registry.CurrentUser.OpenSubKey(Packages + "\\" + item.Key, writable: true);
+				(RegistryKey mine, string packages) = Mine(Packages, AutoPerson.Now);
+				using RegistryKey? t = mine.OpenSubKey(packages + "\\" + item.Key, writable: true);
 				t?.SetValue("State", on ? 2 : 1, RegistryValueKind.DWord);
 				return t != null;
 			}
-			(RegistryKey hive, string path) = SwitchOf(item.Kind);
+			(RegistryKey hive, string path) = SwitchOf(item.Kind, AutoPerson.Now);
 			using RegistryKey k = hive.CreateSubKey(path);
 			k.SetValue(item.Key, Value(on, DateTime.UtcNow), RegistryValueKind.Binary);
 			Logger.Log($"Startup: {item.Name} {(on ? "on" : "off")}");

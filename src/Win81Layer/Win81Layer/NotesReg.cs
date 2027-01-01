@@ -637,8 +637,8 @@ internal static partial class NotesReg
 	private static string? PowerShell(string path, RegVal v)
 	{
 		string text = path + v.Name + (RegText.IsText(v.Type) ? RegText.Chars(v.Data) : "");
-		return !Exact(v) || text.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0 || text.AsSpan().IndexOfAny('\r', '\n') >= 0 && text.AsSpan().IndexOfAny('\u201C', '\u201D', '\u201E') >= 0 ? null
-			: RegText.PowerShell(path, v) is var full ? full.Substring(full.LastIndexOf('\n') + 1) : null;
+		return !Exact(v) || text.AsSpan().IndexOfAny('\r', '\n') >= 0 && text.AsSpan().IndexOfAny('\u201C', '\u201D', '\u201E') >= 0 ? null
+			: RegText.PowerShell(path, v) is string full ? full.Substring(full.LastIndexOf('\n') + 1) : null;
 	}
 
 	// A key or a name that PowerShell itself would take for something else, said to .NET. The closing bracket is still to come.
@@ -703,8 +703,8 @@ internal static partial class NotesReg
 				key = p.Away ? null : p.Path;
 				string? make = p.Away ? batch ? "reg delete " + Arg(RegKeys.Short(p.Path)) + " /f" : p.Path.Contains('/') ? Net(p.Path, "DeleteSubKeyTree") + ", $false)" : "Remove-Item -LiteralPath " + Ps("Registry::" + p.Path) + " -Recurse -Force -ErrorAction SilentlyContinue"
 					: batch && Follows(i) ? ""   // (a value makes its key by itself with reg.exe)
-					: batch ? RegText.RegExe(p.Path, null, batch: true) : RegText.PowerShell(p.Path, null).Replace("\r\n", "\n");
-				if (make == null || make.Length > 8000 && batch || !batch && p.Path.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0)
+					: batch ? RegText.RegExe(p.Path, null, batch: true) : RegText.PowerShell(p.Path, null)?.Replace("\r\n", "\n");
+				if (make == null || make.Length > 8000 && batch)
 				{
 					key = null;
 					Lost(p, "too long or too odd for a command: ");
@@ -719,7 +719,7 @@ internal static partial class NotesReg
 			if (p.Away)
 			{
 				string name = NameOf(p);
-				if (name.Replace('\t', ' ').AsSpan().ContainsAnyInRange('\0', '\u001F') || name.AsSpan().IndexOfAny('\u201A', '\u201B') >= 0)
+				if (name.Replace('\t', ' ').AsSpan().ContainsAnyInRange('\0', '\u001F'))
 				{
 					Lost(p, "a name that no command can hold: ");
 					continue;
@@ -767,7 +767,7 @@ internal static partial class NotesReg
 		}
 	}
 
-	private static string Ps(string s) => "'" + s.Replace("'", "''").Replace("\u2018", "\u2018\u2018").Replace("\u2019", "\u2019\u2019") + "'";
+	private static string Ps(string s) => RegText.Ps(s);
 
 	// ----- from commands
 
@@ -1219,7 +1219,7 @@ internal static partial class NotesReg
 					good &= sure && SetValue(all, ref p, known, w);
 					i = p;
 				}
-				else if (rest.StartsWith("[microsoft.win32.registry]::", StringComparison.Ordinal) && NetLine().Match(all, i) is { Success: true } net)
+				else if ((rest.StartsWith("[microsoft.win32.registry]::", StringComparison.Ordinal) || rest.StartsWith("[void][microsoft.win32.registry]::", StringComparison.Ordinal)) && NetLine().Match(all, i) is { Success: true } net)
 				{
 					found++;
 					good &= sure && Taken(net, w);
@@ -1351,7 +1351,7 @@ internal static partial class NotesReg
 	private static partial Regex Sets();
 
 	// As "As PowerShell" writes what PowerShell itself has no words for.
-	[GeneratedRegex(@"\G\[Microsoft\.Win32\.Registry\]::(ClassesRoot|CurrentUser|LocalMachine|Users|CurrentConfig)\.(CreateSubKey|DeleteSubKeyTree)\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019)*)'(, \$false)?\)(?:\.DeleteValue\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019)*)', \$false\))?(?=\s*($|[;|}]))", Any)]
+	[GeneratedRegex(@"\G(?:\[void\])?\[Microsoft\.Win32\.Registry\]::(ClassesRoot|CurrentUser|LocalMachine|Users|CurrentConfig)\.(CreateSubKey|DeleteSubKeyTree)\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)*)'(, \$false)?\)(?:\.DeleteValue\('((?:[^'\u2018-\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)*)', \$false\))?(?=\s*($|[;|}]))", Any)]
 	private static partial Regex NetLine();
 
 	private static bool Taken(Match m, Written w)
@@ -1371,7 +1371,7 @@ internal static partial class NotesReg
 		return true;
 	}
 
-	private static string Single(string s) => s.Replace("''", "'").Replace("\u2018\u2018", "\u2018").Replace("\u2019\u2019", "\u2019");
+	private static string Single(string s) => s.Replace("''", "'").Replace("\u2018\u2018", "\u2018").Replace("\u2019\u2019", "\u2019").Replace("\u201A\u201A", "\u201A").Replace("\u201B\u201B", "\u201B");
 
 	private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
 
@@ -1515,7 +1515,7 @@ internal static partial class NotesReg
 			// (PowerShell takes the curly ones for quotation marks too: one of them alone ends the text)
 			if (c == '\'')
 			{
-				return inside.Replace("\u2018\u2018", "").Replace("\u2019\u2019", "").AsSpan().IndexOfAny("\u2018\u2019\u201A\u201B") >= 0 ? null : new Bit(Single(inside), true);
+				return inside.Replace("\u2018\u2018", "").Replace("\u2019\u2019", "").Replace("\u201A\u201A", "").Replace("\u201B\u201B", "").AsSpan().IndexOfAny("\u2018\u2019\u201A\u201B") >= 0 ? null : new Bit(Single(inside), true);
 			}
 			return inside.AsSpan().IndexOfAny("\u201C\u201D\u201E") < 0 && Filled(inside) is string text ? new Bit(text, true) : null;
 		}

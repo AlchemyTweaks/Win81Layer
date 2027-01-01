@@ -93,6 +93,49 @@ internal static class SnapDiagnostics
 		return (bad.Count == 0, bad.Count == 0 ? "places meet, pictures hit, edges known, cards fit" : string.Join(" | ", bad));
 	}
 
+	// Windows' own bar at the top: off with ours, and back exactly as it was, on a key and a note of the test's own.
+	internal static (bool Ok, string Note) Native()
+	{
+		const string name = "EnableSnapBar";
+		string key = "Software\\AlchemySnapTest" + Environment.ProcessId, note = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "alchemy snap test " + Environment.ProcessId + ".was");
+		(string where, string? qa) = (SnapNative.Where, SnapNative.QaNote);
+		List<string> bad = new List<string>();
+		try
+		{
+			using Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key);
+			(SnapNative.Where, SnapNative.QaNote) = (key, note);
+			void Say(string what, bool ok)
+			{
+				if (!ok)
+				{
+					bad.Add(what + $": {k.GetValue(name) ?? "not there"}, note {(System.IO.File.Exists(note) ? System.IO.File.ReadAllText(note) : "none")}");
+				}
+			}
+			Say("nothing of ours to put back", !SnapNative.Follow(false) && k.GetValue(name) == null);
+			foreach (int? was in new int?[] { null, 1, 2 })
+			{
+				if (was is int v) { k.SetValue(name, v, Microsoft.Win32.RegistryValueKind.DWord); } else { k.DeleteValue(name, false); }
+				Say("off with ours, was " + was, SnapNative.Follow(true) && k.GetValue(name) is 0 && SnapNative.Changed);
+				Say("a second start keeps the first note, was " + was, !SnapNative.Follow(true) && System.IO.File.ReadAllText(note) == (was?.ToString() ?? "none"));
+				Say("back as it was, was " + was, SnapNative.Follow(false) && k.GetValue(name) as int? == was && !SnapNative.Changed);
+			}
+			k.SetValue(name, 0, Microsoft.Win32.RegistryValueKind.DWord);
+			Say("the user's own off stays off", !SnapNative.Follow(true) && !SnapNative.Follow(false) && k.GetValue(name) is 0 && !SnapNative.Changed);
+			k.DeleteValue(name);
+			SnapNative.Follow(true);
+			k.SetValue(name, 1, Microsoft.Win32.RegistryValueKind.DWord);
+			Say("switched on in Windows meanwhile: left so", SnapNative.Follow(false) && k.GetValue(name) is 1 && !SnapNative.Changed);
+			Say("and off again at the next start", SnapNative.Follow(true) && k.GetValue(name) is 0 && SnapNative.Follow(false) && k.GetValue(name) is 1);
+		}
+		finally
+		{
+			(SnapNative.Where, SnapNative.QaNote) = (where, qa);
+			Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+			try { System.IO.File.Delete(note); } catch (System.IO.IOException) { }
+		}
+		return (bad.Count == 0, bad.Count == 0 ? "off with ours, back as it was, the user's own choice kept" : string.Join(" | ", bad));
+	}
+
 	// Real windows: placed to the pixel, the bar over the drag, the picker filling the rest, the old size given back.
 	internal static (bool Ok, string Note) Windows()
 	{
@@ -118,6 +161,15 @@ internal static class SnapDiagnostics
 			{
 				bad.Add("placed at " + f + " instead of " + half);
 			}
+			// moved or pulled by an edge: told by the window itself (taken at 300,200 with 800 x 600)
+			Rectangle was = new Rectangle(300, 200, 800, 600);
+			(string What, Rectangle Now, bool? Moves)[] told =
+			{
+				("nothing yet", was, null), ("a pixel of a rounding", was with { Width = 801 }, null), ("up", was with { Y = 180 }, true), ("to the side", was with { X = 250 }, true),
+				("out of a half, with its own size again", new Rectangle(300, 260, 500, 400), true), ("the top edge up", new Rectangle(300, 180, 800, 620), false),
+				("the left edge", new Rectangle(280, 200, 820, 600), false), ("the lower right corner", new Rectangle(300, 200, 840, 640), false), ("the upper left corner", new Rectangle(280, 180, 820, 620), false)
+			};
+			bad.AddRange(told.Where(x => SnapLayouts.Moves(was, x.Now) != x.Moves).Select(x => "moved or pulled: " + x.What));
 			// a drag: far away nothing, near the top the bar, on a picture the sheet over its place, away again nothing
 			Point top = new Point(Area.Left + Area.Width / 2, Area.Top + 60);
 			snap.QaBegin(h[1]);

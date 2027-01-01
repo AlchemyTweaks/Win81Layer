@@ -34,10 +34,12 @@ internal static partial class AppsDiagnostics
 			Note((ok ? "PASS " : "FAIL ") + name + "  " + note);
 		}
 
+		internal static readonly System.Text.Encoding Plain = new System.Text.UTF8Encoding(false);   // (half a letter in a test value is written as a question mark, not thrown)
+
 		internal void Note(string line)
 		{
 			Lines.Add(line);
-			File.AppendAllText(Path.Combine(Out, "going.txt"), line + "\n");   // (seen even when the test never ends)
+			File.AppendAllText(Path.Combine(Out, "going.txt"), line + "\n", Plain);   // (seen even when the test never ends)
 		}
 
 		internal void Rest(int ms)
@@ -142,7 +144,7 @@ internal static partial class AppsDiagnostics
 		["tokens"] = TokenDiagnostics.Run,
 		["notes"] = NotesDiagnostics.Run,
 		["photos"] = PhotosDiagnostics.Run,
-		["calc"] = CalcDiagnostics.Run,
+		["calc"] = static t => { PhotosDiagnostics.Rules(t); PlayDiagnostics.Rules(t); CalcDiagnostics.Run(t); },   // (their rules are numbers and bytes in memory: no file, no window)
 		["play"] = PlayDiagnostics.Run,
 		["run"] = RunDiagnostics.Run,
 		["reg"] = RegDiagnostics.Run,
@@ -150,11 +152,13 @@ internal static partial class AppsDiagnostics
 		["svc"] = SvcDiagnostics.Run,
 		["tsk"] = TskDiagnostics.Run,
 		["seek"] = SeekDiagnostics.Run,
+		["auto"] = AutoDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,
 		["ask"] = AskDiagnostics.Run,
 		["defender"] = DefendDiagnostics.Run,
+		["show"] = ShowDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 
@@ -181,7 +185,7 @@ internal static partial class AppsDiagnostics
 				t.Check("error", false, ex.ToString());
 			}
 			t.Lines.Add($"     {sw.Elapsed.TotalSeconds:0.0} s");
-			File.WriteAllLines(Path.Combine(to, which + ".txt"), t.Lines);
+			File.WriteAllLines(Path.Combine(to, which + ".txt"), t.Lines, Test.Plain);
 			app.Shutdown(t.Good ? 0 : 1);
 		});
 	}

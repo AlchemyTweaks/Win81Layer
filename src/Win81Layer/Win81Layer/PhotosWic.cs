@@ -32,6 +32,10 @@ internal sealed class PhotosSheet
 	internal long Size;
 	internal DateTime Changed;
 
+	// What is in the file and would not be in one that is made anew from this picture.
+	internal bool Noted, Print, Toned;   // notes; colours for print (CMYK); a profile for grey
+	internal int Bits = 8;               // for each colour
+
 	internal long Bytes => (long)Picture.PixelWidth * Picture.PixelHeight * 4L;
 
 	// Picture elements per pixel of the file.
@@ -82,6 +86,34 @@ internal sealed unsafe class PhotosWic : IDisposable
 	internal int W => Way >= 5 ? _h : _w;
 
 	internal int H => Way >= 5 ? _w : _h;
+
+	// How many dots make an inch, across and down as one sees it.
+	internal (double X, double Y) Dpi
+	{
+		get
+		{
+			double x, y;
+			if (((delegate* unmanaged[Stdcall]<nint, double*, double*, int>)Slot(_frame, 5))(_frame, &x, &y) < 0)
+			{
+				return (96.0, 96.0);
+			}
+			(x, y) = (PhotosRules.Dense(x), PhotosRules.Dense(y));
+			return Way >= 5 ? (y, x) : (x, y);
+		}
+	}
+
+	// When a file was written, asked by its name.
+	internal static DateTime TimeOf(string path)
+	{
+		try
+		{
+			return QaFiles?.Invoke(path)?.Changed ?? File.GetLastWriteTimeUtc(path);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return PhotosRules.Nowhere;
+		}
+	}
 
 	// For the tests: files that are only in memory. (Hundreds of pictures written and deleted within seconds are what ransomware does.)
 	internal static Func<string, (byte[] Bytes, DateTime Changed)?>? QaFiles;
@@ -240,6 +272,119 @@ internal sealed unsafe class PhotosWic : IDisposable
 		return n;
 	}
 
+	// Notes of somebody that this program does not write along. (From one JPEG to the next they go along.)
+	private bool Notes()
+	{
+		if (Kind == JpegKind && PhotosKeep.Jpeg(Path) || Kind == GifKind || Kind == IcoKind)
+		{
+			return false;
+		}
+		if (Kind == PngKind && _bytes != null)
+		{
+			return PhotosRules.Noted(new ReadOnlySpan<byte>(_bytes, (int)Size));
+		}
+		nint q;
+		if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_frame, 8))(_frame, &q) < 0 || q == 0)
+		{
+			return false;
+		}
+		bool any = false;
+		byte* v = stackalloc byte[24];
+		foreach (string what in new[] { "System.Photo.DateTaken", "System.Photo.CameraModel", "System.Photo.CameraManufacturer", "System.Title", "System.Subject", "System.Author", "System.Comment", "System.Copyright", "System.Keywords", "/ifd/{ushort=270}", "/ifd/{ushort=306}", "/ifd/exif", "/ifd/gps" })
+		{
+			new Span<byte>(v, 24).Clear();
+			fixed (char* name = what)
+			{
+				if (((delegate* unmanaged[Stdcall]<nint, char*, byte*, int>)Slot(q, 5))(q, name, v) >= 0)
+				{
+					any = *(ushort*)v != 0;
+					PropVariantClear(v);
+				}
+			}
+			if (any)
+			{
+				break;
+			}
+		}
+		Free(ref q);
+		return any;
+	}
+
+	private static readonly Guid IPixels = new Guid("e8eda601-3d48-431a-ab44-69059be88bbe");
+
+	// How many bits each colour has: 8 in nearly everything, more in a scan or in what comes from a raw converter.
+	private int Bits()
+	{
+		if (_px == Bgr24 || _px == Bgr32 || _px == Bgra32 || _px == Pbgra32 || _px == Gray8 || _px == Cmyk32)
+		{
+			return 8;
+		}
+		Guid px = _px, face = IPixels;
+		nint about = 0, pixels = 0;
+		int bits = 8;
+		try
+		{
+			byte* mask = stackalloc byte[64];
+			new Span<byte>(mask, 64).Clear();
+			uint n;
+			if (((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Slot(_factory, 6))(_factory, &px, &about) >= 0 && about != 0
+				&& ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Slot(about, 0))(about, &face, &pixels) >= 0 && pixels != 0
+				&& ((delegate* unmanaged[Stdcall]<nint, uint, uint, byte*, uint*, int>)Slot(pixels, 15))(pixels, 0u, 64u, mask, &n) >= 0 && n is > 0u and <= 64u)
+			{
+				bits = 0;
+				for (int i = 0; i < n; i++)
+				{
+					bits += System.Numerics.BitOperations.PopCount(mask[i]);
+				}
+			}
+		}
+		finally
+		{
+			Free(ref pixels);
+			Free(ref about);
+		}
+		return bits;
+	}
+
+	// A grey picture with a profile of its own, which does not fit a file with three colours.
+	private bool Toned()
+	{
+		uint count;
+		if (!Grey(_px) || ((delegate* unmanaged[Stdcall]<nint, uint, nint*, uint*, int>)Slot(_frame, 9))(_frame, 0u, null, &count) < 0 || count is 0u or > 8u)
+		{
+			return false;
+		}
+		nint* all = stackalloc nint[(int)count];
+		new Span<nint>(all, (int)count).Clear();
+		bool its = false;
+		try
+		{
+			for (int i = 0; i < count; i++)
+			{
+				nint made;
+				Good(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_factory, 15))(_factory, &made));
+				all[i] = made;
+			}
+			uint had;
+			if (((delegate* unmanaged[Stdcall]<nint, uint, nint*, uint*, int>)Slot(_frame, 9))(_frame, count, all, &had) >= 0)
+			{
+				for (int i = 0; i < Math.Min(had, count); i++)
+				{
+					int type;
+					its |= ((delegate* unmanaged[Stdcall]<nint, int*, int>)Slot(all[i], 6))(all[i], &type) >= 0 && type == 1;
+				}
+			}
+		}
+		finally
+		{
+			for (int i = 0; i < count; i++)
+			{
+				Free(ref all[i]);
+			}
+		}
+		return its;
+	}
+
 	// The size it is shown in inside a box, never more than it has.
 	internal static (int W, int H) Fit(int w, int h, int boxW, int boxH)
 	{
@@ -248,7 +393,7 @@ internal sealed unsafe class PhotosWic : IDisposable
 	}
 
 	// The whole picture, or what part covers of it (in its own pixels, the way one sees it), made w by h for the whole.
-	internal PhotosSheet Make(int w, int h, Int32Rect? part, CancellationToken stop, bool plain = false)
+	internal PhotosSheet Make(int w, int h, Int32Rect? part, CancellationToken stop, bool plain = false, (double X, double Y)? dpi = null)
 	{
 		stop.ThrowIfCancellationRequested();
 		bool across = Way >= 5;
@@ -327,11 +472,12 @@ internal sealed unsafe class PhotosWic : IDisposable
 			}
 			stop.ThrowIfCancellationRequested();
 			(bool alpha, double light) = solid ? (false, -1.0) : Through((uint*)shown, (long)ow * oh);
-			BitmapSource b = BitmapSource.Create(ow, oh, 96.0, 96.0, alpha ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, (nint)shown, (int)bytes, ow * 4);
+			BitmapSource b = BitmapSource.Create(ow, oh, dpi?.X ?? 96.0, dpi?.Y ?? 96.0, alpha ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, (nint)shown, (int)bytes, ow * 4);
 			b.Freeze();
 			uint[]? tones = part == null && !alpha ? PhotosGround.Of((uint*)shown, ow, oh) : null;
 			double kx = (double)W / w, ky = (double)H / h;
-			return new PhotosSheet { Path = Path, Picture = b, W = W, H = H, Part = new Rect(seen.X * kx, seen.Y * ky, seen.Width * kx, seen.Height * ky), Way = Way, Pages = Kind == IcoKind ? 1 : Pages, Page = Page, Jpeg = Kind == JpegKind, Film = Kind == GifKind && Pages > 1, Alpha = alpha, Light = light, Tones = tones, Cut = cut || Short(), Size = Size, Changed = Changed };
+			bool all_ = part == null && !plain;   // (a picture that is looked at, not a piece of one or one step of a film)
+			return new PhotosSheet { Noted = all_ && Notes(), Bits = all_ ? Bits() : 8, Print = _px == Cmyk32 || _px == Cmyk64, Toned = all_ && Toned(), Path = Path, Picture = b, W = W, H = H, Part = new Rect(seen.X * kx, seen.Y * ky, seen.Width * kx, seen.Height * ky), Way = Way, Pages = Kind == IcoKind ? 1 : Pages, Page = Page, Jpeg = Kind == JpegKind, Film = Kind == GifKind && Pages > 1, Alpha = alpha, Light = light, Tones = tones, Cut = cut || Short(), Size = Size, Changed = Changed };
 		}
 		finally
 		{

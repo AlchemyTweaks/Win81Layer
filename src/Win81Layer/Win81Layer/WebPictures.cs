@@ -107,7 +107,7 @@ public partial class PcSettingsWindow
 			});
 		}
 		back = HubButton("Put my picture back", delegate { Work(OwnArt.PutBack); });
-		back.Visibility = OwnArt.CanPutBack && shown.Any(OwnArt.IsOurs) ? Visibility.Visible : Visibility.Collapsed;
+		back.Visibility = OwnArt.CanPutBack && !SeasonalTheme.OwnsDesktopWallpaper && shown.Any(OwnArt.IsOurs) ? Visibility.Visible : Visibility.Collapsed;
 		back.VerticalAlignment = VerticalAlignment.Center;
 		back.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
 		DockPanel top = new DockPanel();

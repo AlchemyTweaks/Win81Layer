@@ -358,6 +358,7 @@ internal sealed class WidgetRing : WidgetPart
 			return;
 		}
 		FormattedText l = Write(Label, Tone.Words, Math.Clamp(side * 0.13, 10.0, 15.0), FontWeights.Normal, Tone.Ink2);
+		(l.MaxTextWidth, l.MaxLineCount, l.Trimming) = (side * 0.66, 1, TextTrimming.CharacterEllipsis);   // (a long word stays inside the ring)
 		double all = n.Height + l.Height - Math.Min(5.0, side * 0.05);
 		Count(dc, Number, Tone.Figures, size, FontWeights.SemiBold, Tone.Ink, c.X, c.Y - all / 2.0);
 		dc.DrawText(l, new Point(c.X - l.Width / 2.0, c.Y + all / 2.0 - l.Height));
@@ -404,6 +405,7 @@ internal sealed class WidgetRing : WidgetPart
 		if (named)
 		{
 			FormattedText l = Write(Label, Tone.Words, Math.Max(9.0, f * 0.18), FontWeights.Normal, Mark);
+			(l.MaxTextWidth, l.MaxLineCount, l.Trimming) = (f * 1.14, 1, TextTrimming.CharacterEllipsis);
 			dc.DrawText(l, new Point(c.X - l.Width / 2.0, c.Y + f * 0.20 + n.Height * 0.90));
 		}
 		Vector to = Turned(From + Whole * _share), side = new Vector(-to.Y, to.X) * f * 0.055;

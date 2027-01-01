@@ -37,7 +37,7 @@ public sealed partial class LiveTileService : IDisposable
 
 	private readonly Dictionary<TileVm, string> _weatherFaceKey = new Dictionary<TileVm, string>();
 
-	private string _weatherCity = "Kalamata";
+	private string _weatherCity = "";
 
 	private string _weatherUnits = "C";
 
@@ -50,7 +50,7 @@ public sealed partial class LiveTileService : IDisposable
 		get => _weatherCity;
 		set
 		{
-			string city = string.IsNullOrWhiteSpace(value) ? "Kalamata" : value.Trim();
+			string city = string.IsNullOrWhiteSpace(value) ? FirstUse.HomeCity : value.Trim();
 			if (string.Equals(_weatherCity, city, StringComparison.OrdinalIgnoreCase)) return;
 			_weatherCity = city;
 			long revision = ++_weatherRequestRevision;
@@ -94,7 +94,7 @@ public sealed partial class LiveTileService : IDisposable
 		_mailSecondary = "";
 		_agendaSecondary = "";
 		_tiles = tiles;
-		_weatherCity = string.IsNullOrWhiteSpace(weatherCity) ? "Kalamata" : weatherCity.Trim();
+		_weatherCity = string.IsNullOrWhiteSpace(weatherCity) ? FirstUse.HomeCity : weatherCity.Trim();
 		_weatherUnits = string.Equals(weatherUnits, "F", StringComparison.OrdinalIgnoreCase) ? "F" : "C";
 		_lastWeather = WeatherService.LoadCached(_weatherCity);
 		_timer = new DispatcherTimer((DispatcherPriority)4)

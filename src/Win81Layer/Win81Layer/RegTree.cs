@@ -88,8 +88,12 @@ internal sealed class RegTree : SheetSource
 	// The names as they are now; keys that are still there stay as they were, open or closed.
 	private static void Merge(Node n, List<string> names)
 	{
-		Dictionary<string, Node>? had = n.Kids?.ToDictionary(k => k.Name, StringComparer.Ordinal);
-		n.Kids = names.ConvertAll(name => had != null && had.TryGetValue(name, out Node? k) ? k : new Node { Name = name, Path = n.Path + "\\" + name, Depth = n.Depth + 1, Up = n });
+		Dictionary<string, Node> had = new Dictionary<string, Node>(StringComparer.Ordinal);
+		foreach (Node k in n.Kids ?? new List<Node>())
+		{
+			had[k.Name] = k;
+		}
+		n.Kids = names.Distinct(StringComparer.Ordinal).ToList().ConvertAll(name => had.TryGetValue(name, out Node? k) ? k : new Node { Name = name, Path = n.Path + "\\" + name, Depth = n.Depth + 1, Up = n });
 		n.Subs = n.Kids.Count > 0;
 	}
 

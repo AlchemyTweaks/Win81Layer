@@ -65,6 +65,12 @@ internal sealed partial class SeekWindow : SmallApp
 
 	private string _state = "", _nothing = "";   // what the engine is at; why there is nothing to be found at all
 
+	private string _unread = "";       // the drives that could not be read, and why
+
+	private DateTime? _aged;           // the drives cannot be opened: the lists are from this time
+
+	private FilesButton _offer = null!, _renew = null!;   // the names read with administrator rights, by the helper alone
+
 	private string _size = "";
 
 	private bool _settled;
@@ -87,6 +93,16 @@ internal sealed partial class SeekWindow : SmallApp
 			{
 				_state = nothing ? "" : word;
 				_nothing = nothing ? word : "";
+				Tell();
+			},
+			Unread = said =>
+			{
+				_unread = said;
+				Tell();
+			},
+			Aged = at =>
+			{
+				_aged = at;
 				Tell();
 			}
 		};
@@ -141,7 +157,13 @@ internal sealed partial class SeekWindow : SmallApp
 			Opened = OpenPicked,
 			Up = delegate { _find.Focus(); },
 			Menu = RowMenu,
-			Unsure = some => _engine.Ask(some),
+			Unsure = some =>
+			{
+				if (_list.V is SeekEngine.View v)
+				{
+					_engine.Ask(v.Base, some);
+				}
+			},
 			Dragged = DragOut,
 			Sized = () => Keep("columns", _list.Layout),
 			Sorted = delegate
@@ -209,20 +231,37 @@ internal sealed partial class SeekWindow : SmallApp
 		_help = null;
 		Host.Margin = new Thickness(Mac ? 8.0 : 0.0, Mac ? 0.0 : 2.0, Mac ? 2.0 : 0.0, 0.0);
 		Host.Children.Add(_list);
+		_offer = new FilesButton(L, 0xEA18, "Read the names as administrator", "Read the names as administrator\nCtrl+R", RiseNow) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, On = true };
+		_list.SizeChanged += delegate { _offer.Margin = new Thickness(0.0, _list.BelowWords, 0.0, 0.0); };
+		Host.Children.Add(_offer);
+		_renew = new FilesButton(L, 0xEA18, "Read again", "Read the names again as administrator\nCtrl+R", RiseNow) { Height = 22.0, SignSize = 12.0, WordSize = 12.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8.0, 0.0, 0.0, 0.0), Visibility = Visibility.Collapsed };
+		DockPanel.SetDock(_renew, Dock.Right);
 		_right = Text("", 12.0, L.Ink2);
 		_right.Margin = new Thickness(16.0, 0.0, 0.0, 0.0);
-		DockPanel.SetDock(_right, Dock.Right);
+		_right.HorizontalAlignment = HorizontalAlignment.Right;
 		_count = Text("", 12.0, L.Ink2);
 		AutomationProperties.SetLiveSetting(_count, AutomationLiveSetting.Polite);
-		Foot.Children.Add(_right);
+		Foot.Children.Add(_renew);
 		Foot.Children.Add(_count);
+		Foot.Children.Add(_right);   // (what is left for it: in a narrow window it is cut and not the number, and its tip has all of it)
 		Tell();
 	}
 
 	private void Go()
 	{
 		_settled = false;
+		_wait = null;
+		DropAsk();
 		_engine.Find(Wish);
+	}
+
+	// Only the helper gets the rights, for the seconds it takes: this window, and what is opened from it, stays as it is.
+	private void RiseNow()
+	{
+		if (_offer.Visibility == Visibility.Visible || _renew.Visibility == Visibility.Visible)
+		{
+			_engine.Rise();
+		}
 	}
 
 	// The engine has found something, or what it found has changed.
@@ -239,10 +278,13 @@ internal sealed partial class SeekWindow : SmallApp
 		}
 		_settled = v.For.Equals(Wish) && v.First == null;
 		_list.Show(v, same && (v.Live || v.First == null));
-		if (!same && v.Count > 0 && _wait)
+		if (_wait is { } act && v.For.Same(Wish))
 		{
-			_wait = false;
-			OpenFirst();
+			_wait = null;
+			if (v.Count > 0)
+			{
+				WithFirst(act);
+			}
 		}
 		Tell();
 		QaCame?.Invoke(v);
@@ -262,9 +304,11 @@ internal sealed partial class SeekWindow : SmallApp
 			}
 			string said = _words.Trim();
 			string where = (_group > 0 ? " in " + SeekGroups.List[_group].Name : "") + (_drive != 0 ? " on " + _drive + ":" : "");
-			return (said.Length > 0 ? "Nothing found for \u201C" + said + "\u201D" + where : "Nothing" + where) + (where.Length > 0 ? "\nCtrl+0 looks everywhere" : "");
+			return (said.Length > 0 ? "Nothing found for \u201C" + said + "\u201D" + where : "Nothing" + where) + (where.Length > 0 ? "\nCtrl+0 looks everywhere" : "") + (_unread.Length > 0 ? "\n" + NotAll + _unread : "");
 		}
 	}
+
+	private const string NotAll = "Not all files are here. ";
 
 	private void Tell()
 	{
@@ -279,9 +323,12 @@ internal sealed partial class SeekWindow : SmallApp
 		left = _group == SeekGroups.Folders && n == 1 ? "1 folder" : left;
 		_count.Text = left + (picked > 0 ? "   \u00B7   " + picked.ToString("N0", CultureInfo.CurrentCulture) + " chosen" + (_size.Length > 0 ? ", " + _size : "") : "");
 		string trouble = v?.Trouble.FirstOrDefault() ?? "";
-		_right.Text = trouble.Length > 0 ? trouble : _state.Length > 0 ? _state : v is { HasFacts: false } && _nothing.Length == 0 ? "Sizes and dates are not there yet" : "";
+		_right.Text = trouble.Length > 0 ? trouble : _state.Length > 0 ? _state : _aged is DateTime at ? "Names as of " + (at.Date == DateTime.Today ? "" : at.ToString("d", CultureInfo.CurrentCulture) + " ") + at.ToString("t", CultureInfo.CurrentCulture) + (_unread.Length > 0 ? ". " + _unread : "") : _unread.Length > 0 ? NotAll + _unread : v is { HasFacts: false } && _nothing.Length == 0 ? "Sizes and dates are not there yet" : "";
 		_right.Foreground = trouble.Length > 0 ? L.Ink : L.Ink2;
 		_right.ToolTip = _right.Text.Length > 0 ? _right.Text : null;
+		bool can = ToolRun.CanRise;
+		_offer.Visibility = can && _nothing == SeekEngine.NoRights && n == 0 && _help == null ? Visibility.Visible : Visibility.Collapsed;
+		_renew.Visibility = can && _aged != null && _state.Length == 0 && _nothing.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 		Marks();
 	}
 
@@ -292,6 +339,7 @@ internal sealed partial class SeekWindow : SmallApp
 	{
 		int turn = ++_sums, n = _list.Picks.Count;
 		_size = "";
+		DropAsk();   // (it asked about what was chosen before)
 		if (n > 0 && _list.V is SeekEngine.View v)
 		{
 			if (n <= 200)
@@ -331,9 +379,9 @@ internal sealed partial class SeekWindow : SmallApp
 			}
 		}
 		Tell();
-		if (_handle != 0 && QuickLook.LooksAt(_handle) && n is > 0 and <= 500)
+		if (_handle != 0 && QuickLook.LooksAt(_handle) && n is > 0 and <= 500 && Paths() is { } seen && FileShell.Odd(seen) == null)
 		{
-			QuickLook.Look(Paths(), _handle);
+			QuickLook.Look(seen, _handle);
 		}
 	}
 
@@ -348,7 +396,7 @@ internal sealed partial class SeekWindow : SmallApp
 			Host.Children.Remove(_help);
 			_help = null;
 			_list.Visibility = Visibility.Visible;
-			Marks();
+			Tell();
 			_find.Focus();
 			return;
 		}
@@ -380,7 +428,7 @@ internal sealed partial class SeekWindow : SmallApp
 				return more;
 			});
 		}
-		Marks();
+		Tell();
 		words.Focus();
 	}
 
@@ -414,12 +462,12 @@ internal sealed partial class SeekWindow : SmallApp
 		case Key.F or Key.L when ctrl && !shift && !alt:
 		case Key.F3 when !ctrl && !alt: _find.Focus(); _find.SelectAll(); return true;
 		case Key.Down when _find.IsKeyboardFocused && !ctrl && !alt && _help == null: ToList(); return true;
-		case Key.Enter when _find.IsKeyboardFocused && ctrl: First(); ShowPicked(); return true;
-		case Key.Enter when _find.IsKeyboardFocused && !alt: First(); return true;
+		case Key.Enter when _find.IsKeyboardFocused && ctrl && _help == null: Entered(ShowPicked); return true;
+		case Key.Enter when _find.IsKeyboardFocused && !alt && _help == null: Entered(OpenPicked); return true;
 		case Key.Enter when rows && ctrl: ShowPicked(); return true;
 		case Key.Enter when rows && alt: Properties(); return true;
 		case Key.Enter when rows: OpenPicked(); return true;
-		case Key.F2 when some: Rename(); return true;
+		case Key.F2 when some && _help == null: Rename(); return true;
 		case Key.Delete when rows && some: Delete(shift); return true;
 		case Key.C when ctrl && shift && some: CopyPaths(); return true;
 		case Key.C when ctrl && rows && some: Copy(cut: false); return true;
@@ -428,20 +476,10 @@ internal sealed partial class SeekWindow : SmallApp
 		case Key.E when ctrl && !shift && !alt: AskExport(); return true;
 		case Key.W when ctrl && !shift && !alt: Close(); return true;
 		case Key.F5: _engine.Soon(); return true;
+		case Key.R when ctrl && !shift && !alt: RiseNow(); return true;
 		case >= Key.D0 and <= Key.D8 when ctrl && !alt && !shift: To(key - Key.D0); return true;
 		case >= Key.NumPad0 and <= Key.NumPad8 when ctrl && !alt && !shift: To(key - Key.NumPad0); return true;
 		default: return false;
-		}
-		void First()
-		{
-			if (_list.Picks.Count == 0 || !_settled)
-			{
-				OpenFirst();
-			}
-			else
-			{
-				OpenPicked();
-			}
 		}
 	}
 

@@ -218,7 +218,7 @@ internal sealed partial class RegWindow
 			}
 			told.Text = (n.Change ? "You can read and change it" : n.Read ? "You can read it, not change it" : "You cannot even read it") + (n.Owner.Length > 0 ? "  ·  Owner: " + n.Owner : "") + (n.Alone ? "  ·  Takes nothing from the key above" : "");
 			told.ToolTip = told.Text;
-			list.Nothing = n.Error != null ? "This cannot be read: " + n.Error + "." : "Nobody is named: everyone may do everything.";
+			list.Nothing = n.Error != null ? "This cannot be read: " + n.Error + "." : n.Open ? "Nobody is named: everyone may do everything." : "Nobody is named: nobody may do anything. The owner can change that.";
 			_rights.Set(n.All);
 			list.Refresh();
 		});
@@ -470,7 +470,7 @@ internal sealed partial class RegWindow
 			switch ((C)column)
 			{
 			case C.When: return i >= 0 ? "" : When(c.When);
-			case C.What: return i >= 0 ? s!.Act == RegAct.Value ? RegText.NameOf(s.Name) : s.Act == RegAct.Rename ? "Name of the key" : "Key" : c.What + (!c.Done ? "  (undone)" : c.PutBack ? "  (put back)" : "");
+			case C.What: return i >= 0 ? s!.Act == RegAct.Value ? RegText.NameOf(s.Name) : s.Act == RegAct.Rename ? "Name of the key" : "Key" : c.What + (c.Cut ? "  (cut off)" : !c.Done ? "  (undone)" : c.PutBack ? "  (put back)" : "");
 			case C.Key: return s == null ? RegText.Many(c.Steps.Count, "place", "places") : RegKeys.Short(s.Path);
 			case C.Before: return s == null ? "" : s.Act switch { RegAct.Value => s.Was == null ? "(not there)" : RegText.Show(s.Was, 120), RegAct.Rename => RegKeys.NameOf(s.Path), _ => s.HadKey ? RegText.Many(s.WasSize.Keys + 1, "key", "keys") + ", " + RegText.Many(s.WasSize.Values, "value", "values") : "(not there)" };
 			case C.After: return s == null ? "" : s.Act switch { RegAct.Value => s.Is == null ? "(deleted)" : RegText.Show(s.Is, 120), RegAct.Rename => s.Name, _ => s.HasKey ? "(there)" : "(deleted)" };
@@ -532,7 +532,7 @@ internal sealed partial class RegWindow
 		}
 	}
 
-	internal void PutBack(long id, bool anyway = false) => Off(() => Journal.PutBack(id, anyway), a => Answered(a, "Put back: ", () => PutBack(id, anyway: true)));
+	internal void PutBack(long id, bool anyway = false) => Long(g => Journal.PutBack(id, anyway, g), a => Answered(a, "Put back: ", () => PutBack(id, anyway: true)));
 
 	// ----- comparing
 
@@ -621,7 +621,7 @@ internal sealed partial class RegWindow
 		Off(() =>
 		{
 			List<string> unread = new List<string>();
-			RegBranch? b = RegKeys.Branch(path, unread, out int e);
+			RegBranch? b = RegKeys.Branch(path, unread, out int e, link: false);
 			if (b != null)
 			{
 				b.Name = path;
@@ -650,7 +650,7 @@ internal sealed partial class RegWindow
 	internal void CompareWith(string file, DateTime when)
 	{
 		string path = _path;
-		Compare(stop => RegDiff.Of(RegPack.Load(file), RegKeys.Branch(path, new List<string>(), out _, stop), path), all => Compared(all, path, RegKeys.NameOf(path) + " since " + When(when), "Then", "Now"));
+		Compare(stop => RegDiff.Of(RegPack.Load(file), RegKeys.Branch(path, new List<string>(), out _, stop, link: false), path), all => Compared(all, path, RegKeys.NameOf(path) + " since " + When(when), "Then", "Now"));
 	}
 
 	internal void CompareWithKey(string other)
@@ -663,7 +663,7 @@ internal sealed partial class RegWindow
 		}
 		Compare(stop =>
 		{
-			RegBranch? a = RegKeys.Branch(path, new List<string>(), out _, stop), b = RegKeys.Branch(to, new List<string>(), out int e, stop);
+			RegBranch? a = RegKeys.Branch(path, new List<string>(), out _, stop, link: false), b = RegKeys.Branch(to, new List<string>(), out int e, stop, link: false);
 			return (e, all: RegDiff.Of(a, b, path));
 		}, r =>
 		{
@@ -690,7 +690,7 @@ internal sealed partial class RegWindow
 	{
 		RegFile.Read_ r = RegFile.Load(file);
 		List<(string Path, RegBranch Is)> places = r.IsReg ? RegFile.Places(r) : new List<(string, RegBranch)>();
-		return (tops: places.ConvertAll(p => p.Path), all: places.SelectMany(p => RegDiff.Of(p.Is, RegKeys.Branch(p.Path, new List<string>(), out _, stop), p.Path)).ToList());
+		return (tops: places.ConvertAll(p => p.Path), all: places.SelectMany(p => RegDiff.Of(p.Is, RegKeys.Branch(p.Path, new List<string>(), out _, stop, link: false), p.Path)).ToList());
 	}, r =>
 	{
 		if (r.tops.Count == 0)
@@ -773,6 +773,8 @@ internal sealed partial class RegWindow
 	}
 
 	internal string QaPath => _path;
+
+	internal string QaPage => _page;
 
 	internal ListSource<RegVal> QaValues => _values;
 

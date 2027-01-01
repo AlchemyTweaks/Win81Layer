@@ -134,13 +134,14 @@ internal static unsafe class SeekSearch
 				return;
 			}
 			(SeekBase.Drive d, int from, int to, long at) = parts[i];
-			Put into = new Put { At = (int*)hits + at, Fit = judge ? (ushort*)fits + at : null, Of = q };
+			Put into = new Put { At = (int*)hits + at, Fit = judge ? (ushort*)fits + at : null, Of = q, Stop = stop, Often = q.Root is { Cost: >= 200 } ? 0 : 1023 };
 			counts[i] = d == null ? Fresh(b, q, to, only, into) : from < 0 ? Wide(b, d, q, into) : q.Root == null ? Every(d, from, to, into) : plain == null ? Each(b, d, q, from, to, into) : plain.Length == 1 ? Led(b, d, q, plain[0], from, to, into) : Led(b, d, q, plain, from, to, into);
 		});
 		if (stop.IsCancellationRequested)
 		{
 			return null;
 		}
+		q.Tell();
 		long count = counts.Sum(c => (long)c);
 		SeekRoom all = new SeekRoom(count * 4L);
 		SeekRoom? fit = judge ? new SeekRoom(count * 2L) : null;
@@ -168,6 +169,12 @@ internal static unsafe class SeekSearch
 		internal ushort* Fit;
 		internal SeekQuery Of;
 		internal int Count;
+		internal CancellationToken Stop;
+		internal int Often;   // after how many names it is asked whether the search is of any use any more; 0: a slow test, so every time
+
+		private int _names;
+
+		internal bool Over => (_names++ & Often) == 0 && Stop.IsCancellationRequested;
 
 		internal void Add(ref SeekEntry e)
 		{
@@ -198,7 +205,7 @@ internal static unsafe class SeekSearch
 		SeekEntry e = Entry(b, d);
 		NamesFile f = d.Names;
 		SeekTest test = q.Root!;
-		for (int i = from; i < to; i++)
+		for (int i = from; i < to && !into.Over; i++)
 		{
 			if (SeekBase.Drive.Is(d.Dead, i))
 			{
@@ -232,7 +239,7 @@ internal static unsafe class SeekSearch
 		uint* at = f.At;
 		long pos = at[from], last = at[to];
 		int i = from;
-		while ((pos = NameQuery.Next(f.Names, pos, last, lead)) >= 0)
+		while ((pos = NameQuery.Next(f.Names, pos, last, lead)) >= 0 && !into.Over)
 		{
 			int step = 1, low = i, high = i + 1;
 			while (high < to && at[high] <= pos)
@@ -302,7 +309,7 @@ internal static unsafe class SeekSearch
 		NamesFile f = d.Names;
 		for (int w = 0; w < (to - from + 63) >> 6; w++)
 		{
-			for (ulong bits = marks[w]; bits != 0; bits &= bits - 1)
+			for (ulong bits = marks[w]; bits != 0 && !into.Over; bits &= bits - 1)
 			{
 				int i = from + (w << 6) + System.Numerics.BitOperations.TrailingZeroCount(bits);
 				byte kind = f.Traits[i].Kind;
@@ -327,7 +334,7 @@ internal static unsafe class SeekSearch
 		NamesFile f = d.Names;
 		if (q.Leads!.Length > 1)
 		{
-			for (int k = 0; k < f.Head.Wide; k++)
+			for (int k = 0; k < f.Head.Wide && !into.Over; k++)
 			{
 				int at = (int)f.WideIndex[k];
 				if (SeekBase.Drive.Is(d.Dead, at))
@@ -346,7 +353,7 @@ internal static unsafe class SeekSearch
 		byte[] lead = q.Leads[0];
 		long pos = 0, last = f.WideAt[f.Head.Wide];
 		int i = 0;
-		while ((pos = NameQuery.Next(f.WideNames, pos, last, lead)) >= 0)
+		while ((pos = NameQuery.Next(f.WideNames, pos, last, lead)) >= 0 && !into.Over)
 		{
 			while (f.WideAt[i + 1] <= pos)
 			{
@@ -369,7 +376,7 @@ internal static unsafe class SeekSearch
 
 	private static int Fresh(SeekBase b, SeekQuery q, int count, char only, Put into)
 	{
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < count && !into.Over; i++)
 		{
 			if (!b.Items[i].Gone && (only == 0 || b.Items[i].In.Letter == only))
 			{
@@ -1201,13 +1208,17 @@ internal static unsafe class SeekSearch
 		}
 	}
 
-	// Whether what has changed can change more than itself: then everything is looked for again.
-	internal static bool Again(SeekQuery q, SeekSort sort, SeekBase.News news) => (news.Folders && (q.Ways || sort == SeekSort.Folder)) || (q.Others && news.Gone.Count + news.Came.Count > 0);
+	// Size or date decide what is shown, or where it stands. (Without words the newest come first.)
+	internal static bool ByFacts(SeekQuery q, SeekSort sort) => q.Facts || sort is SeekSort.Size or SeekSort.Changed || (sort == SeekSort.Best && q.First == null);
+
+	// Whether what has changed can change more than itself: then everything is looked for again. (Also when it is so much that size and date
+	// of it were not asked for yet: without them it would be put in the wrong places.)
+	internal static bool Again(SeekQuery q, SeekSort sort, SeekBase.News news) => (news.Folders && (q.Ways || sort == SeekSort.Folder)) || (q.Others && news.Gone.Count + news.Came.Count > 0) || (news.Came.Count + news.Written.Count > SeekBase.Few && ByFacts(q, sort));
 
 	// What is shown, after something changed on the drives. null: nothing of it concerns what is shown.
 	internal static SeekFound? Renewed(SeekBase b, SeekQuery q, SeekFound f, SeekBase.News news)
 	{
-		bool moves = f.Sort is SeekSort.Size or SeekSort.Changed || q.Facts;
+		bool moves = ByFacts(q, f.Sort);
 		HashSet<int> away = new HashSet<int>(news.Gone.Where(r => r >= b.Total || Fits(b, q, r)));
 		List<int> come = news.Came.Where(r => b.Alive(r) && Fits(b, q, r)).ToList();
 		if (moves)

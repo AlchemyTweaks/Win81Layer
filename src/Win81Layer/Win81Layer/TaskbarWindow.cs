@@ -2392,7 +2392,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					_tray?.SetNetwork(net);
 					if (NetPopup?.IsOpen == true && !_networkClosing)
 					{
-						_ = RefreshNetworkFlyoutAsync(includeExternal: true);
+						_ = RefreshNetworkFlyoutAsync(includeExternal: AsksPublic);
 					}
 				}, Array.Empty<object>());
 			}
@@ -2642,6 +2642,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			FrontWatch.Follow(fg);
 			UpdateForegroundOnly();
 		}
+		Widgets.FrontAt(fg);
 		// Throttle the fullscreen check (6 P/Invokes per monitor) to ~400ms wall-clock so the fast auto-hide cadence
 		// (150ms) doesn't run it at 6.7Hz. Fullscreen enter/exit is also caught by ShellHookProc + the 2s Refresh.
 		long now = Environment.TickCount64;
@@ -2943,6 +2944,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 			case 5:   // HSHELL_GETMINRECT: a window is minimized or comes back; its program waits for the answer
 			{
+				if (_isPrimary)
+				{
+					Widgets.Uncovered();   // (also one behind the window in front; the cards look once it is down)
+				}
 				nint answer = Genie.Answer(lParam);
 				handled = answer != IntPtr.Zero;
 				return answer;
@@ -2955,6 +2960,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 					if ((nint)wParam == 1)
 					{
 						OtherFrames.Came(lParam);   // (before it is drawn for the first time)
+					}
+					else
+					{
+						Widgets.Uncovered();   // (one behind the window in front may have closed)
 					}
 					QueueTrayScan();
 					Habits.WindowsChanged();
@@ -3075,7 +3084,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 		{
-			if (!_stopped)
+			if (!_stopped && !_hiddenForFullscreen)   // (not over a talk, a film or a drawing that fills the screen: it comes when that has gone)
 			{
 				try
 				{
@@ -3315,6 +3324,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				pop.VerticalOffset = vOff;
 			}
 		}
+		// the arrows point where their lists open: away from the edge the bar lies on
+		TaskOverflowButton.Content = OverflowChevron.Content = mode switch
+		{
+			PlacementMode.Bottom => "\uE70D",
+			PlacementMode.Right => "\uE76C",
+			PlacementMode.Left => "\uE76B",
+			_ => "\uE70E"
+		};
 		if (ClockPopup != null)
 		{
 			ClockPopup.Placement = PlacementMode.Custom;
@@ -7925,7 +7942,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				_networkClosing = false;
 				_networkAnimationToken++;
 				AnimateNetworkFlyoutIn();
-				_ = RefreshNetworkFlyoutAsync(includeExternal: true);
+				_ = RefreshNetworkFlyoutAsync(includeExternal: AsksPublic);
 			}
 			else
 			{
@@ -7955,7 +7972,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	{
 		_networkClosing = false;
 		Dispatcher.BeginInvoke((Action)AnimateNetworkFlyoutIn, DispatcherPriority.Render);
-		_ = RefreshNetworkFlyoutAsync(includeExternal: true);
+		_ = RefreshNetworkFlyoutAsync(includeExternal: AsksPublic);
 	}
 
 	private void OnNetworkPopupClosed(object sender, EventArgs e)
@@ -7976,8 +7993,23 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		NetRefreshStatus.Visibility = Visibility.Collapsed;
 	}
 
+	// The public address is known only to a server outside: it is asked when the user wants that (settings), or on a click.
+	private static bool AsksPublic => SettingsStore.FastSnapshot.PublicAddress || NetInfo.PublicIpKnown;
+
+	private string _publicWord = "Show";
+
+	private void OnPublicIpClick(object sender, MouseButtonEventArgs e)
+	{
+		if (_publicWord != "Checking..." && _networkSnapshot is { PublicIp: null, State: { Connected: true, Internet: true } })
+		{
+			e.Handled = true;
+			_ = RefreshNetworkFlyoutAsync(includeExternal: true);
+		}
+	}
+
 	private async Task RefreshNetworkFlyoutAsync(bool includeExternal)
 	{
+		_publicWord = includeExternal ? "Checking..." : "Show";
 		CancelNetworkRefresh();
 		int token = ++_networkRefreshToken;
 		CancellationTokenSource cts = new CancellationTokenSource();
@@ -8011,6 +8043,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				{
 					return;
 				}
+				_publicWord = "No answer";
 				snapshot = snapshot with { PublicIp = publicIp };
 				_networkSnapshot = snapshot;
 				NetworkFlyoutSnapshot externalApplied = snapshot;
@@ -8118,7 +8151,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		NetDns.Text = state.Connected ? local.Dns : "—";
 		NetPublicIp.Text = !state.Connected || !state.Internet
 			? "Unavailable"
-			: (string.IsNullOrWhiteSpace(snapshot.PublicIp) ? "Checking..." : snapshot.PublicIp);
+			: (string.IsNullOrWhiteSpace(snapshot.PublicIp) ? _publicWord : snapshot.PublicIp);
+		bool ask = NetPublicIp.Text == "Show";
+		NetPublicIp.Cursor = ask ? System.Windows.Input.Cursors.Hand : null;
+		NetPublicIp.TextDecorations = ask ? TextDecorations.Underline : null;
+		NetPublicIp.ToolTip = ask ? "Asks api.ipify.org under which address this PC is seen on the internet." : null;
+		NetPublicIp.MouseLeftButtonUp -= OnPublicIpClick;
+		NetPublicIp.MouseLeftButtonUp += OnPublicIpClick;
 		// the header's adapter line is left out when the "Network" detail row already says the same
 		NetAdapter.Visibility = string.Equals(NetAdapter.Text, NetPrimaryValue.Text, StringComparison.OrdinalIgnoreCase) ? Visibility.Collapsed : Visibility.Visible;
 		ApplyNetworkSettingsTileLabel();

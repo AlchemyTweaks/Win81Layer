@@ -53,7 +53,7 @@ internal sealed partial class SvcWindow : SvcTool
 				_find = _first = null;
 			}
 			S = s;
-			Needed = ServiceTable.Fixed(s) != null;
+			Needed = SvcCare.Of(s) != null;
 		}
 
 		internal bool Failed => SvcFacts.Failed(S.State, Exit);
@@ -306,7 +306,7 @@ internal sealed partial class SvcWindow : SvcTool
 	private bool In(Svc r, G g) => g switch
 	{
 		G.Running => r.S.State == SvcFacts.Running, G.Stopped => r.S.State == SvcFacts.Stopped, G.Waiting => r.Waiting, G.Failed => r.Failed, G.Others => !r.S.OfWindows,
-		G.Changed => _before.ContainsKey(r.S.Name) || _beforeFail.ContainsKey(r.S.Name), _ => true
+		G.Changed => _before.ContainsKey(r.S.Book) || _beforeFail.ContainsKey(r.S.Name), _ => true
 	};
 
 	private static string WordOf(G g) => g switch { G.Running => "Running", G.Stopped => "Stopped", G.Waiting => "Should be running", G.Failed => "Failed", G.Others => "Not of Windows", G.Changed => "Changed here", _ => "All" };

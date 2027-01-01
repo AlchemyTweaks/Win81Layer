@@ -60,7 +60,7 @@ public static class WeatherService
 
 	public static async Task<Result?> GetAsync(string city)
 	{
-		city = string.IsNullOrWhiteSpace(city) ? "Kalamata" : city.Trim();
+		city = string.IsNullOrWhiteSpace(city) ? FirstUse.HomeCity : city.Trim();
 		Task<Result?> wttrTask = GetWttrAsync(city);
 		Task<Result?> meteoTask = GetOpenMeteoAsync(city);
 		await Task.WhenAll(wttrTask, meteoTask);

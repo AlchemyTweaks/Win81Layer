@@ -816,7 +816,7 @@ internal sealed class PhotosStage : FrameworkElement
 	private DispatcherTimer? _still;
 
 	// A moment after the last movement: is what there is sharp enough.
-	private void Settle()
+	internal void Settle()
 	{
 		if (Wants == null || Sheet == null)
 		{
@@ -868,6 +868,23 @@ internal sealed class PhotosStage : FrameworkElement
 	protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
 	{
 		base.OnRenderSizeChanged(sizeInfo);
+		Room_();
+	}
+
+	// Another scaling (it came to another screen): its size in units is mostly the same there, so nothing else says so.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		_dpi = now.PixelsPerDip;
+		if (ActualWidth > 0.0)
+		{
+			Room_();
+		}
+	}
+
+	// It has another size, or its dots have.
+	private void Room_()
+	{
 		_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		if (_others.Count > 0 || !_slide.Resting)
 		{

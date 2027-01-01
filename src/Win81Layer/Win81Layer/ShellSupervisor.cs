@@ -90,6 +90,7 @@ internal static class ShellSupervisor
 		{
 			NativeShell.ResumeShellHosts();
 			AppBar.ShowNativeTaskbar();
+			SnapNative.Follow(false);
 			AppSettings s = SettingsStore.Load();
 			if (!s.AutoRecoverShell)
 			{

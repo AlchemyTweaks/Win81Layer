@@ -61,6 +61,10 @@ public partial class TaskbarWindow
 		return list;
 	}
 
+	// For a window of the launcher that is laid over the whole screen (the tools for presentations): whether this bar is on that
+	// screen and away for a talk, a film or a game. What is hidden counts too: it must not come back over that window.
+	internal bool AwayOn(Rectangle screen) => !_stopped && _screen.Bounds == screen && (_hiddenForFullscreen || IsFullscreenForeground());
+
 	private static bool Cloaked(nint window) => DwmAttribute(window, 14, out int cloaked, 4) == 0 && cloaked != 0;
 
 	private bool MonitorIs(nint window) => MonitorOf(window, 2u) is var monitor && monitor != IntPtr.Zero && ScreenRect(monitor) == _screen.Bounds;
@@ -470,6 +474,7 @@ internal static class FrontWatch
 	internal static void Look()
 	{
 		ScreenRoom.Stale();
+		Widgets.Uncovered();   // (a window that is no longer maximized shows the cards at once)
 		Changed?.Invoke();
 	}
 

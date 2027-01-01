@@ -15,12 +15,13 @@ namespace Win81Layer;
 
 internal static class NewsFeedService
 {
-	internal const string DefaultUrl = "https://www.naftemporiki.gr/feed/";
+	internal const string GreekUrl = "https://www.naftemporiki.gr/feed/", WorldUrl = "https://feeds.bbci.co.uk/news/world/rss.xml";
 	internal sealed record Source(string Name, string Url);
 	internal static readonly Source[] Sources = {
-		new("Naftemporiki", DefaultUrl),
+		new("BBC World", WorldUrl),
 		new("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
-		new("BBC Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml")
+		new("BBC Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+		new("Naftemporiki", GreekUrl)
 	};
 	internal sealed record Article(string Title, string Url, string Summary, DateTimeOffset? Published);
 	internal sealed record Feed(string Url, string Title, string HomeUrl, Article[] Articles, DateTimeOffset FetchedAt, bool Stale = false, string? Error = null);
@@ -32,7 +33,7 @@ internal static class NewsFeedService
 	internal static string? NormalizeUrl(string? value)
 	{
 		if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out Uri? uri) || !IsWebUri(uri)) return null;
-		if ((uri.Host == "naftemporiki.gr" || uri.Host == "www.naftemporiki.gr") && uri.AbsolutePath == "/") return DefaultUrl;
+		if ((uri.Host == "naftemporiki.gr" || uri.Host == "www.naftemporiki.gr") && uri.AbsolutePath == "/") return GreekUrl;
 		return uri.AbsoluteUri;
 	}
 	internal static bool IsWebUri(Uri uri) => uri.IsAbsoluteUri && uri.Scheme is "https" or "http" && !uri.IsLoopback && string.IsNullOrEmpty(uri.UserInfo) && uri.IsDefaultPort;

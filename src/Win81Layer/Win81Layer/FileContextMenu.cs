@@ -14,8 +14,8 @@ internal static class FileContextMenu
 	// What the menu acts on. All holds every selected item (one, when nothing else is selected); Shift is read at the click.
 	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false, Here? Here = null);
 
-	// In one of the launcher's own windows of files: what the window does itself.
-	internal sealed record Here(Action Rename, Action? Beside, Action? Apart, Action? Keep, Action InWindows, Action? ToFolder);
+	// In one of the launcher's own windows of files: what the window does itself. (Delete: it asks first; true: for good)
+	internal sealed record Here(Action Rename, Action? Beside, Action? Apart, Action? Keep, Action InWindows, Action? ToFolder, Action<bool>? Delete = null);
 
 	// A menu kept for its kind of item, with the rows that only some files of that kind show.
 	private sealed record CachedMenu(ContextMenu Menu, List<(MenuItem Row, Func<MenuTarget, bool> Fits)> Sometimes);
@@ -78,9 +78,9 @@ internal static class FileContextMenu
 	}
 
 	// For the desktop: one icon or all the selected ones. showNative opens Windows' own menu at the same place.
-	internal static ContextMenu Build(DesktopPick pick, Action? showNative, Action? properties = null, Action? rename = null)
+	internal static ContextMenu Build(DesktopPick pick, Action? showNative, Action? properties = null, Action? rename = null, Action<bool>? delete = null)
 	{
-		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative), properties, rename) : Build(pick.Path, pick.IsDir, null, showNative);
+		return pick.All.Count > 1 ? BuildMany(new MenuTarget(pick.Path, pick.All, null, showNative), properties, rename, delete) : Build(pick.Path, pick.IsDir, null, showNative);
 	}
 
 	internal static ContextMenu Build(string path, bool isDir, Action? openOverride = null, Action? showNative = null, Here? here = null)
@@ -250,7 +250,17 @@ internal static class FileContextMenu
 				FileShell.AskRename(t.Path);
 			}
 		}));
-		menu.Items.Add(Row("Delete", 0xE74D, t => FileShell.Recycle(t.All, forever: t.Shift)));
+		menu.Items.Add(Row("Delete", 0xE74D, t =>
+		{
+			if (t.Here?.Delete != null)
+			{
+				t.Here.Delete(t.Shift);
+			}
+			else
+			{
+				FileShell.Recycle(t.All, forever: t.Shift);
+			}
+		}));
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		if ((isDir || isExe || isLnk) && hasPinToStart)
 		{
@@ -293,7 +303,7 @@ internal static class FileContextMenu
 	}
 
 	// Several icons selected: every row acts on all of them, and says so.
-	private static ContextMenu BuildMany(MenuTarget target, Action? properties, Action? rename)
+	private static ContextMenu BuildMany(MenuTarget target, Action? properties, Action? rename, Action<bool>? delete)
 	{
 		IReadOnlyList<string> all = target.All;
 		string count = " " + all.Count + " items";
@@ -327,7 +337,7 @@ internal static class FileContextMenu
 		{
 			menu.Items.Add(TaskbarContextMenu.Leaf("Rename" + count, 0xE8AC, rename));
 		}
-		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Delete" + count, 0xE74D, () => Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), shift => FileShell.Recycle(all, forever: shift)));
+		menu.Items.Add(TaskbarContextMenu.LeafCaptured("Delete" + count, 0xE74D, () => Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), delete ?? (shift => FileShell.Recycle(all, forever: shift))));
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		menu.Items.Add(TaskbarContextMenu.Leaf("Copy paths", 0xF0E3, () => FileShell.CopyPaths(all, quoted: false)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Copy to\u2026", 0xF413, () => FileShell.BringTo(all, move: false)));

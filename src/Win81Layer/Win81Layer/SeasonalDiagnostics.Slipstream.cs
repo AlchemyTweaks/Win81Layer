@@ -128,7 +128,7 @@ internal static partial class SeasonalDiagnostics
 		uint[] chosen = SlipstreamEase.Choose(rows, r => paths[r.Pid], 30, paths[30]!, 50, me, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Apps\Music.exe" }).Select(r => r.Pid).ToArray();
 		Check("who-steps-back", chosen.SequenceEqual(new uint[] { 40, 41, 48, 51 }), string.Join(" ", chosen));
 		Check("home", SlipstreamEase.HomeOf(@"D:\Steam\steamapps\common\Rig\bin\rig.exe") == @"D:\Steam\steamapps\common\Rig\" && SlipstreamEase.HomeOf(@"D:\Play\a.exe") == @"D:\Play\" && SlipstreamEase.HomeOf(@"D:\a.exe") == "");
-		Check("kept", new[] { "EasyAntiCheat_EOS", "vgc", "obs64", "Discord", "TeamSpeak", "lghub_agent", "RTSS", "ccSvcHst", "NVDisplay.Container" }.All(SlipstreamEase.Kept) && !new[] { "notion", "chrome", "claude", "googledrivefs", "everything" }.Any(SlipstreamEase.Kept));
+		Check("kept", new[] { "EasyAntiCheat_EOS", "vgc", "obs64", "Discord", "TeamSpeak", "lghub_agent", "RTSS", "ccSvcHst", "NVDisplay.Container" }.All(SlipstreamEase.Kept) && !new[] { "notion", "chrome", "claude", "googledrivefs", "everything" }.Any(SlipstreamEase.Kept) && SlipstreamEase.Guard("ccSvcHst") && SlipstreamEase.Guard("MsMpEng") && !SlipstreamEase.Guard("discord"));
 
 		// for real, on programs of its own
 		SlipstreamEase.QaFile = Path.Combine(outDir, "slipstream.json");

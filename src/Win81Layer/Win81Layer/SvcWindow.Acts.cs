@@ -55,7 +55,7 @@ internal sealed partial class SvcWindow
 		string name = all.Count == 1 ? "\"" + all[0].S.Title + "\"" : RegText.Many(all.Count, _drivers ? "driver" : "service", _drivers ? "drivers" : "services");
 		if (order == SvcOrder.Start)
 		{
-			List<Svc> off = all.Where(r => r.S.Start == ServiceTable.StartWords[3]).ToList(), may = off.Where(r => SvcCare.Left(r.S) == null).ToList();
+			List<Svc> off = all.Where(r => r.S.Shut).ToList(), may = off.Where(r => SvcCare.Left(r.S) == null).ToList();
 			if (may.Count > 0)
 			{
 				Ask((may.Count == 1 ? "\"" + may[0].S.Title + "\" is off and" : RegText.Many(may.Count, "of them is", "of them are") + " off and") + " cannot be started like that. Let " + (may.Count == 1 ? "it" : "them") + " be started by hand from now on?", (may.Count == 1 ? "By hand, and start it" : "By hand, and start them", delegate { Off(() => may.Select(r => _host.SetStart(r.S, ServiceTable.Starts.ByHand)).FirstOrDefault(w => w != null), wrong => { if (wrong != null) { Say(Sentence(wrong)); } else { Give(all, order); } }); }));
@@ -72,7 +72,7 @@ internal sealed partial class SvcWindow
 		if (order == SvcOrder.Restart)
 		{
 			// one that is off would only stop
-			List<Svc> off = all.Where(r => r.S.Start == ServiceTable.StartWords[3]).ToList();
+			List<Svc> off = all.Where(r => r.S.Shut).ToList();
 			if (off.Find(r => SvcCare.Left(r.S) != null) is Svc never)
 			{
 				Say("\"" + never.S.Title + "\" is off and would not start again, so nothing was done.", 7.0);
@@ -87,7 +87,7 @@ internal sealed partial class SvcWindow
 		// what hangs on them is asked for now, not when they were chosen
 		Off(() => order == SvcOrder.Pause ? new List<(string Name, string Title)>() : all.SelectMany(r => _host.More(r.S).NeededBy).Where(n => n.State != SvcFacts.Stopped && !all.Any(r => r.S.Name == n.Name)).Select(n => (n.Name, n.Title)).Distinct().ToList(), hang =>
 		{
-			List<string> others = hang.Select(n => n.Title).ToList(), lost = order != SvcOrder.Restart ? new List<string>() : hang.Where(n => _all[0].TryGetValue(n.Name, out Svc? r) && r.S.Start == ServiceTable.StartWords[3]).Select(n => n.Title).ToList();
+			List<string> others = hang.Select(n => n.Title).ToList(), lost = order != SvcOrder.Restart ? new List<string>() : hang.Where(n => _all[0].TryGetValue(n.Name, out Svc? r) && r.S.Shut).Select(n => n.Title).ToList();
 			List<string> say = new List<string>();
 			List<Svc> care = all.Where(r => r.Needed).ToList();
 			string them = all.Count == 1 ? "it" : "them";
@@ -97,7 +97,7 @@ internal sealed partial class SvcWindow
 			}
 			else if (care.Count > 0)
 			{
-				say.Add("Windows needs " + Names(care.Select(r => "\"" + r.S.Title + "\"").ToList(), 4) + ".");
+				say.Add(Cares(care, Quoted));
 			}
 			else if (all.Any(r => r.S.OfWindows))
 			{
@@ -118,6 +118,15 @@ internal sealed partial class SvcWindow
 			}
 			Ask(string.Join(" ", say) + " " + WordOf(order) + " " + (all.Count == 1 ? "it" : "them") + "?", (WordOf(order), delegate { Give(all, order); }));
 		});
+	}
+
+	private static string Quoted(Svc r) => "\"" + r.S.Title + "\"";
+
+	// What is said of several at once: those Windows needs, and those a keyboard may hang on.
+	private static string Cares(IEnumerable<Svc> care, Func<Svc, string> name)
+	{
+		List<string> needs = care.Where(r => !ServiceTable.Wireless(r.S)).Select(name).ToList(), air = care.Where(r => ServiceTable.Wireless(r.S)).Select(name).ToList();
+		return (needs.Count > 0 ? "Windows needs " + Names(needs, 4) + "." : "") + (needs.Count > 0 && air.Count > 0 ? " " : "") + (air.Count > 0 ? SvcCare.Keyboard(Names(air, 4)) : "");
 	}
 
 	private void Give(List<Svc> all, SvcOrder order)
@@ -171,11 +180,11 @@ internal sealed partial class SvcWindow
 			}
 			return;
 		}
-		bool back = all.All(r => _before.TryGetValue(r.S.Name, out ServiceTable.Starts was) && was == to), less = to is ServiceTable.Starts.Off or ServiceTable.Starts.ByHand;
+		bool back = all.All(r => _before.TryGetValue(r.S.Book, out ServiceTable.Starts was) && was == to), less = to is ServiceTable.Starts.Off or ServiceTable.Starts.ByHand;
 		List<Svc> care = all.Where(r => r.Needed).ToList(), windows = all.Where(r => r.S.OfWindows).ToList();
 		if (!back && less && (care.Count > 0 || windows.Count > 0 && (to == ServiceTable.Starts.Off || windows.Any(r => r.Automatic && !r.Called))))
 		{
-			string what = care.Count == 1 && all.Count == 1 ? "\"" + care[0].S.Title + "\": " + SvcCare.Of(care[0].S) : care.Count > 0 ? "Windows needs " + Names(care.Select(r => "\"" + r.S.Title + "\"").ToList(), 4) + "." : all.Count == 1 ? "\"" + all[0].S.Title + "\" is part of Windows. Something you use may need it." : "Some of these " + all.Count + " are part of Windows. Something you use may need them.";
+			string what = care.Count == 1 && all.Count == 1 ? "\"" + care[0].S.Title + "\": " + SvcCare.Of(care[0].S) : care.Count > 0 ? Cares(care, Quoted) : all.Count == 1 ? "\"" + all[0].S.Title + "\" is part of Windows. Something you use may need it." : "Some of these " + all.Count + " are part of Windows. Something you use may need them.";
 			Forgotten();
 			Ask(what + " What is changed here can be put back here. " + (to == ServiceTable.Starts.Off ? "Switch " + (all.Count == 1 ? "it" : "them") + " off?" : "Start " + (all.Count == 1 ? "it" : "them") + " only by hand?"), (to == ServiceTable.Starts.Off ? "Switch off" : "By hand", delegate { SetStarts(all.Select(r => (r, to)).ToList(), left); }));
 			return;
@@ -199,7 +208,7 @@ internal sealed partial class SvcWindow
 			return;
 		}
 		bool runs = done.Count == 1 && done[0].To == ServiceTable.Starts.Off && done[0].R.S.State == SvcFacts.Running;
-		Say((done.Count == 1 ? "\"" + done[0].R.S.Title + "\"" : done.Count + " of them") + (done[0].To == ServiceTable.Starts.Off ? done.Count == 1 ? " is off" : " are off" : (done.Count == 1 ? " starts" : " start") + " " + WordOf(ServiceTable.StartWords[(int)done[0].To]).ToLowerInvariant().Replace("automatic", "automatically")) + "." + (runs ? " It runs until it is stopped or this PC starts again." : "") + (left > 0 ? " " + RegText.Many(left, "was", "were") + " left alone: Windows needs " + (left == 1 ? "it." : "them.") : ""), 4.0);
+		Say((done.Count == 1 ? "\"" + done[0].R.S.Title + "\"" : done.Count + " of them") + (done[0].To == ServiceTable.Starts.Off ? done.Count == 1 ? " is off" : " are off" : (done.Count == 1 ? " starts" : " start") + " " + WordOf(ServiceTable.StartWords[(int)done[0].To]).ToLowerInvariant().Replace("automatic", "automatically")) + "." + (runs ? done[0].R.S.Template.Length > 0 ? " It runs until the next sign-in." : " It runs until it is stopped or this PC starts again." : "") + (left > 0 ? " " + RegText.Many(left, "was", "were") + " left alone: Windows needs " + (left == 1 ? "it." : "them.") : ""), 4.0);
 	}));
 
 	// ----- what is done when one fails
@@ -228,7 +237,7 @@ internal sealed partial class SvcWindow
 
 	internal void PutBack(List<Svc> all)
 	{
-		List<(Svc R, ServiceTable.Starts To)> starts = all.Where(r => _before.ContainsKey(r.S.Name)).Select(r => (r, _before[r.S.Name])).ToList();
+		List<(Svc R, ServiceTable.Starts To)> starts = all.Where(r => _before.ContainsKey(r.S.Book)).Select(r => (r, _before[r.S.Book])).ToList();
 		List<(Svc R, SvcRecovery To)> fails = all.Where(r => _beforeFail.ContainsKey(r.S.Name)).Select(r => (r, _beforeFail[r.S.Name])).ToList();
 		// (the one half also when the other did not go)
 		void Rest(string? first = null) => Off(() => fails.Select(f => SvcBook.Set(_host, f.R.S.Name, f.To)).FirstOrDefault(w => w != null), wrong => Look(anew: true, then: delegate

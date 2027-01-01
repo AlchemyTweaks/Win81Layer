@@ -262,7 +262,7 @@ internal static class FindDiagnostics
 		w.QaStep(0.04);
 		Rest(60);
 		Shot("folders");
-		Check("window-kinds", w.QaItems.All(i => i.Path != null), $"{w.QaItems.Count}");
+		Check("window-kinds", w.QaItems.Count > 1 && w.QaItems.All(i => i.Path != null || i == w.QaItems[^1] && i.Title == "All results in Find files"), $"{w.QaItems.Count}");
 		w.QaType("nothing like this", 2);
 		Rest(100);
 		w.QaSettle();

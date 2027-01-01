@@ -3,7 +3,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace Win81Layer;
 
@@ -43,6 +42,24 @@ internal static unsafe class Signer
 		return Catalog(path) ?? "Not signed";
 	}
 
+	// A file can be named in several catalogs, and the ones of older drivers name their files only by the older number. ask: for one of the
+	// numbers, whether there is one more catalog that names the file by it, and who signed that one, null when it does not hold.
+	internal static string? Any(Func<string, (Func<bool> Next, Func<string?> Who)> ask)
+	{
+		foreach (string number in new[] { "SHA256", "SHA1" })
+		{
+			(Func<bool> next, Func<string?> who) = ask(number);
+			for (int n = 0; n < 32 && next(); n++)
+			{
+				if (who() is string one)
+				{
+					return one;
+				}
+			}
+		}
+		return null;
+	}
+
 	private static string? Catalog(string path)
 	{
 		nint h = CreateFile(path, 0x80000000u, 5u, 0, 3u, 0u, 0);
@@ -50,38 +67,76 @@ internal static unsafe class Signer
 		{
 			return null;
 		}
-		nint admin = 0, cat = 0;
+		Catalogs? c = null;
 		try
 		{
-			if (!CryptCATAdminAcquireContext2(out admin, 0, "SHA256", 0, 0u))
+			return Any(number =>
 			{
-				return null;
+				c?.Dispose();
+				c = new Catalogs(path, h, number);
+				return (c.Next, c.Who);
+			});
+		}
+		finally
+		{
+			c?.Dispose();
+			CloseHandle(h);
+		}
+	}
+
+	// The catalogs that name one file by one kind of number, one after the other.
+	private sealed class Catalogs : IDisposable
+	{
+		private readonly string _path;
+
+		private readonly nint _file, _admin;
+
+		private readonly byte[] _number = Array.Empty<byte>();
+
+		private nint _at;
+
+		internal Catalogs(string path, nint file, string kind)
+		{
+			(_path, _file) = (path, file);
+			if (!CryptCATAdminAcquireContext2(out _admin, 0, kind, 0, 0u))
+			{
+				_admin = 0;
+				return;
 			}
 			uint size = 64u;
-			byte* hash = stackalloc byte[64];
-			if (!CryptCATAdminCalcHashFromFileHandle2(admin, h, ref size, hash, 0u))
+			byte* number = stackalloc byte[64];
+			if (CryptCATAdminCalcHashFromFileHandle2(_admin, file, ref size, number, 0u))
 			{
-				return null;
+				_number = new ReadOnlySpan<byte>(number, (int)size).ToArray();
 			}
-			cat = CryptCATAdminEnumCatalogFromHash(admin, hash, size, 0u, 0);
-			if (cat == 0)
+		}
+
+		internal bool Next()
+		{
+			if (_number.Length == 0)
 			{
-				return null;
+				return false;
 			}
+			nint last = _at;
+			fixed (byte* number = _number)
+			{
+				_at = CryptCATAdminEnumCatalogFromHash(_admin, number, (uint)_number.Length, 0u, last == 0 ? null : &last);   // (it lets go of the last one itself)
+			}
+			return _at != 0;
+		}
+
+		internal string? Who()
+		{
 			byte* name = stackalloc byte[4 + 520];
 			new Span<byte>(name, 524).Clear();
 			*(uint*)name = 524u;
-			if (!CryptCATCatalogInfoFromContext(cat, name, 0u))
+			if (!CryptCATCatalogInfoFromContext(_at, name, 0u))
 			{
 				return null;
 			}
-			StringBuilder tag = new StringBuilder();
-			for (int i = 0; i < size; i++)
-			{
-				tag.Append(hash[i].ToString("X2"));
-			}
-			fixed (char* member = tag.ToString())
-			fixed (char* file = path)
+			fixed (char* member = Convert.ToHexString(_number))
+			fixed (char* file = _path)
+			fixed (byte* number = _number)
 			{
 				byte* info = stackalloc byte[72];
 				new Span<byte>(info, 72).Clear();
@@ -89,24 +144,25 @@ internal static unsafe class Signer
 				*(char**)(info + 8) = (char*)(name + 4);
 				*(char**)(info + 16) = member;
 				*(char**)(info + 24) = file;
-				*(nint*)(info + 32) = h;
-				*(byte**)(info + 40) = hash;
-				*(uint*)(info + 48) = size;
-				*(nint*)(info + 64) = admin;
+				*(nint*)(info + 32) = _file;
+				*(byte**)(info + 40) = number;
+				*(int*)(info + 48) = _number.Length;
+				*(nint*)(info + 64) = _admin;
 				return Verify(2u, info, out string who) == 0u ? (who.Length > 0 ? who : "Signed") : null;
 			}
 		}
-		finally
+
+		public void Dispose()
 		{
-			if (cat != 0)
+			if (_at != 0)
 			{
-				CryptCATAdminReleaseCatalogContext(admin, cat, 0u);
+				CryptCATAdminReleaseCatalogContext(_admin, _at, 0u);
 			}
-			if (admin != 0)
+			if (_admin != 0)
 			{
-				CryptCATAdminReleaseContext(admin, 0u);
+				CryptCATAdminReleaseContext(_admin, 0u);
 			}
-			CloseHandle(h);
+			_at = 0;
 		}
 	}
 
@@ -148,7 +204,7 @@ internal static unsafe class Signer
 	[DllImport("wintrust.dll")] private static extern nint WTHelperGetProvSignerFromChain(nint data, uint signer, bool counter, uint index);
 	[DllImport("wintrust.dll", CharSet = CharSet.Unicode)] private static extern bool CryptCATAdminAcquireContext2(out nint admin, nint subsystem, string algorithm, nint policy, uint flags);
 	[DllImport("wintrust.dll")] private static extern bool CryptCATAdminCalcHashFromFileHandle2(nint admin, nint file, ref uint size, byte* hash, uint flags);
-	[DllImport("wintrust.dll")] private static extern nint CryptCATAdminEnumCatalogFromHash(nint admin, byte* hash, uint size, uint flags, nint last);
+	[DllImport("wintrust.dll")] private static extern nint CryptCATAdminEnumCatalogFromHash(nint admin, byte* hash, uint size, uint flags, nint* last);
 	[DllImport("wintrust.dll")] private static extern bool CryptCATCatalogInfoFromContext(nint catalog, byte* info, uint flags);
 	[DllImport("wintrust.dll")] private static extern bool CryptCATAdminReleaseCatalogContext(nint admin, nint catalog, uint flags);
 	[DllImport("wintrust.dll")] private static extern bool CryptCATAdminReleaseContext(nint admin, uint flags);

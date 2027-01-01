@@ -366,9 +366,12 @@ internal static partial class SeasonalDiagnostics
 			};
 		}
 
-		public DesktopWallpaperSnapshot PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot)
+		// A picture that could not be put back later.
+		public string? Lost;
+
+		public DesktopWallpaperSnapshot? PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot)
 		{
-			return snapshot;
+			return snapshot.Monitors.Any(m => m.Path == Lost) ? null : snapshot;
 		}
 
 		// Dark rest's prepared file when the user has a picture for it (null: the drawn scene).

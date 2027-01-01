@@ -693,7 +693,7 @@ internal sealed class SignInPage : ActivityPage
 			}
 			StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 			text.Children.Add(W.Text(it.Name, 13.5, Pal.Ink));
-			string who = it.Kind is StartupItems.Kind.AllRun or StartupItems.Kind.AllRun32 or StartupItems.Kind.AllFolder ? "For everyone on this PC" : "For you";
+			string who = it.Kind is StartupItems.Kind.AllRun or StartupItems.Kind.AllRun32 or StartupItems.Kind.AllFolder ? "For everyone on this PC" : AutoPerson.Now is AutoPerson other ? "For " + other.Name : "For you";
 			text.Children.Add(W.Text(it.Path != null && _uses.TryGetValue(it.Path, out long mem) ? who + "  ·  uses " + ActivityModel.Size(mem) + " now" : who, 11.5, Pal.Ink2));
 			Grid.SetColumn(text, 1);
 			row.Children.Add(text);
@@ -735,6 +735,9 @@ internal sealed class SignInPage : ActivityPage
 			all.Children.Add(Sheet(last));
 		}
 		all.Children.Add(Sheet(card));
+		Button more = W.Soft(W.Text("Everything that starts by itself", 12.5, Pal.Ink), "Everything that starts by itself", () => W.Open(AutoPage.Title), wide: true);
+		(more.Height, more.HorizontalAlignment, more.Margin, more.Padding, more.ToolTip) = (30.0, HorizontalAlignment.Left, new Thickness(4.0, 0.0, 0.0, 12.0), new Thickness(12.0, 0.0, 12.0, 0.0), "Tasks, services, drivers, parts of Explorer and all other places");
+		all.Children.Add(more);
 		return new ScrollViewer
 		{
 			Template = PcSettingsWindow.HubScrollViewerTemplate,

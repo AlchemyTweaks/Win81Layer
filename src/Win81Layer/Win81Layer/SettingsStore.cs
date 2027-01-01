@@ -467,9 +467,9 @@ public static class SettingsStore
 		settings.TaskbarCombine = string.IsNullOrWhiteSpace(settings.TaskbarCombine) ? "Always" : settings.TaskbarCombine;
 		settings.TaskbarColorMode = string.IsNullOrWhiteSpace(settings.TaskbarColorMode) ? "Wallpaper" : settings.TaskbarColorMode;
 		settings.ActionCenterPosition = (settings.ActionCenterPosition == "Left") ? "Left" : "Right";
-		settings.WeatherCity = string.IsNullOrWhiteSpace(settings.WeatherCity) ? "Kalamata" : settings.WeatherCity.Trim();
+		settings.WeatherCity = string.IsNullOrWhiteSpace(settings.WeatherCity) ? FirstUse.HomeCity : settings.WeatherCity.Trim();
 		settings.WeatherUnits = string.Equals(settings.WeatherUnits, "F", StringComparison.OrdinalIgnoreCase) ? "F" : "C";
-		settings.NewsFeedUrl = NewsFeedService.NormalizeUrl(settings.NewsFeedUrl) ?? NewsFeedService.DefaultUrl;
+		settings.NewsFeedUrl = NewsFeedService.NormalizeUrl(settings.NewsFeedUrl) ?? NewsFeedService.WorldUrl;
 		settings.PlaceSearchEngine = string.Equals(settings.PlaceSearchEngine, "Google", StringComparison.OrdinalIgnoreCase) ? "Google" : "Bing";
 		settings.StartLogo = settings.StartLogo?.Trim() ?? "";
 		settings.SeasonalActive = SeasonalTheme.NormalizeId(settings.SeasonalActive);

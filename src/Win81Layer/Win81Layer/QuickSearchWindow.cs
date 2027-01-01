@@ -916,6 +916,18 @@ internal sealed class QuickSearchWindow : Window
 
 	internal Action<QuickItem>? QaOpened;
 
+	// A found file whose name Windows' calls take for another one's: it is said, and nothing is done with it. (The names are those of the file
+	// table; programs and commands have paths of their own.)
+	private static bool Odd(QuickItem i)
+	{
+		if (i.Path == null || i.Run != null || FileShell.Odd(new[] { i.Path }) is not string odd)
+		{
+			return false;
+		}
+		FileShell.Tell("Quick Search", odd);
+		return true;
+	}
+
 	private void Open(QuickItem i, ModifierKeys with)
 	{
 		if (QaOpened != null)
@@ -924,6 +936,10 @@ internal sealed class QuickSearchWindow : Window
 			return;
 		}
 		Leave(toOpen: i.Verb != "Copy");
+		if (Odd(i))
+		{
+			return;
+		}
 		try
 		{
 			string? file = FileOf(i);
@@ -979,7 +995,7 @@ internal sealed class QuickSearchWindow : Window
 
 	private void Menu(QuickItem i, FrameworkElement at, bool keyboard)
 	{
-		if (FileOf(i) is not string file)
+		if (FileOf(i) is not string file || Odd(i))
 		{
 			return;
 		}
@@ -1070,6 +1086,10 @@ internal sealed class QuickSearchWindow : Window
 				{
 					_down = null;
 					ReleaseMouseCapture();
+					if (Odd(_item))
+					{
+						return;
+					}
 					_of._menu = true;   // (it stays while something is dragged out of it)
 					try { DragDrop.DoDragDrop(this, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy | DragDropEffects.Link); }
 					finally { _of._menu = false; }

@@ -282,6 +282,25 @@ internal static partial class SeasonalDiagnostics
 			bool independent = r2.Success && r2.WallpaperOutcome == "set" && w2.Monitors.All(m => w2.IsSeasonalFile(m.Path)) && w2.PeekState().Original!.Wallpaper != null;
 			Check("rest-wallpaper-pref", off && independent, $"restWallpaper=false: {r.WallpaperOutcome} {w.World()} | seasonalWallpaper=false: {r2.WallpaperOutcome}");
 		}
+		// a picture that could not be put back later stays where it is, everything else of Dark rest comes on
+		{
+			FakeSeasonalWorld w = new FakeSeasonalWorld { Lost = "C:\\Pictures\\desk1.jpg" };
+			string before = w.World();
+			SeasonalEngine e = SeasonalTheme.CreateEngine(w);
+			SeasonalResult r = e.Apply(SeasonalTheme.Rest);
+			bool on = r.Success && w.Monitors[0].Path == "C:\\Pictures\\desk1.jpg" && w.PeekState().Original!.Wallpaper == null && w.ThemeText() == darkTheme && r.Message.Contains("could not be put back later");
+			SeasonalResult back = e.Apply(SeasonalTheme.Normal);
+			Check("rest-picture-that-would-be-lost-stays", on && back.Success && w.World() == before, $"{r.Message} | {w.World()}");
+			// the same for one the user chose on one screen while Dark rest was on
+			FakeSeasonalWorld w2 = new FakeSeasonalWorld();
+			SeasonalEngine e2 = SeasonalTheme.CreateEngine(w2);
+			e2.Apply(SeasonalTheme.Rest);
+			w2.Monitors[1].Path = w2.Lost = "D:\\gone.jpg";
+			e2.Apply(SeasonalTheme.Halloween);
+			bool stays = w2.Monitors[1].Path == "D:\\gone.jpg";
+			e2.Apply(SeasonalTheme.Normal);
+			Check("rest-later-picture-that-would-be-lost-stays", stays && w2.Monitors[0].Path == "C:\\Pictures\\desk1.jpg" && w2.Monitors[1].Path == "D:\\gone.jpg", w2.World());
+		}
 		// the restore point with the light/dark values round-trips through JSON
 		{
 			SeasonalStateFile st = new SeasonalStateFile

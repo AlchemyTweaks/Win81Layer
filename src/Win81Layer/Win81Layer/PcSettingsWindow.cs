@@ -1348,6 +1348,7 @@ public sealed partial class PcSettingsWindow : Window
 			"habits" => HabitsPage(),
 			"files" => FilesPage(),
 			"programs" => ProgramsPage(),
+			"programs/show" => ShowPage(),
 			"slipstream" => SlipstreamPage(),
 			"taskbar/icons" => TrayIconsPage(),
 			"notifications" => NotificationsPage(),

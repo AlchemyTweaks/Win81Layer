@@ -23,16 +23,27 @@ internal static partial class SeekDiagnostics
 			Real(t);
 			return;
 		}
-		Order(t);
-		Made small = Make(t, "small", 60000);
-		Language(t, small);
-		Live(t, small);
-		Made large = Make(t, "large", 1000000);
-		Speed(t, large);
-		Window(t, small, large);
-		if (t.More.Contains("pictures"))   // (some 25 picture files: only where nothing takes that for an attack)
+		SeekFacts.QaOld = true;   // (what an earlier run has written is not written anew)
+		try
 		{
-			Pictures(t, large);
+			Order(t);
+			Parts(t);
+			Acts(t);
+			Made small = Make(t, "small", 60000);
+			Language(t, small);
+			Live(t, small);
+			Fresh(t, small);
+			Made large = Make(t, "large", 1000000);
+			Speed(t, large);
+			Window(t, small, large);
+			if (t.More.Contains("pictures"))   // (some 25 picture files: only where nothing takes that for an attack)
+			{
+				Pictures(t, large);
+			}
+		}
+		finally
+		{
+			SeekFacts.QaOld = false;
 		}
 	}
 
@@ -179,6 +190,10 @@ internal static partial class SeekDiagnostics
 
 	private static SeekFound Find(SeekBase b, SeekQuery q, SeekSort sort)
 	{
+		if (SeekSearch.ByFacts(q, sort))
+		{
+			b.AllSure(CancellationToken.None);
+		}
 		SeekFound f = SeekSearch.Find(b, q, CancellationToken.None, sort == SeekSort.Best)!;
 		if (q.Dupe)
 		{
@@ -453,6 +468,16 @@ internal static partial class SeekDiagnostics
 			{
 				t.Check("what is in a folder with a new name has its new path", f.Count >= inside - 1 && inside > 0, f.Count + " of " + inside);
 			}
+			One aged = made.All.Where(o => o.Drive == 'C' && !o.Folder && o.Path.StartsWith("C:\\Work\\", StringComparison.Ordinal) && !o.Path.StartsWith(sub.Path, StringComparison.Ordinal)).MinBy(o => o.When)!;
+			sizes[('C', aged.Rec)] = new SeekVolume.Seen { Size = 7, When = SeekVolume.Seconds(Now.AddHours(1.0)) };
+			Step("an old one is written, and the newest come first", "", SeekSort.Best, ('C', aged.Rec, aged.Parent, aged.Name, written, 0x20));
+			(char, uint, uint, string, uint, uint)[] lot = Enumerable.Range(0, 500).Select(i => ('C', free + 30000 + (uint)i, folder.Rec, "crowd " + i + ".tmp", made_ | written, 0x20u)).ToArray();
+			for (int i = 0; i < lot.Length; i++)
+			{
+				sizes[('C', lot[i].Item2)] = new SeekVolume.Seen { Size = 1000 + i * 7919 % 500, When = SeekVolume.Seconds(Now) };
+			}
+			Step("more new ones than are asked about at once, by size", "crowd", SeekSort.Size, lot);
+			Step("the same written again, and only the large ones", "size:>1200 crowd", SeekSort.Name, lot.Select(x => (x.Item1, x.Item2, x.Item3, x.Item4, written, x.Item6)).ToArray());
 			Step("names that are there twice", "dupe: fresh", SeekSort.Name, ('D', free + 7, folder.Rec, "fresh two.txt", made_, 0x20), ('C', free + 7, folder.Rec, "Fresh two.txt", made_, 0x20));
 			Step("its number is used again", "fresh", SeekSort.Name, ('D', gone.Rec, Volume.Root, "fresh one.txt", made_, 0x20));
 			t.Check("the list that is shown stays right while files come and go", wrong.Count == 0, string.Join("; ", wrong.Take(4)));
@@ -499,9 +524,31 @@ internal static partial class SeekDiagnostics
 		Stopwatch w = Stopwatch.StartNew();
 		SeekBase b = SeekBase.Open(made.Folder, new[] { 'C', 'D' });
 		t.Note($"a million names open in {w.Elapsed.TotalMilliseconds:0.0} ms");
+		Patterns(t, b);
 		Times(t, b, new[] { "report", "e", "", "report final", "img_1", "report|invoice", "\"garden house\"", "regex:^img_\\d+\\.jpg$", "regex:\\d{5}x?$", "ext:jpg;png", "size:>10mb", "changed:week", "windows\\", "in:\"C:\\Program Files\" .dll", "dupe:", "empty:", "!e", "*plan*" });
 		b.Dispose();
 		t.Check("no memory is left", SeekRoom.Held == held, SeekRoom.Held - held + " bytes");
+		Back(t, made);
+	}
+
+	// Patterns with the kind that takes each letter once, and as they were before.
+	private static void Patterns(AppsDiagnostics.Test t, SeekBase b)
+	{
+		foreach (string text in new[] { "regex:^img_\\d+\\.jpg$", "regex:\\d{5}x?$", "regex:(report|invoice).*\\d", "regex:[a-z]+_[a-z]+" })
+		{
+			double[] ms = new double[2];
+			for (int k = 0; k < 2; k++)
+			{
+				SeekQuery.QaUsual = k == 1;
+				ms[k] = Best(3, () =>
+				{
+					using SeekQuery q = SeekQuery.Of(text);
+					using SeekFound f = SeekSearch.Find(b, q, CancellationToken.None)!;
+				});
+			}
+			SeekQuery.QaUsual = false;
+			t.Note($"[{text}] {ms[0]:0.0} ms, the usual kind {ms[1]:0.0} ms");
+		}
 	}
 
 	private static void Times(AppsDiagnostics.Test t, SeekBase b, string[] texts)
@@ -578,9 +625,16 @@ internal static partial class SeekDiagnostics
 			foreach (string how in every ? new[] { "the first time", "the next time" } : new[] { "the first time" })
 			{
 				Stopwatch w = Stopwatch.StartNew();
-				FileNamesHelper.QaSaid = s => t.Note("  " + s);
+				using Process me = Process.GetCurrentProcess();
+				TimeSpan cpu = me.TotalProcessorTime;
+				FileNamesHelper.QaSaid = s =>
+				{
+					me.Refresh();
+					t.Note($"  {s} (processor {(me.TotalProcessorTime - cpu).TotalMilliseconds:0} ms so far)");
+				};
 				FileNamesHelper.Run(new[] { FileNamesHelper.Switch, folder, asked });
-				t.Note($"the helper's work, {how}: {w.ElapsedMilliseconds} ms for {letters.Length} drives");
+				me.Refresh();
+				t.Note($"the helper's work, {how}: {w.ElapsedMilliseconds} ms for {letters.Length} drives, {(me.TotalProcessorTime - cpu).TotalMilliseconds:0} ms of the processor");
 			}
 			foreach (char c in letters)
 			{

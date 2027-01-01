@@ -36,6 +36,9 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Task manager in one window (Ctrl+Shift+Esc): processes as a tree, performance,
   what starts with Windows, services, connections, open files and modules, and a
   recording of what a program does with files, the registry and the network
+- "Starts by itself" in the same window: every place Windows starts things from (sign-in
+  entries, tasks, services, drivers, add-ins of the file window and more), who signed each
+  one, and a switch that keeps what was there so that it can be put back
 - Action center with quick toggles, sound outputs with an icon for each kind of
   device, and two one-click sound profiles for speakers with their own controls
 - Search for apps, settings, a calculator and place cards, and a Run window of its own
@@ -52,6 +55,9 @@ The app UI only. These are synthetic renders with sample data, not real content.
   along first. The launcher needs no account or key and sends nothing by itself
 - Microsoft Defender exclusions from the menu of a file or folder, only where Defender is the
   antivirus that works, always after a question, and never for whole drives or Windows itself
+- Tools for presentations: zoom, live zoom, drawing on the screen, a board and a break
+  timer, each with a key you choose and a card for the desktop. They are off, and nothing
+  of them is there, until you switch them on
 - Title bars of other programs in the look of the style, by Windows' own documented
   settings for windows. Nothing is put into other programs
 - A file window of its own with tabs, columns and previews, in the look you chose
@@ -59,8 +65,10 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Desktop pictures of its own, sorted by what goes with the style, and twelve more that
   are worked out for the size of the screen. Nothing is set until you choose one, and your
   own picture can be put back, screen by screen
-- Widgets on the desktop: clock, calendar, weather, music, system, notes and more. Each
-  style has its own frame, clock, dials and lists for them, in light and dark
+- Widgets on the desktop: clock, calendar, weather, music, system, notes and more, with a
+  group for people who look after PCs (services, event log, open ports, hosts and their
+  certificates, disk health, file hashes, the tools of Sysinternals and the Windows ADK).
+  Each style has its own frame, clock, dials and lists for them, in light and dark
 - Desktop and file menus that open at once, act on every selected icon, work with
   7-Zip, and can still open the full Windows menu (or hold Shift)
 - Arranging windows by dragging them to an edge, or with Win+Z
