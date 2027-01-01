@@ -73,12 +73,29 @@ internal static class Program
 		if (Array.IndexOf(args, "--supervisor") >= 0)
 		{
 			EarlyShell.Start();
+			Stand(Environment.SystemDirectory);
 		}
 		else if (args.Length > 0 && args[0] == "--leansupervisortest")
 		{
 			LeanSupervisorDiagnostics.RehearseEarlyStart(args);
 		}
 		Run(args);
+	}
+
+	// Where a process that stays stands (its current directory). Windows renames no folder somebody stands in, and a program started without
+	// a folder of its own stands where its starter does: from the launcher's folder, one console would be enough to keep an update from
+	// putting the new files there. Only the supervisor and the shell call this: a helper may be handed a file name that counts from
+	// the folder it was started in.
+	internal static void Stand(string folder)
+	{
+		try
+		{
+			Environment.CurrentDirectory = System.IO.Directory.Exists(folder) ? folder : Environment.SystemDirectory;
+		}
+		catch (Exception)
+		{
+			// (then it stays where it is, and an update moves what is in the folder instead of the folder)
+		}
 	}
 
 	// Apart from Main, so that Main can start the shell before anything makes the runtime load App and with it WPF.

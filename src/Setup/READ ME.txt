@@ -38,11 +38,13 @@ Microsoft Defender
 
 What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not
 delete the folder by hand: only the uninstaller tells Windows that its own programs are back in place.
-When something could not be put back, Uninstall.cmd names it, also when you run it a second time.
+When something could not be put back, Uninstall.cmd names it, also when you run it a second time; until all
+is done the entry in Installed apps stays, as "Alchemy Launcher (not finished)".
 When you choose not to keep your settings, copies of your own desktop pictures and of scheduled tasks you
 deleted stay all the same; it names their folders.
 
-If the shell does not come up well on a PC, the installation takes itself back.
+If the shell does not come up well on a PC, the installation takes itself back; after an update the version
+before runs again. Leave its window open until it says how it went.
 In an emergency: Ctrl+Alt+Shift+Backspace closes the shell and shows Windows' own bar.
 Ctrl+Alt+Shift+R opens the rescue page, also on a black screen: it reads its choices aloud, and the
 numbers 1 to 7 are enough.

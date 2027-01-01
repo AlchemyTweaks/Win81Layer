@@ -70,7 +70,6 @@ internal static class PutAllBack
 		Step("Notes in the place of Notepad", () => { bool had = OwnNotepad.IsSet; return OwnNotepad.PutBack() ? had ? "Windows' own" : "never changed" : throw new InvalidOperationException("administrator rights are needed"); });
 		Step("Notepad and calculator of other programs", () => { bool had = OwnOutside.IsSet; OwnOutside.Forget(); return had ? "Windows' own" : "never changed"; });
 		Step("for programs of the administrator", ElevatedToo.Remove);
-		Step("left out of Defender's checks", Defend.PutBack);
 		Step("start with Windows", () =>
 		{
 			Autostart.SetEnabled(false);
@@ -88,26 +87,22 @@ internal static class PutAllBack
 				said.Add("note  " + Path.GetFileName(file) + ": " + ex.Message);
 			}
 		}
-		// Last, and not waited for without an end: Defender may not answer at all, and the report has to be written.
-		Step("left out of Defender's checks", () =>
-		{
-			if (Defend.Ours.Length + Defend.Maybe.Length == 0)
-			{
-				return "never changed";
-			}
-			Task<string> asked = Task.Run(Defend.PutBack);
-			try
-			{
-				return Task.WaitAny(new Task[] { asked }, DefenderMs) == 0 ? asked.GetAwaiter().GetResult() : throw new InvalidOperationException("Defender does not answer: " + string.Join(", ", Defend.Ours.Concat(Defend.Maybe)));
-			}
-			finally
-			{
-				AppsKept.Write();   // (what is no longer noted: this process ends before that is written by itself)
-			}
-		});
+		Step("left out of Defender's checks", () => Defender(DefenderMs));   // (last: it may be waited for)
+		AppsKept.Write();   // (what is no longer noted: this process ends before that is written by itself)
 		said.Insert(0, good ? "everything is back" : "not everything is back");
 		File.WriteAllLines(report, said);
 		return good;
+	}
+
+	// Not waited for without an end: Defender may not answer at all, and the report has to be written.
+	internal static string Defender(int ms)
+	{
+		if (Defend.Ours.Length + Defend.Maybe.Length == 0)
+		{
+			return "never changed";
+		}
+		Task<string> asked = Task.Run(Defend.PutBack);
+		return Task.WaitAny(new Task[] { asked }, ms) == 0 ? asked.GetAwaiter().GetResult() : throw new InvalidOperationException("Defender does not answer: " + string.Join(", ", Defend.Ours.Concat(Defend.Maybe)));
 	}
 
 	// What the steps would change of the user's own choices.

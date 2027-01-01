@@ -329,10 +329,8 @@ internal static class Defend
 		{
 			Note(Ours.Concat(fresh.Where(p => Has(list, p))));
 		}
-		else if (said is { Answer: DefendAnswer.Unseen, Heard: true })
-		{
-			Note(Ours.Concat(fresh));
-		}
+		// (without a list nobody knows what was there before us, also when Defender took it: it is noted as perhaps ours, which Uninstall
+		// names and leaves alone)
 		else if (said.Answer is DefendAnswer.Done or DefendAnswer.Unseen or DefendAnswer.Silent)
 		{
 			Note(Maybe.Concat(paths.Where(p => !Has(Ours, p))), Maybe_);

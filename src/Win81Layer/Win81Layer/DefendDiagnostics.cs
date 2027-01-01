@@ -79,8 +79,16 @@ internal static class DefendDiagnostics
 		(@"C:\Users\Ann\Desktop", "Desktop"), (@"C:\Users\Ann\Documents", "Documents"), (@"C:\Users\Ann\AppData\Local", "AppData"), (@"C:\Users\Ann\AppData\Local\Temp", "Temp")
 	});
 
+	internal static string[] Left(IDefend fake) => ((Fake)fake).Left.ToArray();
+
 	internal static void Run(AppsDiagnostics.Test t)
 	{
+		DefendSetupDiagnostics.Run(t, (hidden, deaf, left) =>
+		{
+			Fake f = new Fake { Hidden = hidden, Deaf = deaf };
+			f.Left.AddRange(left);
+			return f;
+		});
 		Rules(t);
 		Linked(t);
 		Changes(t);
