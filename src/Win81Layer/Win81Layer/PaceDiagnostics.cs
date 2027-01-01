@@ -21,7 +21,7 @@ namespace Win81Layer;
 // a picture costs this program. A busy PC makes every number worse: only two builds measured in turns can be compared.
 internal static class PaceDiagnostics
 {
-	private sealed record Surface(string Name, Window Of, Action Open, Action Close, int Timed = 0);   // (Timed: moved by clocks of WPF for so many ms, and not by our springs)
+	internal sealed record Surface(string Name, Window Of, Action Open, Action Close, int Timed = 0);   // (Timed: moved by clocks of WPF for so many ms, and not by our springs)
 
 	private const int Rounds = 5;
 
@@ -29,18 +29,7 @@ internal static class PaceDiagnostics
 	{
 		App.ApplyProcessRenderMode(new AppSettings { ProcessSoftwareRender = true });
 		bool dark = !t.More.Contains("light");
-		AppSettings s = new AppSettings { ShellLook = Look.PremiumId, MotionMode = "Fast", AppCards = true };
-		s = ShellProfileManager.BuildDefaultsForTest(t.More.Contains("windows11") ? ShellProfileIds.Windows11 : ShellProfileIds.MacOS, s).ApplyTo(s);
-		s.MotionMode = "Fast";
-		SettingsStore.DiagnosticsOverride = s;
-		Motion.Mode = MotionMode.Fast;
-		ShellTheme.ForceForTest(dark);
-		ShellTheme.SyncRest();
-		DarkRest.Sync();
-		BitmapSource behind = Desk();
-		GlassBack.QaScreen = r => new CroppedBitmap(behind, new Int32Rect(0, 0, Math.Min(r.Width, 1920), Math.Min(r.Height, 1080)));
-		GlassBack.Reload();
-		MenuMotion.Hook();
+		Dress(t.More.Contains("windows11") ? ShellProfileIds.Windows11 : ShellProfileIds.MacOS, dark);
 		System.Windows.Forms.Screen screen = System.Windows.Forms.Screen.PrimaryScreen!;
 		int hz = Rate(screen.DeviceName);
 		t.Note($"screen {screen.Bounds.Width}x{screen.Bounds.Height} at {hz} Hz, {(dark ? "dark" : "light")}, motion {Motion.Mode}, {Rounds} rounds, drawn by the processor={RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly}");
@@ -66,6 +55,24 @@ internal static class PaceDiagnostics
 			GlassBack.QaScreen = null;
 		}
 		File.WriteAllLines(Path.Combine(t.Out, "pace.tsv"), table);
+	}
+
+	// The shell of this test: a style with the settings it comes with, over a desktop that is none.
+	internal static void Dress(string profile, bool dark, Action<AppSettings>? more = null)
+	{
+		AppSettings s = new AppSettings { ShellLook = Look.PremiumId, MotionMode = "Fast", AppCards = true };
+		s = ShellProfileManager.BuildDefaultsForTest(profile, s).ApplyTo(s);
+		s.MotionMode = "Fast";
+		more?.Invoke(s);
+		SettingsStore.DiagnosticsOverride = s;
+		Motion.Mode = MotionMode.Fast;
+		ShellTheme.ForceForTest(dark);
+		ShellTheme.SyncRest();
+		DarkRest.Sync();
+		BitmapSource behind = Desk();
+		GlassBack.QaScreen = r => new CroppedBitmap(behind, new Int32Rect(0, 0, Math.Min(r.Width, 1920), Math.Min(r.Height, 1080)));
+		GlassBack.Reload();
+		MenuMotion.Hook();
 	}
 
 	private static void Measure(AppsDiagnostics.Test t, Surface s, int hz, List<string> table)
@@ -148,7 +155,7 @@ internal static class PaceDiagnostics
 
 	// ----- the surfaces, each with the movement it has in the shell itself
 
-	private static Surface Make(AppsDiagnostics.Test t, string name, System.Drawing.Rectangle screen)
+	internal static Surface Make(AppsDiagnostics.Test t, string name, System.Drawing.Rectangle screen)
 	{
 		List<SwitchPanel.App> apps = new[] { "explorer.exe", "System32\\notepad.exe", "System32\\mspaint.exe", "System32\\cmd.exe", "regedit.exe", "System32\\charmap.exe" }.Select((e, i) =>
 		{
@@ -198,7 +205,7 @@ internal static class PaceDiagnostics
 				Win7StartMenu m = new Win7StartMenu(() => all, delegate { });
 				Hide(m);
 				m.QaPaceReady(screen.Left + screen.Width / 2 - 320, screen.Bottom - 800);
-				return new Surface(name, m, m.QaPaceOpen, () => m.Dismiss("pace"), Timed: 230);
+				return new Surface(name, m, m.QaPaceOpen, () => m.Dismiss("pace"), Timed: MacTokens.NewNow ? 0 : 230);
 			}
 			case "menu":
 			{
@@ -234,14 +241,14 @@ internal static class PaceDiagnostics
 	}
 
 	// A window without a body at the lower right of the main screen, for what usually hangs from a bar.
-	private static Window Stage(FrameworkElement root, System.Drawing.Rectangle screen, double width, double height)
+	internal static Window Stage(FrameworkElement root, System.Drawing.Rectangle screen, double width, double height)
 	{
 		Window w = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = screen.Right - width - 40.0, Top = screen.Bottom - height - 80.0, SizeToContent = SizeToContent.WidthAndHeight, Content = root };
 		Hide(w);
 		return w;
 	}
 
-	private static void Hide(Window w)
+	internal static void Hide(Window w)
 	{
 		w.ShowActivated = false;
 		nint h = new WindowInteropHelper(w).EnsureHandle();
@@ -249,7 +256,7 @@ internal static class PaceDiagnostics
 		Cloak(h);
 	}
 
-	private static void Cloak(nint window)
+	internal static void Cloak(nint window)
 	{
 		int on = 1;
 		if (FilesDiagnostics.DwmSetWindowAttribute(window, 13, ref on, sizeof(int)) != 0)

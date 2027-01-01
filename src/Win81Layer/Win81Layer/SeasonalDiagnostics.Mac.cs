@@ -193,6 +193,7 @@ internal static partial class SeasonalDiagnostics
 			ShellTheme.ForceForTest(look != "light");
 			ShellTheme.SyncRest();
 			DarkRest.Sync();
+			Motion.CalmOverride = false;   // (Dark rest moves less: here it is seen how things move in every look)
 			TaskbarTheme.DiagnosticsWallpaperPath = scene;
 			TaskbarTheme.Invalidate();
 			GlassBack.Reload();
