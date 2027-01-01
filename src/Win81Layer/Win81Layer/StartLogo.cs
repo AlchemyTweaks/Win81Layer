@@ -129,6 +129,7 @@ internal static class StartLogo
 	private static ImageSource Drawn(int px, Action<DrawingContext> what)
 	{
 		DrawingVisual v = new DrawingVisual();
+		RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
 		using (DrawingContext dc = v.RenderOpen())
 		{
 			what(dc);
@@ -140,13 +141,13 @@ internal static class StartLogo
 	}
 
 	// The launcher's own sign beside the clock goes with the style: what the user chose for the Start button, otherwise the sign of
-	// the style itself. On a Mac it is as plain as the signs around it, Windows 8.1 has white ones, Windows 11 takes the colour of
-	// the theme, and Windows 7 its round button.
+	// the style itself, as its own system has it: plain as the signs around it on a Mac, white on Windows 8.1, blue squares on
+	// Windows 11, the round button on Windows 7.
 	internal static ImageSource TraySign(int px, bool day)
 	{
 		StyleKind style = ShellStyle.Now;
 		ImageSource? shape = Chosen != Own ? Shape() : null;
-		(StyleKind, string, int, bool, Color, ImageSource?) key = (style, Chosen, px, day, style == StyleKind.Windows11 || shape != null ? ThemeInk(day) : default, shape);
+		(StyleKind, string, int, bool, Color, ImageSource?) key = (style, Chosen, px, day, style == StyleKind.Windows11 && shape != null ? ThemeInk(day) : default, shape);
 		if (_sign is ImageSource last && key.Equals(_signOf))
 		{
 			return last;
@@ -154,8 +155,9 @@ internal static class StartLogo
 		ImageSource made = style switch
 		{
 			StyleKind.Mac => Tinted(shape ?? MacShape(), day ? Daylight.InkColor : Colors.White, px),
-			StyleKind.Windows11 => Tinted(shape ?? Boxed(FourSquares(), 0.0), key.Item5, px),
-			StyleKind.Windows7 when shape == null => Drawn(px, dc => RoundButton(dc, px)),
+			StyleKind.Windows11 when shape == null => Drawn(px, dc => BlueSquares(dc, px, day)),
+			StyleKind.Windows11 => Tinted(shape, key.Item5, px),
+			StyleKind.Windows7 when shape == null => RoundSign(px),
 			_ => Tinted(shape ?? FromPack(PackSize(px)), day ? Daylight.InkColor : Colors.White, px)
 		};
 		(_sign, _signOf) = (made, key);
@@ -183,38 +185,100 @@ internal static class StartLogo
 		return Boxed(AppGrid(), 0.05);
 	}
 
-	// A ball of dark glass with a four-part window that waves a little.
+	// The round button of Windows 7. Where the user has put the original into the folder (mods\logos\original\windows7.png) it is that
+	// one; it belongs to Microsoft and never comes with the program. Otherwise one drawn after it.
+	private static ImageSource RoundSign(int px)
+	{
+		ImageSource? original = null;
+		try
+		{
+			original = FromFile(Path.Combine("original", "windows7.png"));
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Sign beside the clock: " + ex.Message);
+		}
+		return Drawn(px, dc =>
+		{
+			if (original != null)
+			{
+				dc.DrawImage(original, new Rect(0.0, 0.0, px, px));
+				return;
+			}
+			RoundButton(dc, px);
+		});
+	}
+
+	private static Color Rgb(int c, byte a = 255) => Color.FromArgb(a, (byte)(c >> 16), (byte)(c >> 8), (byte)c);
+
+	private static GradientStopCollection Stops(params (double At, int C, byte A)[] all) => new GradientStopCollection(all.Select(s => new GradientStop(Rgb(s.C, s.A), s.At)));
+
+	// A ball of blue glass, lit from below, with the light of the room on its upper half and the four coloured panes waving in it.
+	// (drawn on a field of 792)
 	private static void RoundButton(DrawingContext dc, int px)
 	{
-		dc.PushTransform(new ScaleTransform(px / 32.0, px / 32.0));
-		Point middle = new Point(16.0, 16.0);
-		dc.DrawEllipse(new RadialGradientBrush(new GradientStopCollection { new GradientStop(Color.FromRgb(0x5A, 0x97, 0xC4), 0.0), new GradientStop(Color.FromRgb(0x27, 0x55, 0x82), 0.55), new GradientStop(Color.FromRgb(0x12, 0x2C, 0x4A), 1.0) })
+		dc.PushTransform(new ScaleTransform(px / 792.0, px / 792.0));
+		Point middle = new Point(396.0, 396.0);
+		dc.DrawEllipse(null, new Pen(new SolidColorBrush(Rgb(0xC9CDD2, 0x58)), 12.0), middle, 388.0, 388.0);
+		dc.DrawEllipse(new RadialGradientBrush(Stops((0.0, 0x00EAFF, 255), (0.20, 0x0BBDEE, 255), (0.45, 0x0F7FC2, 255), (0.72, 0x06508A, 255), (1.0, 0x043961, 255)))
 		{
-			Center = new Point(0.5, 0.82), GradientOrigin = new Point(0.5, 0.95), RadiusX = 0.72, RadiusY = 0.78
-		}, new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0xB8, 0xD2, 0xE8)), 1.0), middle, 15.0, 15.0);
-		static Point At(double u, double v) => new Point(6.9 + 17.4 * u + 1.5 * (1.0 - v), 7.6 + 16.6 * v - 1.9 * Math.Sin(Math.PI * (u * 1.15 - 0.05)) + 0.9 * u);
-		(double U, double V, Color C)[] parts = { (0.0, 0.0, Color.FromRgb(0xF2, 0x6B, 0x3A)), (0.54, 0.0, Color.FromRgb(0x8F, 0xC6, 0x45)), (0.0, 0.54, Color.FromRgb(0x4F, 0xA3, 0xE3)), (0.54, 0.54, Color.FromRgb(0xFB, 0xC9, 0x3A)) };
-		foreach ((double u, double v, Color c) in parts)
+			MappingMode = BrushMappingMode.Absolute, Center = new Point(396.0, 745.0), GradientOrigin = new Point(396.0, 760.0), RadiusX = 520.0, RadiusY = 470.0
+		}, new Pen(new SolidColorBrush(Rgb(0x0A4A86)), 18.0), middle, 373.0, 373.0);
+		dc.DrawEllipse(null, new Pen(new LinearGradientBrush(Stops((0.5, 0x1C86D6, 0), (0.8, 0x1F9BEA, 0xD0), (1.0, 0x35E6FF, 255)), 90.0), 9.0), middle, 357.0, 357.0);
+		// the light of the room
+		dc.DrawGeometry(new LinearGradientBrush(Stops((0.0, 0xF1F5F8, 0xF4), (0.22, 0xB4C4D2, 0xE6), (0.55, 0x7F9DB6, 0xC0), (1.0, 0x6E93B0, 0x8C)), 90.0), null, Geometry.Parse("M 44,372 A 352,352 0 0 1 748,372 C 660,352 530,346 396,346 C 262,346 132,352 44,372 Z"));
+		dc.DrawEllipse(null, new Pen(new LinearGradientBrush(Stops((0.0, 0xFFFFFF, 0xF0), (0.38, 0xE8F0F6, 0xB0), (0.5, 0xDCE8F0, 0)), 90.0), 9.0), middle, 348.0, 348.0);
+		(string Shape, Point From, int[] C)[] panes =
 		{
-			const double size = 0.46;
+			("M 243,158 C 300,125 370,125 436,165 L 388,342 C 330,305 260,308 190,335 Z", new Point(0.82, 1.0), new[] { 0xF8DC2E, 0xEA8A2C, 0xC42E1B }),
+			("M 458,183 C 520,225 590,228 663,200 L 612,380 C 540,410 470,402 406,362 Z", new Point(0.05, 0.9), new[] { 0xDCE8AE, 0x93C243, 0x1F7F35 }),
+			("M 182,362 C 250,325 320,330 380,375 L 335,548 C 270,505 200,508 135,542 Z", new Point(0.95, 0.1), new[] { 0xD2E8F8, 0x56A7E0, 0x0B62B4 }),
+			("M 398,390 C 465,425 535,425 604,405 L 554,580 C 480,615 410,605 345,562 Z", new Point(0.1, 0.1), new[] { 0xF9EDC0, 0xFDCD31, 0xEF8D1D })
+		};
+		Geometry[] shapes = panes.Select(p => Geometry.Parse(p.Shape)).ToArray();
+		Pen shade = new Pen(new SolidColorBrush(Rgb(0x06335C, 0x5C)), 26.0) { LineJoin = PenLineJoin.Round };
+		foreach (Geometry g in shapes)
+		{
+			dc.DrawGeometry(null, shade, g);
+		}
+		for (int i = 0; i < panes.Length; i++)
+		{
+			(_, Point from, int[] c) = panes[i];
+			dc.DrawGeometry(new RadialGradientBrush(Stops((0.0, c[0], 255), (0.5, c[1], 255), (1.0, c[2], 255))) { Center = from, GradientOrigin = from, RadiusX = 1.1, RadiusY = 1.1 }, null, shapes[i]);
+		}
+		dc.Pop();
+	}
+
+	// The four squares of Windows 11, with the light that Windows gives them on its own dark bar (measured there, 24 pixels); on a
+	// light ground in the one blue of Windows' sign.
+	private static void BlueSquares(DrawingContext dc, int px, bool day)
+	{
+		int gap = Math.Max(1, (int)Math.Round(px / 24.0));
+		gap += (px - gap) % 2;   // (whole pixels on both sides of it)
+		double side = (px - gap) / 2;
+		(int From, int To)[] light = { (0x79F5FF, 0x50D3FF), (0x77F2FF, 0x4BCFFF), (0x75F1FF, 0x4BCFFF), (0x3BC4FF, 0x0A9BFF) };
+		for (int i = 0; i < 4; i++)
+		{
+			Rect r = new Rect(i % 2 * (side + gap), i / 2 * (side + gap), side, side);
+			Brush b = day ? new SolidColorBrush(Rgb(0x0078D4)) : new LinearGradientBrush(Rgb(light[i].From), Rgb(light[i].To), new Point(0.0, 0.0), new Point(1.0, 1.0));
+			// (only the outer corner of each is round)
+			double o = px / 24.0;
+			bool right = i % 2 == 1, low = i / 2 == 1;
 			StreamGeometry g = new StreamGeometry();
 			using (StreamGeometryContext s = g.Open())
 			{
-				s.BeginFigure(At(u, v), isFilled: true, isClosed: true);
-				for (int i = 1; i <= 8; i++)
-				{
-					s.LineTo(At(u + size * i / 8.0, v), isStroked: false, isSmoothJoin: true);
-				}
-				for (int i = 8; i >= 0; i--)
-				{
-					s.LineTo(At(u + size * i / 8.0, v + size), isStroked: false, isSmoothJoin: true);
-				}
+				Size round = new Size(o, o);
+				Point Corner(bool rightOne, bool lowOne) => new Point(rightOne ? r.Right : r.Left, lowOne ? r.Bottom : r.Top);
+				Point c = Corner(right, low);
+				double dx = right ? -o : o, dy = low ? -o : o;
+				s.BeginFigure(new Point(c.X + dx, c.Y), isFilled: true, isClosed: true);
+				s.ArcTo(new Point(c.X, c.Y + dy), round, 0.0, false, right == low ? SweepDirection.Clockwise : SweepDirection.Counterclockwise, isStroked: false, isSmoothJoin: false);
+				s.LineTo(Corner(right, !low), false, false);
+				s.LineTo(Corner(!right, !low), false, false);
+				s.LineTo(Corner(!right, low), false, false);
 			}
-			dc.DrawGeometry(new SolidColorBrush(c), null, g);
+			dc.DrawGeometry(b, null, g);
 		}
-		// the light from above
-		dc.DrawEllipse(new LinearGradientBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 90.0), null, new Point(16.0, 9.6), 11.6, 7.6);
-		dc.Pop();
 	}
 
 	// The colour of the theme, as bright or as dark as it takes to be seen on the bar.
@@ -294,7 +358,7 @@ internal static class StartLogo
 	// The name comes from the settings: only a file that lies in the folder itself is read.
 	private static ImageSource? FromFile(string name)
 	{
-		if (name != Path.GetFileName(name) || (SettingsStore.ReadOnlyDiagnostics && Mods.TestFolder == null))
+		if ((name != Path.GetFileName(name) && name != Path.Combine("original", "windows7.png")) || (SettingsStore.ReadOnlyDiagnostics && Mods.TestFolder == null))
 		{
 			return null;
 		}
