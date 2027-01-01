@@ -583,7 +583,7 @@ internal sealed class RegSheet : Grid
 		protected override void OnMouseWheel(MouseWheelEventArgs e)
 		{
 			e.Handled = true;
-			_s._slide.Target = Math.Clamp(_s._slide.Target - e.Delta / 120.0 * 3.0 * RowH, 0.0, _s.Most);
+			_s._slide.Go(Math.Clamp(_s._slide.Target - e.Delta / 120.0 * 3.0 * RowH, 0.0, _s.Most), MacSprings.Of27.Scroll);
 			if (Motion.Enabled)
 			{
 				Frames.Run(_s.Step);

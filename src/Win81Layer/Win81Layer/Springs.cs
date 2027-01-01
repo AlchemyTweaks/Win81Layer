@@ -18,6 +18,8 @@ internal sealed class Spring
 {
 	private readonly double _still;
 
+	private readonly double _ownPull, _ownDamping;
+
 	private double _pull, _damping;
 
 	private bool _even;
@@ -27,8 +29,8 @@ internal sealed class Spring
 	internal Spring(double at, double response, double damping, double still = 0.2)
 	{
 		Value = Target = at;
-		_pull = 2.0 * Math.PI / response;
-		_damping = Math.Clamp(damping, 0.05, 1.0);
+		_pull = _ownPull = 2.0 * Math.PI / response;
+		_damping = _ownDamping = Math.Clamp(damping, 0.05, 1.0);
 		_still = still;
 	}
 
@@ -45,6 +47,18 @@ internal sealed class Spring
 		_pull = 2.0 * Math.PI / (how.Time * Pace);
 		_damping = Math.Clamp(how.Damping, 0.05, 1.0);
 		_even = false;
+		Target = target;
+	}
+
+	// Files and small programs: in the new design the spring with this name, everywhere else the one it was made with.
+	internal void Go(double target, MacSpring how)
+	{
+		if (MacTokens.NewNow)
+		{
+			To(target, how);
+			return;
+		}
+		(_pull, _damping, _even) = (_ownPull, _ownDamping, false);
 		Target = target;
 	}
 

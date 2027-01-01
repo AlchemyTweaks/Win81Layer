@@ -871,6 +871,7 @@ public sealed partial class PcSettingsWindow
 				Template = HubScrollViewerTemplate,
 				Tag = Id
 			};
+			SmoothScroll.Wheel(sv);
 			return sv;
 		}
 	}
