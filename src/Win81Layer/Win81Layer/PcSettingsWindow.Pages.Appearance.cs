@@ -1358,6 +1358,10 @@ public sealed partial class PcSettingsWindow
 			{
 				Motion.Mode = MotionMode.Reduced;
 			}
+			else if (MacTokens.NewNow)
+			{
+				Motion.Mode = Motion.Parse(SettingsStore.Peek().MotionMode);   // (it stayed without until the next start)
+			}
 			RefreshCompStatus();
 		}, "Reduce animations and heavy effects."));
 		pg.Add(SliderRow("frames.blur", 0.0, 100.0, s.DeskCompBlur, delegate(int v)

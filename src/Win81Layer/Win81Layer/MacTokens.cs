@@ -64,6 +64,8 @@ internal static class MacTokens
 	// The setting: new, unless the user went back.
 	internal static bool IsNew(AppSettings s) => s.MacDesign != BeforeId && Look.Premium && ShellStyle.Now == StyleKind.Mac;
 
+	internal static bool NewNow => IsNew(SettingsStore.Peek());
+
 	// After the setting was changed: the bars and their panels turn at once, everything else asks when it opens.
 	internal static void Follow() => TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
 
