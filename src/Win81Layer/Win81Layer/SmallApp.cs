@@ -435,6 +435,7 @@ internal abstract class SmallApp : Window
 		m.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
 		m.VerticalOffset = 2.0;
 		m.Closed += delegate { (_hung, _hungFrom) = (Environment.TickCount64, under); };
+		MenuMotion.SetFrom(m, under as FilesButton);   // (the new design: it grows out of its button)
 		m.IsOpen = true;
 	}
 
