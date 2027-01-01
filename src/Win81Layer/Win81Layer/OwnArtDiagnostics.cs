@@ -61,6 +61,10 @@ internal static class OwnArtDiagnostics
 			Try("a screen that came later", d => d.Away.Add("B"), d => { OwnArt.SetFile(ours[0]); d.Away.Clear(); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 2));
 			Try("what was chosen since stays", Nothing, d => { OwnArt.SetFile(ours[0]); d.On["B"] = Own(3); }, d => Back(d, 1, 3));
 			Try("a screen that is not connected keeps its place in the note", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); d.TakesAway = false; }, d => d.On["A"] == Own(1) && OwnArt.IsOurs(d.On["B"]), noteStays: true);
+			Try("and gets its picture when it is back", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); d.TakesAway = false; OwnArt.PutBack(); d.TakesAway = true; d.Back("B"); }, d => Back(d, 1, 2));
+			Try("the same where ours was set for that screen alone", Nothing, d => { OwnArt.SetFile(ours[1], second); OwnArt.SetFile(ours[0], first); d.Away.Add("B"); d.TakesAway = false; OwnArt.PutBack(); d.TakesAway = true; d.Back("B"); }, d => Back(d, 1, 2));
+			Try("three screens: one away, another own picture since, ours on one only", d => d.On["C"] = Own(3), d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); d.SetWallpaper("C", Own(1)); OwnArt.SetFile(ours[1], first); OwnArt.PutBack(); d.Back("B"); }, d => Back(d, 1, 2) && d.On["C"] == Own(1));
+			Try("a way back while a picture is being set waits", Nothing, d => { string no = ""; d.Meanwhile = () => { d.Meanwhile = null; no = System.Threading.Tasks.Task.Run(OwnArt.PutBack).Result; }; OwnArt.SetFile(ours[0]); if (no.Length == 0) { throw new InvalidOperationException("it did not wait"); } }, d => Back(d, 1, 2));
 			Try("a screen that is not connected has its own again", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); }, d => Back(d, 1, 2));
 			Try("a screen that is not connected is not taken for the main one", d => { DesktopWallpaperApi.SetOn(new[] { "A" }, Own(1)); d.Away.Add("A"); }, d => OwnArt.SetFile(ours[0], second), d => Back(d, 1, 2) && DesktopWallpaperApi.IdAt(first) == null && DesktopWallpaperApi.PathAt(second) == Own(2));
 			Try("nothing of ours on the desktop: the note stays", Nothing, d => { OwnArt.SetFile(ours[0]); (d.On["A"], d.On["B"]) = (Own(3), Own(3)); }, d => Back(d, 3, 3), noteStays: true);
@@ -142,7 +146,33 @@ internal static class OwnArtDiagnostics
 				OwnArt.SetFile(ours[0]);
 				File.Delete(gone);
 				string said = OwnArt.PutBack();
-				t.Check("Your picture: one that is gone does not keep the other back", desk.On["B"] == Own(2) && said.Length > 0 && OwnArt.CanPutBack, desk.Said + " | " + said);
+				t.Check("Your picture: one that is gone does not keep the other back", desk.On["B"] == Own(2) && said.Length > 0 && OwnArt.CanPutBack && OwnArt.IsOurs(desk.On["A"]), desk.Said + " | " + said);
+				File.Copy(Own(1), gone, overwrite: true);
+				said = OwnArt.PutBack();
+				t.Check("Your picture: and it comes back when its file is there again", desk.On["A"] == gone && desk.On["B"] == Own(2) && said.Length == 0 && !OwnArt.CanPutBack, desk.Said + " | " + said);
+			}
+
+			// Dark rest and its picture go the same way
+			using (DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk))
+			{
+				string rest = Path.Combine(SeasonalArt.SeasonalDir, "rest.png");   // (only its name counts here)
+				DesktopWallpaperSnapshot Was(string a, string b) => new DesktopWallpaperSnapshot { Monitors = { new MonitorWallpaper { MonitorId = "A", Path = a }, new MonitorWallpaper { MonitorId = "B", Path = b } }, Position = 4, AppliedPath = rest };
+				(desk.On["A"], desk.On["B"]) = (rest, rest);
+				desk.Away.Add("B");
+				desk.TakesAway = false;
+				string how = new RealSeasonalWorld().RestoreWallpaper(Was(Own(1), Own(2)));
+				bool first1 = desk.On["A"] == Own(1) && desk.On["B"] == rest && OwnArt.CanPutBack;
+				desk.TakesAway = true;
+				desk.Back("B");
+				string said = OwnArt.PutBack();
+				t.Check("Dark rest: a screen that was away at its end still gets its picture", first1 && Back(desk, 1, 2) && said.Length == 0 && !OwnArt.CanPutBack, how + " | " + desk.Said + " | " + said);
+
+				string gone = Path.Combine(home, "gone.jpg");
+				File.Delete(gone);
+				DesktopWallpaperSnapshot? none = new RealSeasonalWorld().PreserveVolatileFiles(Was(gone, Own(2)));
+				desk.Cached[gone] = Own(3);
+				DesktopWallpaperSnapshot? copied = new RealSeasonalWorld().PreserveVolatileFiles(Was(gone, Own(2)));
+				t.Check("Dark rest: a picture whose file is gone is copied, or not covered", none == null && copied != null && Spared(copied.Monitors[0].Path) && copied.Monitors[1].Path == Own(2), copied?.Monitors[0].Path ?? "");
 			}
 
 			// what Windows writes over is copied

@@ -392,7 +392,8 @@ internal static class OwnArt
 
 	internal static bool IsMade(string? path) => !string.IsNullOrEmpty(path) && path.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase);
 
-	internal static bool IsOurs(string? path) => IsMade(path) || WebPictures.IsOurs(path) || string.Equals(path, EightPicture, StringComparison.OrdinalIgnoreCase);
+	// (the picture of Dark rest too: a screen that was away when it ended comes back with it)
+	internal static bool IsOurs(string? path) => IsMade(path) || WebPictures.IsOurs(path) || string.Equals(path, EightPicture, StringComparison.OrdinalIgnoreCase) || SeasonalArt.IsSeasonalFile(path);
 
 	// The picture of Windows 8.1, where there is one, goes the same way as ours: one note for all of them.
 	internal static string EightPicture => Path.Combine(Home, "assets", "win81", "wallpaper", "img0.jpg");
@@ -405,8 +406,29 @@ internal static class OwnArt
 
 	internal static bool CanPutBack => File.Exists(BeforeFile) || File.Exists(EightNote);
 
+	private static readonly object s_gate = new object();
+
+	// One change of the picture at a time: a way back while another picture is being made would leave that one without a note.
+	private static string One(Func<string> what)
+	{
+		if (!System.Threading.Monitor.TryEnter(s_gate))
+		{
+			return "Another change of the picture is still running. Try again in a moment.";
+		}
+		try
+		{
+			return what();
+		}
+		finally
+		{
+			System.Threading.Monitor.Exit(s_gate);
+		}
+	}
+
 	// Only on the user's own click. Made for the largest screen; what was there is kept the first time.
-	internal static string Set(Art art)
+	internal static string Set(Art art) => One(() => Make(art));
+
+	private static string Make(Art art)
 	{
 		if (Keep() is { Length: > 0 } no)
 		{
@@ -431,7 +453,9 @@ internal static class OwnArt
 	}
 
 	// A picture of the collection, on every screen or on the one with these bounds.
-	internal static string SetFile(string file, System.Drawing.Rectangle? screen = null)
+	internal static string SetFile(string file, System.Drawing.Rectangle? screen = null) => One(() => Put(file, screen));
+
+	private static string Put(string file, System.Drawing.Rectangle? screen)
 	{
 		string? id = screen is System.Drawing.Rectangle r ? DesktopWallpaperApi.IdAt(r) : null;
 		if (screen != null && id == null)
@@ -454,9 +478,9 @@ internal static class OwnArt
 		{
 			SettingsGuard.ThrowIfReadOnly("the desktop picture");
 		}
-		if (SeasonalTheme.OwnsDesktopWallpaper)
+		if (Resting() is { Length: > 0 } rest)
 		{
-			return "Dark rest has a picture of its own. Choose Light or Dark first.";
+			return rest;
 		}
 		Directory.CreateDirectory(Folder);
 		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out string? skip);
@@ -486,6 +510,43 @@ internal static class OwnArt
 			Sweep(note, now);
 		}
 		return "";
+	}
+
+	// While Dark rest holds the desktop picture, or a change of look is on its way, its own note is the one that counts.
+	private static string Resting() => SeasonalTheme.IsBusy ? "The look is changing just now. Try again in a moment."
+		: SeasonalTheme.OwnsDesktopWallpaper ? "Dark rest has a picture of its own. Choose Light or Dark first." : "";
+
+	// Dark rest has ended, and these screens were away and did not take their own picture: it waits in our note, so that "Put my picture
+	// back" finds it when they come back.
+	internal static void Await(DesktopWallpaperSnapshot of, List<string> screens)
+	{
+		List<MonitorWallpaper> late = of.Monitors.Where(m => screens.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase) && !IsOurs(m.Path)).Select(m => m.Copy()).ToList();
+		if (late.Count == 0)
+		{
+			return;   // (with one of ours below Dark rest our note has its picture already)
+		}
+		DesktopWallpaperSnapshot? note = Noted(out _, out bool later);
+		if (later)
+		{
+			Logger.Log("Desktop picture: the note could not be read, so the picture of a screen that is away is not in it");
+			return;
+		}
+		if (note == null)
+		{
+			note = of.Clone();
+			note.AppliedPath = "";
+			note.Monitors.Clear();
+		}
+		note.Monitors.RemoveAll(m => late.Any(x => string.Equals(x.MonitorId, m.MonitorId, StringComparison.OrdinalIgnoreCase)));
+		foreach (MonitorWallpaper m in late)
+		{
+			m.From ??= m.Path;
+			m.Path = DesktopWallpaperApi.Lasting(m.Path, UserFolder);   // (Dark rest clears its own copies away)
+			m.Spare = File.Exists(m.Spare) ? m.Spare : DesktopWallpaperApi.Spare(m.Path, UserFolder);
+			note.Monitors.Add(m);
+		}
+		Note(note);
+		Logger.Log($"Desktop picture: {late.Count} screen(s) that are away wait for their picture");
 	}
 
 	// Copies of the user's own pictures whose file Windows writes over or that is gone; apart from ours, so none is taken for one.
@@ -670,21 +731,23 @@ internal static class OwnArt
 		}
 	}
 
-	internal static string PutBack()
+	internal static string PutBack() => One(GiveBack);
+
+	private static string GiveBack()
 	{
 		if (HomeForTest == null)
 		{
 			SettingsGuard.ThrowIfReadOnly("the desktop picture");
 		}
-		if (SeasonalTheme.OwnsDesktopWallpaper)
+		if (Resting() is { Length: > 0 } rest)
 		{
-			return "Dark rest has a picture of its own. Choose Light or Dark first.";
+			return rest;
 		}
 		if (Noted(out string wrong, out _) is not DesktopWallpaperSnapshot before)
 		{
 			return wrong;   // (empty: nothing was noted, or what the older version had noted is of no use any more)
 		}
-		string how = DesktopWallpaperApi.RestoreIfOurs(before, IsOurs, out bool waiting);
+		string how = DesktopWallpaperApi.RestoreIfOurs(before, IsOurs, out List<string> waiting);
 		if (how.StartsWith("failed", StringComparison.Ordinal))
 		{
 			return "Windows did not take the picture.";
@@ -693,7 +756,7 @@ internal static class OwnArt
 		// desktop with nothing of ours on it (the picture of another style, say) had nothing to take.
 		// (a screen that is not connected is in Windows' list only when a picture was assigned to it: then it has its own again)
 		HashSet<string> here = new HashSet<string>(DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.MonitorId), StringComparer.OrdinalIgnoreCase);
-		if (how != "kept-user" && !waiting && before.Monitors.All(m => m.Older || here.Contains(m.MonitorId)))
+		if (how != "kept-user" && waiting.Count == 0 && before.Monitors.All(m => m.Older || here.Contains(m.MonitorId)))
 		{
 			File.Delete(BeforeFile);
 		}

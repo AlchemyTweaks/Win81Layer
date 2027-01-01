@@ -137,7 +137,8 @@ internal interface ISeasonalWorld
 
 	// Copies wallpaper files Windows may overwrite (for example TranscodedWallpaper) to a safe place and points the
 	// snapshot at the copies. Returns the snapshot to keep.
-	DesktopWallpaperSnapshot PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot);
+	// The snapshot with copies where a file will not last; null when one of its pictures could not be put back later.
+	DesktopWallpaperSnapshot? PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot);
 
 	// File name PrepareWallpaperFile would produce now (the drawn scene, or the user's own picture for the season).
 	string ExpectedWallpaperName(string art);
@@ -596,9 +597,15 @@ internal sealed class SeasonalEngine
 			if (orig.Wallpaper != null && anyOurs)
 			{
 				// Keep the original capture. A display the user changed in the meantime is captured again.
-				MergeUserChanges(orig.Wallpaper, probe.Current!);
-				plan = "set";
-				if (migrate && probe.Current!.Monitors.Any(m => !_w.IsSeasonalFile(m.Path)))
+				if (MergeUserChanges(orig.Wallpaper, probe.Current!))
+				{
+					plan = "set";
+				}
+				else
+				{
+					note = NotKept;
+				}
+				if (plan == "set" && migrate && probe.Current!.Monitors.Any(m => !_w.IsSeasonalFile(m.Path)))
 				{
 					onlyOn = probe.Current.Monitors.Where(m => _w.IsSeasonalFile(m.Path)).Select(m => m.MonitorId).ToList();
 					Logger.Log($"Dark rest: {onlyOn.Count} display(s) still show the earlier Dark rest picture; only those get the new one.");
@@ -620,10 +627,16 @@ internal sealed class SeasonalEngine
 			{
 				// No seasonal picture is showing: (re)capture the user's own wallpaper, including any change made
 				// outside the launcher since the last capture.
-				DesktopWallpaperSnapshot fresh = _w.PreserveVolatileFiles(probe.Current.Clone());
-				fresh.AppliedPath = "";
-				orig.Wallpaper = fresh;
-				plan = "set";
+				if (_w.PreserveVolatileFiles(probe.Current.Clone()) is DesktopWallpaperSnapshot fresh)
+				{
+					fresh.AppliedPath = "";
+					orig.Wallpaper = fresh;
+					plan = "set";
+				}
+				else
+				{
+					note = NotKept;
+				}
 			}
 		}
 		else if (orig.Wallpaper != null)
@@ -857,9 +870,24 @@ internal sealed class SeasonalEngine
 		return Result(true, "", result);
 	}
 
+	private const string NotKept = "the file of your picture is gone, so it could not be put back later";
+
 	// A display whose wallpaper is not seasonal any more was changed by the user: that choice becomes the original.
-	private void MergeUserChanges(DesktopWallpaperSnapshot orig, DesktopWallpaperSnapshot current)
+	// False when such a picture could not be put back later; then nothing is changed.
+	private bool MergeUserChanges(DesktopWallpaperSnapshot orig, DesktopWallpaperSnapshot current)
 	{
+		DesktopWallpaperSnapshot other = current.Clone();
+		other.Monitors.RemoveAll(now => _w.IsSeasonalFile(now.Path) || orig.Monitors.Any(m => string.Equals(m.MonitorId, now.MonitorId, StringComparison.OrdinalIgnoreCase)
+			&& (string.Equals(m.Path, now.Path, StringComparison.OrdinalIgnoreCase) || string.Equals(m.From, now.Path, StringComparison.OrdinalIgnoreCase))));
+		if (other.Monitors.Count == 0)
+		{
+			return true;
+		}
+		if (_w.PreserveVolatileFiles(other) is not DesktopWallpaperSnapshot changed)
+		{
+			return false;
+		}
+		current = changed;
 		foreach (MonitorWallpaper now in current.Monitors)
 		{
 			if (_w.IsSeasonalFile(now.Path))
@@ -869,14 +897,15 @@ internal sealed class SeasonalEngine
 			MonitorWallpaper? saved = orig.Monitors.FirstOrDefault(m => string.Equals(m.MonitorId, now.MonitorId, StringComparison.OrdinalIgnoreCase));
 			if (saved == null)
 			{
-				orig.Monitors.Add(new MonitorWallpaper { MonitorId = now.MonitorId, Path = now.Path });
+				orig.Monitors.Add(now.Copy());
 			}
 			else if (!string.Equals(saved.Path, now.Path, StringComparison.OrdinalIgnoreCase))
 			{
 				Logger.Log("Seasonal: a display's wallpaper was changed outside the launcher; that picture becomes the one Normal restores.");
-				saved.Path = now.Path;
+				(saved.Path, saved.Spare, saved.From) = (now.Path, now.Spare, now.From);   // (a copy of the picture before would be put back in its place)
 			}
 		}
+		return true;
 	}
 
 	// Dark rest applied again: a light/dark value that no longer holds what Dark rest wrote was changed by the user
@@ -1577,65 +1606,21 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		return new WallpaperProbe { Current = snap, SkipReason = skip };
 	}
 
-	public DesktopWallpaperSnapshot PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot)
+	public DesktopWallpaperSnapshot? PreserveVolatileFiles(DesktopWallpaperSnapshot snapshot)
 	{
-		string themes = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes");
-		for (int i = 0; i < snapshot.Monitors.Count; i++)
+		// As with our own pictures: a copy where Windows writes over the file or it is gone, and one to fall back on.
+		foreach (MonitorWallpaper m in snapshot.Monitors)
 		{
-			MonitorWallpaper m = snapshot.Monitors[i];
-			try
+			m.From = m.Path;
+			m.Path = DesktopWallpaperApi.Lasting(m.Path, OwnArt.UserFolder);
+			m.Spare = DesktopWallpaperApi.Spare(m.Path, OwnArt.UserFolder);
+			if (!DesktopWallpaperApi.WillLast(m))
 			{
-				if (string.IsNullOrEmpty(m.Path) || !File.Exists(m.Path))
-				{
-					continue;
-				}
-				string full = Path.GetFullPath(m.Path);
-				// Windows rewrites these files whenever the wallpaper changes, so they would show the seasonal picture later.
-				if (!full.StartsWith(themes.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-				{
-					continue;
-				}
-				Directory.CreateDirectory(BackupDir);
-				string copy = Path.Combine(BackupDir, $"original-{i}-{DateTime.UtcNow:yyyyMMddHHmmss}{ImageExtension(full)}");
-				File.Copy(full, copy, overwrite: true);
-				Logger.Log("Seasonal: copied a wallpaper Windows may overwrite so it can be restored exactly.");
-				m.Path = copy;
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Seasonal: wallpaper backup skipped: " + ex.Message);
+				Logger.Log("Seasonal: the user's picture could not be kept (its file is gone), so the desktop picture is left as it is.");
+				return null;
 			}
 		}
 		return snapshot;
-	}
-
-	private static string ImageExtension(string path)
-	{
-		string ext = Path.GetExtension(path);
-		if (!string.IsNullOrEmpty(ext))
-		{
-			return ext;
-		}
-		try
-		{
-			byte[] head = new byte[4];
-			using (FileStream fs = File.OpenRead(path))
-			{
-				fs.ReadExactly(head, 0, 4);
-			}
-			if (head[0] == 0x89 && head[1] == 0x50)
-			{
-				return ".png";
-			}
-			if (head[0] == 0x42 && head[1] == 0x4D)
-			{
-				return ".bmp";
-			}
-		}
-		catch
-		{
-		}
-		return ".jpg";
 	}
 
 	public string? PrepareWallpaperFile(string art)
@@ -1702,13 +1687,13 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		return DesktopWallpaperApi.SetOn(monitorIds, path);
 	}
 
-	// Pictures of a screen that is not connected and did not take its own back: their copies are not cleared away.
-	private DesktopWallpaperSnapshot? _waiting;
-
 	public string RestoreWallpaper(DesktopWallpaperSnapshot snapshot)
 	{
-		string how = DesktopWallpaperApi.RestoreIfOurs(snapshot, SeasonalArt.IsSeasonalFile, out bool waiting);
-		_waiting = waiting ? snapshot : null;
+		string how = DesktopWallpaperApi.RestoreIfOurs(snapshot, SeasonalArt.IsSeasonalFile, out List<string> waiting);
+		if (waiting.Count > 0 && !how.StartsWith("failed", StringComparison.Ordinal))
+		{
+			OwnArt.Await(snapshot, waiting);   // (this restore point ends now)
+		}
 		return how;
 	}
 
@@ -1759,7 +1744,6 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		List<string> noted = OwnArt.NotedFiles(out bool sure);   // (a note of an older version may name a copy of Dark rest)
 		foreach (string path in now.Monitors.Select(m => m.Path)
 			.Concat(keep?.Wallpaper?.Monitors.Select(m => m.Path) ?? Enumerable.Empty<string>())
-			.Concat(_waiting?.Monitors.Select(m => m.Path) ?? Enumerable.Empty<string>())
 			.Concat(noted)
 			.Append(keep?.Wallpaper?.AppliedPath ?? ""))
 		{

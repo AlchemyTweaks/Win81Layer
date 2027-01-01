@@ -312,6 +312,10 @@ internal sealed class PlayOver : Window
 		(Title, UseLayoutRounding, WindowStartupLocation) = ("Player", true, WindowStartupLocation.Manual);
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 		Content = inside;
+		if (foot && inside is FrameworkElement e)
+		{
+			e.VerticalAlignment = VerticalAlignment.Bottom;   // (see Settles: it can be higher than what is in it)
+		}
 		Owner = of;
 		if (!through)
 		{
@@ -324,7 +328,20 @@ internal sealed class PlayOver : Window
 				}
 			};
 		}
-		DpiChanged += delegate { Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)Lie); };   // (after Windows has given it a size for the other scaling)
+		DpiChanged += delegate
+		{
+			// (after Windows has given it a size for the other scaling. Not when it comes from laying it, which looks at the scaling itself,
+			// never two at once, and after the mouse and the keys: whatever two screens do to each other, the program goes on)
+			if (!_lies && !_waits)
+			{
+				_waits = true;
+				Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
+				{
+					_waits = false;
+					Lie();
+				});
+			}
+		};
 		SourceInitialized += delegate
 		{
 			nint h = new WindowInteropHelper(this).Handle;
@@ -345,7 +362,7 @@ internal sealed class PlayOver : Window
 
 	internal static Action? QaFront;   // for the tests: no window comes to the front
 
-	private bool _gone;
+	private bool _gone, _lies, _waits;
 
 	protected override void OnClosed(EventArgs e)
 	{
@@ -358,24 +375,47 @@ internal sealed class PlayOver : Window
 	internal void Lie()
 	{
 		Rect at = _where();
-		if (_gone || at.IsEmpty || at.Width < 20.0)
+		if (_gone || _lies || at.IsEmpty || at.Width < 20.0)
 		{
 			return;
 		}
 		nint me = new WindowInteropHelper(this).EnsureHandle();
 		int x = (int)Math.Round(at.X), foot = (int)Math.Round(at.Bottom), wide = (int)Math.Round(at.Right) - x;
-		for (int i = 0; i < 2; i++)
+		_lies = true;
+		try
 		{
-			double k = VisualTreeHelper.GetDpi(this).DpiScaleX, h = at.Height / k;
-			((UIElement)Content).Measure(new Size(wide / k, h));
-			double high = _foot ? Math.Min(h, Math.Ceiling(((UIElement)Content).DesiredSize.Height)) : h;
-			int tall = Math.Max(1, (int)Math.Round(high * k));
-			SetWindowPos(me, 0, x, foot - tall, wide, tall, 0x0014);   // as high in the pile as it is, not active
-			if (VisualTreeHelper.GetDpi(this).DpiScaleX == k)
+			Settles(() => VisualTreeHelper.GetDpi(this).DpiScaleX, k =>
 			{
-				return;
+				double h = at.Height / k;
+				((UIElement)Content).Measure(new Size(wide / k, h));
+				double high = _foot ? Math.Min(h, Math.Ceiling(((UIElement)Content).DesiredSize.Height)) : h;
+				return Math.Max(1, (int)Math.Round(high * k));
+			}, tall => SetWindowPos(me, 0, x, foot - tall, wide, tall, 0x0014));   // as high in the pile as it is, not active
+		}
+		finally
+		{
+			_lies = false;
+		}
+	}
+
+	// Lays something whose height in pixels depends on the scaling of the screen it then is on. That can go round for ever: a little below
+	// the border of two screens the low one belongs to the lower screen and has to be higher there, and the high one belongs to the upper
+	// screen and has to be lower. So when it has changed twice it keeps the larger height, which is enough on both. Says how often it was laid.
+	internal static int Settles(Func<double> scale, Func<double, int> tall, Action<int> put)
+	{
+		double k = scale();
+		int had = 0;
+		for (int i = 1; ; i++)
+		{
+			int t = tall(k);
+			had = i < 3 ? t : Math.Max(t, had);
+			put(had);
+			double now = scale();
+			if (now == k || i == 4)
+			{
+				return i;
 			}
-			// (it came to a screen with another scaling: what is in it has another size in pixels there)
+			k = now;
 		}
 	}
 

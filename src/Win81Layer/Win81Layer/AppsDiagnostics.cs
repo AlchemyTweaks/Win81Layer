@@ -139,7 +139,7 @@ internal static partial class AppsDiagnostics
 		["art"] = Art,
 		["notes"] = NotesDiagnostics.Run,
 		["photos"] = PhotosDiagnostics.Run,
-		["calc"] = CalcDiagnostics.Run,
+		["calc"] = static t => { PhotosDiagnostics.Rules(t); PlayDiagnostics.Rules(t); CalcDiagnostics.Run(t); },   // (their rules are numbers and bytes in memory: no file, no window)
 		["play"] = PlayDiagnostics.Run,
 		["run"] = RunDiagnostics.Run,
 		["reg"] = RegDiagnostics.Run,

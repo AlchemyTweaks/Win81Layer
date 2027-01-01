@@ -42,7 +42,7 @@ internal static class PhotosDiagnostics
 
 	internal static void Run(AppsDiagnostics.Test t)
 	{
-		T = t;
+		Rules(t);
 		Here = Path.Combine(t.Out, "made");
 		if (Directory.Exists(Here))
 		{
@@ -59,7 +59,7 @@ internal static class PhotosDiagnostics
 		PhotosWindow.QaFolder = FolderOf;
 		PhotosStrip.QaSmall = static path => Small.GetValueOrDefault(path);
 		string only = Environment.GetEnvironmentVariable("PHOTOS_ONLY") ?? "";
-		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("found", Found), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("pictures", Shots) })
+		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("found", Found), ("second", Second), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("pictures", Shots) })
 		{
 			if (only.Length == 0 || only.Split(',').Contains(name))
 			{
@@ -310,7 +310,7 @@ internal static class PhotosDiagnostics
 	// A small colour profile with the colours of Adobe RGB (1998).
 	private static byte[] Wide() => Named("Wide test colours");
 
-	private static byte[] Named(string name)
+	private static byte[] Named(string name, bool grey = false)
 	{
 		List<(string Tag, byte[] Data)> tags = new List<(string, byte[])>();
 		byte[] Xyz(double x, double y, double z)
@@ -337,17 +337,24 @@ internal static class PhotosDiagnostics
 		tags.Add(("desc", desc));
 		tags.Add(("cprt", text));
 		tags.Add(("wtpt", Xyz(0.9642, 1.0, 0.8249)));
-		tags.Add(("rXYZ", Xyz(0.60974, 0.31111, 0.01947)));
-		tags.Add(("gXYZ", Xyz(0.20528, 0.62567, 0.06087)));
-		tags.Add(("bXYZ", Xyz(0.14919, 0.06322, 0.74457)));
-		tags.Add(("rTRC", curve));
-		tags.Add(("gTRC", curve));
-		tags.Add(("bTRC", curve));
+		if (grey)
+		{
+			tags.Add(("kTRC", curve));
+		}
+		else
+		{
+			tags.Add(("rXYZ", Xyz(0.60974, 0.31111, 0.01947)));
+			tags.Add(("gXYZ", Xyz(0.20528, 0.62567, 0.06087)));
+			tags.Add(("bXYZ", Xyz(0.14919, 0.06322, 0.74457)));
+			tags.Add(("rTRC", curve));
+			tags.Add(("gTRC", curve));
+			tags.Add(("bTRC", curve));
+		}
 		int start = 128 + 4 + tags.Count * 12, size = start + tags.Sum(t => (t.Data.Length + 3) & ~3);
 		byte[] all = new byte[size];
 		BinaryPrimitives.WriteInt32BigEndian(all, size);
 		BinaryPrimitives.WriteInt32BigEndian(all.AsSpan(8), 0x02100000);
-		"mntrRGB XYZ "u8.CopyTo(all.AsSpan(12));
+		(grey ? "mntrGRAYXYZ "u8 : "mntrRGB XYZ "u8).CopyTo(all.AsSpan(12));
 		"acsp"u8.CopyTo(all.AsSpan(36));
 		Xyz(0.9642, 1.0, 0.8249).AsSpan(8).CopyTo(all.AsSpan(68));
 		BinaryPrimitives.WriteInt32BigEndian(all.AsSpan(128), tags.Count);
@@ -946,6 +953,350 @@ internal static class PhotosDiagnostics
 	}
 
 	internal static bool Has(object of, string field) => of.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(of) switch { null => false, System.Collections.ICollection c => c.Cast<object?>().Any(static o => o != null), _ => true };
+
+	// ----- what is decided, with numbers, words and bytes in memory: no file and no window, so this part may run on any PC
+
+	internal static void Rules(AppsDiagnostics.Test t)
+	{
+		T = t;
+		T.Check("photos: turned again while it was saved, the rest of it is left", Enumerable.Range(0, 4).All(static now => Enumerable.Range(0, 4).All(w => (w + PhotosRules.Left(now, w)) % 4 == now && PhotosRules.Left(now, w) is >= 0 and < 4)) && PhotosRules.Left(2, 1) == 1 && PhotosRules.Left(0, 1) == 3 && PhotosRules.Left(0, -1) == 1);
+
+		DateTime a = new DateTime(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
+		List<(string Path, DateTime)> old = PhotosRules.Old(new[] { ("same", a), ("written since", a), ("an older one put back", a), ("drive away", a) }, p => p switch { "same" => a, "written since" => a.AddTicks(1L), "an older one put back" => a.AddYears(-1), _ => PhotosRules.Nowhere });
+		T.Check("photos: every picture of another time than its file is old, one that cannot be asked is not", string.Join("|", old.Select(static o => o.Path)) == "written since|an older one put back", string.Join("|", old.Select(static o => o.Path)));
+
+		bool full = false;
+		try { PhotosRules.Part("x.jpg", static _ => true); } catch (PhotosTrouble) { full = true; }
+		T.Check("photos: the half written file takes a name nobody has", PhotosRules.Part("x.jpg", static _ => false) == "x.jpg.part" && PhotosRules.Part("x.jpg", static n => n is "x.jpg.part" or "x.jpg.2.part") == "x.jpg.3.part" && full);
+
+		T.Check("photos: only a profile for red, green and blue goes along", PhotosRules.Coloured(Named("a")) && !PhotosRules.Coloured(Named("a", grey: true)) && !PhotosRules.Coloured(default) && !PhotosRules.Coloured(Named("a").AsSpan(0, 19)));
+		T.Check("photos: dots to the inch that can be meant", PhotosRules.Dense(300.0) == 300.0 && PhotosRules.Dense(0.0) == 96.0 && PhotosRules.Dense(double.NaN) == 96.0 && PhotosRules.Dense(double.PositiveInfinity) == 96.0);
+
+		string[] lost = { PhotosRules.Lost(false, 8, false, false), PhotosRules.Lost(true, 8, false, false), PhotosRules.Lost(false, 16, false, false), PhotosRules.Lost(true, 16, false, false), PhotosRules.Lost(false, 8, true, false), PhotosRules.Lost(true, 16, false, true) };
+		T.Check("photos: the question says what is lost besides", lost.SequenceEqual(new[] { "", " Its notes (date, camera) are lost too.", " Its 16 bit depth is lost too.", " Its notes (date, camera) and its 16 bit depth are lost too.", " Its colours for print (CMYK) are lost too.", " Its notes (date, camera), its 16 bit depth and its colour profile are lost too." }), string.Join(" /", lost));
+
+		static byte[] Piece(string kind, string data)
+		{
+			byte[] b = new byte[12 + data.Length];
+			BinaryPrimitives.WriteInt32BigEndian(b, data.Length);
+			System.Text.Encoding.Latin1.GetBytes(kind + data).CopyTo(b, 4);
+			return b;
+		}
+		byte[] Made(params byte[][] pieces) => new byte[8].Concat(pieces.SelectMany(static p => p)).Concat(Piece("IEND", "")).ToArray();
+		byte[] size = Piece("IHDR", new string('\0', 13)), noted = Made(size, Piece("pHYs", "123456789"), Piece("iTXt", "XML:com.adobe.xmp\0"));
+		bool reads = true;
+		for (int i = 0; i < noted.Length - 12; i++)
+		{
+			reads &= !PhotosRules.Noted(noted.AsSpan(0, i));   // (cut anywhere: no harm, and nothing that is not whole)
+		}
+		T.Check("photos: notes in a PNG", PhotosRules.Noted(noted) && PhotosRules.Noted(Made(size, Piece("eXIf", "II"))) && PhotosRules.Noted(Made(size, Piece("tEXt", "Software\0x"), Piece("tEXt", "Author\0x"))) && !PhotosRules.Noted(Made(size, Piece("tEXt", "Software\0x"), Piece("gAMA", "1234"))) && !PhotosRules.Noted(Made(size)) && reads);
+
+		// the slide show: goes on, down, up; stopped by the user, down, up; waits for a picture, down, down again (its timer came once more), up
+		(bool Screen, bool Starts, bool Rests) d1 = PhotosRules.Show(true, true, false), u1 = PhotosRules.Show(false, false, d1.Rests), d2 = PhotosRules.Show(true, false, false), u2 = PhotosRules.Show(false, false, d2.Rests), d3 = PhotosRules.Show(true, false, PhotosRules.Show(true, true, false).Rests), u3 = PhotosRules.Show(false, false, d3.Rests), same = PhotosRules.Show(false, true, false);
+		T.Check("photos: a slide show that nobody sees rests and lets the screen go off", d1 == (false, false, true) && u1 == (true, true, false) && d2 == (false, false, false) && u2 == (true, false, false) && d3.Rests && u3 == (true, true, false) && same == (true, false, false));
+
+		// what the reader finds in files that are only in memory
+		PhotosWic.QaFiles = static path => Kept.TryGetValue(path, out (byte[], DateTime) f) ? f : null;
+		try
+		{
+			PhotosSheet Seen(string name, byte[] bytes, out (double X, double Y) dpi)
+			{
+				string at = "Z:\\none\\" + name;
+				Kept[at] = (bytes, a);
+				using PhotosWic f = new PhotosWic(at, CancellationToken.None);
+				dpi = f.Dpi;
+				return f.Make(f.W, f.H, null, CancellationToken.None);
+			}
+			ushort[] many = Enumerable.Range(0, 40 * 30 * 3).Select(static i => (ushort)(i * 18)).ToArray();
+			BitmapSource deep = BitmapSource.Create(40, 30, 300.0, 300.0, PixelFormats.Rgb48, null, many, 240), scan = BitmapSource.Create(40, 30, 600.0, 300.0, PixelFormats.Gray16, null, many, 80), plain = Scene(40, 30), grey = new FormatConvertedBitmap(plain, PixelFormats.Gray8, null, 0.0);
+			BitmapMetadata png = new BitmapMetadata("png"), tif = new BitmapMetadata("tiff");
+			png.SetQuery("/tEXt/{str=Author}", "A test");
+			tif.SetQuery("/ifd/{ushort=306}", "2026:05:17 18:04:09");
+			List<string> wrong = new List<string>();
+			void Is(string what, PhotosSheet s, (double X, double Y) dpi, bool notes, int bits, bool print, bool toned, double x, double y)
+			{
+				if (s.Noted != notes || s.Bits != bits || s.Print != print || s.Toned != toned || Math.Abs(dpi.X - x) > 0.1 || Math.Abs(dpi.Y - y) > 0.1)
+				{
+					wrong.Add($"{what}: notes {s.Noted}, {s.Bits} bits, print {s.Print}, toned {s.Toned}, {dpi.X:0.#} x {dpi.Y:0.#}");
+				}
+			}
+			(double X, double Y) d;
+			Is("16 bit PNG", Seen("deep.png", Encoded(new PngBitmapEncoder(), deep, png), out d), d, true, 16, false, false, 300.0, 300.0);
+			Is("PNG", Seen("plain.png", Encoded(new PngBitmapEncoder(), plain), out d), d, false, 8, false, false, 96.0, 96.0);
+			Is("16 bit TIFF", Seen("scan.tif", Encoded(new TiffBitmapEncoder(), scan, tif), out d), d, true, 16, false, false, 600.0, 300.0);
+			Is("TIFF", Seen("plain.tif", Encoded(new TiffBitmapEncoder(), plain), out d), d, false, 8, false, false, 96.0, 96.0);
+			Is("grey JPEG with a grey profile", Seen("toned.jpg", Coloured(Jpeg(grey), Named("Grey test", grey: true)), out d), d, false, 8, false, true, 96.0, 96.0);
+			Is("grey JPEG", Seen("grey.jpg", Jpeg(grey), out d), d, false, 8, false, false, 96.0, 96.0);
+			Is("CMYK JPEG", Seen("print.jpg", Jpeg(new FormatConvertedBitmap(plain, PixelFormats.Cmyk32, null, 0.0)), out d), d, false, 8, true, false, 96.0, 96.0);
+			Is("JPEG with notes, held upright", Seen("noted.jpg", PhotosKeep.WithWay(Jpeg(PhotosKeep.Dense(plain, 300.0, 150.0), 92, Notes()), 6), out d), d, false, 8, false, false, 150.0, 300.0);
+			Is("JPEG with notes that is named PNG", Seen("noted.png", Jpeg(plain, 92, Notes()), out d), d, true, 8, false, false, 96.0, 96.0);
+			T.Check("photos: what would be lost is seen in the file", wrong.Count == 0, string.Join("; ", wrong));
+			BitmapSource dense = PhotosKeep.Dense(plain, 300.0, 150.0);
+			T.Check("photos: the same dots, so many to an inch", dense.DpiX == 300.0 && dense.DpiY == 150.0 && Dots(dense).AsSpan().SequenceEqual(Dots(plain)) && ReferenceEquals(PhotosKeep.Dense(dense, 300.0, 150.0), dense));
+			// (notes of one JPEG in the next, whose dots to the inch are others: turned by a quarter)
+			BitmapDecoder from = BitmapDecoder.Create(new MemoryStream(Jpeg(dense, 92, Notes())), BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+			byte[] next = Jpeg(PhotosKeep.Dense(new TransformedBitmap(dense, new RotateTransform(90.0)), 150.0, 300.0), 93, PhotosKeep.Notes(from));
+			BitmapFrame made = BitmapDecoder.Create(new MemoryStream(next), BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad).Frames[0];
+			object? maker = (made.Metadata as BitmapMetadata)?.GetQuery("/app1/ifd/{ushort=271}");
+			Seen("next.jpg", next, out d);
+			T.Check("photos: the notes go along, the dots to the inch are the new ones", made.PixelWidth == 30 && Math.Abs(made.DpiX - 150.0) < 0.1 && Math.Abs(made.DpiY - 300.0) < 0.1 && Math.Abs(d.X - 150.0) < 0.1 && maker is "Testmaker", $"{made.PixelWidth} wide, {made.DpiX:0.#} x {made.DpiY:0.#}, {maker}");
+		}
+		finally
+		{
+			PhotosWic.QaFiles = null;
+			Kept.Clear();
+		}
+	}
+
+	private static byte[] Encoded(BitmapEncoder e, BitmapSource b, BitmapMetadata? notes = null)
+	{
+		e.Frames.Add(BitmapFrame.Create(b, null, notes, null));
+		MemoryStream s = new MemoryStream();
+		e.Save(s);
+		return s.ToArray();
+	}
+
+	private static BitmapFrame Frame(string path)
+	{
+		using MemoryStream s = new MemoryStream(File.ReadAllBytes(path));
+		return BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+	}
+
+	// What a second review found. Real files that another program writes over, a folder that goes away, windows that go down to the bar:
+	// only with "all", and that is only for a virtual machine.
+	private static void Second()
+	{
+		if (!Disk)
+		{
+			return;
+		}
+		byte[] one = Jpeg(Scene(1500, 1000, 1), 88), two = Jpeg(Scene(1500, 1000, 2), 88), tall = Jpeg(Scene(900, 1400, 3), 88);
+		DateTime later = DateTime.UtcNow.AddMinutes(1.0);
+		void Other(string path, byte[] bytes)   // another program writes it
+		{
+			File.WriteAllBytes(path, bytes);
+			File.SetLastWriteTimeUtc(path, later = later.AddSeconds(5.0));
+		}
+		static bool Holds(string path, byte[] bytes) => File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes);
+		string[] p = Enumerable.Range(1, 6).Select(i => Write($"second\\P {i}.jpg", i % 2 == 0 ? one : two)).ToArray();
+		string dir = Path.GetDirectoryName(p[0])!;
+		PhotosWindow w = Opened(p[0]);
+		PhotosStage st = w.Stage;
+		List<string> came = new List<string>();
+		w.QaCame = came.Add;
+		bool Quiet() => T.Until(() => st.Sheet?.Path == w.Shown && !w.QaBusy && !st.Moving, 6000);
+		bool Ends(string how) => T.Until(() => came.Contains(how), 8000);
+		void Goes(string to) { w.Look(to); Quiet(); T.Rest(60); Quiet(); }
+		Int32Rect piece = new Int32Rect(10, 10, 300, 200);
+
+		// never over a file that is another one than the picture on the screen
+		T.Until(() => w.Count == 6 && w.QaHas(p[1]) && w.QaHas(p[2]) && !w.QaBusy);
+		Other(p[1], tall);
+		w.QaPress(Key.Right);
+		bool stale = st.Sheet is { W: 1500 } && w.Shown == p[1];
+		w.CopyTo(p[1], piece, 0, 0);
+		w.QaAnswer("Replace");
+		bool refused = Ends("refused");
+		T.Check("replace: a neighbour that was written after it was read ahead is left alone", stale && refused && !came.Contains("copied") && Holds(p[1], tall) && w.QaCard.Contains("changed"), $"{stale} {refused} {w.QaCard}");
+		T.Check("... and then the new one is shown", T.Until(() => st.Sheet is { H: 1400 } && w.QaTime(p[1]) == File.GetLastWriteTimeUtc(p[1]), 6000), $"{st.Sheet?.W} x {st.Sheet?.H}");
+		Quiet();
+		came.Clear();
+		w.CopyTo(p[1], piece, 0, 0);
+		bool asks = w.QaCard.StartsWith("This replaces");
+		Other(p[1], one);
+		w.QaAnswer("Replace");
+		T.Check("replace: a file that is written while it is asked is left alone", asks && Ends("refused") && Holds(p[1], one), w.QaCard);
+		T.Until(() => st.Sheet is { W: 1500 });
+		Quiet();
+		T.Until(() => w.QaHas(p[2]) && !w.QaBusy);
+		Other(p[2], tall);
+		w.QaFresh();
+		T.Check("coming back to the window: the pictures beside it are asked too", T.Until(() => w.QaTime(p[2]) == File.GetLastWriteTimeUtc(p[2]), 6000) && w.Shown == p[1], $"{w.QaTime(p[2]):HH:mm:ss} and {File.GetLastWriteTimeUtc(p[2]):HH:mm:ss}");
+
+		// turned once more while it is being saved: nothing else runs on this thread between these three keys
+		Goes(p[3]);
+		w.QaPress(Key.R);
+		w.QaPress(Key.S, ctrl: true);
+		w.QaPress(Key.R);
+		T.Until(() => st.Sheet is { Way: 6 } && !w.QaBusy, 8000);
+		T.Rest(100);
+		T.Check("turned once more while it is saved: one turn is in the file, the other is left", Read(p[3]).Way == 6 && w.QaCanSave && (st.Quarters % 4 + 4) % 4 == 1, $"way {Read(p[3]).Way}, {st.Quarters} left");
+
+		// a file of the user that has the name of the half written one
+		byte[] his = "a download that is to go on"u8.ToArray();
+		File.WriteAllBytes(p[4] + ".part", his);
+		Goes(p[4]);
+		w.QaPress(Key.R);
+		w.QaPress(Key.S, ctrl: true);
+		bool saved = T.Until(() => st.Sheet is { Way: 6 } && !w.QaBusy, 8000);
+		came.Clear();
+		w.CopyTo(p[4], null, 200, 300);
+		w.QaAnswer("Replace");
+		saved &= Ends("copied");
+		T.Check("another file that ends with .part is not touched", saved && Holds(p[4] + ".part", his) && Directory.GetFiles(dir, "*.part").Length == 1 && Read(p[4]) is { W: 200, H: 300 }, string.Join(", ", Directory.GetFiles(dir, "*.part").Select(Path.GetFileName)));
+		File.Delete(p[4] + ".part");
+
+		// a drive that is away for a moment
+		T.Until(() => !w.QaBusy);
+		Goes(p[0]);
+		T.Until(() => w.QaHas(p[1]) && w.QaHas(p[2]) && !w.QaBusy);
+		string far = p.First(x => !w.QaHas(x));
+		Directory.Move(dir, dir + " away");
+		w.QaFresh();
+		bool told = T.Until(() => w.QaCard.Contains("cannot be reached"), 6000), kept = w.Count == 6 && w.Shown == p[0] && w.QaTrouble.Length == 0 && st.Sheet?.Path == p[0];
+		w.Look(far);
+		bool lost = T.Until(() => w.QaTrouble.Length > 0, 6000);
+		Directory.Move(dir + " away", dir);
+		w.QaFresh();
+		bool back = T.Until(() => st.Sheet?.Path == far && w.QaTrouble.Length == 0, 6000);
+		T.Check("a folder that is away for a moment: nothing is forgotten, and it comes back", told && kept && lost && back, $"said {told}, kept {kept}, not there {lost}, back {back}; {w.QaCard}; {w.QaTrouble}");
+		Goes(p[1]);
+		Other(p[2], "no picture"u8.ToArray());
+		w.QaFresh();
+		T.Rest(200);
+		w.Look(p[2]);
+		bool broken = T.Until(() => w.QaTrouble.Length > 0, 6000);
+		T.Until(() => !w.QaBusy);
+		Other(p[2], one);
+		w.QaPress(Key.Left);
+		Quiet();
+		w.QaPress(Key.Right);
+		T.Check("a broken picture is read once more when one comes back to it", broken && T.Until(() => st.Sheet?.Path == p[2] && w.QaTrouble.Length == 0, 6000), w.QaTrouble);
+
+		// nobody sees it
+		double seconds = PhotosWindow.ShowSeconds;
+		PhotosWindow.ShowSeconds = 0.5;
+		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1600, 900);
+		try
+		{
+			Quiet();
+			w.QaPress(Key.F5);
+			T.Rest(100);
+			bool on = w.Shows && StayOn.Now;
+			w.WindowState = WindowState.Minimized;
+			T.Rest(150);
+			string at = w.Shown;
+			T.Rest(1600);
+			bool rests = w.Shown == at && !StayOn.Now;
+			w.WindowState = WindowState.Normal;
+			bool goes = T.Until(() => w.Shown != at, 5000) && StayOn.Now;
+			w.QaPress(Key.Space);
+			T.Rest(100);
+			at = w.Shown;
+			w.WindowState = WindowState.Minimized;
+			T.Rest(200);
+			w.WindowState = WindowState.Normal;
+			T.Rest(1600);
+			bool stays = w.Shown == at && w.Shows;
+			w.QaPress(Key.Escape);
+			T.Check("a slide show down on the bar rests and lets the screen go off; one that was stopped stays so", on && rests && goes && stays && !StayOn.Now, $"on {on}, rests {rests}, goes on {goes}, stays stopped {stays}, screen {StayOn.Now}");
+		}
+		finally
+		{
+			PhotosFull.QaScreen = null;
+			PhotosWindow.ShowSeconds = seconds;
+		}
+		w.Close();
+
+		// a moving picture: another look, and down on the bar
+		string gif = Write("second\\moves.gif", Gif()), other = Write("second\\moves 2.gif", Gif());
+		w = Opened(gif);
+		st = w.Stage;
+		T.Until(() => st.QaFilm != null && !w.QaBusy);
+		ImageSource? film = st.QaFilm;
+		SmallApp.Restyle();
+		int turns = w.QaFilmTurns;
+		T.Check("another look: a moving picture goes on", film != null && ReferenceEquals(st.QaFilm, film) && T.Until(() => w.QaFilmTurns > turns + 2), $"{ReferenceEquals(st.QaFilm, film)}, {w.QaFilmTurns - turns} steps");
+		w.WindowState = WindowState.Minimized;
+		w.Look(other);
+		T.Until(() => st.Sheet?.Path == other);
+		T.Rest(700);
+		turns = w.QaFilmTurns;
+		w.WindowState = WindowState.Normal;
+		T.Check("one that comes while nobody sees it waits", turns == 0 && T.Until(() => w.QaFilmTurns > 2), $"{turns} steps, then {w.QaFilmTurns}");
+		w.Close();
+
+		// a screen with another scaling; another look while one is close
+		w = Opened(Write("second\\large.jpg", Jpeg(Scene(3600, 2400, 1), 88)));
+		st = w.Stage;
+		T.Until(() => st.Sheet?.Path == w.Shown && !w.QaBusy && !st.Moving);
+		DpiScale was = VisualTreeHelper.GetDpi(w);
+		int wide = st.Sheet!.Picture.PixelWidth;
+		VisualTreeHelper.SetRootDpi(w, new DpiScale(was.DpiScaleX * 1.5, was.DpiScaleY * 1.5));
+		bool now = Math.Abs(st.Dpi - was.PixelsPerDip * 1.5) < 0.01, more = T.Until(() => st.Sheet?.Picture.PixelWidth > wide * 1.4, 6000);
+		VisualTreeHelper.SetRootDpi(w, was);
+		T.Check("on a screen with another scaling the picture is read for its dots", now && more && T.Until(() => st.Sheet?.Picture.PixelWidth == wide, 6000), $"{now}, {wide} and {st.Sheet?.Picture.PixelWidth} wide");
+		T.Until(() => !w.QaBusy);
+		st.Near(1.0 / st.Dpi, new Point(st.ActualWidth / 2.0, st.ActualHeight / 2.0), atOnce: true);
+		bool sharp = T.Until(() => st.Sharp != null, 6000);
+		SmallApp.Restyle();
+		T.Check("another look: its own pixels come again", sharp && T.Until(() => st.Sharp != null, 6000));
+		w.Close();
+
+		// what a picture that is written over loses, and what it keeps
+		ushort[] many = new ushort[400 * 300 * 3];
+		for (int i = 0; i < many.Length; i++)
+		{
+			many[i] = (ushort)(i * 7);
+		}
+		BitmapMetadata png = new BitmapMetadata("png");
+		png.SetQuery("/tEXt/{str=Author}", "A test");
+		string deep = Write("loses\\deep.png", Encoded(new PngBitmapEncoder(), BitmapSource.Create(400, 300, 300.0, 300.0, PixelFormats.Rgb48, null, many, 2400), png));
+		(string Said, bool Done) Over(string path, string how = "copied")
+		{
+			w = Opened(path);
+			T.Until(() => !w.QaBusy);
+			came.Clear();
+			w.QaCame = came.Add;
+			w.CopyTo(path, new Int32Rect(0, 0, 200, 100), 0, 0);
+			string said = w.QaCard;
+			w.QaAnswer("Replace");
+			return (said, Ends(how));
+		}
+		(string Said, bool Done) r = Over(deep);
+		BitmapFrame f = Frame(deep);
+		T.Check("a scan: the question says what is lost, and it stays as large on paper", r.Done && r.Said.EndsWith(" Its notes (date, camera) and its 16 bit depth are lost too.") && f.PixelWidth == 200 && Math.Abs(f.DpiX - 300.0) < 0.1 && Math.Abs(f.DpiY - 300.0) < 0.1, $"{r.Said} {f.PixelWidth} wide, {f.DpiX:0.#} x {f.DpiY:0.#}");
+		w.Close();
+		byte[] photo = Jpeg(PhotosKeep.Dense(Scene(400, 300), 300.0, 150.0), 92, Notes());
+		string noted = Write("loses\\noted.jpg", photo);
+		w = Opened(noted);
+		T.Until(() => !w.QaBusy);
+		w.QaPress(Key.R);
+		T.Rest(300);
+		T.Until(() => !w.QaBusy);
+		came.Clear();
+		w.QaCame = came.Add;
+		w.CopyTo(noted, null, 0, 0);
+		r.Said = w.QaCard;
+		w.QaAnswer("Replace");
+		r.Done = Ends("copied");
+		f = Frame(noted);
+		T.Check("a photo that is turned and written over: its notes go along, its dots to the inch turn with it", r.Done && !r.Said.Contains("lost too") && f.PixelHeight == 400 && Math.Abs(f.DpiX - 150.0) < 0.1 && Math.Abs(f.DpiY - 300.0) < 0.1 && PhotosFacts.Read(noted, 1, 1, CancellationToken.None).Any(static x => x.Value.Contains("1/250")), $"{r.Said} {f.PixelWidth} x {f.PixelHeight}, {f.DpiX:0.#} x {f.DpiY:0.#}");
+		w.Close();
+		Other(noted, photo);
+		PhotosKeep.QaNoNotes = true;
+		try
+		{
+			r = Over(noted, "refused");
+			bool left = Holds(noted, photo) && w.QaCard.Contains("another name");
+			string said = w.QaCard, without = Path.Combine(Here, "loses", "without.jpg");
+			came.Clear();
+			w.CopyTo(without, null, 0, 0);
+			T.Check("notes that cannot be written again: the original stays, a copy can be made", r.Done && left && Ends("copied") && File.Exists(without) && Directory.GetFiles(Path.Combine(Here, "loses"), "*.part").Length == 0, said);
+		}
+		finally
+		{
+			PhotosKeep.QaNoNotes = false;
+		}
+		w.Close();
+		string toned = Write("loses\\toned.jpg", Coloured(Jpeg(new FormatConvertedBitmap(Scene(400, 300), PixelFormats.Gray8, null, 0.0), 96), Named("Grey test", grey: true)));
+		r = Over(toned);
+		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && Frame(toned).ColorContexts is null or { Count: 0 }, r.Said);
+		w.Close();
+		T.Rest(100);
+		Drop(dir);
+		Drop(Path.Combine(Here, "loses"));
+	}
 
 	// What a review found: each of these was wrong once.
 	private static void Found()

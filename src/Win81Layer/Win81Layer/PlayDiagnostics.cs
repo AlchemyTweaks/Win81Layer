@@ -35,7 +35,7 @@ internal static class PlayDiagnostics
 
 	internal static void Run(AppsDiagnostics.Test t)
 	{
-		T = t;
+		Rules(t);
 		PlayEngine.Silent = true;   // before anything else: no sound, and nothing in Windows' media panel
 		FileShell.QaQuiet = true;
 		PlayPop.Qa = true;
@@ -75,6 +75,53 @@ internal static class PlayDiagnostics
 		{
 			T.Check("all files are free in the end", false, ex.Message);
 		}
+	}
+
+	// ----- what is decided, with numbers only: no file, no window, no sound, so this part may run on any PC
+
+	internal static void Rules(AppsDiagnostics.Test t)
+	{
+		T = t;
+		T.Check("player: the screen stays on for a film that is seen, for nothing else", PlayWindow.Needs(true, true, false) == (true, true) && PlayWindow.Needs(true, true, true) == (false, false) && PlayWindow.Needs(true, false, false) == (true, false) && PlayWindow.Needs(false, true, false) == (false, false) && PlayWindow.Needs(true, false, true) == (false, false));
+
+		// Two screens, one above the other, and the bar over a film with its foot a little above or below their border. Windows gives a window
+		// the scaling of the screen that most of it is on, and makes it larger or smaller by as much from its upper edge on.
+		int cases = 0, most = 0, again = 0;
+		List<string> wrong = new List<string>();
+		foreach ((double above, double below) in new[] { (1.0, 1.0), (1.0, 1.25), (1.0, 1.5), (1.0, 2.0), (1.25, 1.5), (1.5, 2.5), (1.5, 1.0), (2.0, 1.0) })
+		{
+			foreach (double high in new[] { 40.0, 70.0, 110.0 })
+			{
+				foreach (double first in new[] { above, below })
+				{
+					for (int foot = -30; foot < 330; foot++)
+					{
+						double k = first;
+						int top = 0, tall = 1;
+						void Put(int t)
+						{
+							(top, tall) = (foot - t, t);
+							double on = Math.Min(0, top + tall) - Math.Min(0, top) > Math.Max(0, top + tall) - Math.Max(0, top) ? above : below;
+							if (on != k)
+							{
+								(tall, k) = ((int)Math.Round(tall * on / k), on);
+							}
+						}
+						int High(double at) => (int)Math.Round(high * at);
+						int times = PlayOver.Settles(() => k, High, Put);
+						(cases, most, again) = (cases + 1, Math.Max(most, times), again + (times > 2 ? 1 : 0));
+						double rests = k;
+						bool right = top + tall == foot && tall >= High(k);
+						Put(tall);
+						if (!right || k != rests)
+						{
+							wrong.Add($"{above} above {below}, {high} high, foot {foot}: {tall} high at {k}, foot {top + tall}");
+						}
+					}
+				}
+			}
+		}
+		T.Check("player: the bar over a film comes to rest between two screens, with its foot where it belongs", wrong.Count == 0 && most <= 4 && again > 0, $"{cases} places, laid {most} times at most, {again} of them more than twice; {string.Join("; ", wrong.Take(3))}");
 	}
 
 	// ----- subtitles
@@ -518,6 +565,16 @@ internal static class PlayDiagnostics
 		SmallApp.Restyle();
 		T.Rest(300);
 		T.Check("another look in the middle of a film", e.Plays && Second(w) >= 0, Second(w).ToString());
+		if (T.More.Contains("all"))   // (a window that goes down and comes back takes the keyboard: only in a virtual machine)
+		{
+			bool on = StayOn.Now;
+			w.WindowState = WindowState.Minimized;
+			T.Rest(200);
+			bool off = !StayOn.Now && e.Plays && !w.QaTicks;
+			w.WindowState = WindowState.Normal;
+			T.Rest(200);
+			T.Check("down on the bar a film is only listened to: the screen may go off", on && off && StayOn.Now && e.Plays, $"{on} {off} {StayOn.Now}, plays {e.Plays}");
+		}
 		e.Pause();
 		e.Seek(TimeSpan.FromSeconds(0.8));
 		T.Until(() => e is { Plays: false, Seeking: false });

@@ -210,12 +210,23 @@ internal static class PhotosKeep
 		}
 	}
 
+	private const string Meanwhile = "Another program has changed the file meanwhile. Nothing was saved, and the picture is shown as it is now.";
+
+	// Is it still the file that was read. (One that is gone is in nobody's way.)
+	private static void Still(string path, DateTime changed)
+	{
+		if (File.Exists(path) && File.GetLastWriteTimeUtc(path) != changed)
+		{
+			throw new PhotosTrouble(Meanwhile);
+		}
+	}
+
 	// Into the file, all or nothing. changed: when it was read; somebody else may have written it since.
 	internal static void Save(string path, int quarters, DateTime changed)
 	{
 		if (File.GetLastWriteTimeUtc(path) != changed)
 		{
-			throw new PhotosTrouble("Another program has changed the file since it was opened. Open it again first.");
+			throw new PhotosTrouble(Meanwhile);
 		}
 		byte[] old = File.ReadAllBytes(path);
 		int way;
@@ -230,10 +241,11 @@ internal static class PhotosKeep
 			before = quarters % 2 == 0 ? (f.W, f.H) : (f.H, f.W);
 		}
 		byte[] made = WithWay(old, way);
-		string part = path + ".part";
+		string part = PhotosRules.Part(path, Path.Exists);
+		bool mine = false;
 		try
 		{
-			Write(part, s => s.Write(made));
+			Write(part, ref mine, s => s.Write(made));
 			using (PhotosWic f = new PhotosWic(part, CancellationToken.None))   // (read again before the old one goes)
 			{
 				if (f.Way != way || (f.W, f.H) != before)
@@ -241,11 +253,12 @@ internal static class PhotosKeep
 					throw new PhotosTrouble("The turned picture could not be read again, so the file was left as it is.");
 				}
 			}
+			Still(path, changed);
 			Instead(part, path);
 		}
 		catch
 		{
-			if (File.Exists(path))
+			if (mine && File.Exists(path))
 			{
 				Away(part);   // (else it is the only one there is)
 			}
@@ -278,9 +291,11 @@ internal static class PhotosKeep
 		}
 	}
 
-	private static void Write(string to, Action<Stream> write)
+	// Only into a file that was not there before; mine: it is there now, and may be taken away again.
+	private static void Write(string to, ref bool mine, Action<Stream> write)
 	{
-		using FileStream s = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+		using FileStream s = new FileStream(to, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20);
+		mine = true;
 		write(s);
 		s.Flush(flushToDisk: true);
 	}
@@ -298,36 +313,47 @@ internal static class PhotosKeep
 
 	internal static readonly (string Ext, string Name)[] Kinds = { (".jpg", "JPEG picture"), (".png", "PNG picture"), (".tif", "TIFF picture"), (".bmp", "Bitmap") };
 
-	internal static bool Writes(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".png" or ".tif" or ".tiff" or ".bmp";
+	internal static bool Jpeg(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe" or ".jfif";
+
+	internal static bool Writes(string path) => Jpeg(path) || Path.GetExtension(path).ToLowerInvariant() is ".png" or ".tif" or ".tiff" or ".bmp";
 
 	// A picture of its own: turned, cut out (what one sees, in the pixels of the file, before the quarter turns) and made smaller or larger.
 	// lean: turned by so many degrees more to straighten it; the part is then one of what is left of it, after the quarter turns.
-	internal static void Copy(string from, int page, string to, int quarters, Int32Rect? part, int w, int h, CancellationToken stop, double lean = 0.0)
+	// changed: when the picture on the screen was read. Another one in its place is not cut by what was seen of the old one.
+	internal static void Copy(string from, int page, string to, int quarters, Int32Rect? part, int w, int h, CancellationToken stop, double lean = 0.0, DateTime? changed = null)
 	{
+		bool over = to.Equals(from, StringComparison.OrdinalIgnoreCase);
 		using FileStream s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20);
 		BitmapDecoder d = BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
 		BitmapSource seen;
 		System.Collections.ObjectModel.ReadOnlyCollection<ColorContext>? colours = null;
+		(double X, double Y) dpi;
 		using (PhotosWic f = new PhotosWic(from, stop, page))
 		{
+			if (changed != null && f.Changed != changed)
+			{
+				throw new PhotosTrouble(Meanwhile);
+			}
+			dpi = f.Dpi;
 			// (the colours stay in the space they are in when it can be written along; else they are made the usual ones)
 			if (!to.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
 			{
 				try
 				{
 					BitmapFrame one = d.Frames[Math.Min(f.Page, d.Frames.Count - 1)];
-					colours = one.ColorContexts is { Count: > 0 } had && one.Format != PixelFormats.Cmyk32 ? had : null;
+					colours = one.ColorContexts?.Where(static c => PhotosRules.Coloured(Head(c))).ToList() is { Count: > 0 } fit ? fit.AsReadOnly() : null;
 				}
 				catch (Exception ex) when (ex is not OutOfMemoryException)
 				{
 				}
 			}
-			seen = f.Make(f.W, f.H, lean == 0.0 ? part : null, stop, plain: colours != null).Picture;
+			seen = f.Make(f.W, f.H, lean == 0.0 ? part : null, stop, plain: colours != null, dpi).Picture;
 		}
 		stop.ThrowIfCancellationRequested();
 		if (quarters != 0)
 		{
 			seen = new TransformedBitmap(seen, new RotateTransform(quarters * 90.0));
+			dpi = quarters % 2 != 0 ? (dpi.Y, dpi.X) : dpi;
 		}
 		if (lean != 0.0)
 		{
@@ -348,53 +374,116 @@ internal static class PhotosKeep
 		{
 			try
 			{
-				notes = (d.Frames[0].Metadata as BitmapMetadata)?.Clone();
-				if (notes != null)
-				{
-					notes.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
-					foreach (string gone in new[] { "/app1/thumb", "/xmp/tiff:Orientation" })
-					{
-						if (notes.ContainsQuery(gone))
-						{
-							notes.RemoveQuery(gone);
-						}
-					}
-				}
+				notes = Notes(d);
 			}
 			catch (Exception ex) when (ex is not OutOfMemoryException)
 			{
 				Logger.Log("Photos: the camera's notes: " + ex.Message);
+				if (over)
+				{
+					throw new PhotosTrouble(NoNotes);
+				}
 				notes = null;
 			}
 		}
+		seen = Dense(seen, dpi.X, dpi.Y);
 		e.Frames.Add(BitmapFrame.Create(seen, null, notes, colours));
-		string half = to + ".part";
-		bool was = File.Exists(to);
+		string half = PhotosRules.Part(to, Path.Exists);
+		bool was = File.Exists(to), mine = false;
 		try
 		{
 			try
 			{
-				Write(half, e.Save);
+				Write(half, ref mine, e.Save);
 			}
 			catch (Exception ex) when (notes != null && ex is not (IOException or UnauthorizedAccessException))
 			{
-				// (notes that cannot be written again: the picture goes before them)
+				// (notes that cannot be written again: in a copy the picture goes before them, the original is not given away for it)
 				Logger.Log("Photos: a copy with the camera's notes: " + ex.Message);
+				if (over)
+				{
+					throw new PhotosTrouble(NoNotes);
+				}
+				if (mine)
+				{
+					Away(half);
+				}
+				(half, mine) = (PhotosRules.Part(to, Path.Exists), false);
 				JpegBitmapEncoder plain = new JpegBitmapEncoder { QualityLevel = 93 };
 				plain.Frames.Add(BitmapFrame.Create(seen, null, null, colours));
-				Write(half, plain.Save);
+				Write(half, ref mine, plain.Save);
 			}
 			stop.ThrowIfCancellationRequested();
+			if (over && changed != null)
+			{
+				Still(to, changed.Value);
+			}
 			Instead(half, to);
 		}
 		catch
 		{
-			if (!was || File.Exists(to))
+			if (mine && (!was || File.Exists(to)))
 			{
 				Away(half);
 			}
 			throw;
 		}
+	}
+
+	// What a camera wrote into a JPEG, for the one that is made from it: all of it but how it was held and the small picture.
+	internal static BitmapMetadata? Notes(BitmapDecoder d)
+	{
+		if (QaNoNotes)
+		{
+			throw new NotSupportedException("a test");
+		}
+		BitmapMetadata? notes = (d.Frames[0].Metadata as BitmapMetadata)?.Clone();
+		if (notes != null)
+		{
+			notes.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
+			foreach (string gone in new[] { "/app1/thumb", "/xmp/tiff:Orientation" })
+			{
+				if (notes.ContainsQuery(gone))
+				{
+					notes.RemoveQuery(gone);
+				}
+			}
+		}
+		return notes;
+	}
+
+	private const string NoNotes = "The notes of the camera (date, place) cannot be written into the new picture, so the original was left as it is. Save it with another name.";
+
+	internal static bool QaNoNotes;   // for the tests: as if they could not be read
+
+	// The first bytes of a colour profile; they say what kind of colours it is for.
+	private static byte[] Head(ColorContext c)
+	{
+		try
+		{
+			using Stream s = c.OpenProfileStream();
+			byte[] head = new byte[20];
+			return s.ReadAtLeast(head, 20, throwOnEndOfStream: false) == 20 ? head : Array.Empty<byte>();
+		}
+		catch (Exception ex) when (ex is not OutOfMemoryException)
+		{
+			return Array.Empty<byte>();   // (only a word about the colours, and no profile)
+		}
+	}
+
+	// The same dots with so many of them to an inch: a scan is printed as large as it was.
+	internal static BitmapSource Dense(BitmapSource b, double x, double y)
+	{
+		if (Math.Abs(b.DpiX - x) < 0.01 && Math.Abs(b.DpiY - y) < 0.01)
+		{
+			return b;
+		}
+		int w = b.PixelWidth, h = b.PixelHeight;
+		uint[] p = new uint[checked(w * h)];
+		b.CopyPixels(p, w * 4, 0);
+		BitmapSource made = BitmapSource.Create(w, h, x, y, b.Format, null, p, w * 4);
+		made.Freeze();
+		return made;
 	}
 
 	// How large what is left of a picture is when it has been straightened: the largest piece of its own shape without empty corners.
@@ -442,7 +531,7 @@ internal static class PhotosKeep
 				to[y * r.Width + x] = al << 24 | (uint)Math.Clamp(cr + 0.5f, 0f, al) << 16 | (uint)Math.Clamp(cg + 0.5f, 0f, al) << 8 | (uint)Math.Clamp(cb + 0.5f, 0f, al);
 			}
 		});
-		BitmapSource made = BitmapSource.Create(r.Width, r.Height, 96.0, 96.0, through ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, to, r.Width * 4);
+		BitmapSource made = BitmapSource.Create(r.Width, r.Height, b.DpiX, b.DpiY, through ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, to, r.Width * 4);
 		made.Freeze();
 		return made;
 
@@ -471,7 +560,7 @@ internal static class PhotosKeep
 			uint c = p[i], left = 255u - (c >> 24);
 			p[i] = 0xFF000000u | ((((c >> 16) & 0xFF) + left) << 16) | ((((c >> 8) & 0xFF) + left) << 8) | ((c & 0xFF) + left);
 		}
-		return BitmapSource.Create(w, h, 96.0, 96.0, PixelFormats.Bgr32, null, p, w * 4);
+		return BitmapSource.Create(w, h, b.DpiX, b.DpiY, PixelFormats.Bgr32, null, p, w * 4);
 	}
 
 	// A free name beside the picture: "name (cropped).jpg".
