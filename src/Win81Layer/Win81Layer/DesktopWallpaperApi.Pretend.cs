@@ -43,12 +43,24 @@ internal static partial class DesktopWallpaperApi
 
 		internal bool TakesNone;
 
+		// Whether Windows takes a picture for a screen that is not connected.
+		internal bool TakesAway = true;
+
+		// The screens with a picture assigned to them alone: only these stay in Windows' list while they are not connected.
+		private readonly HashSet<string> _alone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+		// Windows' own copies: the name of a picture, and the file that holds what was made of it.
+		internal readonly Dictionary<string, string> Cached = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+		private string[] Listed => On.Keys.Where(k => !Away.Contains(k) || _alone.Contains(k)).ToArray();
+
 		private string[] Here => On.Keys.Where(k => !Away.Contains(k)).ToArray();
 
 		internal string Said => string.Join(" ", On.Select(p => p.Key + "=" + (p.Value.Length == 0 ? "-" : Path.GetFileName(p.Value))));
 
 		internal bool All(string path)
 		{
+			_alone.Clear();
 			foreach (string id in Here)
 			{
 				On[id] = path;
@@ -67,16 +79,21 @@ internal static partial class DesktopWallpaperApi
 				All(wallpaper);
 				return;
 			}
+			if (Away.Contains(monitorId) && !TakesAway)
+			{
+				throw new ArgumentException("not connected");
+			}
 			On[monitorId] = wallpaper;
+			_alone.Add(monitorId);
 		}
 
 		public string GetWallpaper(string? monitorId) => monitorId == null ? "" : On[monitorId];
 
-		public string GetMonitorDevicePathAt(uint monitorIndex) => On.Keys.ElementAt((int)monitorIndex);
+		public string GetMonitorDevicePathAt(uint monitorIndex) => Listed[(int)monitorIndex];
 
-		public uint GetMonitorDevicePathCount() => (uint)On.Count;
+		public uint GetMonitorDevicePathCount() => (uint)Listed.Length;
 
-		RECT IDesktopWallpaper.GetMonitorRECT(string monitorId) => Away.Contains(monitorId) ? throw new InvalidOperationException("not connected") : new RECT { Left = 1920 * Array.IndexOf(On.Keys.ToArray(), monitorId), Right = 1920 * (Array.IndexOf(On.Keys.ToArray(), monitorId) + 1), Bottom = 1080 };
+		RECT IDesktopWallpaper.GetMonitorRECT(string monitorId) => Away.Contains(monitorId) ? default : new RECT { Left = 1920 * Array.IndexOf(On.Keys.ToArray(), monitorId), Right = 1920 * (Array.IndexOf(On.Keys.ToArray(), monitorId) + 1), Bottom = 1080 };
 
 		public void SetBackgroundColor(uint color) => Colour = color;
 

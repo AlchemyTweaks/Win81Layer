@@ -90,7 +90,7 @@ function Compare-Before {
   # the shell never takes the picture of plain folders away while programs run (they would lose it), it names Windows' own there
   $folder={ param($id,$a,$b) -not $a -and $id -match 'Explorer\\Shell Icons\|[34]$' -and $b -match 'imageres\.dll,-[34]$' }
   foreach($id in $ids){ if([string]$was[$id] -cne [string]$now[$id]){ [pscustomobject]@{Id=$id;Was=$was[$id];Now=$now[$id]
-    Ours=([string]$now[$id] -match '\\Win81Layer\\') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
+    Ours=([string]$now[$id] -match '\\Win81Layer\\(?!pictures-own\\|seasonal-backup\\)') -or $id -like '*|HiberbootEnabled' -or $id -like '*CurrentVersion\Run|Win81Layer' -or $id -like '*Cursors\Schemes|Windows 8.1 cursors' -or $id -like '*Cursors\Schemes|Alchemy pointers' -or (& $same $was[$id] $now[$id]) -or (& $folder $id $was[$id] $now[$id])} } } }
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
 function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.exe' OR Name='AlchemyGuard.exe' OR Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
@@ -224,10 +224,12 @@ if($Do -eq 'uninstall'){
       Remove-Item -LiteralPath "$web\pictures.json" -Force
       if(-not $stays -and -not (Get-ChildItem -LiteralPath $web -Force)){ Remove-Item -LiteralPath $web -Force } } catch { $good=$false; Say "  NOT taken away: $web ($($_.Exception.Message))" } }
   if($RemoveSettings -and (Test-Path $data)){
-    # (a copy of your own desktop picture that is on a screen now is not a setting)
-    $own=@($shown | Where-Object { $_ -like "$data\pictures-own\*" }).Count
-    Get-ChildItem -LiteralPath $data -Force | Where-Object { -not ($own -and $_.Name -eq 'pictures-own') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    if($own){ Say "  your desktop picture stays in $data\pictures-own" } else { Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
+    # what is not a setting stays: copies of your own desktop pictures, and of scheduled tasks you deleted
+    $keep=@{}
+    foreach($k in @('pictures-own','*','copies of your own desktop pictures'),@('seasonal-backup','original-*','copies of your own desktop pictures'),@('tasks','*.xml','copies of tasks you deleted (Task Scheduler can import them)')){
+      $n=@(Get-ChildItem -LiteralPath (Join-Path $data $k[0]) -Filter $k[1] -File -ErrorAction SilentlyContinue).Count; if($n){ $keep[$k[0]]=$true; Say "  kept, $n $($k[2]): $(Join-Path $data $k[0])" } }
+    Get-ChildItem -LiteralPath $data -Force | Where-Object { -not $keep[$_.Name] } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if(-not $keep.Count){ Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
     Say '  your settings of the shell are gone too' }
   if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
   if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }

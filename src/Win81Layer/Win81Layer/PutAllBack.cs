@@ -52,13 +52,8 @@ internal static class PutAllBack
 		Step("rescue shortcut", () => { bool had = File.Exists(Rescue.ShortcutPath); Rescue.KeepShortcut(false); return had ? "gone" : "never made"; });
 		Step("desktop picture", () =>
 		{
-			bool had = OwnArt.CanPutBack || WallpaperModule.Changed;
-			string no = OwnArt.CanPutBack ? OwnArt.PutBack() : "";
-			// (the picture of Windows 8.1 over one of ours, or the other way round: each way back leads to the one below it)
-			if (WallpaperModule.Changed && WallpaperModule.Revert() && OwnArt.CanPutBack)
-			{
-				no = OwnArt.PutBack();
-			}
+			bool had = OwnArt.CanPutBack;
+			string no = had ? OwnArt.PutBack() : "";
 			return no.Length > 0 ? throw new InvalidOperationException(no) : had ? "your own" : "never changed";
 		});
 		Step("free area of the screens", () => { TaskbarWorkArea.Restore(); return ""; });

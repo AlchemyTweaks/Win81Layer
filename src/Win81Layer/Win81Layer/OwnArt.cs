@@ -392,9 +392,18 @@ internal static class OwnArt
 
 	internal static bool IsMade(string? path) => !string.IsNullOrEmpty(path) && path.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase);
 
-	internal static bool IsOurs(string? path) => IsMade(path) || WebPictures.IsOurs(path);
+	internal static bool IsOurs(string? path) => IsMade(path) || WebPictures.IsOurs(path) || string.Equals(path, EightPicture, StringComparison.OrdinalIgnoreCase);
 
-	internal static bool CanPutBack => File.Exists(BeforeFile);
+	// The picture of Windows 8.1, where there is one, goes the same way as ours: one note for all of them.
+	internal static string EightPicture => Path.Combine(Home, "assets", "win81", "wallpaper", "img0.jpg");
+
+	// (versions before 2027 kept a note of its own for it)
+	private static string EightNote => Path.Combine(Home, "snapshots", "wallpaper.json");
+
+	// Dark rest keeps its copies of the user's own picture here and clears them away by itself.
+	internal static string SeasonalCopies => Path.Combine(Home, "seasonal-backup");
+
+	internal static bool CanPutBack => File.Exists(BeforeFile) || File.Exists(EightNote);
 
 	// Only on the user's own click. Made for the largest screen; what was there is kept the first time.
 	internal static string Set(Art art)
@@ -451,12 +460,10 @@ internal static class OwnArt
 			return "Your desktop shows a " + skip + ", which could not be put back. Choose a picture in Windows' settings first.";
 		}
 		DesktopWallpaperSnapshot? before = Noted();
-		for (int i = 0; i < now.Monitors.Count; i++)
+		foreach (MonitorWallpaper m in now.Monitors.Where(m => !IsOurs(m.Path)))
 		{
-			if (!IsOurs(now.Monitors[i].Path))
-			{
-				now.Monitors[i].Path = DesktopWallpaperApi.Lasting(now.Monitors[i].Path, UserFolder);
-			}
+			m.Path = DesktopWallpaperApi.Lasting(m.Path, UserFolder);
+			m.Spare = DesktopWallpaperApi.Spare(m.Path, UserFolder);
 		}
 		if (Merge(before, now, IsOurs) is DesktopWallpaperSnapshot note)
 		{
@@ -473,7 +480,8 @@ internal static class OwnArt
 	{
 		try
 		{
-			return File.Exists(BeforeFile) ? JsonSerializer.Deserialize<DesktopWallpaperSnapshot>(File.ReadAllText(BeforeFile)) : null;
+			DesktopWallpaperSnapshot? note = File.Exists(BeforeFile) ? JsonSerializer.Deserialize<DesktopWallpaperSnapshot>(File.ReadAllText(BeforeFile)) : null;
+			return File.Exists(EightNote) ? Adopted(note) : note;
 		}
 		catch (Exception ex)
 		{
@@ -482,8 +490,40 @@ internal static class OwnArt
 		}
 	}
 
+	// The older note knows one picture for the whole desktop: it stands for the screens that still show the one of Windows 8.1 and
+	// have no better entry.
+	private static DesktopWallpaperSnapshot? Adopted(DesktopWallpaperSnapshot? note)
+	{
+		using JsonDocument old = JsonDocument.Parse(File.ReadAllText(EightNote));
+		string Of(string name) => old.RootElement.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+		string path = Of("WallPaper");
+		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out _);
+		foreach (MonitorWallpaper m in now.Monitors.Where(m => string.Equals(m.Path, EightPicture, StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!IsOurs(path) && note?.Monitors.Any(x => string.Equals(x.MonitorId, m.MonitorId, StringComparison.OrdinalIgnoreCase)) != true)
+			{
+				if (note == null)
+				{
+					note = now.Clone();
+					note.Monitors.Clear();
+					note.Position = DesktopWallpaperApi.StyleToPosition(Of("Style"), Of("Tile"));
+					(note.RegWallPaper, note.RegWallpaperStyle, note.RegTileWallpaper) = (path, Of("Style"), Of("Tile"));
+				}
+				string lasting = DesktopWallpaperApi.Lasting(path, UserFolder);
+				note.Monitors.Add(new MonitorWallpaper { MonitorId = m.MonitorId, Path = lasting, Spare = DesktopWallpaperApi.Spare(lasting, UserFolder) });
+			}
+		}
+		if (note != null)
+		{
+			Note(note);
+		}
+		File.Delete(EightNote);
+		return note;
+	}
+
 	private static void Note(DesktopWallpaperSnapshot note)
 	{
+		Directory.CreateDirectory(Folder);
 		File.WriteAllText(BeforeFile + ".new", JsonSerializer.Serialize(note));
 		File.Move(BeforeFile + ".new", BeforeFile, overwrite: true);
 	}
@@ -501,12 +541,12 @@ internal static class OwnArt
 		}
 		// (the place of the picture and the colour are of the whole desktop: with one of ours on it they are the noted ones)
 		DesktopWallpaperSnapshot note = (some && before != null ? before : now).Clone();
-		note.Monitors = own.Select(m => new MonitorWallpaper { MonitorId = m.MonitorId, Path = m.Path }).ToList();
+		note.Monitors = own.Select(m => m.Copy()).ToList();
 		foreach (MonitorWallpaper m in before?.Monitors ?? new List<MonitorWallpaper>())
 		{
 			if (!note.Monitors.Any(x => Same(x, m)) && !isOurs(m.Path))
 			{
-				note.Monitors.Add(new MonitorWallpaper { MonitorId = m.MonitorId, Path = m.Path });
+				note.Monitors.Add(m.Copy());
 			}
 		}
 		return note;
@@ -521,7 +561,7 @@ internal static class OwnArt
 			{
 				return;
 			}
-			HashSet<string> needed = new HashSet<string>(note.Monitors.Concat(now.Monitors).Select(m => m.Path), StringComparer.OrdinalIgnoreCase);
+			HashSet<string> needed = new HashSet<string>(note.Monitors.Concat(now.Monitors).SelectMany(m => new[] { m.Path, m.Spare ?? "" }), StringComparer.OrdinalIgnoreCase);
 			foreach (string file in Directory.GetFiles(UserFolder).Where(f => !needed.Contains(f)))
 			{
 				File.Delete(file);
@@ -554,6 +594,7 @@ internal static class OwnArt
 		}
 		// The note goes when each screen in it has its own again. One that is not connected now still waits for its picture, and a
 		// desktop with nothing of ours on it (the picture of another style, say) had nothing to take.
+		// (a screen that is not connected is in Windows' list only when a picture was assigned to it: then it has its own again)
 		HashSet<string> here = new HashSet<string>(DesktopWallpaperApi.Capture(out _).Monitors.Select(m => m.MonitorId), StringComparer.OrdinalIgnoreCase);
 		if (how != "kept-user" && before.Monitors.All(m => here.Contains(m.MonitorId)))
 		{

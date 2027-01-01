@@ -15,6 +15,13 @@ internal sealed class MonitorWallpaper
 	public string MonitorId { get; set; } = "";
 
 	public string Path { get; set; } = "";
+
+	// A copy to fall back on, should that file be gone by then.
+	public string? Spare { get; set; }
+
+	internal string Usable => Spare != null && !File.Exists(Path) && File.Exists(Spare) ? Spare : Path;
+
+	internal MonitorWallpaper Copy() => (MonitorWallpaper)MemberwiseClone();
 }
 
 // The user's desktop wallpaper exactly as it was, per monitor, so it can be put back later.
@@ -41,7 +48,7 @@ internal sealed class DesktopWallpaperSnapshot
 	public DesktopWallpaperSnapshot Clone()
 	{
 		DesktopWallpaperSnapshot c = (DesktopWallpaperSnapshot)MemberwiseClone();
-		c.Monitors = Monitors.Select(m => new MonitorWallpaper { MonitorId = m.MonitorId, Path = m.Path }).ToList();
+		c.Monitors = Monitors.Select(m => m.Copy()).ToList();
 		c.History = new List<string?>(History);
 		return c;
 	}
@@ -174,7 +181,7 @@ internal static partial class DesktopWallpaperApi
 			foreach (string id in AttachedMonitors(dw))
 			{
 				RECT r = dw.GetMonitorRECT(id);
-				if (r.Left == monitor.Left && r.Top == monitor.Top)
+				if (r.Right > r.Left && r.Left == monitor.Left && r.Top == monitor.Top)   // (one that is not connected has no place at all)
 				{
 					string? path = dw.GetWallpaper(id);
 					return System.IO.File.Exists(path) ? path : null;
@@ -201,7 +208,7 @@ internal static partial class DesktopWallpaperApi
 			foreach (string id in AttachedMonitors(dw))
 			{
 				RECT r = dw.GetMonitorRECT(id);
-				if (r.Left == monitor.Left && r.Top == monitor.Top)
+				if (r.Right > r.Left && r.Left == monitor.Left && r.Top == monitor.Top)   // (one that is not connected has no place at all)
 				{
 					return id;
 				}
@@ -262,7 +269,7 @@ internal static partial class DesktopWallpaperApi
 		}
 	}
 
-	// Attached monitors only: GetMonitorRECT fails for monitor ids Explorer remembers but that are not connected.
+	// The screens Windows lists: those connected, and one that is not but has a picture of its own assigned (its place is empty then).
 	private static List<string> AttachedMonitors(IDesktopWallpaper dw)
 	{
 		List<string> ids = new List<string>();
@@ -604,20 +611,39 @@ internal static partial class DesktopWallpaperApi
 							ours.Add(id);
 							continue;
 						}
-						// A monitor connected after the snapshot (or one that had no picture of its own while others did)
-						// gets the snapshot's first picture rather than keeping the seasonal one.
-						string target = !string.IsNullOrEmpty(saved?.Path) ? saved!.Path : firstPath;
-						if (!string.IsNullOrEmpty(target))
+						// A monitor connected after the snapshot gets the snapshot's first picture rather than keeping the seasonal one.
+						string target = saved == null ? firstPath : saved.Path;
+						if (saved != null || target.Length > 0)
 						{
 							try
 							{
-								dw.SetWallpaper(id, target);
+								if (target.Length == 0)
+								{
+									Plain(dw, id, snap.BackgroundColor);
+								}
+								else
+								{
+									dw.SetWallpaper(id, saved?.Usable ?? target);
+								}
 								restored++;
 							}
 							catch (Exception ex)
 							{
 								failed = ex.Message;   // (a picture that is gone: the other screens still get theirs)
 							}
+						}
+					}
+					// One that is not connected now: Windows keeps a picture for it too and shows it when it comes back.
+					foreach (MonitorWallpaper away in snap.Monitors.Where(m => anyOurs && !string.IsNullOrEmpty(m.Path) && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)))
+					{
+						try
+						{
+							dw.SetWallpaper(away.MonitorId, away.Usable);
+							Logger.Log("Desktop picture: a screen that is not connected has its own again");
+						}
+						catch (Exception ex)
+						{
+							Logger.Log("Desktop picture: Windows takes none for a screen that is not connected: " + ex.Message);
 						}
 					}
 					if (restored > 0 || (allSolid && anyOurs))
@@ -714,9 +740,10 @@ internal static partial class DesktopWallpaperApi
 	}
 
 	// The name of a file that will still hold this picture after another was set: its own, or a copy in "folder" when Windows
-	// writes over it (its Themes folder) or when it is gone and only Windows' own copy is left.
+	// writes over it (its Themes folder), when Dark rest would clear it away, or when it is gone and only Windows' own copy is left.
 	internal static string Lasting(string path, string folder, string? themes = null)
 	{
+		bool In(string place) => Path.GetFullPath(path).StartsWith(place + "\\", StringComparison.OrdinalIgnoreCase);
 		if (string.IsNullOrEmpty(path))
 		{
 			return path;
@@ -725,7 +752,7 @@ internal static partial class DesktopWallpaperApi
 		{
 			themes ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes");
 			bool there = File.Exists(path);
-			if (there && !Path.GetFullPath(path).StartsWith(themes + "\\", StringComparison.OrdinalIgnoreCase))
+			if (there && !In(themes) && !In(OwnArt.SeasonalCopies))
 			{
 				return path;
 			}
@@ -746,9 +773,36 @@ internal static partial class DesktopWallpaperApi
 		}
 	}
 
+	// The copy Windows made of a picture that has a file of its own: should that file be gone one day, the picture is not. Null: none.
+	internal static string? Spare(string path, string folder, string? themes = null)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(path) || !File.Exists(path) || path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase)
+				|| path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
+				|| WindowsCopyOf(path, themes ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes")) is not string from)
+			{
+				return null;
+			}
+			Directory.CreateDirectory(folder);
+			string copy = Path.Combine(folder, $"{Guid.NewGuid():N}{ExtensionOf(from, path)}");
+			File.Copy(from, copy);
+			return copy;
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Desktop picture: no spare copy: " + ex.Message);
+			return null;
+		}
+	}
+
 	// Windows keeps what it shows: one file for every screen, or one for each, and the name it came from in the registry.
 	private static string? WindowsCopyOf(string path, string themes)
 	{
+		if (s_pretend != null)
+		{
+			return s_pretend.Cached.GetValueOrDefault(path);
+		}
 		using RegistryKey? desk = Registry.CurrentUser.OpenSubKey(DesktopKey);
 		foreach (string name in desk?.GetValueNames() ?? Array.Empty<string>())
 		{
@@ -901,7 +955,7 @@ internal static partial class DesktopWallpaperApi
 		return "";
 	}
 
-	private static int StyleToPosition(string? style, string? tile)
+	internal static int StyleToPosition(string? style, string? tile)
 	{
 		if (tile == "1")
 		{

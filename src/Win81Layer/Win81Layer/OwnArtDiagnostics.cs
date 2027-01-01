@@ -27,12 +27,14 @@ internal static class OwnArtDiagnostics
 		Rectangle first = new Rectangle(0, 0, 1920, 1080), second = new Rectangle(1920, 0, 1920, 1080);
 		OwnArt.HomeForTest = home;
 		Directory.CreateDirectory(OwnArt.Folder);
+		Directory.CreateDirectory(Path.Combine(home, "snapshots"));
 		try
 		{
 			void Try(string name, Action<DesktopWallpaperApi.PretendDesk> before, Action<DesktopWallpaperApi.PretendDesk> middle, Func<DesktopWallpaperApi.PretendDesk, bool> right, bool noteStays = false)
 			{
 				string note = Path.Combine(OwnArt.Folder, "before.json");
 				File.Delete(note);
+				File.Delete(Path.Combine(home, "snapshots", "wallpaper.json"));
 				using IDisposable _ = DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk);
 				(desk.On["A"], desk.On["B"]) = (Own(1), Own(2));
 				string said = "";
@@ -58,11 +60,28 @@ internal static class OwnArtDiagnostics
 			Try("another own one on the second screen in between", Nothing, d => { OwnArt.SetFile(ours[0], first); d.On["B"] = Own(3); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 3));
 			Try("a screen that came later", d => d.Away.Add("B"), d => { OwnArt.SetFile(ours[0]); d.Away.Clear(); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 2));
 			Try("what was chosen since stays", Nothing, d => { OwnArt.SetFile(ours[0]); d.On["B"] = Own(3); }, d => Back(d, 1, 3));
-			Try("a screen that is not connected keeps its place in the note", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); }, d => d.On["A"] == Own(1), noteStays: true);
+			Try("a screen that is not connected keeps its place in the note", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); d.TakesAway = false; }, d => d.On["A"] == Own(1) && OwnArt.IsOurs(d.On["B"]), noteStays: true);
+			Try("a screen that is not connected has its own again", Nothing, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); }, d => Back(d, 1, 2));
+			Try("a screen that is not connected is not taken for the main one", d => { DesktopWallpaperApi.SetOn(new[] { "A" }, Own(1)); d.Away.Add("A"); }, d => OwnArt.SetFile(ours[0], second), d => Back(d, 1, 2) && DesktopWallpaperApi.IdAt(first) == null && DesktopWallpaperApi.PathAt(second) == Own(2));
 			Try("nothing of ours on the desktop: the note stays", Nothing, d => { OwnArt.SetFile(ours[0]); (d.On["A"], d.On["B"]) = (Own(3), Own(3)); }, d => Back(d, 3, 3), noteStays: true);
 			Try("one colour, both screens", d => { (d.On["A"], d.On["B"]) = ("", ""); d.Colour = 0x203040; }, d => { OwnArt.SetFile(ours[0]); d.Colour = 0; }, d => d.On["A"] == "" && d.On["B"] == "" && d.Colour == 0x203040);
 			Try("one colour, and an own picture on the second screen since", d => { (d.On["A"], d.On["B"]) = ("", ""); d.Colour = 0x203040; }, d => { OwnArt.SetFile(ours[0], first); d.On["B"] = Own(3); }, d => d.On["A"].EndsWith("colour-203040.png", StringComparison.Ordinal) && File.Exists(d.On["A"]) && d.On["B"] == Own(3));
 			Try("the same where Windows takes none for one screen", d => { (d.On["A"], d.On["B"]) = ("", ""); d.TakesNone = true; }, d => { OwnArt.SetFile(ours[0], first); d.On["B"] = Own(3); }, d => d.On["A"] == "" && d.On["B"] == Own(3));
+
+			Try("one colour on the first screen only", d => { d.On["A"] = ""; d.Colour = 0x203040; }, _ => OwnArt.SetFile(ours[0]), d => d.On["A"].EndsWith("colour-203040.png", StringComparison.Ordinal) && d.On["B"] == Own(2));
+
+			// the picture of Windows 8.1 goes the same way, and a note of an older version is taken over
+			string eight = OwnArt.EightPicture, older = Path.Combine(home, "snapshots", "wallpaper.json");
+			Directory.CreateDirectory(Path.GetDirectoryName(eight)!);
+			Directory.CreateDirectory(Path.GetDirectoryName(older)!);
+			File.Copy(Own(1), eight, overwrite: true);
+			Try("ours, the one of Windows 8.1, ours again", Nothing, _ => { OwnArt.SetFile(ours[0]); WallpaperModule.Apply(); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 2));
+			void Older(string path) => File.WriteAllText(older, System.Text.Json.JsonSerializer.Serialize(new { WallPaper = path, Style = "10", Tile = "0" }));
+			Try("the note of an older version", d => (d.On["A"], d.On["B"]) = (eight, Own(3)), _ => Older(Own(1)), d => Back(d, 1, 3) && !File.Exists(older));
+			Try("the note of an older version under one of ours", Nothing, d => { OwnArt.SetFile(ours[0]); Older(ours[0]); d.All(eight); }, d => Back(d, 1, 2) && !File.Exists(older));
+
+			// a file that goes away while ours is shown: the copy Windows had made of it is put back
+			Try("its file goes away while ours is shown", d => { string mine = Path.Combine(home, "passing.jpg"); File.Copy(Own(1), mine, overwrite: true); d.On["A"] = mine; d.Cached[mine] = Own(3); }, _ => { OwnArt.SetFile(ours[0]); File.Delete(Path.Combine(home, "passing.jpg")); OwnArt.SetFile(ours[1]); }, d => d.On["A"].StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(d.On["A"])[3] == 3 && d.On["B"] == Own(2));
 
 			// a picture whose file is gone: the other screen gets its own all the same, and the note stays
 			using (DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk))
@@ -81,6 +100,10 @@ internal static class OwnArtDiagnostics
 			string kept = DesktopWallpaperApi.Lasting(cached, OwnArt.UserFolder, themes);
 			File.WriteAllBytes(cached, new byte[] { 0xFF, 0xD8, 0, 0 });
 			t.Check("Your picture: what Windows writes over is copied", kept != cached && kept.EndsWith(".png", StringComparison.Ordinal) && File.ReadAllBytes(kept).Length == 5 && !OwnArt.IsOurs(kept) && DesktopWallpaperApi.Lasting(Own(1), OwnArt.UserFolder, themes) == Own(1) && DesktopWallpaperApi.Lasting("", OwnArt.UserFolder, themes) == "");
+			Directory.CreateDirectory(OwnArt.SeasonalCopies);
+			string passing = Path.Combine(OwnArt.SeasonalCopies, "original-0-1.jpg");
+			File.Copy(Own(1), passing, overwrite: true);
+			t.Check("Your picture: a copy that Dark rest clears away is copied", DesktopWallpaperApi.Lasting(passing, OwnArt.UserFolder, themes) is string safe && safe.StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.Exists(safe));
 			byte[] noted = new byte[24].Concat(Encoding.Unicode.GetBytes("C:\\Pictures\\\u03B2\u03BF\u03C5\u03BD\u03CC.jpg\0rest")).ToArray();
 			t.Check("Your picture: the name Windows notes", DesktopWallpaperApi.NameIn(noted) == "C:\\Pictures\\\u03B2\u03BF\u03C5\u03BD\u03CC.jpg" && DesktopWallpaperApi.NameIn(null) == "" && DesktopWallpaperApi.NameIn(new byte[10]) == "");
 		}
