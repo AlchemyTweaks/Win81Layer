@@ -464,13 +464,27 @@ internal static partial class SeasonalDiagnostics
 			foreach ((Piece p, double left, double top) in at)
 			{
 				Label(d, p.Name, left, top, 12.0);
-				Rect all = new Rect(left, top + 18.0, Math.Ceiling(p.W) + 2.0 * SheetEdge, Math.Ceiling(p.H) + 2.0 * SheetEdge), on = new Rect(left + SheetEdge, top + 18.0 + SheetEdge, p.Picture.PixelWidth / _sheetScale, p.Picture.PixelHeight / _sheetScale);
-				d.DrawImage(p.Ground, all);
-				d.DrawImage(p.Picture, on);
-				parts.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{name}.png\t{p.Name}\t{(int)(all.X * _sheetScale)}\t{(int)(all.Y * _sheetScale)}\t{(int)Math.Ceiling(all.Width * _sheetScale)}\t{(int)Math.Ceiling(all.Height * _sheetScale)}");
 			}
 		}
-		t.Save(Render(v, (int)SheetWide, (int)high, _sheetScale), name);
+		// Each is put together by itself and copied, so the same surface has the same pixels wherever it stands on the sheet.
+		WriteableBitmap sheet = new WriteableBitmap(Render(v, (int)SheetWide, (int)high, _sheetScale));
+		foreach ((Piece p, double left, double top) in at)
+		{
+			double w = Math.Ceiling(p.W) + 2.0 * SheetEdge, h = Math.Ceiling(p.H) + 2.0 * SheetEdge;
+			DrawingVisual one = new DrawingVisual();
+			using (DrawingContext d = one.RenderOpen())
+			{
+				d.DrawImage(p.Ground, new Rect(0.0, 0.0, w, h));
+				d.DrawImage(p.Picture, new Rect(SheetEdge, SheetEdge, p.Picture.PixelWidth / _sheetScale, p.Picture.PixelHeight / _sheetScale));
+			}
+			BitmapSource made = Render(one, (int)w, (int)h, _sheetScale);
+			byte[] pixels = new byte[made.PixelWidth * made.PixelHeight * 4];
+			made.CopyPixels(pixels, made.PixelWidth * 4, 0);
+			Int32Rect to = new Int32Rect((int)(left * _sheetScale), (int)((top + 18.0) * _sheetScale), made.PixelWidth, made.PixelHeight);
+			sheet.WritePixels(to, pixels, made.PixelWidth * 4, 0);
+			parts.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{name}.png\t{p.Name}\t{to.X}\t{to.Y}\t{to.Width}\t{to.Height}");
+		}
+		t.Save(sheet, name);
 	}
 }
 
