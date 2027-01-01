@@ -182,7 +182,7 @@ internal sealed class ModeCard : Window
 			Opacity = 1.0;
 			if (opening || Bloom.Going(_card))
 			{
-				Bloom.Open(_card, new Point(_card.ActualWidth / 2.0, -14.0), 0.72, 0.38, 0.74);
+				Bloom.Open(_card, new Point(_card.ActualWidth / 2.0, -14.0), 0.72, 0.38, 0.74, now: 0.86);
 			}
 			return;
 		}
@@ -201,7 +201,7 @@ internal sealed class ModeCard : Window
 		}
 		if (Bloom.On)
 		{
-			Bloom.Close(_card, Gone, 0.8);
+			Bloom.Close(_card, Gone, 0.8, now: 0.86);
 			return;
 		}
 		System.Windows.Media.Animation.DoubleAnimation a = new System.Windows.Media.Animation.DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOutLong));

@@ -65,7 +65,7 @@ public partial class TaskbarWindow
 		{
 			(FrameworkElement frame, FrameworkElement? of) = (FlyoutFrame(root), FlyoutOwner(root));
 			Bloom.Open(frame, Bloom.Middle(frame, of), 0.86);
-			DispatcherTimer quiet = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260.0 * Motion.Factor) };
+			DispatcherTimer quiet = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(260.0 * (MacTokens.NewNow ? Spring.Pace : Motion.Factor)) };
 			quiet.Tick += delegate
 			{
 				quiet.Stop();
@@ -298,7 +298,7 @@ public partial class TaskbarWindow
 		root.Opacity = 1.0;
 		slide.X = 0.0;
 		slide.Y = 0.0;
-		if (!Motion.Enabled)
+		if (!Motion.Enabled || MacTokens.NewNow)   // (there it is a menu: complete in the first picture)
 		{
 			return;
 		}

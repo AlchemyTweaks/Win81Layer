@@ -287,6 +287,10 @@ internal sealed class SwitchPanel : Window
 		{
 			// (one piece of glass that runs to the next icon and keeps its speed when the key comes again)
 			_run.Target = to;
+			if (MacTokens.NewNow)
+			{
+				_run.To(to, MacTokens.Now.Springs.Control);
+			}
 			Frames.Run(_runs);
 		}
 		else if (moved && IsVisible && Motion.Enabled)
@@ -325,7 +329,7 @@ internal sealed class SwitchPanel : Window
 		if (Bloom.On)
 		{
 			Opacity = 1.0;
-			Bloom.Open(_card, new Point(_card.ActualWidth * 0.5, _card.ActualHeight * 0.5), 0.94, 0.2, 0.86);
+			Bloom.Open(_card, new Point(_card.ActualWidth * 0.5, _card.ActualHeight * 0.5), 0.94, 0.2, 0.86, now: 0.97);
 		}
 		else
 		{
@@ -354,7 +358,7 @@ internal sealed class SwitchPanel : Window
 					_card.SetGlass(null, default);
 					_row.Children.Clear();
 				}
-			}, 0.96);
+			}, 0.96, now: 0.97);
 			return;
 		}
 		DoubleAnimation away = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(Motion.Enabled ? 90.0 : 1.0));

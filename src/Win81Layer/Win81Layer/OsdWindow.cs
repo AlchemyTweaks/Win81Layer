@@ -283,7 +283,7 @@ public sealed class OsdWindow : Window
 			base.Opacity = 1.0;
 			if (opening || Bloom.Going(grows))
 			{
-				Bloom.Open(grows, new System.Windows.Point(grows.ActualWidth * 0.5, grows.ActualHeight * 0.5), 0.88);
+				Bloom.Open(grows, new System.Windows.Point(grows.ActualWidth * 0.5, grows.ActualHeight * 0.5), 0.88, now: 0.94);
 			}
 			_hide.Stop();
 			_hide.Start();
@@ -306,7 +306,7 @@ public sealed class OsdWindow : Window
 				{
 					Hide();
 				}
-			}, 0.92);
+			}, 0.92, now: 0.94);
 			return;
 		}
 		// out over 167 ms linear (FadeOutLong)

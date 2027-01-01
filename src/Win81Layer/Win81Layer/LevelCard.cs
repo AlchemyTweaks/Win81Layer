@@ -140,7 +140,7 @@ internal sealed class LevelCard : Window
 			Opacity = 1.0;
 			if (opening || Bloom.Going(_card))
 			{
-				Bloom.Open(_card, new Point(_card.ActualWidth - 30.0, 0.0), 0.86);
+				Bloom.Open(_card, new Point(_card.ActualWidth - 30.0, 0.0), 0.86, now: 0.94);
 			}
 			_hide.Stop();
 			_hide.Start();
@@ -162,7 +162,7 @@ internal sealed class LevelCard : Window
 				{
 					Hide();
 				}
-			}, 0.9);
+			}, 0.9, now: 0.94);
 			return;
 		}
 		DoubleAnimation a = new DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOutLong));
