@@ -52,6 +52,8 @@ internal static class Bloom
 
 		internal double Since;
 
+		internal bool Drawn;
+
 		internal bool Moving => !K.Resting || !See.Resting || Inner != null && !Written.Resting;
 	}
 
@@ -100,14 +102,16 @@ internal static class Bloom
 	// from: the point it grows out of, in its own coordinates, and it may lie outside. small: the size it begins with. now: the
 	// same in the new design of the macOS style, which has one spring for all panels (Panel) and one for all that go (Leave).
 	// light: the seconds of its fade there. inner: what is written on it, which comes a little later. shape: the button it grows out
-	// of, as it sees it, its width and its height each from the button's.
-	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80, double now = 0.90, MacSpring? how = null, double? light = null, FrameworkElement[]? inner = null, Rect? shape = null)
+	// of, as it sees it, its width and its height each from the button's. drawn: a large one is drawn anew in every picture, which
+	// costs the processor half of what it costs to make a picture of so many dots smaller.
+	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80, double now = 0.90, MacSpring? how = null, double? light = null, FrameworkElement[]? inner = null, Rect? shape = null, bool drawn = false)
 	{
 		if (root == null)
 		{
 			return;
 		}
 		Move m = Of(root);
+		m.Drawn = drawn;
 		m.Late?.Stop();
 		m.Done = null;
 		bool turned = m.Going;   // (closed and opened again before it was gone)
@@ -241,7 +245,7 @@ internal static class Bloom
 
 	private static void Run(FrameworkElement root, Move m)
 	{
-		if (Pictures && root.CacheMode == null)
+		if (Pictures && root.CacheMode == null && !m.Drawn)
 		{
 			double dpi = PresentationSource.FromVisual(root)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
 			root.CacheMode = new BitmapCache(dpi);

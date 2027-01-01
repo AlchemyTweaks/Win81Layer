@@ -474,7 +474,7 @@ public sealed partial class Win7StartMenu
         double w = _root.ActualWidth, h = _root.ActualHeight;
         Point from = _sign ?? _placedEdge switch { "Top" => new Point(w * 0.5, 0.0), "Left" => new Point(0.0, h * 0.5), "Right" => new Point(w, h * 0.5), _ => new Point(w * 0.5, h) };
         // (its body can be read on within 60 ms, and what is on it comes a moment later)
-        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: _glass.Children.OfType<FrameworkElement>().Where(e => !ReferenceEquals(e, _glassOuter)).ToArray());
+        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: _glass.Children.OfType<FrameworkElement>().Where(e => !ReferenceEquals(e, _glassOuter)).ToArray(), drawn: true);
     }
 
     private void SpringClose(int g)
