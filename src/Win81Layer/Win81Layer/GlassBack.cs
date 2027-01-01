@@ -21,7 +21,7 @@ namespace Win81Layer;
 // its glass is made from the wallpaper file, off the UI thread, and only again when the picture changes.
 // Every pixel of the result stays dark enough (or light enough, on a light panel) for the soft text to be read over it, so
 // a white window behind the menu cannot wash the menu out.
-internal static class GlassBack
+internal static partial class GlassBack
 {
 	internal const string SolidId = "Solid";
 
@@ -31,7 +31,7 @@ internal static class GlassBack
 
 	private static string? _kind;
 
-	internal static string Kind => SystemParameters.HighContrast || (SettingsStore.ReadOnlyDiagnostics && QaScreen == null) ? SolidId : _kind ??= KindOf(SettingsStore.FastSnapshot.PanelGlass);
+	internal static string Kind => SystemParameters.HighContrast || (SettingsStore.ReadOnlyDiagnostics && QaScreen == null && !QaLive) || Plain(SettingsStore.FastSnapshot) ? SolidId : _kind ??= KindOf(SettingsStore.FastSnapshot.PanelGlass);
 
 	internal static bool On => Kind != SolidId;
 
@@ -95,18 +95,23 @@ internal static class GlassBack
 		}
 		finally
 		{
-			LastMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-			long now = Environment.TickCount64;
-			if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics && now - _slowMs > 15000)
-			{
-				_slowMs = now;   // one slow copy is only the first after a pause
-			}
-			else if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
-			{
-				// the graphics card is busy with something heavier: plain bodies for a while, so opening stays instant
-				_restUntil = now + 20000;
-				Logger.Log($"Glass: {LastMs:0} ms for {at.Width}x{at.Height}, plain panels for 20 s");
-			}
+			Timed(Stopwatch.GetElapsedTime(start).TotalMilliseconds, at);
+		}
+	}
+
+	private static void Timed(double ms, Rectangle at)
+	{
+		LastMs = ms;
+		long now = Environment.TickCount64;
+		if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics && now - _slowMs > 15000)
+		{
+			_slowMs = now;   // one slow copy is only the first after a pause
+		}
+		else if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
+		{
+			// the graphics card is busy with something heavier: plain bodies for a while, so opening stays instant
+			_restUntil = now + 20000;
+			Logger.Log($"Glass: {LastMs:0} ms for {at.Width}x{at.Height}, plain panels for 20 s");
 		}
 	}
 
@@ -353,7 +358,7 @@ internal static class GlassBack
 
 	private static double FromLinear(double v) => FromLight[(int)(Math.Sqrt(Math.Clamp(v, 0.0, 1.0)) * 4095.0 + 0.5)];
 
-	private static readonly float[] ToLight = Table(255 * 16 + 1, i =>
+	internal static readonly float[] ToLight = Table(255 * 16 + 1, i =>
 	{
 		double v = i / (255.0 * 16.0);
 		return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
@@ -393,7 +398,8 @@ internal static class GlassBack
 	// ----- the bar
 
 	// A bar's glass: the picture under the whole strip, or how opaque a see-through body has to be on this wallpaper.
-	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha, bool Bright = false);
+	// (Pane: the same in the new design of the macOS style.)
+	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha, bool Bright = false, GlassPane? Pane = null);
 
 	private static readonly Dictionary<string, BarGlass> Bars = new Dictionary<string, BarGlass>(StringComparer.OrdinalIgnoreCase);
 
@@ -413,7 +419,8 @@ internal static class GlassBack
 		catch
 		{
 		}
-		string key = $"{monitor}|{strip}|{path}|{stamp}|{position}|{body}|{kind}";
+		MacSet? fresh = MacTokens.IsNew(SettingsStore.Peek()) ? MacTokens.Now : null;
+		string key = $"{monitor}|{strip}|{path}|{stamp}|{position}|{body}|{kind}{(fresh != null ? "|27" + FloorInk(fresh) + fresh.Rest : "")}";
 		string bar = $"{monitor}|{strip.Y == monitor.Y}";   // a menu bar and a dock lie on the same monitor
 		lock (Bars)
 		{
@@ -435,6 +442,16 @@ internal static class GlassBack
 			{
 				Material m = Of(kind) with { Step = 4, Radius = kind == ClearId ? 1 : 4 };
 				string? own = probe ? DesktopWallpaperApi.PathAt(monitor) : null;
+				if (fresh != null && kind is not (ClearId or NoneId))
+				{
+					made = new BarGlass(key, null, 0xFF, Pane: PaneOfWallpaper(own ?? path, position, desktop, monitor, strip, body, fresh));
+					lock (Bars)
+					{
+						Bars[bar] = made;
+						Making.Remove(key);
+					}
+					return;
+				}
 				Small s = Wallpaper(own ?? path, position, desktop, monitor, strip, m.Step);
 				byte alpha = Alpha(s, body);
 				if (kind is ClearId or NoneId)

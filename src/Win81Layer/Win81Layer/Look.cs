@@ -373,6 +373,11 @@ public static class Look
 	{
 		FrameworkElement el = (FrameworkElement)sender;
 		double r = GetClipRadius(el);
+		if (r >= 12.0 && MacTokens.Now.New)
+		{
+			el.Clip = Outline.Of(new Rect(e.NewSize), r);   // (a panel's content ends where the panel ends)
+			return;
+		}
 		RectangleGeometry g = new RectangleGeometry(new Rect(e.NewSize), r, r);
 		g.Freeze();
 		el.Clip = g;
