@@ -315,7 +315,7 @@ internal sealed class CalcPick : Grid
 		if (Motion.Enabled)
 		{
 			RenderTransform = _move;
-			_come.Target = 0.0;
+			_come.Go(0.0, MacSprings.Of27.Move);
 			Comes(0.0);
 			Frames.Run(Comes);
 		}

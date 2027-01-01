@@ -46,7 +46,8 @@ internal sealed class CalcLine : Button
 		{
 			return;
 		}
-		_come = new Spring(1.0, 0.26, 0.9, 0.004) { Target = 0.0 };
+		_come = new Spring(1.0, 0.26, 0.9, 0.004);
+		_come.Go(0.0, MacSprings.Of27.Move);
 		RenderTransform = _move = new TranslateTransform(0.0, -14.0);
 		Opacity = 0.0;
 		Frames.Run(Comes);
