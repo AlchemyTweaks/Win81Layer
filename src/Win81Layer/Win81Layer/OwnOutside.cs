@@ -18,8 +18,9 @@ namespace Win81Layer;
 // a registered command which this running program answers; nothing is started for it. All of it stands in the registry of this
 // one user and needs no administrator:
 //   - In the kinds of files that name Notepad, and only there, ours is put before it. Those go when the launcher ends.
-//   - For Windows' own page of default programs the launcher says what it can open. What opens a kind of file is chosen there, by
-//     the user; that choice is protected and never written here. These stay as long as the switch is on, or a choice would be lost.
+//   - For Windows' own page of default programs the launcher says what it can open, once the user asks for that page here: with a
+//     new name in the list Windows asks again, for each kind of file, what is to open it. What does is chosen there, by the user;
+//     that choice is protected and never written here. These names stay when the launcher ends, or a choice would be lost.
 //
 // A program that starts notepad.exe by its name gets Windows' own. To change that, a program must be put in the place of another
 // one for the whole PC, which is what harmful software does, and virus scanners are right to stop it.
@@ -73,16 +74,16 @@ internal static class OwnOutside
 	}
 
 	// UI thread.
-	internal static void Follow()
+	internal static void Follow(Action? then = null)
 	{
 		if (SettingsStore.ReadOnlyDiagnostics || Application.Current is not App { IsRunningShell: true })
 		{
 			return;
 		}
 		AppSettings s = SettingsStore.FastSnapshot;
-		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off;
+		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off, kinds = on && s.OwnKinds;
 		Key(on && s.OwnCalc);
-		if (on)
+		if (kinds)
 		{
 			MakeSigns();
 		}
@@ -97,16 +98,15 @@ internal static class OwnOutside
 					return;
 				}
 				Serve();
-				bool fresh = Tell(exe);
 				if (texts)
 				{
-					Write();
+					Write(exe);
 				}
 				else
 				{
 					Leave();
 				}
-				if (fresh)
+				if (kinds && Tell(exe))
 				{
 					SHChangeNotify(0x08000000, 0, 0, 0);   // SHCNE_ASSOCCHANGED
 				}
@@ -115,15 +115,43 @@ internal static class OwnOutside
 			{
 				Logger.Log("Own programs for other programs: " + ex.Message);
 			}
+			finally
+			{
+				if (then != null)
+				{
+					ShellLaunch.Run(then);
+				}
+			}
 		});
+	}
+
+	// Who answers, and who is started for it when the launcher is not there.
+	private static void Name(string exe)
+	{
+		using RegistryKey own = Registry.CurrentUser.CreateSubKey(At("Software\\Classes\\CLSID\\" + Id)), server = own.CreateSubKey("LocalServer32");
+		if (server.GetValue("") as string != "\"" + exe + "\"")
+		{
+			own.SetValue("", Brand.Name + ", open a file");
+			server.SetValue("", "\"" + exe + "\"");
+		}
+	}
+
+	private static bool Told
+	{
+		get
+		{
+			using RegistryKey? able = Registry.CurrentUser.OpenSubKey(At(Able));
+			return able != null;
+		}
 	}
 
 	// ----- where Windows names Notepad
 
-	internal static void Write()
+	internal static void Write(string exe)
 	{
 		lock (Gate)
 		{
+			Name(exe);
 			using RegistryKey classes = Registry.CurrentUser.CreateSubKey(At("Software\\Classes"));
 			using RegistryKey notes = Registry.CurrentUser.CreateSubKey(At(Notes));
 			foreach ((string place, string verb) in Texts)
@@ -194,6 +222,10 @@ internal static class OwnOutside
 				}
 			}
 			Registry.CurrentUser.DeleteSubKeyTree(At(Notes), throwOnMissingSubKey: false);
+			if (!Told)
+			{
+				Registry.CurrentUser.DeleteSubKeyTree(At("Software\\Classes\\CLSID\\" + Id), throwOnMissingSubKey: false);
+			}
 			using (RegistryKey? up = Registry.CurrentUser.OpenSubKey(At("Software\\Win81Layer")))
 			{
 				if (up is not { SubKeyCount: 0, ValueCount: 0 })
@@ -243,18 +275,13 @@ internal static class OwnOutside
 	// True: something was new.
 	internal static bool Tell(string exe)
 	{
-		string stamp = "2|" + exe;
+		string stamp = "3|" + exe;
 		using RegistryKey able = Registry.CurrentUser.CreateSubKey(At(Able));
 		if (able.GetValue("Said") as string == stamp)
 		{
 			return false;
 		}
-		using (RegistryKey own = Registry.CurrentUser.CreateSubKey(At("Software\\Classes\\CLSID\\" + Id)))
-		using (RegistryKey server = own.CreateSubKey("LocalServer32"))
-		{
-			own.SetValue("", Brand.Name + ", open a file");
-			server.SetValue("", "\"" + exe + "\"");
-		}
+		Name(exe);
 		able.SetValue("ApplicationName", Brand.Name);
 		able.SetValue("ApplicationDescription", "Notes, Photos and Player of " + Brand.Name);
 		able.SetValue("ApplicationIcon", "\"" + exe + "\",0");
@@ -268,6 +295,7 @@ internal static class OwnOutside
 					using (RegistryKey about = c.CreateSubKey("Application"))
 					{
 						about.SetValue("ApplicationName", Brand.Name);
+						about.SetValue("ApplicationIcon", "\"" + exe + "\",0");
 					}
 					using (RegistryKey open = c.CreateSubKey("shell\\open\\command"))
 					{
@@ -300,12 +328,7 @@ internal static class OwnOutside
 		lock (Gate)
 		{
 			Stop();
-			bool had;
-			using (RegistryKey? able = Registry.CurrentUser.OpenSubKey(At(Able)))
-			{
-				had = able != null;
-			}
-			if (!had)
+			if (!Told)
 			{
 				return;
 			}
@@ -348,9 +371,11 @@ internal static class OwnOutside
 		}
 	}
 
+	// The user's click: now the launcher is in that list, and the page opens.
 	internal static void ChooseInWindows()
 	{
-		ShellLaunch.Run(delegate
+		HubSettings.Update(s => s.OwnKinds = true);
+		Follow(delegate
 		{
 			Process.Start(new ProcessStartInfo("ms-settings:defaultapps?registeredAppUser=" + Uri.EscapeDataString(Brand.Name)) { UseShellExecute = true })?.Dispose();
 		});

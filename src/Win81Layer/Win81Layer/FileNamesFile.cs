@@ -30,7 +30,7 @@ internal sealed unsafe class NamesFile : IDisposable
 		public long Next, NameBytes, WideBytes, Made, Left;
 	}
 
-	private const uint Magic = 0x534D414E, Version = 1;
+	private const uint Magic = 0x534D414E, Version = 2;
 
 	internal readonly string Path;
 
@@ -347,7 +347,11 @@ internal sealed unsafe class NamesFile : IDisposable
 				_ => n.StartsWith('$') ? Deep : Own
 			};
 		}
-		if (above == System && n is "winsxs" or "installer" or "servicing" or "softwaredistribution")
+		if (n == "winsxs")
+		{
+			return Deep;   // (also in the folder of another Windows)
+		}
+		if (above == System && n is "installer" or "servicing" or "softwaredistribution")
 		{
 			return Deep;
 		}

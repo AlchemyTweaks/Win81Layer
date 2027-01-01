@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -38,8 +39,8 @@ public partial class PcSettingsWindow
 		pg.Add(ToolRow("programs.reg", "reg", "regedit", () => RegWindow.Open(), "Search in seconds, favourites, comparing with a file, and every change can be put back"));
 		pg.Add(ToolRow("programs.pol", "pol", "gpedit.msc", () => PolWindow.Open(), "All policies of Windows with a search, what each one writes, and a way back"));
 		pg.Footnote("Switched on, they open in place of Windows' own from Run, search, Start and the desktop. Nothing of them runs while they are closed.");
-		pg.Header("When it was not the launcher that was asked");
-		FrameworkElement choose = ButtonRow("programs.kinds", "Choose...", OwnOutside.ChooseInWindows, "Notes, Photos and Player are then in Windows' own list, where you choose what opens a kind of file");
+		pg.Header("Outside the launcher");
+		FrameworkElement choose = ButtonRow("programs.kinds", "Choose...", OwnOutside.ChooseInWindows, "Puts Notes, Photos and Player in Windows' list and opens it", "You choose there, for each kind of file. With a new name in its list, Windows also asks once when a file of such a kind is opened the next time.");
 		choose.IsEnabled = s.OwnOutside;
 		pg.Add(ToggleRow("programs.outside", s.OwnOutside, delegate(bool v)
 		{
@@ -47,7 +48,7 @@ public partial class PcSettingsWindow
 			OwnOutside.Follow();
 			choose.IsEnabled = v;
 		}, "Switched off, or when the launcher is closed, everything opens in Windows' own again. A program that starts notepad.exe by its name always gets Windows' own.",
-			secondary: "\"Edit\" in the menus of Windows, the calculator key, and Windows' list of default programs"));
+			secondary: "\"Edit\" in the menus of Windows, and the calculator key"));
 		pg.Add(choose);
 		return pg.Done();
 	}
@@ -60,20 +61,19 @@ public partial class PcSettingsWindow
 		{
 			Button b = HubButton("Open", open);
 			AutomationProperties.SetName(b, "Open " + HubCatalog.Title(id));
-			b.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
 			b.VerticalAlignment = VerticalAlignment.Center;
-			// (its column stands before the one of the switch)
-			g.ColumnDefinitions.Insert(1, new ColumnDefinition { Width = GridLength.Auto });
-			foreach (UIElement e in g.Children)
+			StackPanel both = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+			both.Children.Add(b);
+			Grid.SetColumn(both, 1);
+			// (Windows 7 has its box before the words; there the button stands alone)
+			if (g.Children.OfType<FrameworkElement>().FirstOrDefault(e => Grid.GetColumn(e) == 1) is { } on)
 			{
-				if (Grid.GetColumn(e) > 0)
-				{
-					Grid.SetColumn(e, 2);
-					(e as FrameworkElement)!.ToolTip = "In place of " + instead;
-				}
+				g.Children.Remove(on);
+				on.ToolTip = "In place of " + instead;
+				b.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
+				both.Children.Add(on);
 			}
-			Grid.SetColumn(b, 1);
-			g.Children.Add(b);
+			g.Children.Add(both);
 		}
 		return row;
 	}

@@ -423,6 +423,8 @@ internal sealed class PerformancePage : ActivityPage
 
 	internal PcMeter? QaMeter => _pc;
 
+	internal int QaCurves => _curves.Children.Count;
+
 	// What the memory holds, from left to right: in use, changed but not written yet, kept ready, free.
 	private sealed class MemoryBar : FrameworkElement
 	{

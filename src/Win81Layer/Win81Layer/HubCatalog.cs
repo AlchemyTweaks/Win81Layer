@@ -751,8 +751,8 @@ internal static class HubCatalog
 			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
 			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
 			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
-			R("programs.outside", "When it was not the launcher that was asked", "Our programs everywhere", "Τα δικά μας προγράμματα παντού", "edit with notepad default replace system wide calculator key|επεξεργασία με σημειωματάριο αντικατάσταση παντού", Tg),
-			R("programs.kinds", "When it was not the launcher that was asked", "What opens a kind of file", "Τι ανοίγει κάθε είδος αρχείου", "default apps file types associations txt jpg mp4|προεπιλεγμένες εφαρμογές τύποι αρχείων", Bt),
+			R("programs.outside", "Outside the launcher", "Ours there too", "Τα δικά μας και εκτός launcher", "edit with notepad default replace system wide calculator key|επεξεργασία με σημειωματάριο αντικατάσταση παντού", Tg),
+			R("programs.kinds", "Outside the launcher", "What opens a kind of file", "Τι ανοίγει κάθε είδος αρχείου", "default apps file types associations txt jpg mp4|προεπιλεγμένες εφαρμογές τύποι αρχείων", Bt),
 
 			// ---- Start & search
 			R("start.style", "Start", "Start style", "Στυλ Έναρξης", "windows 7 menu start screen metro|μενού windows 7 οθόνη έναρξης", Ch),

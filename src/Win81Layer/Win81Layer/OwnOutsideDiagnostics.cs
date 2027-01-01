@@ -37,8 +37,12 @@ internal static class OwnOutsideDiagnostics
 			}
 			string before = Dump(Root);
 			t.Check("nothing is set at first", !OwnOutside.IsSet);
+			OwnOutside.Write(@"C:\P\AlchemyLauncher.exe");
+			t.Check("without the list of Windows: no kind of file is claimed", OwnOutside.IsSet && !Dump(Root).Contains("AlchemyLauncher.notes") && Registry.CurrentUser.OpenSubKey(Root + @"\Software\AlchemyLauncher") == null);
+			OwnOutside.Leave();
+			t.Check("and nothing stays when the launcher ends", Dump(Root).Replace("[\\Software\\Classes\\CLSID]\n", "") == before);
 			t.Check("said once", OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe"));
-			OwnOutside.Write();
+			OwnOutside.Write(@"C:\P\AlchemyLauncher.exe");
 			string on = Dump(Root);
 			t.Note(on);
 			t.Check("set", OwnOutside.IsSet);
@@ -49,7 +53,7 @@ internal static class OwnOutsideDiagnostics
 			t.Check("the user's own \"Edit\" stays", Value(Classes + @"\VBSFile\shell\edit\command", "DelegateExecute") == null && (Value(Classes + @"\VBSFile\shell\edit\command", "") as string)?.Contains("other.exe") == true);
 			t.Check("who answers is named", Value(Classes + @"\CLSID\" + reg + @"\LocalServer32", "") as string == "\"C:\\P\\AlchemyLauncher.exe\"");
 			bool again = OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe");
-			OwnOutside.Write();
+			OwnOutside.Write(@"C:\P\AlchemyLauncher.exe");
 			t.Check("a second time changes nothing", !again && Dump(Root) == on);
 			using (RegistryKey? kinds = Registry.CurrentUser.OpenSubKey(Root + @"\Software\AlchemyLauncher\Capabilities\FileAssociations"))
 			{
@@ -59,7 +63,7 @@ internal static class OwnOutsideDiagnostics
 			}
 			OwnOutside.Leave();
 			t.Check("the launcher ends: Notepad is back, the choice in Windows' settings stays", Registry.CurrentUser.OpenSubKey(Classes + @"\regfile") == null && Registry.CurrentUser.OpenSubKey(Classes + @"\cmdfile\shell\edit") == null && Value(Classes + @"\AlchemyLauncher.notes\shell\open\command", "DelegateExecute") as string == reg);
-			OwnOutside.Write();
+			OwnOutside.Write(@"C:\P\AlchemyLauncher.exe");
 			t.Check("and ours again with the next start", Dump(Root) == on);
 			OwnOutside.Forget();
 			string after = Dump(Root);

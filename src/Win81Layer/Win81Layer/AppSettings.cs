@@ -431,8 +431,11 @@ public sealed class AppSettings
 	// (which of them, one by one: reg;pol;svc;tsk. Null: all, as OwnAdvanced says)
 	public string? OwnTools { get; set; }
 
-	// Ours also for "Edit" in the menus of Windows, for the calculator key and in Windows' page of default programs (OwnOutside).
+	// Ours also for "Edit" in the menus of Windows and for the calculator key (OwnOutside).
 	public bool OwnOutside { get; set; }
+
+	// With it: in Windows' page of default programs too. Only after the user has asked for that page.
+	public bool OwnKinds { get; set; }
 
 	// "Control Panel" opens the page of it in PC settings, at once; Windows' own is one click away there.
 	public bool OwnControlPanel { get; set; } = true;

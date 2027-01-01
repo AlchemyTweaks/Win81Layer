@@ -143,6 +143,18 @@ internal static partial class SeasonalDiagnostics
 				loose.Clear();
 				w.Close();
 			}
+
+			// the curves of each processor, in a window that has just been opened at that page
+			doing = "each processor";
+			SettingsStore.DiagnosticsOverride.ActivityKept = "page=Performance\neach=1";
+			ActivityWindow.QaForget();
+			ActivityWindow first = Aside(null!);
+			PerformancePage curves = first.QaPage<PerformancePage>("Performance");
+			Until(() => curves.QaMeter != null, 4000);
+			int atOnce = curves.QaCurves;
+			Until(() => false, 2300);
+			n.Check("each processor has its curve from the first reading", atOnce == Environment.ProcessorCount && curves.QaCurves == atOnce, $"{atOnce} then {curves.QaCurves} of {Environment.ProcessorCount}");
+			first.Close();
 			SettingsStore.DiagnosticsOverride.ActivityKept = "";
 			ActivityWindow.QaForget();
 

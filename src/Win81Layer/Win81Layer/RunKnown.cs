@@ -222,6 +222,19 @@ internal static class RunKnown
 		return new RunTarget(RunKind.Unknown, cut < 0 || t.Contains('\\') ? t : t[..cut], cut < 0 || t.Contains('\\') ? "" : t[(cut + 1)..].Trim(), "", "");
 	}
 
+	// A command of Windows typed whole ("winver", "msinfo32", "services"), for the searches: its file and its name. Those of the old
+	// Control Panel only with their ending, as "main" and "desk" are words too.
+	internal static (string File, string Name)? Command(string typed)
+	{
+		string t = typed.Trim();
+		if (t.Length is < 2 or > 24 || t.Contains(' '))
+		{
+			return null;
+		}
+		bool known = Named.ContainsKey(t) || t.Length > 3 && Named.ContainsKey(t + ".msc") || t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Named.ContainsKey(t[..^4]);
+		return known && Thing(t, "") is { Kind: RunKind.Program } x ? (x.Full, x.Title) : null;
+	}
+
 	private static bool Protocol(string scheme)
 	{
 		try

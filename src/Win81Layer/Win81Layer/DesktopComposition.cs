@@ -536,10 +536,13 @@ public static class DesktopComposition
 		{
 			list.Add("Classic Win32 frames receive real Aero glass; client-drawn Chrome, Electron and UWP title bars remain app-owned.");
 		}
-		list.Add("Other apps keep their native DWM frame, border, corners and transitions so composition switching cannot damage fullscreen or resize geometry.");
+		if (settings.OtherFrames != OtherFrames.StyleId)
+		{
+			list.Add("Other apps keep their native DWM frame, border, corners and transitions so composition switching cannot damage fullscreen or resize geometry.");
+		}
 		if (!realExternalAero)
 		{
-			list.Add("Other apps' window glow, border thickness, and caption buttons can't be restyled with supported APIs.");
+			list.Add("The caption buttons, the border thickness and the glow of other apps' windows can't be restyled with supported APIs.");
 		}
 		return list;
 	}

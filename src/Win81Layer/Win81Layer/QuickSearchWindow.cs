@@ -695,6 +695,17 @@ internal sealed class QuickSearchWindow : Window
 				(SearchScore.Name(a.Name, text.ToLowerInvariant()) >= SearchScore.WordStart || _kind == 1 ? before : after).Add(new QuickItem { Title = a.Name, Detail = "Application", App = a });
 			}
 		}
+		if (_kind is 0 or 1 or 4 && RunKnown.Command(text) is (string file, string name))
+		{
+			// the command itself, before any file that happens to have its name
+			QuickItem? app = before.Concat(after).FirstOrDefault(i => i.App != null && i.Title.Equals(name, StringComparison.OrdinalIgnoreCase));
+			if (app != null)
+			{
+				before.Remove(app);
+				after.Remove(app);
+			}
+			before.Insert(0, app ?? new QuickItem { Title = name, Detail = System.IO.Path.GetFileName(file), Path = file });
+		}
 		if (_kind is 0 or 4)
 		{
 			foreach ((string title, string detail, char glyph, Action act) in ModeMenu.Find(text))
@@ -719,7 +730,7 @@ internal sealed class QuickSearchWindow : Window
 	{
 		QuickItem? held = _moved && _at < _items.Count ? _items[_at] : null;
 		List<QuickItem> list = new List<QuickItem>(before);
-		List<QuickItem> named = files == null ? new List<QuickItem>() : files.Hits.Select(h => new QuickItem { Title = h.Name, Detail = System.IO.Path.GetDirectoryName(h.Path) ?? h.Path, Path = h.Path, Folder = h.Folder }).ToList();
+		List<QuickItem> named = files == null ? new List<QuickItem>() : files.Hits.Where(h => !before.Any(b => string.Equals(b.Path, h.Path, StringComparison.OrdinalIgnoreCase))).Select(h => new QuickItem { Title = h.Name, Detail = System.IO.Path.GetDirectoryName(h.Path) ?? h.Path, Path = h.Path, Folder = h.Folder }).ToList();
 		list.AddRange(named.Take(3));
 		list.AddRange(after);
 		list.AddRange(named.Skip(3));
