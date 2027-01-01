@@ -616,7 +616,7 @@ internal sealed class WidgetWindow : Window
 
 	// ----- order
 
-	private bool InFront => Widgets.Raised || (Item.Front && !Widgets.IsFull(Item));
+	internal bool InFront => Widgets.Raised || ((Item.Front || View.Forward) && !Widgets.IsFull(Item));
 
 	internal void Order()
 	{
@@ -643,7 +643,13 @@ internal sealed class WidgetWindow : Window
 	// Whether any of it can be seen: the middle and near the corners.
 	internal bool Seen()
 	{
-		nint own = Handle;
+		// (asked while the card is still being built: it is about to come. Handle would make the window here, before it
+		// knows that it never takes the focus and draws without the graphics card)
+		nint own = new WindowInteropHelper(this).Handle;
+		if (own == 0)
+		{
+			return true;
+		}
 		int dx = _at.Width / 5, dy = _at.Height / 5;
 		return Hit(_at.X + _at.Width / 2, _at.Y + _at.Height / 2) || Hit(_at.X + dx, _at.Y + dy) || Hit(_at.Right - dx, _at.Y + dy) || Hit(_at.X + dx, _at.Bottom - dy) || Hit(_at.Right - dx, _at.Bottom - dy);
 

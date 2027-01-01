@@ -55,6 +55,10 @@ internal static partial class SeasonalDiagnostics
 		SettingsStore.DiagnosticsOverride = RestSettings(SettingsStore.Load());
 		ShellTheme.ForceForTest(true);
 		DarkRest.Sync();
+		if (Environment.GetEnvironmentVariable("WIDGET_ONLY") == "tech")
+		{
+			return WidgetTechDiagnostics.Run(outDir, Scene, SavePng, LoadPng, Overflow);
+		}
 
 		// the file
 		WidgetBook book = new WidgetBook { Locked = true };
@@ -186,6 +190,8 @@ internal static partial class SeasonalDiagnostics
 		Check("slack-fits", wrong.Count == 0, string.Join(" | ", wrong));
 		WidgetDiagnostics.Dress(usual, true);
 		WidgetDiagnostics.Behaviour(outDir, LoadPng(scene), SavePng, Check);
+		WorkDiagnostics.Run(outDir, scene, LoadPng(scene), SavePng, Overflow, Check);
+		WidgetDiagnostics.Dress(usual, true);
 
 		// live content, menus, and the windows themselves, beyond the edge of every screen
 		// a set that came without places: every card gets its own

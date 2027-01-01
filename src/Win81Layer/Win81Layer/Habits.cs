@@ -75,6 +75,9 @@ internal static class Habits
 
 		public Dictionary<string, double> Pages { get; set; } = new Dictionary<string, double>(StringComparer.Ordinal);
 
+		// minutes in front, by day and program, of the last two weeks: for the card "Screen time"
+		public Dictionary<int, Dictionary<string, double>> Screen { get; set; } = new Dictionary<int, Dictionary<string, double>>();
+
 		// proposals the user put away, until this many days have been learned
 		public Dictionary<string, int> Quiet { get; set; } = new Dictionary<string, int>(StringComparer.Ordinal);
 	}
@@ -157,6 +160,7 @@ internal static class Habits
 		b.Picks ??= new Dictionary<string, Dictionary<string, double>>();
 		b.Pages ??= new Dictionary<string, double>();
 		b.Quiet ??= new Dictionary<string, int>();
+		b.Screen = new Dictionary<int, Dictionary<string, double>>((b.Screen ?? new Dictionary<int, Dictionary<string, double>>()).Where(x => x.Value != null));
 		return b;
 	}
 
@@ -595,7 +599,7 @@ internal static class Habits
 			Day(at);
 			string? before = _front;
 			long stayed = ms - _frontMs;
-			CountMinutes(ms);
+			CountMinutes(ms, at);
 			_front = key;
 			_frontMs = ms;
 			_away = false;
@@ -636,7 +640,7 @@ internal static class Habits
 			long now = Environment.TickCount64;
 			if (away && !_away)
 			{
-				CountMinutes(now - ShellClock.IdleAfterMs);
+				CountMinutes(now - ShellClock.IdleAfterMs, DateTime.Now.AddMilliseconds(-ShellClock.IdleAfterMs));
 			}
 			_away = away;
 			_frontMs = now;
@@ -647,13 +651,59 @@ internal static class Habits
 		}
 	}
 
-	private static void CountMinutes(long ms)
+	private static void CountMinutes(long ms, DateTime at)
 	{
 		if (_front != null && !_away && ms > _frontMs)
 		{
-			Of(_front).Minutes += Math.Min(240.0, (ms - _frontMs) / 60000.0);
+			double minutes = Math.Min(240.0, (ms - _frontMs) / 60000.0);
+			Of(_front).Minutes += minutes;
+			CountDay(_book.Screen, _front, minutes, at);
 			_dirty = true;
 		}
+	}
+
+	// The same minutes by the day; a stretch over midnight is parted.
+	internal static void CountDay(Dictionary<int, Dictionary<string, double>> screen, string key, double minutes, DateTime until)
+	{
+		double today = Math.Min(minutes, until.TimeOfDay.TotalMinutes);
+		foreach ((int day, double part) in new[] { (DayOf(until), today), (DayOf(until) - 1, minutes - today) })
+		{
+			if (part > 0.0)
+			{
+				if (!screen.TryGetValue(day, out Dictionary<string, double>? apps))
+				{
+					screen[day] = apps = new Dictionary<string, double>(StringComparer.Ordinal);
+				}
+				apps[key] = apps.GetValueOrDefault(key) + part;
+			}
+		}
+	}
+
+	// A day's screen time, the longest first, with the stretch that is still going on. back: 0 is today.
+	internal static List<ScreenView.Used> ScreenOf(DateTime now, int back)
+	{
+		lock (Gate)
+		{
+			int day = DayOf(now) - back;
+			Dictionary<string, double> apps = new Dictionary<string, double>(_book.Screen.GetValueOrDefault(day) ?? new Dictionary<string, double>(), StringComparer.Ordinal);
+			if (_front != null && !_away && _loaded)
+			{
+				Dictionary<int, Dictionary<string, double>> on = new Dictionary<int, Dictionary<string, double>> { [day] = apps };
+				CountDay(on, _front, Math.Clamp((Environment.TickCount64 - _frontMs) / 60000.0, 0.0, 240.0), now);
+			}
+			return apps.OrderByDescending(a => a.Value).Select(a => new ScreenView.Used(a.Key, _shelf.ByKey.TryGetValue(a.Key, out AppEntry? e) ? e.Name : _book.Apps.TryGetValue(a.Key, out Entry? had) ? had.Name : a.Key.Substring(a.Key.IndexOf(':') + 1), a.Value)).ToList();
+		}
+	}
+
+	internal static void ForgetScreen()
+	{
+		lock (Gate)
+		{
+			_book.Screen.Clear();
+			_frontMs = Environment.TickCount64;
+			_dirty = true;
+		}
+		Save(now: true);
 	}
 
 	private static Entry Of(string key)
@@ -678,6 +728,10 @@ internal static class Habits
 		{
 			_book.Day = day;
 			_book.Seen++;
+			foreach (int old in _book.Screen.Keys.Where(d => d < day - 13 || d > day).ToArray())
+			{
+				_book.Screen.Remove(old);
+			}
 			Fade(_book, Math.Pow(0.5, 1.0 / HalfLifeDays));
 			_book.Used += 1.0;
 		}
