@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -96,6 +97,12 @@ public partial class TaskbarWindow
 			r["TB.StartFrameThickness"] = r["TB.StartInset"] = default(Thickness);
 		}
 
+		if (OverflowPopup.Child is RimBorder behind)
+		{
+			// what lights up behind the arrow follows the corner of its own panel
+			behind.Resources["TB.GlyphMargin"] = new Thickness(1.0);
+			behind.Resources["TB.GlyphRadius"] = premium ? new CornerRadius(Math.Max(3.0, behind.CornerRadius.TopLeft - behind.Padding.Left - behind.BorderThickness.Left - 1.0)) : ShellStyle.Now == StyleKind.Windows7 ? new CornerRadius(2.0) : default;
+		}
 		Visibility shown = islands ? Visibility.Visible : Visibility.Collapsed;
 		AppIsland.Visibility = shown;
 		TrayIsland.Visibility = LikeDock ? Visibility.Collapsed : shown;

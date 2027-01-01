@@ -86,9 +86,10 @@ internal static class StartLogo
 		{
 			return s;
 		}
-		int size = new[] { 16, 20, 24, 32, 40, 48, 64 }.FirstOrDefault(x => x >= px, 64);
-		return FromPack(size);
+		return FromPack(PackSize(px));
 	}
+
+	private static int PackSize(int px) => new[] { 16, 20, 24, 32, 40, 48, 64 }.FirstOrDefault(x => x >= px, 64);
 
 	private static readonly Dictionary<int, ImageSource> Packed = new Dictionary<int, ImageSource>();
 
@@ -116,15 +117,21 @@ internal static class StartLogo
 	}
 
 	// The shape in one colour, as a picture.
-	internal static ImageSource Tinted(Color ink, int px)
+	internal static ImageSource Tinted(Color ink, int px) => Tinted(Mask(px), ink, px);
+
+	private static ImageSource Tinted(ImageSource shape, Color ink, int px) => Drawn(px, delegate(DrawingContext dc)
+	{
+		dc.PushOpacityMask(new ImageBrush(shape) { Stretch = Stretch.Uniform });
+		dc.DrawRectangle(new SolidColorBrush(ink), null, new Rect(0.0, 0.0, px, px));
+		dc.Pop();
+	});
+
+	private static ImageSource Drawn(int px, Action<DrawingContext> what)
 	{
 		DrawingVisual v = new DrawingVisual();
 		using (DrawingContext dc = v.RenderOpen())
 		{
-			ImageBrush mask = new ImageBrush(Mask(px)) { Stretch = Stretch.Uniform };
-			dc.PushOpacityMask(mask);
-			dc.DrawRectangle(new SolidColorBrush(ink), null, new Rect(0.0, 0.0, px, px));
-			dc.Pop();
+			what(dc);
 		}
 		RenderTargetBitmap b = new RenderTargetBitmap(px, px, 96.0, 96.0, PixelFormats.Pbgra32);
 		b.Render(v);
@@ -132,30 +139,100 @@ internal static class StartLogo
 		return b;
 	}
 
-	// The launcher's own icon beside the clock: the sign of the Start button in the colour of the theme, as bright as it takes to be
-	// seen on the bar.
-	internal static System.Drawing.Color TrayInk()
+	// The launcher's own sign beside the clock goes with the style: what the user chose for the Start button, otherwise the sign of
+	// the style itself. On a Mac it is as plain as the signs around it, Windows 8.1 has white ones, Windows 11 takes the colour of
+	// the theme, and Windows 7 its round button.
+	internal static ImageSource TraySign(int px, bool day)
 	{
-		if (!Look.Premium)
+		StyleKind style = ShellStyle.Now;
+		ImageSource? shape = Chosen != Own ? Shape() : null;
+		(StyleKind, string, int, bool, Color, ImageSource?) key = (style, Chosen, px, day, style == StyleKind.Windows11 || shape != null ? ThemeInk(day) : default, shape);
+		if (_sign is ImageSource last && key.Equals(_signOf))
 		{
-			return TrayMetro.Accent();
+			return last;
 		}
+		ImageSource made = style switch
+		{
+			StyleKind.Mac => Tinted(shape ?? MacShape(), day ? Daylight.InkColor : Colors.White, px),
+			StyleKind.Windows11 => Tinted(shape ?? Boxed(FourSquares(), 0.0), key.Item5, px),
+			StyleKind.Windows7 when shape == null => Drawn(px, dc => RoundButton(dc, px)),
+			_ => Tinted(shape ?? FromPack(PackSize(px)), day ? Daylight.InkColor : Colors.White, px)
+		};
+		(_sign, _signOf) = (made, key);
+		return made;
+	}
+
+	private static ImageSource? _sign;
+
+	private static object? _signOf;
+
+	private static ImageSource MacShape()
+	{
+		try
+		{
+			string id = ForMac();
+			if (id != Dots && FromFile(id) is ImageSource file)
+			{
+				return file;
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Sign beside the clock: " + ex.Message);
+		}
+		return Boxed(AppGrid(), 0.05);
+	}
+
+	// A ball of dark glass with a four-part window that waves a little.
+	private static void RoundButton(DrawingContext dc, int px)
+	{
+		dc.PushTransform(new ScaleTransform(px / 32.0, px / 32.0));
+		Point middle = new Point(16.0, 16.0);
+		dc.DrawEllipse(new RadialGradientBrush(new GradientStopCollection { new GradientStop(Color.FromRgb(0x5A, 0x97, 0xC4), 0.0), new GradientStop(Color.FromRgb(0x27, 0x55, 0x82), 0.55), new GradientStop(Color.FromRgb(0x12, 0x2C, 0x4A), 1.0) })
+		{
+			Center = new Point(0.5, 0.82), GradientOrigin = new Point(0.5, 0.95), RadiusX = 0.72, RadiusY = 0.78
+		}, new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0xB8, 0xD2, 0xE8)), 1.0), middle, 15.0, 15.0);
+		static Point At(double u, double v) => new Point(6.9 + 17.4 * u + 1.5 * (1.0 - v), 7.6 + 16.6 * v - 1.9 * Math.Sin(Math.PI * (u * 1.15 - 0.05)) + 0.9 * u);
+		(double U, double V, Color C)[] parts = { (0.0, 0.0, Color.FromRgb(0xF2, 0x6B, 0x3A)), (0.54, 0.0, Color.FromRgb(0x8F, 0xC6, 0x45)), (0.0, 0.54, Color.FromRgb(0x4F, 0xA3, 0xE3)), (0.54, 0.54, Color.FromRgb(0xFB, 0xC9, 0x3A)) };
+		foreach ((double u, double v, Color c) in parts)
+		{
+			const double size = 0.46;
+			StreamGeometry g = new StreamGeometry();
+			using (StreamGeometryContext s = g.Open())
+			{
+				s.BeginFigure(At(u, v), isFilled: true, isClosed: true);
+				for (int i = 1; i <= 8; i++)
+				{
+					s.LineTo(At(u + size * i / 8.0, v), isStroked: false, isSmoothJoin: true);
+				}
+				for (int i = 8; i >= 0; i--)
+				{
+					s.LineTo(At(u + size * i / 8.0, v + size), isStroked: false, isSmoothJoin: true);
+				}
+			}
+			dc.DrawGeometry(new SolidColorBrush(c), null, g);
+		}
+		// the light from above
+		dc.DrawEllipse(new LinearGradientBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 90.0), null, new Point(16.0, 9.6), 11.6, 7.6);
+		dc.Pop();
+	}
+
+	// The colour of the theme, as bright or as dark as it takes to be seen on the bar.
+	private static Color ThemeInk(bool day)
+	{
 		Color c = HubPalette.Compute().ToggleOnColor;
-		Color ground = ShellTheme.IsDark ? Color.FromRgb(0x24, 0x24, 0x27) : Color.FromRgb(0xF2, 0xF2, 0xF4), to = ShellTheme.IsDark ? Colors.White : Colors.Black;
+		Color ground = day ? Color.FromRgb(0xF2, 0xF2, 0xF4) : Color.FromRgb(0x24, 0x24, 0x27), to = day ? Colors.Black : Colors.White;
 		for (int i = 0; i < 12 && Win7Palette.Contrast(c, ground) < 4.0; i++)
 		{
 			c = Color.FromRgb((byte)(c.R + (to.R - c.R) * 0.12), (byte)(c.G + (to.G - c.G) * 0.12), (byte)(c.B + (to.B - c.B) * 0.12));
 		}
-		return System.Drawing.Color.FromArgb(c.R, c.G, c.B);
+		return c;
 	}
 
-	internal static System.Drawing.Icon TrayIcon(int px, System.Drawing.Color ink)
+	// The same for a bar that is not ours.
+	internal static System.Drawing.Icon TrayIcon(int px)
 	{
-		if (IsOwn)
-		{
-			return TrayIconFactory.Win81Flag(px, ink);
-		}
-		FormatConvertedBitmap from = new FormatConvertedBitmap((BitmapSource)Tinted(Color.FromRgb(ink.R, ink.G, ink.B), px), PixelFormats.Bgra32, null, 0.0);
+		FormatConvertedBitmap from = new FormatConvertedBitmap((BitmapSource)TraySign(px, ShellTheme.IsLight), PixelFormats.Bgra32, null, 0.0);
 		byte[] all = new byte[px * px * 4];
 		from.CopyPixels(all, px * 4, 0);
 		return TrayIconFactory.FromPixels(all, px);

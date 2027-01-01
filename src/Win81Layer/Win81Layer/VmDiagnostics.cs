@@ -66,6 +66,11 @@ internal static class VmDiagnostics
 				string b = OwnArt.PutBack();
 				return (a + b).Length > 0 ? "said: " + a + b : shown == Now() ? "nothing changed: " + shown : "";
 			}
+			if (t.More.Length > 1)   // (only one of ours on the desktop, for the uninstaller)
+			{
+				t.Check("one of ours on the desktop", ours.Length > 1 && OwnArt.SetFile(ours[^1]).Length == 0 && OwnArt.IsOurs(Now()), Now());
+				return;
+			}
 			DesktopWallpaperApi.SetAll(mine);
 			string said = One(() => { });
 			t.Check("an own picture comes back", said == "" && Now().Equals(mine, StringComparison.OrdinalIgnoreCase), said + " " + Now());

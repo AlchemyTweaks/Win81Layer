@@ -190,6 +190,8 @@ internal static partial class SeasonalDiagnostics
 			TaskbarWindow one = new TaskbarWindow(BarRole.One) { Left = -4000.0, Top = -4000.0 };
 			one.Show();
 			one.QaLookStrip(1920.0, exes, out _, out _);
+			(bool square, string places) = one.QaBehindArrow(P((dark ? "dark" : "light") + "-behind-arrow"));
+			Check((dark ? "dark" : "light") + "-behind-arrow", square, places);
 			one.QaRedraw(1920.0, out _);
 			one.QaRenderSoundFlyout(P("volume-" + n), probes: false);
 			one.QaRenderNetworkFlyout(P("network-" + n), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
@@ -233,6 +235,65 @@ public partial class TaskbarWindow
 	internal double QaThick => HeightPx;
 
 	internal bool QaMore => TaskOverflowButton.Visibility == Visibility.Visible;
+
+	// What lies behind the arrow: this program's own sign and two more, the mouse over the first and the second pressed.
+	internal (bool Ok, string Note) QaBehindArrow(string png)
+	{
+		AppSettings s = SettingsStore.DiagnosticsOverride!;
+		(string habit, List<string> shown, List<string> hidden) = (s.TrayAppIcons, s.TrayForceShown, s.TrayForceHidden);
+		(s.TrayAppIcons, s.TrayForceShown, s.TrayForceHidden) = ("Hidden", new List<string>(), new List<string>());
+		try
+		{
+			ApplyTaskbarSize();
+			ApplyTaskbarColor();
+			string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+			QaTrayIcons(Environment.ProcessPath!, win + "\\regedit.exe", win + "\\System32\\charmap.exe");
+			foreach (TrayAppIcon own in _overflowIcons.Take(1))
+			{
+				own.IsOwn = true;
+			}
+			ShowOwnSign();
+			RimBorder panel = (RimBorder)OverflowPopup.Child;
+			panel.Background = new SolidColorBrush(Daylight.On ? Color.FromRgb(0xEE, 0xEA, 0xE6) : Color.FromRgb(0x2B, 0x29, 0x27));
+			for (int pass = 0; pass < 2; pass++)
+			{
+				panel.Measure(new Size(400.0, 200.0));
+				panel.Arrange(new Rect(panel.DesiredSize));
+				panel.UpdateLayout();
+				Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+			}
+			List<Border> lit = new List<Border>();
+			for (int i = 0; i < OverflowHost.Items.Count; i++)
+			{
+				Button b = (Button)VisualTreeHelper.GetChild(OverflowHost.ItemContainerGenerator.ContainerFromIndex(i), 0);
+				lit.Add((Border)b.Template.FindName("Bd", b));
+			}
+			lit[0].Background = (Brush)panel.FindResource("TB.GlyphHover");
+			lit[1].Background = (Brush)panel.FindResource("TB.GlyphPressed");
+			panel.UpdateLayout();
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext d = v.RenderOpen())
+			{
+				d.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14)), null, new Rect(0.0, 0.0, panel.ActualWidth + 24.0, panel.ActualHeight + 24.0));
+				d.DrawRectangle(new VisualBrush(panel) { Stretch = Stretch.None }, null, new Rect(12.0, 12.0, panel.ActualWidth, panel.ActualHeight));
+			}
+			RenderTargetBitmap r = new RenderTargetBitmap((int)((panel.ActualWidth + 24.0) * 4.0), (int)((panel.ActualHeight + 24.0) * 4.0), 384.0, 384.0, PixelFormats.Pbgra32);
+			r.Render(v);
+			PngBitmapEncoder file = new PngBitmapEncoder();
+			file.Frames.Add(BitmapFrame.Create(r));
+			using (FileStream to = File.Create(png))
+			{
+				file.Save(to);
+			}
+			bool ok = lit.All(b => Math.Abs(b.ActualWidth - b.ActualHeight) < 0.1 && b.ActualWidth >= 28.0 && b.CornerRadius.TopLeft <= b.ActualHeight * 0.34) && _overflowIcons[0].Image is BitmapSource sign && sign.PixelWidth == _trayAppPx;
+			return (ok, string.Join(" ", lit.Select(b => $"{b.ActualWidth:0.#}x{b.ActualHeight:0.#} r{b.CornerRadius.TopLeft:0.#}")) + $" panel {panel.ActualWidth:0.#}x{panel.ActualHeight:0.#}");
+		}
+		finally
+		{
+			(s.TrayAppIcons, s.TrayForceShown, s.TrayForceHidden) = (habit, shown, hidden);
+			QaTrayIcons();
+		}
+	}
 
 	// This bar laid out at a length along its edge, on nothing.
 	internal BitmapSource QaOne(double length)

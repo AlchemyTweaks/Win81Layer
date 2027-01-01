@@ -4299,7 +4299,7 @@ public partial class App : System.Windows.Application
 			{
 				_trayIcon = new NotifyIcon
 				{
-					Icon = StartLogo.TrayIcon(32, StartLogo.TrayInk()),
+					Icon = StartLogo.TrayIcon(32),
 					Text = Brand.Name,
 					Visible = true
 				};
@@ -4329,7 +4329,7 @@ public partial class App : System.Windows.Application
 							if (_trayIcon != null)
 							{
 								System.Drawing.Icon prev = _trayIcon.Icon;
-								_trayIcon.Icon = StartLogo.TrayIcon(32, StartLogo.TrayInk());
+								_trayIcon.Icon = StartLogo.TrayIcon(32);
 								prev?.Dispose();
 							}
 						}

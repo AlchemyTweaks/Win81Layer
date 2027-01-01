@@ -359,7 +359,7 @@ internal static partial class SeasonalDiagnostics
 				StartLogo.Apply();
 				dc.DrawImage(StartLogo.Tinted(Color.FromRgb(0xF0, 0xE9, 0xE0), 64), new Rect(18.0 + i * 100.0, 10.0, 64.0, 64.0));
 				dc.DrawImage(StartLogo.Tinted(Color.FromRgb(0xF0, 0xE9, 0xE0), 24), new Rect(38.0 + i * 100.0, 90.0, 24.0, 24.0));
-				using System.Drawing.Icon tray = StartLogo.TrayIcon(32, System.Drawing.Color.White);
+				using System.Drawing.Icon tray = StartLogo.TrayIcon(32);
 				drawn.Add(choices[i].Label + (StartLogo.IsOwn ? "=own" : "=drawn") + tray.Width);
 			}
 		}

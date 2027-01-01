@@ -688,7 +688,7 @@ internal static partial class SeasonalDiagnostics
 				SettingsStore.DiagnosticsOverride = s;
 				StartLogo.Apply();
 				d.DrawRectangle(new SolidColorBrush(dark ? Color.FromRgb(0x24, 0x24, 0x27) : Color.FromRgb(0xF2, 0xF2, 0xF4)), null, new Rect(i * 130.0, 0.0, 130.0, 100.0));
-				using System.Drawing.Icon icon = StartLogo.TrayIcon(32, StartLogo.TrayInk());
+				using System.Drawing.Icon icon = StartLogo.TrayIcon(32);
 				BitmapSource b = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
 				d.DrawImage(b, new Rect(i * 130.0 + 16.0, 18.0, 64.0, 64.0));
 				d.DrawImage(b, new Rect(i * 130.0 + 96.0, 42.0, 16.0, 16.0));

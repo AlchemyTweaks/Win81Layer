@@ -999,12 +999,19 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			NotifIcon81.Source = flag;
 		}
+		if (OverflowPopup.Child is FrameworkElement behind)
+		{
+			// the places behind the arrow are squares of their own, whatever the height of the bar
+			int place = Math.Max(TaskbarMetrics.TraySlotPx(px), appPx + (int)Math.Round(16.0 * s));
+			behind.Resources["TB.TraySlotWidth"] = (place + (place - appPx) % 2) / s;
+		}
 		if (appPx != _trayAppPx)
 		{
 			_trayAppPx = appPx;
+			ShowOwnSign();
 			foreach (TrayAppIcon vm in _appIcons.Concat(_overflowIcons))
 			{
-				if (vm.RawImage != null)
+				if (vm.RawImage != null && !vm.IsOwn)
 				{
 					vm.Image = TrayImageFor(vm, appPx);
 				}
@@ -1155,6 +1162,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ApplyBarSurface();
 		ApplyTaskbarInk();
 		ApplyDaylight();
+		ShowOwnSign();
 		ApplyClockCalendarTheme();
 		ApplySoundFlyoutTheme();
 		ApplyNetworkFlyoutTheme();
@@ -1943,6 +1951,21 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	}
 
 	// The image a notification-area icon shows at px: the app's own, fitted to the box.
+	private ImageSource OwnSign(bool behind) => StartLogo.TraySign(Math.Max(16, _trayAppPx), behind ? Daylight.On : DayBar);
+
+	// The launcher's own sign again: another style, another light, another size.
+	private void ShowOwnSign()
+	{
+		foreach (TrayAppIcon vm in _appIcons.Concat(_overflowIcons))
+		{
+			if (vm.IsOwn)
+			{
+				vm.RawImage = StartLogo.TraySign(64, Daylight.On);
+				vm.Image = OwnSign(_overflowIcons.Contains(vm));
+			}
+		}
+	}
+
 	internal static ImageSource TrayImageFor(TrayAppIcon vm, int px)
 	{
 		return vm.RawImage != null ? TrayIconFit.Fit(vm.RawImage, px) : null;
@@ -5509,20 +5532,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				if (audioSwitcher) { System.Windows.Media.ImageSource sw = AudioSwitchImage(); if (sw != null) { vm.RawImage = sw; } }
 				if (ownerPid == _ownPid)
 				{
-					// The launcher's OWN tray flag is vector art: render it large and let the fit downscale it, instead of
-					// shrinking its 32px HICON (crisper at every tray size; re-run whenever its HICON changes, e.g. accent).
-					try
-					{
-						using System.Drawing.Icon own = TrayIconFactory.Win81Flag(128, TrayMetro.Accent());
-						vm.RawImage = Imaging.CreateBitmapSourceFromHIcon(own.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-					}
-					catch
-					{
-					}
+					// The launcher's own sign is drawn for this bar, at its size and in its light (OwnSign), not taken from its HICON.
+					vm.RawImage = StartLogo.TraySign(64, Daylight.On);
 				}
 				// Resample ONCE to this bar's app-icon box (exact physical px, drawn 1:1) so app icons match the system tray
 				// icons' visible size at Small / Medium / Large; ApplyTrayIconMetrics re-fits from RawImage on a size change.
-				vm.Image = TrayImageFor(vm, _trayAppPx);
+				vm.Image = vm.IsOwn ? OwnSign(over) : TrayImageFor(vm, _trayAppPx);
 				if (askWindow)
 				{
 					ResolveTrayWindowIconAsync(vm, info.OwnerHwnd, info.HIcon);

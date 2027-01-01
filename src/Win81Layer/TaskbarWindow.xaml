@@ -100,6 +100,9 @@
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.GlyphHover}" />
                 </Trigger>
+                <Trigger Property="ButtonBase.IsPressed" Value="True">
+                  <Setter TargetName="Bd" Property="Border.Background" Value="{DynamicResource TB.GlyphPressed}" />
+                </Trigger>
                 <DataTrigger Value="True" Binding="{Binding HasHost}">
                   <Setter TargetName="IconImg" Property="UIElement.Visibility" Value="Collapsed" />
                   <Setter TargetName="HostHolder" Property="UIElement.Visibility" Value="Visible" />
