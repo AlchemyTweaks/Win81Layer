@@ -431,6 +431,9 @@ public sealed class AppSettings
 	// (which of them, one by one: reg;pol;svc;tsk. Null: all, as OwnAdvanced says)
 	public string? OwnTools { get; set; }
 
+	// (Find files also when the launcher is asked for the program Everything; off until somebody wants that)
+	public bool OwnSeek { get; set; }
+
 	// Ours also for "Edit" in the menus of Windows and for the calculator key (OwnOutside).
 	public bool OwnOutside { get; set; }
 

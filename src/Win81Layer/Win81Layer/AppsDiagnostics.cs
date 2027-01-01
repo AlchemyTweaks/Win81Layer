@@ -146,6 +146,7 @@ internal static partial class AppsDiagnostics
 		["pol"] = PolDiagnostics.Run,
 		["svc"] = SvcDiagnostics.Run,
 		["tsk"] = TskDiagnostics.Run,
+		["seek"] = SeekDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,
@@ -217,6 +218,7 @@ internal static partial class AppsDiagnostics
 			("files-icons", 40.0, () => new FilesWindow(folder, null, 0L, StyleKind.Mac, false)),
 			("files-computer", 40.0, () => new FilesWindow(FilePlace.Computer, null, 0L, StyleKind.Mac, false)),
 			("registry", 40.0, () => new RegWindow(null, StyleKind.Mac, false)),
+			("find files", 40.0, () => new SeekWindow("report", StyleKind.Mac, false, Path.Combine(t.Out, "none"), Array.Empty<char>())),
 			("task manager", 400.0, () => new ActivityWindow("Programs"))
 		};
 		foreach ((string name, double most, Func<Window> make) in all)

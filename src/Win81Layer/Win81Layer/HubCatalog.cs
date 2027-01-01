@@ -749,6 +749,7 @@ internal static class HubCatalog
 			R("programs.run", "For the PC", "Run", "Εκτέλεση", "win+r run dialog command open program|εκτέλεση εντολή άνοιγμα προγράμματος", Tg),
 			R("programs.about", "For the PC", "About Windows", "Πληροφορίες για τα Windows", "winver version about build|έκδοση πληροφορίες", Tg),
 			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
+			R("programs.seek", "For the PC", "Find files", "Εύρεση αρχείων", "everything voidtools search all files folders name size date duplicates drives|αναζήτηση αρχείων φακέλων όνομα μέγεθος διπλά δίσκοι", Tg),
 			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
 			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
 			R("programs.svc", "Advanced", "Services", "Υπηρεσίες", "services.msc windows services start stop automatic disabled replace|υπηρεσίες εκκίνηση διακοπή αντικατάσταση", Tg),

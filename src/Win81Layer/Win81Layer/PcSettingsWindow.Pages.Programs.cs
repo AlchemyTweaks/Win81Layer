@@ -35,6 +35,7 @@ public partial class PcSettingsWindow
 			RebuildCurrentPage();
 		}, secondary: "What winver shows, in the look of the launcher. Windows' own is one click away in it"));
 		pg.Add(ButtonRow("programs.activity", "Open", delegate { ActivityWindow.Show(); }, "Simple or advanced: what runs and what it takes, services, drivers, connections"));
+		pg.Add(ToolRow("programs.seek", "seek", "Everything", () => SeekWindow.Open(), "Every file of this PC by its name, while you type. Switched on, it also opens in place of Everything"));
 		pg.Header("Advanced");
 		pg.Add(ToolRow("programs.reg", "reg", "regedit", () => RegWindow.Open(), "Search in seconds, favourites, comparing with a file, and every change can be put back"));
 		pg.Add(ToolRow("programs.pol", "pol", "gpedit.msc", () => PolWindow.Open(), "All policies of Windows with a search, what each one writes, and a way back"));

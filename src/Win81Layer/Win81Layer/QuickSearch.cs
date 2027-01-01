@@ -227,7 +227,7 @@ internal static class QuickSearch
 			{
 				if (System.IO.Directory.Exists(FileNames.Folder))
 				{
-					foreach (string f in System.IO.Directory.GetFiles(FileNames.Folder, "?-*.names"))
+					foreach (string f in System.IO.Directory.GetFiles(FileNames.Folder, "?-*.names").Concat(System.IO.Directory.GetFiles(FileNames.Folder, "?-*.facts")))
 					{
 						System.IO.File.Delete(f);
 					}
@@ -245,7 +245,8 @@ internal static class QuickSearch
 	{
 		try
 		{
-			long sum = new System.IO.DirectoryInfo(FileNames.Folder).GetFiles("?-*.names").Sum(f => f.Length);
+			System.IO.DirectoryInfo at = new System.IO.DirectoryInfo(FileNames.Folder);
+			long sum = at.GetFiles("?-*.names").Concat(at.GetFiles("?-*.facts")).Sum(f => f.Length);
 			return sum == 0L ? null : sum;
 		}
 		catch (System.IO.IOException)

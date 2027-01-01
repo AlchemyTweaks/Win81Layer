@@ -64,6 +64,9 @@ internal sealed class OneLine
 
 	internal void Draw(DrawingContext dc, double x, double y) => _line.Draw(dc, new Point(x, y), InvertAxes.None);
 
+	// Where a letter of it begins.
+	internal double To(int letter) => _line.GetDistanceFromCharacterHit(new CharacterHit(letter, 0));
+
 	private sealed class Source : TextSource
 	{
 		private readonly string _text;

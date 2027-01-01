@@ -260,10 +260,16 @@ internal static class FilesDrag
 		{
 			return;
 		}
+		Begin(from, list.Look, paths, picked.Take(3).Select(e => list.Pictures.Of(e, 48) ?? e.Picture).ToList(), right);
+	}
+
+	// pictures: of the first of them, for what hangs on the pointer.
+	internal static void Begin(FrameworkElement from, FilesLook look, string[] paths, IReadOnlyList<ImageSource?> pictures, bool right = false)
+	{
 		DataObject data = new DataObject();
 		data.SetData(DataFormats.FileDrop, paths);
 		data.SetData(DataFormats.UnicodeText, string.Join("\r\n", paths));
-		Ghost ghost = new Ghost(list, picked);
+		Ghost ghost = new Ghost(look, pictures, paths.Length);
 		GiveFeedbackEventHandler follow = delegate { ghost.Follow(); };
 		QueryContinueDragEventHandler more = delegate(object _, QueryContinueDragEventArgs q)
 		{
@@ -365,7 +371,7 @@ internal static class FilesDrag
 	{
 		private nint _h;
 
-		internal Ghost(FileList list, IReadOnlyList<FileEntry> files)
+		internal Ghost(FilesLook k, IReadOnlyList<ImageSource?> pictures, int count)
 		{
 			WindowStyle = WindowStyle.None;
 			AllowsTransparency = true;
@@ -377,16 +383,15 @@ internal static class FilesDrag
 			ResizeMode = ResizeMode.NoResize;
 			SizeToContent = SizeToContent.WidthAndHeight;
 			Left = Top = -4000.0;
-			FilesLook k = list.Look;
 			Grid all = new Grid { Opacity = 0.92 };
-			for (int i = Math.Min(files.Count, 3) - 1; i >= 0; i--)
+			for (int i = pictures.Count - 1; i >= 0; i--)
 			{
-				all.Children.Add(new Image { Source = list.Pictures.Of(files[i], 48) ?? files[i].Picture, Width = 48.0, Height = 48.0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(i * 5.0, i * 5.0, 0.0, 0.0) });
+				all.Children.Add(new Image { Source = pictures[i], Width = 48.0, Height = 48.0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(i * 5.0, i * 5.0, 0.0, 0.0) });
 			}
-			if (files.Count > 1)
+			if (count > 1)
 			{
 				all.Children.Add(new Border { Background = k.Accent, CornerRadius = new CornerRadius(9.0), Height = 18.0, MinWidth = 18.0, Padding = new Thickness(5.0, 0.0, 5.0, 0.0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-					Child = new TextBlock { Text = files.Count.ToString(), FontFamily = k.Face.FontFamily, FontSize = 11.5, Foreground = k.Pal.SelectedInk ?? Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+					Child = new TextBlock { Text = count.ToString(), FontFamily = k.Face.FontFamily, FontSize = 11.5, Foreground = k.Pal.SelectedInk ?? Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
 			}
 			all.Width = all.Height = 64.0;
 			Content = all;

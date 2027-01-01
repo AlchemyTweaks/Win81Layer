@@ -745,6 +745,10 @@ internal sealed class QuickSearchWindow : Window
 		{
 			list.Add(new QuickItem { Title = "Search the web for \u201C" + text + "\u201D", Detail = SettingsStore.FastSnapshot.PlaceSearchEngine, Verb = "Search", Glyph = "\uE774", Do = () => WebOpen.Url(PlaceSearchService.BuildWebSearchUrl(text, SettingsStore.FastSnapshot.PlaceSearchEngine)) });
 		}
+		if (files != null && files.Count > files.Hits.Count)
+		{
+			list.Add(new QuickItem { Title = "All results in Find files", Detail = files.Count.ToString("N0") + " by this name, with size and date", Verb = "Show", Glyph = "\uE8FD", Do = () => SeekWindow.Open(_kind == 3 ? "folder: " + text : _kind == 2 ? "file: " + text : text) });
+		}
 		_found = (files?.Count ?? 0) + before.Count + after.Count;
 		_items = list;
 		_top = 0;

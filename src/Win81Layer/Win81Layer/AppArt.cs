@@ -14,7 +14,7 @@ internal static class AppArt
 {
 	private static readonly Dictionary<(string, int, StyleKind), ImageSource> Made = new Dictionary<(string, int, StyleKind), ImageSource>();
 
-	internal static readonly string[] All = { "notes", "photos", "calc", "play", "run", "reg", "pol", "svc", "tsk", "about", "app" };
+	internal static readonly string[] All = { "notes", "photos", "calc", "play", "run", "reg", "pol", "svc", "tsk", "seek", "about", "app" };
 
 	internal static ImageSource Of(string id, int size, StyleKind? kind = null)
 	{
@@ -52,6 +52,7 @@ internal static class AppArt
 			"reg" => (0x3D7FD6, 0x1B4A94),
 			"pol" => (0x6E7B8C, 0x39434F),
 			"tsk" => (0xD98A3D, 0x96510F),
+			"seek" => (0x4E9C7C, 0x1F5A45),
 			"app" => (0xF7F8FA, 0xD9DDE3),
 			"about" => (0x59A7F5, 0x2467C4),
 			_ => (0x8A8F98, 0x4A4E56)
@@ -74,6 +75,7 @@ internal static class AppArt
 		case "reg": Reg(dc); break;
 		case "pol": Pol(dc); break;
 		case "tsk": Clock(dc); break;
+		case "seek": Seek(dc); break;
 		case "app": App(dc); break;
 		case "about": About(dc); break;
 		default: Gears(dc); break;
@@ -235,6 +237,21 @@ internal static class AppArt
 		dc.DrawLine(hand, m, new Point(32.0, 21.5));
 		dc.DrawLine(hand, m, new Point(39.5, 36.2));
 		dc.DrawEllipse(Solid(0xC2410C), null, m, 2.2, 2.2);
+	}
+
+	// a sheet, and a lens over its foot
+	private static void Seek(DrawingContext dc)
+	{
+		dc.DrawRoundedRectangle(Solid(0x000000, 0x24), null, new Rect(15.0, 13.5, 26.0, 34.0), 3.0, 3.0);
+		dc.DrawRoundedRectangle(Fall(0xFFFFFF, 0xE8ECEA), null, new Rect(15.0, 12.0, 26.0, 34.0), 3.0, 3.0);
+		for (int i = 0; i < 4; i++)
+		{
+			dc.DrawRoundedRectangle(Solid(0x8FA39A, i == 0 ? (byte)0xFF : (byte)0x90), null, new Rect(20.0, 18.0 + i * 6.0, i == 0 ? 11.0 : 16.0, 2.6), 1.3, 1.3);
+		}
+		Point m = new Point(38.0, 37.0);
+		dc.DrawLine(new Pen(Solid(0x2A322E), 5.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, new Point(45.6, 44.6), new Point(51.2, 50.2));
+		dc.DrawEllipse(Solid(0xDDF1E8, 0xF0), new Pen(Solid(0x2A322E), 3.4), m, 9.6, 9.6);
+		dc.DrawGeometry(null, new Pen(Solid(0xFFFFFF), 2.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, Geometry.Parse("M32.6,36.2 A5.6,5.6 0 0 1 37.2,31.6"));
 	}
 
 	// two wheels that turn together

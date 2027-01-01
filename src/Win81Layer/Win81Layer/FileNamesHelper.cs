@@ -18,6 +18,8 @@ internal static class FileNamesHelper
 {
 	internal const string Switch = "--file-names";
 
+	internal static Action<string>? QaSaid;
+
 	internal static int Run(string[] args)
 	{
 		int at = Array.IndexOf(args, Switch);
@@ -41,8 +43,9 @@ internal static class FileNamesHelper
 		{
 			Stopwatch t = Stopwatch.StartNew();
 			string said;
-			try { said = Make(folder, char.ToUpperInvariant(letter)); }
+			try { said = Make(folder, letter); }
 			catch (Exception ex) { said = "error\t" + ex.GetType().Name + ": " + ex.Message; }
+			QaSaid?.Invoke($"{letter} {said.Replace('\t', ' ')} {t.ElapsedMilliseconds}");
 			byte[] line = Encoding.UTF8.GetBytes($"{letter}\t{said}\t{t.ElapsedMilliseconds}\n");
 			try { answer.Write(line); answer.Flush(); } catch (IOException) { }
 			GC.Collect();
@@ -51,8 +54,10 @@ internal static class FileNamesHelper
 		return 0;
 	}
 
-	private static string Make(string folder, char letter)
+	// asked: the drive; as a small letter when sizes and dates are wanted too (SeekFacts, for Find files).
+	private static string Make(string folder, char asked)
 	{
+		char letter = char.ToUpperInvariant(asked);
 		using SafeFileHandle volume = Volume.Open(letter);
 		if (volume.IsInvalid)
 		{
@@ -86,8 +91,17 @@ internal static class FileNamesHelper
 			return "error\tempty";
 		}
 		made.Place();
-		made.Write(folder, letter, j.Id, j.Next, 0);
-		return how + "\t" + made.Count;
+		int count = made.Count;
+		using (SeekFacts.Step facts = new SeekFacts.Step(folder, asked))
+		{
+			made.Write(folder, letter, j.Id, j.Next, 0);
+			made = null!;   // (as much memory as the names take: what follows needs some of its own)
+			string more = facts.After(folder, letter, volume, j.Id, j.First);
+			how += more.Length > 0 ? "\t" + count + "\t" + more : "\t" + count;
+		}
+		NamesFile.Clean(folder, letter);
+		SeekFacts.Clean(folder, letter);
+		return how;
 	}
 
 	private static unsafe void Merge(NamesFile old, Dictionary<uint, FileNames.Change> changes, NamesFile.Maker into)
