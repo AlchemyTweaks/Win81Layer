@@ -433,7 +433,8 @@ internal sealed partial class TskWindow : SvcTool
 		_tree.Chosen = delegate { if (_tree.Focused is TskFolders.Node n) { Into(n.Path); } };
 		FilesButton[] kinds =
 		{
-			new FilesButton(L, 0, "Services", "The services (Ctrl+1)", delegate { SvcWindow.Open(); }) { Height = 28.0, Focusable = true },
+			new FilesButton(L, 0, "Services", "The services (Ctrl+1)", delegate { SvcWindow.OpenPart(false); }) { Height = 28.0, Focusable = true },
+			new FilesButton(L, 0, "Drivers", "The drivers (Ctrl+2)", delegate { SvcWindow.OpenPart(true); }) { Height = 28.0, Focusable = true, Margin = new Thickness(2.0, 0.0, 0.0, 0.0) },
 			new FilesButton(L, 0, "Tasks", "The scheduled tasks", delegate { }) { Height = 28.0, Focusable = true, On = true, Margin = new Thickness(2.0, 0.0, 0.0, 0.0) }
 		};
 		StackPanel top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(Mac ? 8.0 : 6.0, Mac ? 0.0 : 8.0, 6.0, 8.0) };
@@ -509,7 +510,8 @@ internal sealed partial class TskWindow : SvcTool
 				_find.Text = "";
 				_list.Keys.Focus();
 				return true;
-			case Key.D1 or Key.NumPad1 when ctrl: SvcWindow.Open(); return true;
+			case Key.D1 or Key.NumPad1 when ctrl: SvcWindow.OpenPart(false); return true;
+			case Key.D2 or Key.NumPad2 when ctrl: SvcWindow.OpenPart(true); return true;
 			case Key.N when ctrl: NewOne(); return true;
 			case Key.E when ctrl: AskExport(); return true;
 			case Key.S when ctrl && shift: Run(); return true;

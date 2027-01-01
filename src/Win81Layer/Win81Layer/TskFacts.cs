@@ -579,13 +579,21 @@ internal sealed class TskReal : ITskHost
 		try
 		{
 			ITaskFolder root = Service().GetFolder("\\");
-			try
+			root.RegisterTask(path, xml, 2, null, null, logon, null);
+			if (guard != null)
 			{
-				root.RegisterTask(path, xml, 2, null, null, logon, guard);
-			}
-			catch (Exception ex) when (guard != null && ex is COMException or UnauthorizedAccessException or ArgumentException)
-			{
-				root.RegisterTask(path, xml, 2, null, null, logon, null);   // (without the rights it had, when they cannot be given again)
+				// who may use it: given again only when Windows did not give it the same by itself
+				try
+				{
+					if (root.GetTask(path).GetSecurityDescriptor(7) != guard)
+					{
+						root.RegisterTask(path, xml, 6, null, null, logon, guard);
+					}
+				}
+				catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or ArgumentException)
+				{
+					Logger.Log("Tasks: " + path + ": it is back without its own rights: " + ex.Message);
+				}
 			}
 			return null;
 		}

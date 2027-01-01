@@ -189,14 +189,22 @@ internal sealed class PolLocal : IPolicyStore
 		// (the object wants a thread of its own kind, and its registry hive goes with it)
 		Thread th = new Thread(() =>
 		{
-			try
+			for (int i = 0; ; i++)
 			{
-				answer = Written(patches, extensions);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Pol: write: " + ex);
-				answer = ex is COMException or UnauthorizedAccessException ? Words(ex.HResult) : ex.Message;
+				try
+				{
+					answer = Written(patches, extensions);
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("Pol: write: " + ex);
+					answer = ex is COMException or UnauthorizedAccessException ? Words(ex.HResult) : ex.Message;
+				}
+				if (answer != Busy || i == 12)
+				{
+					return;
+				}
+				Thread.Sleep(250);   // (Windows itself still reads what was written a moment ago)
 			}
 		}) { IsBackground = true, Name = "Policies" };
 		th.SetApartmentState(ApartmentState.STA);
@@ -205,10 +213,12 @@ internal sealed class PolLocal : IPolicyStore
 		return answer;
 	}
 
+	private const string Busy = "Another program is using the local policy just now. Try again in a moment.";
+
 	private static string Words(int hr) => unchecked((uint)hr) switch
 	{
 		0x80070005u => Refused,
-		0x80070020u or 0x80070021u => "Another program is using the local policy just now. Try again in a moment.",
+		0x80070020u or 0x80070021u => Busy,
 		0x80040154u => "This edition of Windows has no local group policy.",
 		_ => "Windows answered: " + (Marshal.GetExceptionForHR(hr)?.Message ?? "error 0x" + hr.ToString("x8"))
 	};

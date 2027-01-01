@@ -30,6 +30,8 @@ internal sealed partial class TskWindow
 
 	private string Drawn(Tsk r) => string.Join('|', r.Id, r.T.State, r.T.Result, r.T.Last.Ticks, r.T.Next.Ticks, r.Doing, In(r, G.Changed), r.T.Xml.Length);
 
+	private bool _unsaid;   // nothing was there to choose from yet
+
 	private void Choose()
 	{
 		List<Tsk> all = Picked();
@@ -41,7 +43,7 @@ internal sealed partial class TskWindow
 		(_runs, _asksRuns, _noLog, _shownFor, _page, _firstKey) = (null, false, false, all.Count == 1 ? all[0].Id : null, null, null);
 		if (all.Count == 0)
 		{
-			_drawn = null;
+			(_drawn, _unsaid) = (null, !_have);
 			Nobody(_have && _rows.Count > 0 ? "Choose a task to see what it does and when." : "");
 		}
 		else
@@ -68,7 +70,7 @@ internal sealed partial class TskWindow
 		List<Tsk> all = Picked();
 		if (all.Count == 0)
 		{
-			if (_shownFor != null || _drawn != null)
+			if (_shownFor != null || _drawn != null || _have && _unsaid)
 			{
 				Choose();
 			}

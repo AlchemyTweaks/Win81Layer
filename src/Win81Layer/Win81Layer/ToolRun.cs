@@ -18,7 +18,7 @@ internal static class ToolRun
 	internal static bool On { get; private set; }
 
 	// A process that changes nothing: a test, and not one of these.
-	internal static bool Testing => SettingsStore.ReadOnlyDiagnostics && !On;
+	internal static bool Testing => SettingsStore.ReadOnlyDiagnostics && !On && !VmDiagnostics.Running;
 
 	internal static bool CanRise => QaCanRise ?? (!On && !SettingsStore.ReadOnlyDiagnostics && !InteractiveProcessLauncher.Elevated);
 

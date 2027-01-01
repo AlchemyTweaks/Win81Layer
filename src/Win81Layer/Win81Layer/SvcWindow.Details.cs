@@ -38,6 +38,8 @@ internal sealed partial class SvcWindow
 	// What the page shows: when any of it is different it is made again.
 	private string Drawn(Svc r) => string.Join('|', r.S.State, r.S.Start, r.S.Pid, r.Exit, r.Doing, r.S.Accepts, In(r, G.Changed));
 
+	private bool _unsaid;   // nothing was there to choose from yet
+
 	private void Choose()
 	{
 		List<Svc> all = Picked();
@@ -52,6 +54,7 @@ internal sealed partial class SvcWindow
 			(_shownFor, _more, _page, _uses, _firstKey) = (null, null, null, null, null);
 			if (all.Count == 0)
 			{
+				_unsaid = !_have[_drivers ? 1 : 0];
 				Nobody(_have[_drivers ? 1 : 0] && _rows.Count > 0 ? "Choose a " + (_drivers ? "driver" : "service") + " to see what it does." : "");
 			}
 			else
@@ -111,7 +114,7 @@ internal sealed partial class SvcWindow
 		}
 		if (_shownFor == null || _all[_drivers ? 1 : 0].GetValueOrDefault(_shownFor) is not Svc r)
 		{
-			if (_shownFor != null)
+			if (_shownFor != null || _unsaid && _have[_drivers ? 1 : 0])
 			{
 				Choose();
 			}

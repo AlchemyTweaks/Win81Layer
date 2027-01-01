@@ -25,8 +25,134 @@ internal static class VmDiagnostics
 			return;
 		}
 		Running = true;
-		Policies(t);
-		Service(t);
+		if (t.More.Length == 0)
+		{
+			Policies(t);
+			Service(t);
+			return;
+		}
+		Services(t);
+		Tasks(t);
+	}
+
+	// The window of the services, with the ones of this machine.
+	private static void Services(AppsDiagnostics.Test t)
+	{
+		const string name = "Spooler";
+		SvcBook.QaFile = Path.Combine(t.Out, "failure.txt");
+		ServiceTable.QaJournal = Path.Combine(t.Out, "starts.txt");
+		SvcReal host = new SvcReal();
+		SvcWindow w = t.Show(new SvcWindow(name, StyleKind.Mac, false, host));
+		try
+		{
+			string Is() => Tool("sc.exe", "query " + name);
+			string Asked(SvcOrder order, string answer)
+			{
+				string before = w.QaCard;
+				w.Orders(order);
+				t.Until(() => w.QaCard.Length > 0 && w.QaCard != before);
+				string said = w.QaCard;
+				if (said.Contains("part of Windows") || said.Contains("needs"))
+				{
+					w.QaAnswer(answer);
+				}
+				return said;
+			}
+			t.Check("the service is shown", t.Until(() => w.QaShown == name && w.QaState(name) == "Running", 20000), w.QaState(name));
+			t.Save(t.Shot(w), "services");
+			string said = Asked(SvcOrder.Stop, "Stop");
+			t.Check("stopped", t.Until(() => w.QaState(name) == "Stopped", 40000) && Is().Contains("STOPPED"), said + " | " + w.QaCard);
+			w.Orders(SvcOrder.Start);
+			t.Check("started", t.Until(() => w.QaState(name) == "Running", 40000) && Is().Contains("RUNNING"), w.QaCard);
+			string pid = Tool("sc.exe", "queryex " + name);
+			said = Asked(SvcOrder.Restart, "Restart");
+			t.Check("started again", t.Until(() => w.QaCard.Contains("started again"), 40000) && Is().Contains("RUNNING") && Tool("sc.exe", "queryex " + name) != pid, said + " | " + w.QaCard);
+
+			string was = Tool("sc.exe", "qc " + name);
+			w.QaStarts(name, ServiceTable.Starts.ByHand);
+			if (t.Until(() => w.QaCard.Contains("part of Windows"), 1500))
+			{
+				w.QaAnswer("By hand");
+			}
+			t.Check("starts by hand", t.Until(() => Tool("sc.exe", "qc " + name).Contains("DEMAND_START"), 6000), w.QaCard);
+			t.Until(() => w.QaParts["Changed here"] == 1);
+			w.QaPutBack(name);
+			t.Check("and as before", t.Until(() => Tool("sc.exe", "qc " + name) == was, 6000), Tool("sc.exe", "qc " + name));
+
+			t.Until(() => w.QaParts["Changed here"] == 0);
+			string fails = Tool("sc.exe", "qfailure " + name);
+			SvcRecovery now = host.Recovery(name)!;
+			w.QaFails(name, now.With(2, SvcRecovery.Again, 30000));
+			t.Check("what happens on a failure", t.Until(() => Tool("sc.exe", "qfailure " + name) != fails, 6000), Tool("sc.exe", "qfailure " + name));
+			t.Until(() => w.QaParts["Changed here"] == 1);
+			w.QaPutBack(name);
+			t.Check("and as before, the failure", t.Until(() => Tool("sc.exe", "qfailure " + name) == fails, 6000) && host.Recovery(name)!.Line == now.Line, Tool("sc.exe", "qfailure " + name));
+			t.Check("nothing is left to remember", t.Until(() => w.QaParts["Changed here"] == 0), w.QaParts["Changed here"].ToString());
+		}
+		finally
+		{
+			w.Close();
+			(SvcBook.QaFile, ServiceTable.QaJournal) = (null, null);
+		}
+	}
+
+	// The window of the tasks: one of our own is made, run, switched, deleted and put back; one of Windows is switched off and on.
+	private static void Tasks(AppsDiagnostics.Test t)
+	{
+		const string one = "\\Alchemy test", defrag = @"\Microsoft\Windows\Defrag\ScheduledDefrag";
+		TskBook.QaFolder = Path.Combine(t.Out, "tasks");
+		TskWindow w = t.Show(new TskWindow(null, StyleKind.Mac, false, new TskReal()));
+		string Ask(string line) => Tool("schtasks.exe", line + " /tn \"" + one + "\"");
+		try
+		{
+			t.Check("the tasks are there", t.Until(() => w.QaNames.Contains(defrag), 20000), w.QaNames.Count + " tasks");
+			w.NewOne(new TskNew { Name = one.Substring(1), File = Path.Combine(Environment.SystemDirectory, "PING.EXE"), Arguments = "-n 4 127.0.0.1", When = TskNew.Once, At = DateTime.Today.AddDays(3.0).AddHours(9.0) });
+			w.Make();
+			t.Check("made", t.Until(() => w.QaShown == one, 8000) && Ask("/query").StartsWith("0", StringComparison.Ordinal), w.QaCard + " | " + Ask("/query"));
+			t.Save(t.Shot(w), "task");
+			w.Run();
+			bool runs = t.Until(() => w.QaOf(one).T.State == TskTask.Running, 6000);
+			t.Check("run, and its end is seen", runs && t.Until(() => w.QaOf(one).T.State == TskTask.Ready, 20000) && w.QaOf(one).T.Result == 0u, "ran " + runs + ", " + w.QaOf(one).T.Result + " | " + w.QaCard);
+			w.Run();
+			t.Until(() => w.QaOf(one).T.State == TskTask.Running, 6000);
+			w.Halt();
+			t.Check("stopped", t.Until(() => w.QaOf(one).T.State == TskTask.Ready && w.QaOf(one).Doing == null, 2500), w.QaCard);
+			w.Turn(false);
+			t.Check("switched off", t.Until(() => w.QaOf(one).State == "Off", 6000) && Ask("/query").Contains("Disabled"), w.QaCard);
+			w.PutBack(new List<TskWindow.Tsk> { w.QaOf(one) });
+			t.Check("and as before", t.Until(() => w.QaOf(one).State == "Ready", 6000) && Ask("/query").Contains("Ready"), w.QaCard);
+			string xml = Ask("/query /xml");
+			w.Delete();
+			t.Until(() => w.QaCard.Contains("can be put back"));
+			w.QaAnswer("Delete");
+			t.Check("deleted", t.Until(() => w.QaParts["Deleted here"] == 1, 6000) && !Ask("/query").StartsWith("0", StringComparison.Ordinal), w.QaCard);
+			w.To(TskWindow.G.Gone);
+			w.QaPick(one);
+			w.Restore(new List<TskWindow.Tsk> { w.QaOf(one) });
+			bool back = t.Until(() => w.QaParts["Deleted here"] == 0, 6000);
+			string again = Ask("/query /xml");
+			t.Check("put back, the same to the letter", back && again == xml, w.QaCard + (again == xml ? "" : " | " + xml + " | " + again));
+			w.To(TskWindow.G.All);
+
+			w.Reveal(defrag);
+			string was = Tool("schtasks.exe", "/query /xml /tn \"" + defrag + "\"");
+			w.Turn(false);
+			if (t.Until(() => w.QaCard.Length > 0 && w.QaOf(defrag).State != "Off", 1500))
+			{
+				t.Note("asked: " + w.QaCard);
+				w.QaAnswer("Switch off");
+			}
+			bool off = t.Until(() => w.QaOf(defrag).State == "Off", 6000);
+			w.PutBack(new List<TskWindow.Tsk> { w.QaOf(defrag) });
+			t.Check("one of Windows goes off and comes back", off && t.Until(() => w.QaOf(defrag).State == "Ready", 6000) && Tool("schtasks.exe", "/query /xml /tn \"" + defrag + "\"") == was, "off " + off + " | " + w.QaCard);
+			w.QaPick(one);
+		}
+		finally
+		{
+			t.Note("the one of the test: " + Ask("/delete /f"));
+			w.Close();
+			TskBook.QaFolder = null;
+		}
 	}
 
 	private static string Tool(string exe, string line, int ms = 120000)

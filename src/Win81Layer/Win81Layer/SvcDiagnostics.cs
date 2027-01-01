@@ -292,6 +292,7 @@ internal static class SvcDiagnostics
 		bool there = t.Until(() => w.QaNames.Count == 14);
 		t.Check("the list is there", there, w.QaNames.Count + " " + w.QaCount);
 		Dictionary<string, int> parts = w.QaParts;
+		t.Check("before one is chosen it says what to do", w.QaPage.Any(p => p.StartsWith("Choose a service", StringComparison.Ordinal)), string.Join(" | ", w.QaPage));
 		t.Check("the groups", parts["Running"] == 9 && parts["Failed"] == 1 && parts["Should be running"] == 2 && parts["Not of Windows"] == 5 && parts["Changed here"] == 0, string.Join(", ", parts.Select(p => p.Key + " " + p.Value)));
 		w.QaFind("fabrikam");
 		t.Check("found by name and maker", w.QaNames.Count == 3, string.Join(", ", w.QaNames));

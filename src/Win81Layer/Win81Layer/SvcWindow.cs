@@ -86,6 +86,13 @@ internal sealed partial class SvcWindow : SvcTool
 		}
 	}
 
+	// From the window of the tasks, whose tabs are the same three.
+	internal static void OpenPart(bool drivers)
+	{
+		Open();
+		All<SvcWindow>().FirstOrDefault(x => x.IsVisible)?.Show(drivers);
+	}
+
 	private readonly ISvcHost _host;
 
 	private readonly Dictionary<string, Svc>[] _all = { new Dictionary<string, Svc>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, Svc>(StringComparer.OrdinalIgnoreCase) };

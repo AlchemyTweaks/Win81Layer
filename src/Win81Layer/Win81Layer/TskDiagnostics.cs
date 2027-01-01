@@ -237,6 +237,7 @@ internal static class TskDiagnostics
 		TskWindow w = t.Show(new TskWindow(host: f), 1320.0, 800.0);
 		w.Live(false);
 		t.Check("the list is there", t.Until(() => w.QaNames.Count == 11), w.QaNames.Count.ToString());
+		t.Check("before one is chosen it says what to do", w.QaPage.Any(p => p.StartsWith("Choose a task", StringComparison.Ordinal)), string.Join(" | ", w.QaPage));
 		t.Check("the groups", w.QaParts["Running"] == 1 && w.QaParts["Off"] == 2 && w.QaParts["Failed"] == 1 && w.QaParts["Not of Windows"] == 5 && w.QaParts["With the PC or you"] == 4 && w.QaParts["Deleted here"] == 0, string.Join(", ", w.QaParts.Select(p => p.Key + " " + p.Value)));
 		t.Check("the folders", w.QaFolders.SequenceEqual(new[] { "All folders 11", " Not in a folder 2", " Fabrikam 3", " Microsoft 6" }), string.Join(" | ", w.QaFolders));
 		w.Into(@"\Fabrikam");
