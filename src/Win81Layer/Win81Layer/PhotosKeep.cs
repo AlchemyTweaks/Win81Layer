@@ -301,7 +301,8 @@ internal static class PhotosKeep
 	internal static bool Writes(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".png" or ".tif" or ".tiff" or ".bmp";
 
 	// A picture of its own: turned, cut out (what one sees, in the pixels of the file, before the quarter turns) and made smaller or larger.
-	internal static void Copy(string from, int page, string to, int quarters, Int32Rect? part, int w, int h, CancellationToken stop)
+	// lean: turned by so many degrees more to straighten it; the part is then one of what is left of it, after the quarter turns.
+	internal static void Copy(string from, int page, string to, int quarters, Int32Rect? part, int w, int h, CancellationToken stop, double lean = 0.0)
 	{
 		using FileStream s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20);
 		BitmapDecoder d = BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
@@ -321,12 +322,16 @@ internal static class PhotosKeep
 				{
 				}
 			}
-			seen = f.Make(f.W, f.H, part, stop, plain: colours != null).Picture;
+			seen = f.Make(f.W, f.H, lean == 0.0 ? part : null, stop, plain: colours != null).Picture;
 		}
 		stop.ThrowIfCancellationRequested();
 		if (quarters != 0)
 		{
 			seen = new TransformedBitmap(seen, new RotateTransform(quarters * 90.0));
+		}
+		if (lean != 0.0)
+		{
+			seen = Leaned(seen, lean, part, stop);
 		}
 		if (w > 0 && h > 0 && (w != seen.PixelWidth || h != seen.PixelHeight))
 		{
@@ -389,6 +394,64 @@ internal static class PhotosKeep
 				Away(half);
 			}
 			throw;
+		}
+	}
+
+	// How large what is left of a picture is when it has been straightened: the largest piece of its own shape without empty corners.
+	internal static (int W, int H) Left(int w, int h, double lean)
+	{
+		double k = PhotosStage.Cover(w, h, lean);
+		return (Math.Max(1, (int)(w / k + 1e-6)), Math.Max(1, (int)(h / k + 1e-6)));
+	}
+
+	// Turned by a few degrees around its middle, each dot made from the sixteen around the place it comes from.
+	internal static BitmapSource Leaned(BitmapSource b, double lean, Int32Rect? part, CancellationToken stop)
+	{
+		int w = b.PixelWidth, h = b.PixelHeight;
+		(int lw, int lh) = Left(w, h, lean);
+		Int32Rect r = part ?? new Int32Rect(0, 0, lw, lh);
+		bool through = b.Format != PixelFormats.Bgr32;
+		uint[] from = new uint[checked(w * h)], to = new uint[checked(r.Width * r.Height)];
+		(through ? new FormatConvertedBitmap(b, PixelFormats.Pbgra32, null, 0.0) : b).CopyPixels(from, w * 4, 0);
+		double a = lean * Math.PI / 180.0, c = Math.Cos(a), s = Math.Sin(a);
+		System.Threading.Tasks.Parallel.For(0, r.Height, new System.Threading.Tasks.ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, y =>
+		{
+			Span<float> kx = stackalloc float[4], ky = stackalloc float[4];
+			for (int x = 0; x < r.Width; x++)
+			{
+				double u = r.X + x + 0.5 - lw / 2.0, v = r.Y + y + 0.5 - lh / 2.0;
+				double px = w / 2.0 + c * u + s * v - 0.5, py = h / 2.0 - s * u + c * v - 0.5;
+				int ix = (int)Math.Floor(px), iy = (int)Math.Floor(py);
+				Weights(kx, (float)(px - ix));
+				Weights(ky, (float)(py - iy));
+				float cb = 0f, cg = 0f, cr = 0f, ca = 0f;
+				for (int j = 0; j < 4; j++)
+				{
+					int row = Math.Clamp(iy + j - 1, 0, h - 1) * w;
+					for (int i = 0; i < 4; i++)
+					{
+						uint p = from[row + Math.Clamp(ix + i - 1, 0, w - 1)];
+						float k = kx[i] * ky[j];
+						cb += k * (p & 255u);
+						cg += k * (p >> 8 & 255u);
+						cr += k * (p >> 16 & 255u);
+						ca += k * (p >> 24);
+					}
+				}
+				uint al = through ? (uint)Math.Clamp(ca + 0.5f, 0f, 255f) : 255u;
+				to[y * r.Width + x] = al << 24 | (uint)Math.Clamp(cr + 0.5f, 0f, al) << 16 | (uint)Math.Clamp(cg + 0.5f, 0f, al) << 8 | (uint)Math.Clamp(cb + 0.5f, 0f, al);
+			}
+		});
+		BitmapSource made = BitmapSource.Create(r.Width, r.Height, 96.0, 96.0, through ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, to, r.Width * 4);
+		made.Freeze();
+		return made;
+
+		static void Weights(Span<float> k, float t)
+		{
+			k[0] = ((-0.5f * t + 1.0f) * t - 0.5f) * t;
+			k[1] = (1.5f * t - 2.5f) * t * t + 1.0f;
+			k[2] = ((-1.5f * t + 2.0f) * t + 0.5f) * t;
+			k[3] = (0.5f * t - 0.5f) * t * t;
 		}
 	}
 

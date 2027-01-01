@@ -204,12 +204,16 @@ internal sealed class PhotosReader
 						Logger.Log("Photos: " + ex.Message);
 					}
 				}
+				bool tells = (sheet != null || trouble != null) && !j.Stop.IsCancellationRequested;
 				lock (_wanted)
 				{
 					_done++;
-					_wanted.Remove(j);
+					if (!tells)
+					{
+						_wanted.Remove(j);   // (one that is done stays until the window has it: asked for again on the way there, it would be read twice)
+					}
 				}
-				if ((sheet != null || trouble != null) && !j.Stop.IsCancellationRequested)
+				if (tells)
 				{
 					Tell(j, sheet, trouble);
 				}
@@ -227,6 +231,13 @@ internal sealed class PhotosReader
 		bool early = j.Early;
 		_ui.BeginInvoke(DispatcherPriority.Render, (Action)delegate
 		{
+			if (!early)
+			{
+				lock (_wanted)
+				{
+					_wanted.Remove(j);
+				}
+			}
 			if (!_gone && !j.Stop.IsCancellationRequested)
 			{
 				Early = early;

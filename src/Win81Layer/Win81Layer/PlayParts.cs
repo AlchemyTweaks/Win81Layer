@@ -8,331 +8,22 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
+using System.Windows.Threading;
 
 namespace Win81Layer;
 
-// A line with a knob: where in the film one is, or how loud it is.
-internal sealed class PlaySlider : FrameworkElement
-{
-	private readonly FilesLook _look;
-
-	private readonly Action<double, bool> _to;      // a place from 0 to 1; true while it is still being dragged
-
-	private readonly Func<double, string>? _says;   // what the small label above the pointer says
-
-	private readonly Spring _thick = new Spring(0.0, 0.22, 1.0, 0.01);
-
-	private double _at;
-
-	private bool _drags;
-
-	private Popup? _label;
-
-	private TextBlock? _words;
-
-	internal double Step = 0.02;
-
-	internal PlaySlider(FilesLook look, string name, Action<double, bool> to, Func<double, string>? says = null)
-	{
-		(_look, _to, _says) = (look, to, says);
-		Height = 28.0;
-		Focusable = false;
-		System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(this, true);
-		AutomationProperties.SetName(this, name);
-		IsEnabledChanged += delegate { InvalidateVisual(); };
-		Unloaded += delegate { Label(null); };
-	}
-
-	internal bool Drags => _drags;
-
-	// (what comes from the player is not shown while the user holds the knob)
-	internal double At
-	{
-		get => _at;
-		set
-		{
-			value = Math.Clamp(double.IsFinite(value) ? value : 0.0, 0.0, 1.0);
-			if (!_drags && Math.Abs(value - _at) * Math.Max(1.0, ActualWidth) >= 0.25 | value is 0.0 or 1.0 && value != _at)
-			{
-				_at = value;
-				InvalidateVisual();
-			}
-		}
-	}
-
-	private const double Edge = 7.0;
-
-	private double Long => Math.Max(1.0, ActualWidth - 2.0 * Edge);
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double mid = Math.Round(ActualHeight / 2.0), t = _thick.Value, high = (_look.Kind == StyleKind.Windows81 ? 4.0 : 3.0) + 2.0 * t, x = Edge + Long * _at, r = _look.Kind == StyleKind.Windows81 ? 0.0 : high / 2.0;
-		dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-		dc.PushOpacity(IsEnabled ? 1.0 : 0.4);
-		dc.DrawRoundedRectangle(_look.Dark ? DarkLine : LightLine, null, new Rect(Edge, mid - high / 2.0, Long, high), r, r);
-		if (x > Edge)
-		{
-			dc.DrawRoundedRectangle(_look.Accent, null, new Rect(Edge, mid - high / 2.0, x - Edge, high), r, r);
-		}
-		if (IsEnabled)
-		{
-			if (_look.Kind == StyleKind.Windows81)
-			{
-				dc.DrawRectangle(_look.Ink, null, new Rect(Math.Round(x - 4.0), mid - 7.0, 8.0, 14.0));
-			}
-			else
-			{
-				double knob = 5.0 + 1.5 * t;
-				dc.DrawEllipse(_look.Dark ? Brushes.White : _look.Kind == StyleKind.Mac ? Brushes.White : _look.Accent, _look.Dark ? null : KnobEdge, new Point(x, mid), knob, knob);
-			}
-		}
-		dc.Pop();
-	}
-
-	private static readonly Brush DarkLine = Frozen(0x40FFFFFF), LightLine = Frozen(0x30000000);
-
-	private static readonly Pen KnobEdge = FrozenPen();
-
-	private static Brush Frozen(uint c)
-	{
-		SolidColorBrush b = new SolidColorBrush(Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c));
-		b.Freeze();
-		return b;
-	}
-
-	private static Pen FrozenPen()
-	{
-		Pen p = new Pen(Frozen(0x50000000), 1.0);
-		p.Freeze();
-		return p;
-	}
-
-	private double Place(MouseEventArgs e) => Math.Clamp((e.GetPosition(this).X - Edge) / Long, 0.0, 1.0);
-
-	private void Thick(bool on)
-	{
-		_thick.Target = on ? 1.0 : 0.0;
-		if (!Motion.Enabled)
-		{
-			_thick.Jump(_thick.Target);
-			InvalidateVisual();
-			return;
-		}
-		Frames.Run(Moves);
-	}
-
-	private bool Moves(double dt)
-	{
-		bool more = _thick.Step(dt) && IsVisible;
-		InvalidateVisual();
-		return more;
-	}
-
-	protected override void OnMouseEnter(MouseEventArgs e)
-	{
-		base.OnMouseEnter(e);
-		Thick(true);
-	}
-
-	protected override void OnMouseLeave(MouseEventArgs e)
-	{
-		base.OnMouseLeave(e);
-		if (!_drags)
-		{
-			Thick(false);
-			Label(null);
-		}
-	}
-
-	protected override void OnMouseMove(MouseEventArgs e)
-	{
-		base.OnMouseMove(e);
-		double p = Place(e);
-		if (_drags && p != _at)
-		{
-			_at = p;
-			InvalidateVisual();
-			_to(p, true);
-		}
-		Label(p);
-	}
-
-	protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-	{
-		base.OnMouseLeftButtonDown(e);
-		e.Handled = true;
-		if (CaptureMouse())
-		{
-			_drags = true;
-			_at = Place(e);
-			InvalidateVisual();
-			_to(_at, true);
-		}
-	}
-
-	protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-	{
-		base.OnMouseLeftButtonUp(e);
-		if (_drags)
-		{
-			e.Handled = true;
-			ReleaseMouseCapture();
-		}
-	}
-
-	protected override void OnLostMouseCapture(MouseEventArgs e)
-	{
-		base.OnLostMouseCapture(e);
-		if (_drags)
-		{
-			_drags = false;
-			_to(_at, false);
-			if (!IsMouseOver)
-			{
-				Thick(false);
-				Label(null);
-			}
-		}
-	}
-
-	protected override void OnMouseWheel(MouseWheelEventArgs e)
-	{
-		base.OnMouseWheel(e);
-		e.Handled = true;
-		Set(_at + (e.Delta > 0 ? Step : -Step));
-	}
-
-	internal void Set(double to)
-	{
-		if (IsEnabled)
-		{
-			_at = Math.Clamp(to, 0.0, 1.0);
-			InvalidateVisual();
-			_to(_at, false);
-		}
-	}
-
-	private void Label(double? at)
-	{
-		if (_says == null || at == null || !IsEnabled)
-		{
-			if (_label != null)
-			{
-				_label.IsOpen = false;
-			}
-			return;
-		}
-		if (_label == null)
-		{
-			_words = new TextBlock { FontFamily = _look.Face.FontFamily, FontSize = 12.0, Foreground = _look.Ink };
-			TextOptions.SetTextFormattingMode(_words, TextFormattingMode.Display);
-			_label = new Popup { PlacementTarget = this, Placement = PlacementMode.Relative, AllowsTransparency = true, IsHitTestVisible = false, Focusable = false, Child = new Border { Background = _look.Pal.Card, BorderBrush = _look.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(_look.Kind switch { StyleKind.Mac => 7.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 2.0, _ => 0.0 }), Padding = new Thickness(8.0, 3.0, 8.0, 4.0), Child = _words } };
-		}
-		_words!.Text = _says(at.Value);
-		_label.Child.Measure(new Size(300.0, 100.0));
-		(_label.HorizontalOffset, _label.VerticalOffset) = (Edge + Long * at.Value - _label.Child.DesiredSize.Width / 2.0, -_label.Child.DesiredSize.Height - 4.0);
-		_label.IsOpen = true;
-	}
-
-	protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
-
-	private sealed class Peer : FrameworkElementAutomationPeer, IRangeValueProvider
-	{
-		private readonly PlaySlider _s;
-
-		internal Peer(PlaySlider s) : base(s) => _s = s;
-
-		protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
-
-		public override object? GetPattern(PatternInterface p) => p == PatternInterface.RangeValue ? this : base.GetPattern(p);
-
-		public bool IsReadOnly => !_s.IsEnabled;
-
-		public double LargeChange => 10.0;
-
-		public double SmallChange => 1.0;
-
-		public double Maximum => 100.0;
-
-		public double Minimum => 0.0;
-
-		public double Value => _s._at * 100.0;
-
-		public void SetValue(double value) => _s.Set(value / 100.0);
-	}
-}
-
-// The thin bar with what one needs while something plays. There are two: one in the window and one over a film that fills the screen.
-internal sealed class PlayBar : Grid
-{
-	internal const double High = 52.0;
-
-	internal readonly FilesButton Back, Play, On, Speed, Loud, Full;
-
-	internal readonly PlaySlider Time, Volume;
-
-	internal readonly TextBlock Now, Whole;
-
-	internal PlayBar(FilesLook l, PlayWindow w, bool over)
-	{
-		Height = High;
-		FilesButton Act(int sign, string word, string name, Action act, bool menu = false) => new FilesButton(l, sign, word, name, act, menu) { Height = 32.0, VerticalAlignment = VerticalAlignment.Center };
-		TextBlock Text(string name)
-		{
-			TextBlock t = new TextBlock { FontFamily = l.Face.FontFamily, FontSize = 12.5, Foreground = l.Ink2, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, MinWidth = 42.0 };
-			AutomationProperties.SetName(t, name);
-			return t;
-		}
-		Back = Act(0xE892, "", "Previous (Page Up)", () => w.Go(-1, asked: true));
-		Play = Act(0xE768, "", "Play (Space)", w.PlayPause);
-		On = Act(0xE893, "", "Next (Page Down)", () => w.Go(1, asked: true));
-		Play.SignSize = 20.0;
-		Play.Width = 40.0;
-		Play.Height = 36.0;
-		Now = Text("Time");
-		Whole = Text("Length");
-		Time = new PlaySlider(l, "Place", w.Drag, w.Says);
-		Speed = Act(0, "1\u00d7", "Speed", delegate { w.Speeds(Speed!); });
-		Speed.Width = 46.0;
-		Loud = Act(0xE767, "", "Sound off (M)", w.Mute);
-		Volume = new PlaySlider(l, "Volume", (v, _) => w.SetVolume(v)) { Width = 92.0, Step = 0.05 };
-		Full = over ? Act(0xE73F, "", "Leave full screen (Esc)", w.Full) : Act(0xE740, "", "Full screen (F)", w.Full);
-		UIElement[] all = { Back, Play, On, Now, Time, Whole, Speed, Loud, Volume, Full };
-		Time.Margin = new Thickness(4.0, 0.0, 4.0, 0.0);
-		Now.Margin = new Thickness(8.0, 0.0, 0.0, 1.0);
-		Whole.Margin = new Thickness(0.0, 0.0, 8.0, 1.0);
-		for (int i = 0; i < all.Length; i++)
-		{
-			ColumnDefinitions.Add(new ColumnDefinition { Width = i == 4 ? new GridLength(1.0, GridUnitType.Star) : GridLength.Auto });
-			SetColumn(all[i], i);
-			Children.Add(all[i]);
-		}
-	}
-
-	// In a narrow window what matters least goes first.
-	protected override Size MeasureOverride(Size room)
-	{
-		double w = room.Width;
-		Volume.Visibility = w > 560.0 ? Visibility.Visible : Visibility.Collapsed;
-		Speed.Visibility = w > 460.0 ? Visibility.Visible : Visibility.Collapsed;
-		Whole.Visibility = w > 380.0 ? Visibility.Visible : Visibility.Collapsed;
-		return base.MeasureOverride(room);
-	}
-}
-
-// What is to be played, one under the other. Only the lines one sees are drawn.
+// What is to be played, one under the other: a number, the name, and a small moving sign at the one that plays. Only the lines one
+// sees are drawn.
 internal sealed class PlayRows : FrameworkElement
 {
-	internal const double RowH = 34.0;
+	internal const double RowH = 36.0;
 
-	private readonly FilesLook _look;
+	private readonly PhotosGlass _g;
 
 	private readonly Action<int> _play;
 
@@ -346,14 +37,44 @@ internal sealed class PlayRows : FrameworkElement
 
 	private readonly Dictionary<string, OneLine> _drawn = new Dictionary<string, OneLine>();
 
-	internal PlayRows(FilesLook look, Action<int> play, Action<int> outOf)
+	private readonly DrawingVisual _sign = new DrawingVisual();
+
+	private readonly DispatcherTimer _beats;
+
+	private bool _plays, _held;
+
+	internal PlayRows(PhotosGlass g, Action<int> play, Action<int> outOf)
 	{
-		(_look, _play, _out) = (look, play, outOf);
+		(_g, _play, _out) = (g, play, outOf);
 		Focusable = true;
 		FocusVisualStyle = null;
 		ClipToBounds = true;
 		AutomationProperties.SetName(this, "List");
+		WindowChrome.SetIsHitTestVisibleInChrome(this, true);
+		AddVisualChild(_sign);
+		_beats = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(180.0) };
+		_beats.Tick += delegate { Beat(); };
+		IsVisibleChanged += delegate { Beats(); };
+		Unloaded += delegate { _beats.Stop(); };
 	}
+
+	protected override int VisualChildrenCount => 1;
+
+	protected override Visual GetVisualChild(int i) => _sign;
+
+	// Over a film the list lies in a window that never gets the keyboard; the keys are given to it instead.
+	internal bool Held
+	{
+		get => _held;
+		set
+		{
+			_held = value;
+			_picked = Math.Max(0, _now);
+			InvalidateVisual();
+		}
+	}
+
+	private bool Keys => _held || IsKeyboardFocused;
 
 	internal void Takes(IReadOnlyList<string> all, int now)
 	{
@@ -378,6 +99,52 @@ internal sealed class PlayRows : FrameworkElement
 		}
 		InvalidateVisual();
 	}
+
+	// ----- the sign: three bars that go up and down while it plays, and are never drawn while nobody sees them
+
+	internal void Plays(bool on)
+	{
+		if (_plays != on)
+		{
+			_plays = on;
+			Beats();
+			Beat();
+		}
+	}
+
+	private bool NowSeen => _now >= 0 && (_now + 1) * RowH > _at.Value && _now * RowH < _at.Value + ActualHeight;
+
+	private void Beats()
+	{
+		bool on = _plays && IsVisible && Motion.Enabled && NowSeen && Window.GetWindow(this) is { } w && (w.Owner ?? w).WindowState != WindowState.Minimized;
+		if (on != _beats.IsEnabled)
+		{
+			_beats.IsEnabled = on;
+		}
+	}
+
+	internal void Woken() => Beats();
+
+	internal bool QaBeats => _beats.IsEnabled;
+
+	private void Beat()
+	{
+		using DrawingContext dc = _sign.RenderOpen();
+		if (!NowSeen)
+		{
+			return;
+		}
+		double y = Math.Round(_now * RowH - _at.Value + RowH / 2.0) + 6.0, t = Environment.TickCount64 / 1000.0;
+		for (int i = 0; i < 3; i++)
+		{
+			double up = !_plays ? 0.22 : !Motion.Enabled ? 0.45 + 0.25 * (i % 2) : 0.58 + 0.24 * Math.Sin(t * (4.1 + 1.3 * i) + i * 2.1) + 0.18 * Math.Sin(t * (6.9 - 1.6 * i) + i);
+			double high = Math.Max(2.0, 12.0 * Math.Clamp(up, 0.1, 1.0));
+			double r = _g.Kind == StyleKind.Windows81 ? 0.0 : 1.25;
+			dc.DrawRoundedRectangle(_g.Dark ? _g.Ink : _g.Accent, null, new Rect(Left + 16.0 + i * 4.0, y - high, 2.5, high), r, r);
+		}
+	}
+
+	private const double Left = 6.0, NameAt = 44.0;
 
 	private double Most => Math.Max(0.0, _all.Count * RowH - ActualHeight);
 
@@ -422,31 +189,35 @@ internal sealed class PlayRows : FrameworkElement
 	protected override void OnRender(DrawingContext dc)
 	{
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-		double top = Math.Round(_at.Value), dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip, edge = _look.Kind == StyleKind.Mac ? 6.0 : _look.Kind == StyleKind.Windows11 ? 4.0 : 0.0, round = _look.Kind switch { StyleKind.Mac => 7.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 2.0, _ => 0.0 };
+		double top = Math.Round(_at.Value), dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip, edge = _g.Kind is StyleKind.Mac or StyleKind.Windows11 ? Left : 0.0, round = _g.Kind switch { StyleKind.Mac => 9.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 2.0, _ => 0.0 };
 		if (_drawn.Count > 400)
 		{
 			_drawn.Clear();
 		}
+		OneLine Line(string key, string text, Typeface face, double size, Brush ink, double room = 0.0) => _drawn.TryGetValue(key, out OneLine? had) ? had : _drawn[key] = new OneLine(text, face, size, ink, dpi, room);
+		bool keys = Keys;
 		for (int i = Math.Max(0, (int)(top / RowH)); i < _all.Count && i * RowH < top + ActualHeight; i++)
 		{
 			Rect at = new Rect(edge, i * RowH - top + 1.0, Math.Max(0.0, ActualWidth - 2.0 * edge), RowH - 2.0);
-			if (i == _now || i == _over || i == _picked && IsKeyboardFocused)
+			if (i == _now || i == _over || i == _picked && keys)
 			{
-				dc.DrawRoundedRectangle(i == _now ? _look.Picked : _look.Row, null, at, round, round);
+				dc.DrawRoundedRectangle(i == _now ? _g.Down : _g.Hover, i == _picked && keys ? _g.Edge : null, at, round, round);
 			}
-			string name = _all[i];
-			Brush ink = i == _now ? _look.PickedInk : _look.Ink;
-			if (!_drawn.TryGetValue(i + name, out OneLine? line))
+			OneLine line = Line(i + _all[i], _all[i], i == _now ? _g.Strong : _g.Face, 13.0, _g.Ink, Math.Max(20.0, ActualWidth - NameAt - 18.0));
+			line.Draw(dc, NameAt, Math.Round(at.Y + (at.Height - line.Height) / 2.0));
+			if (i != _now)
 			{
-				_drawn[i + name] = line = new OneLine(name, _look.Face, 13.0, ink, dpi, Math.Max(20.0, ActualWidth - 28.0));
+				OneLine n = i == _over ? Line("play", "\uE768", _g.Signs, 11.0, _g.Ink) : Line("n" + i, (i + 1).ToString(CultureInfo.CurrentCulture), _g.Face, 12.0, _g.Ink2);
+				n.Draw(dc, i == _over ? Left + 16.0 : Math.Round(Left + 27.0 - n.Width), Math.Round(at.Y + (at.Height - n.Height) / 2.0) + (i == _over ? 0.0 : 1.0));   // (on the line of the name)
 			}
-			line.Draw(dc, 14.0, Math.Round(at.Y + (at.Height - line.Height) / 2.0));
 		}
 		if (Most > 0.0)
 		{
 			double h = Math.Max(24.0, ActualHeight * ActualHeight / (_all.Count * RowH));
-			dc.DrawRoundedRectangle(_look.Pal.ScrollThumb, null, new Rect(ActualWidth - 5.0, top / Most * (ActualHeight - h - 4.0) + 2.0, 3.0, h), 1.5, 1.5);
+			dc.DrawRoundedRectangle(_g.Track, null, new Rect(ActualWidth - 5.0, top / Most * (ActualHeight - h - 4.0) + 2.0, 3.0, h), 1.5, 1.5);
 		}
+		Beat();
+		Beats();
 	}
 
 	private int At(Point p) => (int)Math.Floor((p.Y + Math.Round(_at.Value)) / RowH) is int i && i >= 0 && i < _all.Count && p.Y >= 0.0 ? i : -1;
@@ -493,7 +264,7 @@ internal sealed class PlayRows : FrameworkElement
 	// Asked by the window before its own keys.
 	internal bool Pressed(Key key)
 	{
-		if (!IsKeyboardFocused || _all.Count == 0)
+		if (!Keys || _all.Count == 0)
 		{
 			return false;
 		}
@@ -581,6 +352,8 @@ internal sealed class PlayFacts
 
 	internal byte[]? Picture;
 
+	internal uint[]? Tones;      // for the ground behind it
+
 	internal ImageSource? Shown;
 
 	internal static readonly HashSet<string> Films = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".m2ts", ".mts", ".ts", ".3gp", ".3g2", ".asf", ".flv", ".vob", ".ogv", ".divx" };
@@ -624,6 +397,7 @@ internal sealed class PlayFacts
 				b.EndInit();
 				b.Freeze();
 				f.Shown = b;
+				f.Tones = PhotosGround.Of(b);
 			}
 			catch (Exception ex)
 			{

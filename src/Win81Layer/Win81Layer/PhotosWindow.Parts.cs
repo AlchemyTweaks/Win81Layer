@@ -21,17 +21,36 @@ namespace Win81Layer;
 // What one sees around the picture.
 internal sealed partial class PhotosWindow
 {
-	private const double DetailsWide = 272.0;
+	private const double DetailsWide = 264.0, Gap12 = 12.0, BarFoot = 52.0;
 
-	private double StripHigh => PhotosStrip.High + (Mac ? 8.0 : 1.0);
+	// Panes that float over the ground, or panes that are docked to the edges (Windows 8.1 and 7).
+	private bool Floats => Kind is StyleKind.Mac or StyleKind.Windows11;
+
+	private double StripHigh => PhotosStrip.High + (Floats ? 2.0 + Gap12 : 1.0);
+
+	private double DetailsTake => DetailsWide + (Floats ? Gap12 : 0.0);
 
 	private Grid? _view, _viewAt;       // the picture and what lies over it; where it is when the window is not full screen
+
+	private PhotosGround? _ground;
+
+	private PhotosGlass _glass = null!, _black = null!;
 
 	private PhotosFlip? _back, _on;
 
 	private PhotosStrip? _strip;
 
-	private Border? _troubleCard, _noteCard;
+	private Border? _troubleCard, _noteCard, _veil, _fullBar, _saysAt;
+
+	private PhotosRise? _fullRise, _noteRise;
+
+	private PhotosKey? _showKey;
+
+	private PhotosKey[] _balls = Array.Empty<PhotosKey>();   // the three in the foot of Windows 7
+
+	private TextBlock? _fullAt;
+
+	private UIElement? _zoomKeys;
 
 	private TextBlock? _troubleText;
 
@@ -43,18 +62,88 @@ internal sealed partial class PhotosWindow
 
 	private string? _trouble;
 
+	// What of the stage belongs to other things: the whole picture has the rest, with the same gap on all sides.
+	private Thickness Edges()
+	{
+		if (_full.On)
+		{
+			return default;
+		}
+		double top = Gap12 + (Mac ? 42.0 : 0.0), right = Gap12, bottom = Gap12 + (Kind == StyleKind.Windows7 ? BarFoot : 0.0);
+		if (_crop != null)
+		{
+			return new Thickness(Gap12 + 14.0, top + 8.0, Gap12 + 14.0, _cropHigh + 2.0 * Gap12 + 8.0);
+		}
+		return new Thickness(Gap12, top, right + (_details ? DetailsTake : 0.0), bottom + (_strips ? StripHigh : 0.0));
+	}
+
+	// The room has changed: the picture goes to its new place, and what floats over it keeps its distance.
+	private void Lays(bool atOnce = false)
+	{
+		Thickness e = Edges();
+		_stage.Corner = _full.On || L.Pal.HighContrast ? 0.0 : Kind switch { StyleKind.Mac => 12.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 };
+		_stage.Edges(e, atOnce);
+		if (_back == null)
+		{
+			return;
+		}
+		double side = _full.On ? 24.0 : Gap12;
+		Sides();
+		if (_foot != null)
+		{
+			_foot.Visibility = _crop != null ? Visibility.Hidden : Visibility.Visible;
+		}
+		_noteCard!.Margin = new Thickness(e.Left + side, 0.0, e.Right + side, (_full.On ? 84.0 : e.Bottom) + Gap12);
+		_troubleCard!.Margin = e;
+		if (_saysAt != null)
+		{
+			_saysAt.Margin = new Thickness(16.0, 0.0, 16.0, _full.On ? 92.0 : e.Bottom + Gap12);
+		}
+		if (_stripAt is FrameworkElement s)
+		{
+			s.Margin = Floats ? new Thickness(Gap12, 0.0, e.Right, Gap12) : new Thickness(0.0, 0.0, _details ? DetailsWide : 0.0, Kind == StyleKind.Windows7 ? BarFoot : 0.0);
+		}
+	}
+
+	// The arrows stand as far from the edge of the window as the picture's gap is wide twice; where the picture's own edge would
+	// run through them they stand on the picture or, if there is room enough, beside it.
+	private void Sides()
+	{
+		if (_back == null || _back.QaSeen || _on!.QaSeen && _stage.Moving)
+		{
+			return;   // (they do not move under the pointer)
+		}
+		Thickness e = _stage.Edge;
+		double least = _full.On ? 24.0 : Gap12, side = least;
+		if (_stage.Sheet != null && _stage.Lies is { IsEmpty: false } l)
+		{
+			double gap = l.Left - e.Left;
+			side = gap <= 0.5 || gap >= least + PhotosFlip.Wide + 4.0 ? least : gap + (_full.On ? 24.0 : Gap12);
+		}
+		side = Math.Round(Math.Min(side, Math.Max(least, (_stage.ActualWidth - e.Left - e.Right) / 2.0 - PhotosFlip.Wide - 4.0)));
+		(Thickness a, Thickness b) = (new Thickness(e.Left + side, e.Top, 0.0, e.Bottom), new Thickness(0.0, e.Top, e.Right + side, e.Bottom));
+		if (_back.Margin != a || _on!.Margin != b)
+		{
+			(_back.Margin, _on!.Margin) = (a, b);
+		}
+	}
+
+	private Border? _foot;
+
 	protected override void Fill()
 	{
 		_strip?.Close();
-		_strip = null;
+		(_strip, _stripAt, _detailsAt, _detailRows) = (null, null, null, null);
 		if (_crop != null)
 		{
 			EndCrop();
 		}
 		Loose(_stage);
+		(_glass, _black) = (new PhotosGlass(L), new PhotosGlass(L, dark: true));
 		_stage.PageDark = L.Dark || _full.On;
 		_stage.PlateLight = Solid(0xF4F4F2);
 		_stage.PlateDark = Solid(0x2B2A29);
+		_stage.Manner(Mac);
 
 		// ----- the bar
 		FilesButton less = Act(0xE71F, "", "Smaller (Ctrl -)", () => _stage.By(0.8), () => _stage.Sheet != null);
@@ -62,22 +151,49 @@ internal sealed partial class PhotosWindow
 		_percent = Act(0, "100%", "Whole picture or its own size (Ctrl 0, Ctrl 1)", () => _stage.Toggle(new Point(_stage.ActualWidth / 2.0, _stage.ActualHeight / 2.0)), () => _stage.Sheet != null);
 		_percent.Width = 56.0;
 		FilesButton turn = Act(0xE7AD, "", "Turn to the right (R)\nTo the left: Shift + R", () => Rotate(1), () => _stage.Sheet != null);
-		FilesButton crop = Act(0xE7A8, "", "Crop and resize (C)", Crop, () => _stage.Sheet != null, () => _crop != null);
+		FilesButton crop = Act(0xE7A8, "", "Crop, straighten and resize (C)", Crop, () => _stage.Sheet != null, () => _crop != null);
 		FilesButton delete = Act(0xE74D, "", "Delete (Del)", Delete, () => _at >= 0);
 		FilesButton info = Act(0xE946, "", "Details (I)", Details, null, () => _details);
 		FilesButton menu = ActMenu(0xE712, "", "More", More);
 		_save = Act(0xE74E, "Save", "Save the turned picture (Ctrl S)", Save, () => CanSave, () => CanSave);
 		_save.Visibility = Visibility.Collapsed;
 		_save.Margin = new Thickness(0.0, 0.0, Mac ? 6.0 : 8.0, 0.0);
-		UIElement zoom = Group(less, _percent, more), edit = Group(turn, crop, delete), rest = Group(info, menu);
+		UIElement zoom = _zoomKeys = Group(less, _percent, more), rest = Group(info, menu);
+		_foot = null;
+		_balls = Array.Empty<PhotosKey>();
 		Tools.Children.Add(_save);
-		if (Kind is StyleKind.Windows81 or StyleKind.Windows7)
+		if (Kind == StyleKind.Windows7)
+		{
+			// as its own viewer had them: the large round one in the middle of the foot, everything one does to a picture beside it
+			Lead.Children.Add(crop);
+			Tools.Children.Add(rest);
+			FilesButton left = Act(0xE7A7, "", "Turn to the left (Shift + R)", () => Rotate(-1), () => _stage.Sheet != null);
+			turn.Shows(0xE7A6, "");
+			turn.Named("Turn to the right (R)");
+			PhotosKey Ball(int sign, string name, Action act, double size, double high) => new PhotosKey(_glass, sign, "", name, act, size) { Size = high, Ball = true, IsEnabled = false, Margin = new Thickness(4.0, 0.0, 4.0, 0.0) };
+			_balls = new[] { Ball(0xF8AC, "Previous (Left)", () => Go(-1), 30.0, 12.0), Ball(0xF5B0, "Slide show (F5)", Show_, 42.0, 17.0), Ball(0xF8AD, "Next (Right)", () => Go(1), 30.0, 12.0) };
+			Grid parts = new Grid();
+			parts.ColumnDefinitions.Add(new ColumnDefinition());
+			parts.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			parts.ColumnDefinitions.Add(new ColumnDefinition());
+			StackPanel turns = Row(left, turn, Gap(), delete), goes = Row(_balls);
+			((FrameworkElement)zoom).HorizontalAlignment = HorizontalAlignment.Right;
+			((FrameworkElement)zoom).Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
+			turns.Margin = new Thickness(12.0, 0.0, 0.0, 0.0);
+			Grid.SetColumn(goes, 1);
+			Grid.SetColumn(turns, 2);
+			parts.Children.Add(zoom);
+			parts.Children.Add(goes);
+			parts.Children.Add(turns);
+			_foot = new Border { Height = BarFoot, VerticalAlignment = VerticalAlignment.Bottom, Background = L.Glass ? _glass.Body : L.Bar, BorderBrush = L.FieldEdge, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Child = parts };
+		}
+		else if (Kind == StyleKind.Windows81)
 		{
 			FilesButton back = Act(0xE76B, "", "Previous (Left)", () => Go(-1), () => _all.Count > 1), on = Act(0xE76C, "", "Next (Right)", () => Go(1), () => _all.Count > 1);
 			Lead.Children.Add(back);
 			Lead.Children.Add(on);
 			Lead.Children.Add(Gap());
-			Lead.Children.Add(edit);
+			Lead.Children.Add(Group(turn, crop, delete));
 			Tools.Children.Add(zoom);
 			Tools.Children.Add(Gap());
 			Tools.Children.Add(rest);
@@ -85,27 +201,30 @@ internal sealed partial class PhotosWindow
 		else
 		{
 			Tools.Children.Add(zoom);
-			if (!Mac)
-			{
-				Tools.Children.Add(Gap());
-			}
-			Tools.Children.Add(edit);
-			if (!Mac)
-			{
-				Tools.Children.Add(Gap());
-			}
+			Tools.Children.Add(Group(turn, crop, delete));
 			Tools.Children.Add(rest);
+			if (!Mac)
+			{
+				foreach (UIElement g in new[] { zoom, Tools.Children[2] })
+				{
+					((FrameworkElement)g).Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
+				}
+			}
 		}
 
 		// ----- the picture and what lies over it
-		_back = new PhotosFlip(L, 0xE76B, "Previous", () => Go(-1)) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20.0, 0.0, 0.0, 0.0) };
-		_on = new PhotosFlip(L, 0xE76C, "Next", () => Go(1)) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 20.0, 0.0) };
+		_back = new PhotosFlip(_glass, -1, "Previous", () => Go(-1)) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+		_on = new PhotosFlip(_glass, 1, "Next", () => Go(1)) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
 		_view = new Grid { Background = Brushes.Transparent, ClipToBounds = true };
 		_view.Children.Add(_stage);
 		_view.Children.Add(_back);
 		_view.Children.Add(_on);
 		_view.Children.Add(_troubleCard = TroubleCard());
-		_view.Children.Add(_noteCard = new Border { Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(16.0), Padding = new Thickness(16.0, 7.0, 8.0, 7.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 12.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 }) });
+		_noteCard = _glass.Pane(null, new Thickness(18.0, 5.0, 6.0, 5.0), 20.0);
+		(_noteCard.Visibility, _noteCard.VerticalAlignment, _noteCard.HorizontalAlignment) = (Visibility.Collapsed, VerticalAlignment.Bottom, HorizontalAlignment.Center);
+		_noteRise = new PhotosRise(_noteCard, 0.0, 14.0);
+		_view.Children.Add(_noteCard);
+		_view.Children.Add(FullBar());
 		_view.PreviewMouseMove += Over_;
 		_view.MouseLeave += delegate
 		{
@@ -126,11 +245,27 @@ internal sealed partial class PhotosWindow
 		};
 		_viewAt = new Grid();
 
-		Host.ColumnDefinitions.Add(new ColumnDefinition());
-		Host.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Host.RowDefinitions.Add(new RowDefinition());
-		Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		_ground = new PhotosGround(L.Dark, flat: Kind == StyleKind.Windows81, L.Pal.HighContrast || L.Pal.Rest ? 0.0 : (L.Dark ? 0.42 : 0.50) * (Kind == StyleKind.Windows7 ? 0.8 : 1.0));
+		_ground.Takes(_stage.Sheet?.Tones, atOnce: true);
+		Host.Children.Add(_ground);
 		Host.Children.Add(_viewAt);
+		_veil = null;
+		if (Mac && !L.Pal.HighContrast)
+		{
+			// where a large picture lies below the bar, the bar's signs stay as easy to read as before
+			Color c = L.Dark ? Color.FromRgb(0x1C, 0x1A, 0x19) : Color.FromRgb(0xFB, 0xFA, 0xF8);
+			LinearGradientBrush g = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(0.0, 1.0) };
+			foreach ((double at, byte a) in new (double, byte)[] { (0.0, 0xE4), (0.45, 0xC0), (0.72, 0x62), (1.0, 0x00) })
+			{
+				g.GradientStops.Add(new GradientStop(Color.FromArgb(a, c.R, c.G, c.B), at));
+			}
+			g.Freeze();
+			Host.Children.Add(_veil = new Border { Height = 84.0, VerticalAlignment = VerticalAlignment.Top, Background = g, IsHitTestVisible = false, Opacity = 0.0 });
+		}
+		if (_foot != null)
+		{
+			Host.Children.Add(_foot);
+		}
 		if (_strips)
 		{
 			PutStrip();
@@ -144,15 +279,38 @@ internal sealed partial class PhotosWindow
 			_viewAt.Children.Add(_view);
 		}
 		_dressed = true;
+		Lays(atOnce: true);
 		if (_trouble != null)
 		{
 			Trouble(_trouble);
 		}
 		Named();
 		Percent();
+		Narrow();
 		if (_stage.Sheet is PhotosSheet s)
 		{
 			_stage.Put(s, QuartersOf(s.Path), again: true);
+		}
+	}
+
+	// A small window keeps what cannot be reached another way; the size has the wheel and the keys.
+	private void Narrow()
+	{
+		if (_zoomKeys != null && Kind != StyleKind.Windows7)
+		{
+			double w = ActualWidth > 0.0 ? ActualWidth : Width;
+			_zoomKeys.Visibility = w < (Mac ? 600.0 : 640.0) ? Visibility.Collapsed : Visibility.Visible;
+		}
+	}
+
+	protected override void OnRenderSizeChanged(SizeChangedInfo s)
+	{
+		base.OnRenderSizeChanged(s);
+		Narrow();
+		if (_crop != null && CropWide != _cropWide)
+		{
+			CropPanel();
+			Lays(atOnce: true);
 		}
 	}
 
@@ -165,8 +323,8 @@ internal sealed partial class PhotosWindow
 
 	private UIElement Gap() => new Border { Width = 1.0, Height = 18.0, Background = L.Line, Margin = new Thickness(6.0, 0.0, 6.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
 
-	// The frame around the program has just been made: the ground behind the picture is glass where the window has glass, and the
-	// same quiet colour as the bar where it has none. (A Mac's window is of glass already.)
+	// The frame around the program has just been made. On a Mac the picture's page goes up behind the bar, which floats over it;
+	// elsewhere the ground is glass where the window has glass, and the same quiet colour as the bar where it has none.
 	protected override void OnContentChanged(object oldContent, object newContent)
 	{
 		base.OnContentChanged(oldContent, newContent);
@@ -174,7 +332,21 @@ internal sealed partial class PhotosWindow
 		{
 			return;
 		}
-		if (!Mac)
+		_saysAt = all.Children.OfType<Border>().FirstOrDefault(b => Panel.GetZIndex(b) == 50);
+		if (Mac)
+		{
+			Grid.SetRow(Host, 0);
+			Grid.SetRowSpan(Host, 4);
+			if (Tools.Parent is UIElement bar)
+			{
+				Panel.SetZIndex(bar, 2);
+			}
+			foreach (WindowButtons k in all.Children.OfType<WindowButtons>())
+			{
+				Panel.SetZIndex(k, 3);
+			}
+		}
+		else
 		{
 			Brush ground = !L.Glass ? L.Kind == StyleKind.Windows7 ? L.Page : L.Bar : L.Kind == StyleKind.Windows11 ? L.Side : WindowGlass.Tint(L.Dark ? Color.FromRgb(0x24, 0x2C, 0x36) : Color.FromRgb(0xC4, 0xD8, 0xEE), L.Ink);
 			foreach (Border b in all.Children.OfType<Border>())
@@ -186,7 +358,107 @@ internal sealed partial class PhotosWindow
 			}
 		}
 		_full.Cover(_view);   // (only when it fills the screen just now)
+		Lays(atOnce: true);
 	}
+
+	// The picture has moved: what floats over it becomes thicker where it lies below.
+	private void Placed()
+	{
+		_crop?.InvalidateVisual();
+		if (_full.On || _stage.Sheet == null)
+		{
+			Thick(_veil, 0.0);
+			return;
+		}
+		Rect l = _stage.Lies;
+		Thick(_veil, Math.Clamp((46.0 - l.Top) / 24.0, 0.0, 1.0));
+		if (_stripUnder != null)
+		{
+			Thick(_stripUnder, Math.Clamp((l.Bottom - (_stage.ActualHeight - StripHigh)) / 16.0, 0.0, 1.0));
+		}
+		if (_detailsUnder != null)
+		{
+			Thick(_detailsUnder, Math.Clamp((l.Right - (_stage.ActualWidth - DetailsTake)) / 16.0, 0.0, 1.0));
+		}
+
+		static void Thick(Border? b, double to)
+		{
+			if (b != null && Math.Abs(b.Opacity - to) > 0.003)
+			{
+				b.Opacity = to;
+			}
+		}
+	}
+
+	// A pane on the ground: thin glass while only the ground is behind it, thick glass (under) where a picture is.
+	private (Grid Pane, Border? Under) Floating(UIElement inside, Thickness padding)
+	{
+		if (!Mac)
+		{
+			Grid one = new Grid();
+			one.Children.Add(_glass.Pane(inside, padding));
+			return (one, null);
+		}
+		Grid both = new Grid();
+		Border under = _glass.Pane(null, default);
+		(under.Opacity, under.BorderBrush) = (0.0, Brushes.Transparent);
+		Border pane = Pane(inside, default);
+		(pane.Padding, pane.CornerRadius) = (padding, new CornerRadius(_glass.Round));
+		both.Children.Add(under);
+		both.Children.Add(pane);
+		return (both, under);
+	}
+
+	// What full screen has at its foot: it comes with the pointer and goes when that rests.
+	private Border FullBar()
+	{
+		_fullAt = new TextBlock { FontFamily = L.Face.FontFamily, FontSize = 13.0, Foreground = _black.Ink2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14.0, 0.0, 10.0, 1.0) };
+		Typography.SetNumeralAlignment(_fullAt, FontNumeralAlignment.Tabular);
+		double size = Mac ? 36.0 : 34.0;
+		_showKey = new PhotosKey(_black, 0xE768, "", "Slide show (F5)", ShowKey, size);
+		StackPanel row = Row(
+			_fullAt,
+			new PhotosKey(_black, 0xE76B, "", "Previous (Left)", () => Go(-1), size) { Size = 13.0 },
+			_showKey,
+			new PhotosKey(_black, 0xE76C, "", "Next (Right)", () => Go(1), size) { Size = 13.0 },
+			new Border { Width = 1.0, Height = 18.0, Background = _black.Track, Margin = new Thickness(8.0, 0.0, 8.0, 0.0) },
+			new PhotosKey(_black, 0xE7AD, "", "Turn to the right (R)", () => Rotate(1), size),
+			new PhotosKey(_black, 0xE74D, "", "Delete (Del)", Delete, size),
+			new PhotosKey(_black, 0xE73F, "", "Leave full screen (Esc)", EndFull, size));
+		_fullBar = _black.Pane(row, new Thickness(Mac ? 5.0 : 4.0), 24.0);
+		(_fullBar.VerticalAlignment, _fullBar.HorizontalAlignment, _fullBar.Margin, _fullBar.Visibility) = (VerticalAlignment.Bottom, HorizontalAlignment.Center, new Thickness(0.0, 0.0, 0.0, 24.0), Visibility.Collapsed);
+		_fullRise = new PhotosRise(_fullBar, 0.0, 16.0);
+		return _fullBar;
+	}
+
+	private void ShowKey()
+	{
+		if (_show != null)
+		{
+			Pause();
+		}
+		else
+		{
+			Show_();
+		}
+		FullNow();
+	}
+
+	private void FullNow()
+	{
+		if (_fullAt != null)
+		{
+			_fullAt.Text = _at >= 0 && _all.Count > 0 ? (_at + 1).ToString("N0", CultureInfo.CurrentCulture) + " of " + _all.Count.ToString("N0", CultureInfo.CurrentCulture) : "";
+		}
+		if (_showKey != null)
+		{
+			bool runs = _show != null && (_show.IsEnabled || _showWaits);
+			_showKey.Shows(runs ? 0xE769 : 0xE768, "");
+			_showKey.Named(runs ? "Pause (Space)" : "Slide show (F5)");
+		}
+	}
+
+	internal bool QaFullBar => _fullBar is { Visibility: Visibility.Visible } && _fullRise is { There: true };
 
 	private void Named()
 	{
@@ -195,6 +467,11 @@ internal sealed partial class PhotosWindow
 		if (!_dressed)
 		{
 			return;
+		}
+		FullNow();
+		foreach (PhotosKey b in _balls)
+		{
+			b.IsEnabled = _all.Count > 1;
 		}
 		Heading.Inlines.Clear();
 		Heading.Inlines.Add(new Run(Title));
@@ -206,7 +483,7 @@ internal sealed partial class PhotosWindow
 
 	private void Percent()
 	{
-		_percent?.Shows(0, _stage.Sheet == null ? "" : Math.Round(_stage.Percent) is double p && p < 1.0 ? "<1%" : Math.Round(_stage.Percent).ToString("0", CultureInfo.CurrentCulture) + "%");
+		_percent?.Shows(0, _stage.Sheet == null ? "\u2013" : Math.Round(_stage.Percent) is double p && p < 1.0 ? "<1%" : Math.Round(_stage.Percent).ToString("0", CultureInfo.CurrentCulture) + "%");
 		if (_save != null)
 		{
 			_save.Visibility = CanSave ? Visibility.Visible : Visibility.Collapsed;
@@ -214,39 +491,74 @@ internal sealed partial class PhotosWindow
 		}
 	}
 
-	// The buttons at the sides come with the pointer.
+	// The buttons at the sides come with the pointer, and go again when it rests.
 	private void Over_(object sender, MouseEventArgs e)
 	{
 		Point p = e.GetPosition(_view);
-		bool can = _all.Count > 1 && _crop == null && Mouse.LeftButton != MouseButtonState.Pressed;
-		_back!.See(can && p.X < EdgeWide);
-		_on!.See(can && p.X > _view!.ActualWidth - EdgeWide);
-		if (_full.On && p != _lastMove)
+		if (p == _lastMove)
 		{
-			_view.ClearValue(CursorProperty);
-			Hides();
+			return;
 		}
 		_lastMove = p;
+		Near_(p);
 	}
+
+	private void Near_(Point p)
+	{
+		Thickness edge = _stage.Edge;
+		double wide = _view!.ActualWidth, near = Math.Min(EdgeWide + 24.0, wide * 0.24);
+		bool can = _all.Count > 1 && _crop == null && Mouse.LeftButton != MouseButtonState.Pressed && p.Y > edge.Top - 8.0 && p.Y < _view.ActualHeight - edge.Bottom;
+		Sides();
+		_back!.See(can && p.X < edge.Left + near);
+		_on!.See(can && p.X > wide - edge.Right - near && p.X < wide - edge.Right + 12.0);
+		if (_full.On)
+		{
+			_view.ClearValue(CursorProperty);
+			_fullRise?.Go(true);
+		}
+		if (_full.On || _back.QaSeen || _on.QaSeen)
+		{
+			Hides();
+		}
+	}
+
+	internal void QaPoint(Point p) => Near_(p);
+
+	internal bool QaFlipsSeen => _back!.QaSeen || _on!.QaSeen;
 
 	private Point _lastMove;
 
 	internal void QaFlips()
 	{
-		_back!.BeginAnimation(OpacityProperty, null);
-		_on!.BeginAnimation(OpacityProperty, null);
-		_back.Opacity = _on.Opacity = 1.0;
+		Sides();
+		_back!.QaSee();
+		_on!.QaSee();
 	}
+
+	internal void QaUnseen()
+	{
+		_back!.QaSee(false);
+		_on!.QaSee(false);
+	}
+
+	internal bool QaFootSeen => _foot is { IsVisible: true };
+
+	internal int QaNow => _at;
+
+	internal (Rect Back, Rect On) QaFlipsAt => (Of(_back!), Of(_on!));
+
+	internal Rect Of(FrameworkElement e) => new Rect(e.TranslatePoint(default, (UIElement)Content), e.RenderSize);
 
 	// ----- a file that cannot be shown
 
 	private Border TroubleCard()
 	{
-		_troubleText = Text("", 13.0, L.Ink);
-		(_troubleText.TextWrapping, _troubleText.TextTrimming, _troubleText.TextAlignment, _troubleText.MaxWidth) = (TextWrapping.Wrap, TextTrimming.None, TextAlignment.Center, 380.0);
-		TextBlock sign = new TextBlock { Text = "\uEB9F", FontFamily = PcSettingsWindow.Glyphs, FontSize = 40.0, Foreground = L.Ink2, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 14.0) };
+		_troubleText = Text("", 14.0, L.Ink);
+		(_troubleText.TextWrapping, _troubleText.TextTrimming, _troubleText.TextAlignment, _troubleText.MaxWidth, _troubleText.LineHeight) = (TextWrapping.Wrap, TextTrimming.None, TextAlignment.Center, 360.0, 20.0);
+		double round = Kind switch { StyleKind.Mac => 26.0, StyleKind.Windows11 => 12.0, StyleKind.Windows7 => 6.0, _ => 0.0 };
+		Border sign = new Border { Width = 96.0, Height = 96.0, CornerRadius = new CornerRadius(round), Background = L.SidePicked, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 20.0), Child = new TextBlock { Text = "\uEB9F", FontFamily = PcSettingsWindow.Glyphs, FontSize = 40.0, Foreground = L.Ink2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
 		FilesButton other = Act(0xE7AC, "Open with another program", "Open with another program", OpenWith, () => _path.Length > 0);
-		(other.HorizontalAlignment, other.Margin, other.On) = (HorizontalAlignment.Center, new Thickness(0.0, 16.0, 0.0, 0.0), true);
+		(other.HorizontalAlignment, other.Margin, other.On) = (HorizontalAlignment.Center, new Thickness(0.0, 20.0, 0.0, 0.0), true);
 		StackPanel all = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 		all.Children.Add(sign);
 		all.Children.Add(_troubleText);
@@ -259,6 +571,8 @@ internal sealed partial class PhotosWindow
 		_late?.Stop();
 		_trouble = why;
 		_stage.Clear();
+		_ground?.Takes(null);
+		Placed();
 		if (_troubleCard != null)
 		{
 			_troubleText!.Text = why;
@@ -289,44 +603,55 @@ internal sealed partial class PhotosWindow
 		{
 			return;
 		}
+		PhotosGlass g = _full.On ? _black : _glass;
 		DockPanel d = new DockPanel();
-		FilesButton b = new FilesButton(L, 0, word, word, delegate
+		PhotosKey b = new PhotosKey(g, 0, word, word, delegate
 		{
-			_noteCard!.Visibility = Visibility.Collapsed;
+			NoNote();
 			act();
-		}) { On = true, Margin = new Thickness(14.0, 0.0, 0.0, 0.0) };
+		}, 28.0) { Margin = new Thickness(14.0, 0.0, 0.0, 0.0), On = true };
 		DockPanel.SetDock(b, Dock.Right);
 		d.Children.Add(b);
-		d.Children.Add(Text(text, 13.0, L.Ink));
-		_noteCard.MaxWidth = 520.0;
-		_noteCard.Child = d;
-		_noteCard.Visibility = Visibility.Visible;
-		_noteOff ??= Later(7000.0, delegate
-		{
-			_noteCard!.Visibility = Visibility.Collapsed;
-			_noteCard.Child = null;
-		});
+		d.Children.Add(Text(text, 13.0, g.Ink));
+		(_noteCard.Background, _noteCard.BorderBrush, _noteCard.MaxWidth, _noteCard.Child) = (g.Body, g.Edge.Brush, 520.0, d);
+		_noteRise!.Go(true);
+		_noteOff ??= Later(7000.0, NoNote);
 		_noteOff.Stop();
 		_noteOff.Start();
 	}
+
+	private void NoNote() => _noteRise?.Go(false, () => _noteCard!.Child = null);
 
 	internal void QaNote(string text) => Note(text, "Undo", delegate { });
 
 	// ----- the strip and the details
 
-	private UIElement? _stripAt, _detailsAt;
+	private FrameworkElement? _stripAt, _detailsAt;
+
+	private Border? _stripUnder, _detailsUnder;
+
+	private PhotosRise? _stripRise, _detailsRise;
+
+	// What a pane at the edge is made of: nothing of a large picture may be seen through it.
+	private Brush Docked => !L.Glass && Kind != StyleKind.Windows7 || L.Pal.HighContrast ? L.Bar : Kind == StyleKind.Windows7 ? L.Dark ? Solid(0x262E38) : Solid(0xDCE8F5) : _glass.Body;
 
 	private void PutStrip()
 	{
 		_strip = new PhotosStrip(L, GoTo);
 		_strip.Takes(_folder, _all.Select(s => (s.Name, s.Size, s.Changed)).ToList(), _at);
-		_stripAt = Mac ? Pane(_strip, new Thickness(8.0, 0.0, 8.0, 8.0)) : new Border { Child = _strip, BorderBrush = L.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
-		if (Mac)
+		if (Floats)
 		{
-			(_strip.Height, _strip.Margin) = (PhotosStrip.High - 2.0, new Thickness(5.0, 0.0, 5.0, 0.0));   // (clear of the round corners)
-			Grid.SetColumnSpan(_stripAt, 2);
+			(_stripAt, _stripUnder) = Floating(_strip, new Thickness(2.0, 0.0, 2.0, 0.0));
+			_strip.Round = Math.Max(0.0, _glass.Round - 1.0);
+			_stripAt.HorizontalAlignment = HorizontalAlignment.Center;
 		}
-		Grid.SetRow(_stripAt, 1);
+		else
+		{
+			(_stripAt, _stripUnder) = (new Border { Child = _strip, BorderBrush = L.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Background = Docked }, null);
+			_strip.HorizontalAlignment = HorizontalAlignment.Center;
+		}
+		_stripAt.VerticalAlignment = VerticalAlignment.Bottom;
+		_stripRise = new PhotosRise(_stripAt, 0.0, 20.0);
 		Host.Children.Add(_stripAt);
 	}
 
@@ -336,25 +661,51 @@ internal sealed partial class PhotosWindow
 		Keep("strip", _strips ? "1" : null);
 		if (_strips)
 		{
+			TakeOut(ref _stripAt);
+			_strip?.Close();
 			PutStrip();
+			_stripRise!.Go(true);
 		}
 		else if (_stripAt != null)
 		{
-			_strip?.Close();
-			Host.Children.Remove(_stripAt);
-			(_strip, _stripAt) = (null, null);
+			FrameworkElement at = _stripAt;
+			PhotosStrip? strip = _strip;
+			(_strip, _stripUnder) = (null, null);
+			_stripRise!.Go(false, delegate
+			{
+				strip?.Close();
+				Host.Children.Remove(at);
+				_stripAt = ReferenceEquals(_stripAt, at) ? null : _stripAt;
+			});
 		}
+		Lays();
 		Marks();
+	}
+
+	private void TakeOut(ref FrameworkElement? pane)
+	{
+		if (pane != null)
+		{
+			Host.Children.Remove(pane);
+			pane = null;
+		}
 	}
 
 	private void PutDetails()
 	{
-		_detailRows = new StackPanel { Margin = new Thickness(16.0, 14.0, 16.0, 16.0) };
+		_detailRows = new StackPanel { Margin = new Thickness(16.0, 14.0, 16.0, 12.0) };
 		ScrollViewer view = new ScrollViewer { Content = _detailRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
-		_detailsAt = Mac ? Pane(view, new Thickness(0.0, 0.0, 8.0, 8.0)) : new Border { Child = view, BorderBrush = L.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
-		((FrameworkElement)_detailsAt).Width = Mac ? DetailsWide - 8.0 : DetailsWide;
-		Grid.SetColumn(_detailsAt, 1);
-		Grid.SetRowSpan(_detailsAt, Mac ? 1 : 2);
+		if (Floats)
+		{
+			(_detailsAt, _detailsUnder) = Floating(view, default);
+			(_detailsAt.VerticalAlignment, _detailsAt.Margin) = (VerticalAlignment.Top, new Thickness(0.0, Mac ? 42.0 + Gap12 : Gap12, Gap12, Gap12));
+		}
+		else
+		{
+			(_detailsAt, _detailsUnder) = (new Border { Child = view, BorderBrush = L.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), Background = Docked, Margin = new Thickness(0.0, 0.0, 0.0, Kind == StyleKind.Windows7 ? BarFoot : 0.0) }, null);
+		}
+		(_detailsAt.Width, _detailsAt.HorizontalAlignment) = (DetailsWide, HorizontalAlignment.Right);
+		_detailsRise = new PhotosRise(_detailsAt, 24.0, 0.0);
 		Host.Children.Add(_detailsAt);
 		Facts();
 	}
@@ -365,15 +716,25 @@ internal sealed partial class PhotosWindow
 		Keep("details", _details ? "1" : null);
 		if (_details)
 		{
+			TakeOut(ref _detailsAt);
 			PutDetails();
+			_detailsRise!.Go(true);
 		}
 		else if (_detailsAt != null)
 		{
-			Host.Children.Remove(_detailsAt);
-			(_detailsAt, _detailRows) = (null, null);
+			FrameworkElement at = _detailsAt;
+			(_detailRows, _detailsUnder) = (null, null);
+			_detailsRise!.Go(false, delegate
+			{
+				Host.Children.Remove(at);
+				_detailsAt = ReferenceEquals(_detailsAt, at) ? null : _detailsAt;
+			});
 		}
+		Lays();
 		Marks();
 	}
+
+	private int _factsShown;
 
 	private void Facts()
 	{
@@ -388,27 +749,166 @@ internal sealed partial class PhotosWindow
 		if (path.Length == 0)
 		{
 			_detailRows.Children.Clear();
+			_factsShown = 0;
 			return;
 		}
 		Task.Run(() => PhotosFacts.Read(path, w, h, stop), stop).ContinueWith(t => Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 		{
-			if (IsOver || stop.IsCancellationRequested || _detailRows == null || !t.IsCompletedSuccessfully)
+			if (!IsOver && !stop.IsCancellationRequested && _detailRows != null && t.IsCompletedSuccessfully)
 			{
-				return;
-			}
-			_detailRows.Children.Clear();
-			foreach ((string name, string value) in t.Result)
-			{
-				TextBlock n = Text(name, 12.0, L.Ink2), v = Text(value, 13.0, L.Ink);
-				(v.TextWrapping, v.TextTrimming, v.Margin) = (TextWrapping.Wrap, TextTrimming.None, new Thickness(0.0, 1.0, 0.0, 12.0));
-				AutomationProperties.SetName(v, name + ": " + value);
-				_detailRows.Children.Add(n);
-				_detailRows.Children.Add(v);
+				Told(t.Result);
 			}
 		}));
 	}
 
-	internal int QaFacts => _detailRows?.Children.Count ?? 0;
+	// The name and the day at the top; what the camera did, what the file is and where it lies each on a card of its own.
+	private void Told(List<(string Name, string Value)> facts)
+	{
+		string Of(string name) => facts.FirstOrDefault(f => f.Name == name).Value ?? "";
+		_detailRows!.Children.Clear();
+		_factsShown = facts.Count;
+		TextBlock name = Line(Of("Name"), 15.0, L.Ink, strong: true, lines: 2);
+		AutomationProperties.SetName(name, "Name: " + Of("Name"));
+		_detailRows.Children.Add(name);
+		bool taken = Of("Taken").Length > 0;
+		TextBlock day = Line(taken ? Of("Taken") : "Changed " + Of("Changed"), 12.5, L.Ink2);
+		day.Margin = new Thickness(0.0, 2.0, 0.0, 0.0);
+		AutomationProperties.SetName(day, (taken ? "Taken: " : "") + day.Text);
+		_detailRows.Children.Add(day);
+
+		string camera = Of("Camera"), lens = Of("Lens");
+		string[] light = (Of("Exposure") + ", " + Of("Focal length")).Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(static v => v.Split(" (")[0]).ToArray();
+		if (camera.Length + lens.Length + light.Length > 0)
+		{
+			StackPanel p = new StackPanel();
+			if (camera.Length > 0)
+			{
+				p.Children.Add(Line(camera, 13.0, L.Ink, strong: true));
+			}
+			if (lens.Length > 0)
+			{
+				p.Children.Add(Line(lens, 12.5, L.Ink2, lines: 2));
+			}
+			if (light.Length > 0)
+			{
+				System.Windows.Controls.Primitives.UniformGrid cells = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(0.0, camera.Length + lens.Length > 0 ? 9.0 : 0.0, 0.0, 0.0) };
+				foreach (string v in light)
+				{
+					TextBlock one = Line(v, 12.0, L.Ink);
+					(one.TextAlignment, one.HorizontalAlignment) = (TextAlignment.Center, HorizontalAlignment.Center);
+					cells.Children.Add(new Border { Child = one, BorderBrush = L.Line, BorderThickness = new Thickness(cells.Children.Count > 0 ? 1.0 : 0.0, 0.0, 0.0, 0.0) });
+				}
+				AutomationProperties.SetName(cells, "Exposure: " + string.Join(", ", light));
+				p.Children.Add(cells);
+			}
+			Card(p);
+		}
+		Grid file = new Grid();
+		file.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		file.ColumnDefinitions.Add(new ColumnDefinition());
+		foreach ((string word, string value) in new[] { ("Pixels", Of("Dimensions")), ("Size", Of("Size")), ("Changed", taken ? Of("Changed") : "") })
+		{
+			if (value.Length > 0)
+			{
+				Pair(file, word, value);
+			}
+		}
+		Card(file);
+		Grid place = new Grid();
+		place.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		place.ColumnDefinitions.Add(new ColumnDefinition());
+		if (Of("Place").Length > 0)
+		{
+			Pair(place, "Place", Of("Place"));
+		}
+		string folder = Of("Folder");
+		Pair(place, "Folder", Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } last ? last : folder, folder);
+		Card(place);
+
+		TextBlock Line(string text, double size, Brush ink, bool strong = false, int lines = 1)
+		{
+			TextBlock t = Text(text, size, ink, strong);
+			Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
+			t.LineHeight = Math.Round(size * 1.36);
+			if (lines > 1)
+			{
+				(t.TextWrapping, t.MaxHeight) = (TextWrapping.Wrap, t.LineHeight * lines);
+				t.ToolTip = text;
+			}
+			return t;
+		}
+
+		void Pair(Grid g, string word, string value, string? whole = null)
+		{
+			int row = g.RowDefinitions.Count;
+			g.RowDefinitions.Add(new RowDefinition());
+			TextBlock n = Line(word, 12.5, L.Ink2), v = Line(value, 12.5, L.Ink);
+			double top = row > 0 ? 6.0 : 0.0;
+			(n.Margin, v.Margin, v.TextAlignment) = (new Thickness(0.0, top, 10.0, 0.0), new Thickness(0.0, top, 0.0, 0.0), TextAlignment.Right);
+			v.ToolTip = whole ?? value;
+			AutomationProperties.SetName(v, word + ": " + (whole ?? value));
+			Grid.SetRow(n, row);
+			Grid.SetRow(v, row);
+			Grid.SetColumn(v, 1);
+			g.Children.Add(n);
+			g.Children.Add(v);
+		}
+
+		void Card(UIElement inside) => _detailRows!.Children.Add(new Border { Child = inside, Background = L.Row, CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 10.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 3.0, _ => 0.0 }), Padding = new Thickness(12.0, 10.0, 12.0, 10.0), Margin = new Thickness(-4.0, _detailRows.Children.Count == 2 ? 14.0 : 8.0, -4.0, 0.0) });
+	}
+
+	internal int QaFacts => _detailRows == null ? 0 : _factsShown;
+
+	internal FrameworkElement? QaStripAt => _stripAt;
+
+	internal FrameworkElement? QaDetailsAt => _detailsAt;
+
+	internal FrameworkElement? QaCropBar => _cropBar;
+
+	internal PhotosStrip? QaStrip => _strip;
+
+	internal PhotosGround? QaGround => _ground;
+
+	// ----- for the tests: where everything stands in the window
+
+	internal Rect QaLies => _stage.Lies is Rect r && !r.IsEmpty ? new Rect(_stage.TranslatePoint(r.TopLeft, (UIElement)Content), r.Size) : r;
+
+	// What the picture could have of the window if it kept no gap: below the bar, beside the details, above the strip.
+	internal Rect QaFree
+	{
+		get
+		{
+			Thickness e = _stage.Edge;
+			Point o = _stage.TranslatePoint(default, (UIElement)Content);
+			return new Rect(o.X + e.Left - Gap12, o.Y + e.Top - Gap12, Math.Max(0.0, _stage.ActualWidth - e.Left - e.Right + 2.0 * Gap12), Math.Max(0.0, _stage.ActualHeight - e.Top - e.Bottom + 2.0 * Gap12));
+		}
+	}
+
+	internal IEnumerable<(string Name, Rect At)> QaParts()
+	{
+		yield return ("the picture", QaLies);
+		foreach (Panel bar in new Panel[] { Lead, Tools })
+		{
+			foreach (FrameworkElement e in bar.Children.OfType<FrameworkElement>().Where(static e => e.IsVisible && e.ActualWidth > 0.0))
+			{
+				yield return ("the bar's " + bar.Children.IndexOf(e), Of(e));
+			}
+		}
+		if (_stripAt is { IsVisible: true })
+		{
+			yield return ("the strip", Of(_stripAt));
+		}
+		if (_detailsAt is { IsVisible: true })
+		{
+			yield return ("the details", Of(_detailsAt));
+		}
+		foreach (WindowButtons k in (Content as Grid)!.Children.OfType<WindowButtons>())
+		{
+			yield return ("the window's buttons", Of(k));
+		}
+	}
+
+	internal double QaVeil => _veil?.Opacity ?? 0.0;
 
 	// ----- the menu
 
@@ -448,24 +948,41 @@ internal sealed partial class PhotosWindow
 		return Menu(rows.ToArray());
 	}
 
-	// ----- cutting out and another size
+	// ----- cutting out, straightening and another size
 
 	private PhotosCrop? _crop;
 
 	private Border? _cropBar;
 
+	private PhotosRise? _cropRise;
+
+	private double _cropHigh;
+
+	private bool _cropWide;
+
+	private PhotosChoice? _shapes;
+
+	private PhotosScale? _scale;
+
 	private TextBox? _cropW, _cropH;
 
-	private bool _cropSets, _ownSize;
+	private bool _cropSets, _ownSize, _stands;
 
-	private static readonly (string Name, double Shape)[] Shapes = { ("Free", 0.0), ("As it is", -1.0), ("Square", 1.0), ("4 : 3", 4.0 / 3.0), ("3 : 2", 1.5), ("16 : 9", 16.0 / 9.0), ("3 : 4", 0.75), ("2 : 3", 2.0 / 3.0), ("9 : 16", 9.0 / 16.0) };
+	private int _shape;
+
+	private static readonly (string Name, double Shape)[] Shapes = { ("Free", 0.0), ("Original", -1.0), ("1:1", 1.0), ("4:3", 4.0 / 3.0), ("3:2", 1.5), ("16:9", 16.0 / 9.0) };
 
 	private Size SeenSize
 	{
 		get
 		{
 			PhotosSheet s = _stage.Sheet!;
-			return QuartersOf(s.Path) % 2 != 0 ? new Size(s.H, s.W) : new Size(s.W, s.H);
+			(int w, int h) = QuartersOf(s.Path) % 2 != 0 ? (s.H, s.W) : (s.W, s.H);
+			if (_stage.Lean != 0.0)
+			{
+				(w, h) = PhotosKeep.Left(w, h, _stage.Lean);
+			}
+			return new Size(w, h);
 		}
 	}
 
@@ -480,35 +997,22 @@ internal sealed partial class PhotosWindow
 		{
 			return;
 		}
-		_stage.Edge = new Thickness(24.0, 20.0, 24.0, 76.0);
-		_stage.Near(_stage.FitNow, atOnce: true);
-		_crop = new PhotosCrop(L, () => _stage.Lies, () => SeenSize);
+		(_shape, _stands, _ownSize) = (0, false, false);
+		_crop = new PhotosCrop(L, () => _stage.Lies, () => SeenSize) { Twice = SaveCrop };
 		_view!.Children.Insert(1, _crop);
-		FilesButton shape = null!;
-		shape = new FilesButton(L, 0xE7A8, "Free", "Shape", delegate
+		CropPanel();
+		_back?.See(false);
+		_on?.See(false);
+		foreach (FrameworkElement? e in new[] { _stripAt, _detailsAt })
 		{
-			ContextMenu m = Menu(Shapes.Select(s => (object)TaskbarContextMenu.Choice(s.Name, s.Shape == 0.0 ? _crop?.Shape == 0.0 : false, delegate
+			if (e != null)
 			{
-				if (_crop != null)
-				{
-					_ownSize = false;
-					_crop.Shapes(s.Shape < 0.0 ? SeenSize.Width / SeenSize.Height : s.Shape);
-					shape.Shows(0xE7A8, s.Name);
-				}
-			})).ToArray());
-			Below(m, shape);
-		}, menu: true);
-		(Grid wide, TextBox w) = Field("Width", 76.0, lens: false);
-		(Grid high, TextBox h) = Field("Height", 76.0, lens: false);
-		(_cropW, _cropH) = (w, h);
-		w.TextChanged += delegate { Sized(w, h, across: true); };
-		h.TextChanged += delegate { Sized(h, w, across: false); };
-		TextBlock by = Text("\u00d7", 13.0, L.Ink2), px = Text("px", 12.5, L.Ink2);
-		(by.Margin, px.Margin) = (new Thickness(6.0, 0.0, 6.0, 1.0), new Thickness(6.0, 0.0, 14.0, 1.0));
-		FilesButton save = new FilesButton(L, 0, "Save a copy", "Save a copy (Enter)", SaveCrop) { On = true, Margin = new Thickness(0.0, 0.0, 4.0, 0.0) }, no = new FilesButton(L, 0, "Cancel", "Cancel (Esc)", EndCrop);
-		shape.Margin = new Thickness(0.0, 0.0, 12.0, 0.0);
-		_cropBar = new Border { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 14.0), Padding = new Thickness(10.0, 7.0, 10.0, 7.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 14.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 }), Child = Row(shape, wide, by, high, px, save, no) };
-		_view.Children.Add(_cropBar);
+				e.Visibility = Visibility.Collapsed;
+			}
+		}
+		Lays();
+		_stage.Whole();
+		_cropRise!.Go(true);
 		_crop.Changed = delegate
 		{
 			if (!_ownSize)
@@ -520,10 +1024,108 @@ internal sealed partial class PhotosWindow
 				Sized(_cropW!, _cropH!, across: true);
 			}
 		};
-		_ownSize = false;
 		Numbers();
 		_crop.Focus();
 		Marks();
+	}
+
+	private bool CropWide => (ActualWidth > 0.0 ? ActualWidth : Width) >= 760.0;
+
+	// The fine scale above, below it the shapes, the size and what to do with it; in a small window on two lines.
+	private void CropPanel()
+	{
+		string was = _cropW?.Text ?? "", high = _cropH?.Text ?? "";
+		if (_cropBar != null)
+		{
+			_view!.Children.Remove(_cropBar);
+		}
+		_cropWide = CropWide;
+		_scale = new PhotosScale(_glass) { Value = _stage.Lean, Changed = Leans, Held = on => _crop?.Lines(on) };
+		_shapes = new PhotosChoice(_glass, "Shape", Shapes.Select((s, i) => Name_(i)).ToArray(), _shape, Shaped) { Hint = static (i, c) => c.ToolTip = i > 2 ? Shapes[i].Name + "\nAgain: the other way round" : Shapes[i].Name };
+		(Grid wide, TextBox w) = Field("Width", 68.0, lens: false);
+		(Grid tall, TextBox h) = Field("Height", 68.0, lens: false);
+		(_cropW, _cropH) = (w, h);
+		_cropSets = true;
+		(w.Text, h.Text) = (was, high);
+		_cropSets = false;
+		w.TextChanged += delegate { Sized(w, h, across: true); };
+		h.TextChanged += delegate { Sized(h, w, across: false); };
+		TextBlock by = Text("\u00d7", 13.0, _glass.Ink2), px = Text("px", 12.5, _glass.Ink2);
+		(by.Margin, px.Margin) = (new Thickness(6.0, 0.0, 6.0, 1.0), new Thickness(6.0, 0.0, 0.0, 1.0));
+		PhotosKey save = new PhotosKey(_glass, 0, "Save a copy", "Save a copy (Enter)", SaveCrop, 30.0) { Fill = L.Accent, FillInk = OnAccent }, no = new PhotosKey(_glass, 0, "Cancel", "Cancel (Esc)", EndCrop, 30.0);
+		StackPanel size = Row(wide, by, tall, px);
+		StackPanel rows = new StackPanel();
+		_scale.HorizontalAlignment = HorizontalAlignment.Center;
+		rows.Children.Add(_scale);
+		if (_cropWide)
+		{
+			(size.Margin, no.Margin, save.Margin) = (new Thickness(18.0, 0.0, 14.0, 0.0), new Thickness(0.0, 0.0, 4.0, 0.0), default);
+			StackPanel one = Row(_shapes, size, no, save);
+			one.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
+			rows.Children.Add(one);
+		}
+		else
+		{
+			_shapes.HorizontalAlignment = HorizontalAlignment.Center;
+			_shapes.Margin = new Thickness(0.0, 6.0, 0.0, 8.0);
+			rows.Children.Add(_shapes);
+			DockPanel two = new DockPanel { LastChildFill = false };
+			DockPanel.SetDock(save, Dock.Right);
+			two.Children.Add(no);
+			two.Children.Add(save);
+			size.Margin = new Thickness(12.0, 0.0, 12.0, 0.0);
+			two.Children.Add(size);
+			rows.Children.Add(two);
+		}
+		_cropBar = _glass.Pane(rows, new Thickness(12.0, 10.0, 12.0, 12.0), 22.0);
+		(_cropBar.VerticalAlignment, _cropBar.HorizontalAlignment, _cropBar.Margin) = (VerticalAlignment.Bottom, HorizontalAlignment.Center, new Thickness(0.0, 0.0, 0.0, Gap12));
+		_cropBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		_cropHigh = Math.Ceiling(_cropBar.DesiredSize.Height) - Gap12;
+		_cropRise = new PhotosRise(_cropBar, 0.0, 24.0);
+		_view!.Children.Add(_cropBar);
+	}
+
+	// White or nearly black, whichever is easier to read on the colour of the user.
+	private Brush OnAccent => L.Accent is SolidColorBrush { Color: var c } && 0.3 * c.R + 0.59 * c.G + 0.11 * c.B > 150.0 ? Solid(0x1E1C1A) : Brushes.White;
+
+	private string Name_(int i) => _stands && i > 2 ? string.Join(":", Shapes[i].Name.Split(':').Reverse()) : Shapes[i].Name;
+
+	private void Shaped(int i)
+	{
+		if (_crop == null || _shapes == null)
+		{
+			return;
+		}
+		if (i == _shape && i > 2)
+		{
+			_stands = !_stands;
+			for (int k = 3; k < Shapes.Length; k++)
+			{
+				_shapes.Word(k, Name_(k));
+			}
+		}
+		(_shape, _shapes.Now, _ownSize) = (i, i, false);
+		double shape = Shapes[i].Shape;
+		_crop.Shapes(shape < 0.0 ? SeenSize.Width / SeenSize.Height : _stands && i > 2 ? 1.0 / shape : shape);
+		if (shape != 0.0)
+		{
+			_crop.Widest();
+		}
+	}
+
+	internal void QaShape(int i) => Shaped(i);
+
+	internal void QaLean(double degrees) => _scale!.Value = degrees;
+
+	private void Leans(double degrees)
+	{
+		if (_crop == null)
+		{
+			return;
+		}
+		_stage.Lean = degrees;
+		_crop.InvalidateVisual();
+		_crop.Changed?.Invoke();
 	}
 
 	// The size the piece has, until the user wants another.
@@ -559,6 +1161,10 @@ internal sealed partial class PhotosWindow
 		}
 		Int32Rect p = _crop.Pixels;
 		Size all = SeenSize;
+		if (_stage.Lean != 0.0)
+		{
+			return (p, w == p.Width && h == p.Height ? 0 : w, w == p.Width && h == p.Height ? 0 : h);   // (of what is left of the straightened one)
+		}
 		bool whole = p.X == 0 && p.Y == 0 && p.Width == (int)all.Width && p.Height == (int)all.Height;
 		int quarters = QuartersOf(_path);
 		Int32Rect lies = PhotosWic.Lies(p, (int)all.Width, (int)all.Height, PhotosKeep.Turned(1, quarters));
@@ -567,6 +1173,10 @@ internal sealed partial class PhotosWindow
 
 	private void SaveCrop()
 	{
+		if (_crop == null)
+		{
+			return;
+		}
 		if (Cut() is not { } c)
 		{
 			Say("Give a width and a height of 1 to 30000 pixels.");
@@ -590,10 +1200,22 @@ internal sealed partial class PhotosWindow
 			return;
 		}
 		_view?.Children.Remove(_crop);
-		_view?.Children.Remove(_cropBar);
-		(_crop, _cropBar, _cropW, _cropH) = (null, null, null, null);
-		_stage.Edge = _full.On ? default : new Thickness(12.0);
-		_stage.Near(_stage.FitNow, atOnce: true);
+		if (_cropBar is { } bar && _view is { } view)
+		{
+			bar.IsHitTestVisible = false;
+			_cropRise!.Go(false, () => view.Children.Remove(bar));
+		}
+		(_crop, _cropBar, _cropW, _cropH, _scale, _shapes, _cropRise) = (null, null, null, null, null, null, null);
+		_stage.Lean = 0.0;
+		foreach (FrameworkElement? e in new[] { _stripAt, _detailsAt })
+		{
+			if (e != null)
+			{
+				e.Visibility = Visibility.Visible;
+			}
+		}
+		Lays();
+		_stage.Whole();
 		_stage.Focus();
 		Marks();
 	}

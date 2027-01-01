@@ -28,6 +28,7 @@ internal sealed class PhotosSheet
 	internal int Pages = 1, Page;
 	internal bool Jpeg, Film, Alpha, Cut;   // Cut: the file ends too soon
 	internal double Light = -1.0;   // how light what is not see-through is, 0 to 1
+	internal uint[]? Tones;         // its colours, for the ground behind it
 	internal long Size;
 	internal DateTime Changed;
 
@@ -314,8 +315,9 @@ internal sealed unsafe class PhotosWic : IDisposable
 			(bool alpha, double light) = solid ? (false, -1.0) : Through((uint*)shown, (long)ow * oh);
 			BitmapSource b = BitmapSource.Create(ow, oh, 96.0, 96.0, alpha ? PixelFormats.Pbgra32 : PixelFormats.Bgr32, null, (nint)shown, (int)bytes, ow * 4);
 			b.Freeze();
+			uint[]? tones = part == null && !alpha ? PhotosGround.Of((uint*)shown, ow, oh) : null;
 			double kx = (double)W / w, ky = (double)H / h;
-			return new PhotosSheet { Path = Path, Picture = b, W = W, H = H, Part = new Rect(seen.X * kx, seen.Y * ky, seen.Width * kx, seen.Height * ky), Way = Way, Pages = Kind == IcoKind ? 1 : Pages, Page = Page, Jpeg = Kind == JpegKind, Film = Kind == GifKind && Pages > 1, Alpha = alpha, Light = light, Cut = cut || Short(), Size = Size, Changed = Changed };
+			return new PhotosSheet { Path = Path, Picture = b, W = W, H = H, Part = new Rect(seen.X * kx, seen.Y * ky, seen.Width * kx, seen.Height * ky), Way = Way, Pages = Kind == IcoKind ? 1 : Pages, Page = Page, Jpeg = Kind == JpegKind, Film = Kind == GifKind && Pages > 1, Alpha = alpha, Light = light, Tones = tones, Cut = cut || Short(), Size = Size, Changed = Changed };
 		}
 		finally
 		{
@@ -571,7 +573,7 @@ internal sealed unsafe class PhotosWic : IDisposable
 			(w, h) = Way >= 5 ? (h, w) : (w, h);
 			BitmapSource s = BitmapSource.Create(w, h, 96.0, 96.0, PixelFormats.Bgr32, null, b, w * 4);
 			s.Freeze();
-			return new PhotosSheet { Path = Path, Picture = s, W = W, H = H, Part = new Rect(0.0, 0.0, W, H), Way = Way, Jpeg = true, Size = Size, Changed = Changed };
+			return new PhotosSheet { Path = Path, Picture = s, W = W, H = H, Part = new Rect(0.0, 0.0, W, H), Way = Way, Jpeg = true, Tones = PhotosGround.Of(s), Size = Size, Changed = Changed };
 		}
 		catch (Exception ex) when (ex is COMException or ArgumentException)
 		{

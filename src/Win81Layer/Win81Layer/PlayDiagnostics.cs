@@ -35,6 +35,7 @@ internal static class PlayDiagnostics
 		T = t;
 		PlayEngine.Silent = true;   // before anything else: no sound, and nothing in Windows' media panel
 		FileShell.QaQuiet = true;
+		PlayPop.Qa = true;
 		Here = Path.Combine(t.Out, "made");
 		if (Directory.Exists(Here))
 		{
@@ -42,7 +43,7 @@ internal static class PlayDiagnostics
 		}
 		Directory.CreateDirectory(Here);
 		string only = Environment.GetEnvironmentVariable("PLAY_ONLY") ?? "";
-		foreach ((string name, Action what) in new (string, Action)[] { ("text", Texts), ("make", Make), ("sound", Sounds), ("film", Film), ("list", Lists), ("bad", Bad), ("places", Places), ("full", Fulls), ("speed", Speed), ("extra", Extra), ("pictures", Shots) })
+		foreach ((string name, Action what) in new (string, Action)[] { ("text", Texts), ("make", Make), ("sound", Sounds), ("film", Film), ("list", Lists), ("bad", Bad), ("places", Places), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("speed", Speed), ("extra", Extra), ("pictures", Shots) })
 		{
 			if (only.Length == 0 || only.Split(',').Contains(name) || name == "make")
 			{
@@ -218,6 +219,10 @@ internal static class PlayDiagnostics
 		if (wait)
 		{
 			T.Until(() => p.QaEngine is { Ready: true } || p.QaTrouble.Length > 0, 10000);
+			if (paths.Length == 1 && paths[0] == _film)
+			{
+				T.Until(() => p.QaEngine is not { Ready: true } or { Plays: true }, 800);   // (it starts by itself a moment later)
+			}
 		}
 		return p;
 	}
@@ -299,6 +304,18 @@ internal static class PlayDiagnostics
 		return (me.TotalProcessorTime - t0).TotalMilliseconds;
 	}
 
+	// The same much finer: in hundredths of one core, by what the processor itself counted.
+	private static double Cycles(int ms)
+	{
+		QueryProcessCycleTime(-1, out ulong c0);
+		long t0 = Stopwatch.GetTimestamp();
+		T.Rest(ms);
+		QueryProcessCycleTime(-1, out ulong c1);
+		return (c1 - c0) / (Stopwatch.GetElapsedTime(t0).TotalSeconds * Mhz * 1e6) * 100.0;
+	}
+
+	private static double Mhz => Convert.ToDouble(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "~MHz", 3600), System.Globalization.CultureInfo.InvariantCulture);
+
 	// ----- the checks
 
 	private static void Sounds()
@@ -377,7 +394,10 @@ internal static class PlayDiagnostics
 		}
 		T.Check("seeking finds the exact place", wrong.Count == 0, string.Join("; ", wrong) + $" {most:0} ms at most");
 		BitmapSource? whole = Real(w);
-		T.Check("kept in proportion, black only beside it", (At(whole, 0.005, 0.45) & 0xFFFFFF) == 0u && (At(whole, 0.035, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.965, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.995, 0.45) & 0xFFFFFF) == 0u, $"{At(whole, 0.005, 0.45):X8} {At(whole, 0.035, 0.45):X8}");
+		Rect area = w.QaFilm;
+		double fits = Math.Min(area.Width / 640.0, area.Height / 360.0), up = area.Y + (area.Height - 360.0 * fits) / 2.0;
+		uint Dot(double y) => At(whole, 0.5, y / whole!.PixelHeight) & 0xFFFFFF;
+		T.Check("from edge to edge below the bar, in proportion", area.X == 0.0 && area.Width == w.ActualWidth && area.Bottom == w.ActualHeight && (At(whole, 0.002, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.997, 0.45) & 0xFFFFFF) != 0u && Dot(up - 4.0) == 0u && Dot(up + 4.0) != 0u && Dot(up + 360.0 * fits - 4.0) != 0u && Dot(up + 360.0 * fits + 4.0) == 0u, $"{area}, the film from {up:0.#} to {up + 360.0 * fits:0.#}");
 		double idle = Cpu(1500);
 		T.Check("nothing is done while it stands still", idle < 60.0 && !w.QaTicks, $"{idle:0} ms of a processor in 1.5 s");
 
@@ -619,6 +639,193 @@ internal static class PlayDiagnostics
 		}
 	}
 
+	// Where everything stands, in every style and four sizes, with the list and without it: nothing lies on anything else, and what
+	// floats has the same distance to the edges.
+	private static void Layouts()
+	{
+		List<string> over = new List<string>(), gaps = new List<string>();
+		MotionMode moved = Motion.Mode;
+		Motion.Mode = MotionMode.Off;
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+		{
+			ShellStyle.ForTest = FilesLook.ForTest = kind;
+			try
+			{
+				foreach (string path in new[] { _mp3, _film })
+				{
+					PlayWindow w = new PlayWindow(new[] { path }, kind, false);
+					T.Show(w, 940.0, 620.0);
+					T.Until(() => w.QaEngine is { Ready: true } && w.QaFacts != null, 8000);
+					w.QaEngine!.Pause();
+					T.Until(() => !w.QaEngine.Plays);
+					foreach ((double x, double y) in new[] { (400.0, 320.0), (520.0, 360.0), (940.0, 620.0), (1920.0, 1032.0) })
+					{
+						(w.Width, w.Height) = (x, y);
+						foreach (bool list in new[] { false, true })
+						{
+							if (list != (w.QaRows != null)) { w.List(); }
+							w.UpdateLayout();
+							T.Rest(20);
+							string what = $"{kind} {(path == _film ? "film" : "music")} {x:0}x{y:0}{(list ? " list" : "")}";
+							List<(string Name, Rect At)> all = w.QaParts().ToList();
+							foreach ((string Name, Rect At) one in all)
+							{
+								if (one.At.Left < -0.5 || one.At.Top < -0.5 || one.At.Right > w.ActualWidth + 0.5 || one.At.Bottom > w.ActualHeight + 0.5)
+								{
+									over.Add($"{what}: {one.Name} leaves the window ({one.At})");
+								}
+							}
+							for (int i = 0; i < all.Count; i++)
+							{
+								for (int j = i + 1; j < all.Count; j++)
+								{
+									Rect both = Rect.Intersect(all[i].At, all[j].At);
+									if (!both.IsEmpty && both.Width > 0.6 && both.Height > 0.6)
+									{
+										over.Add($"{what}: {all[i].Name} ({all[i].At}) on {all[j].Name} ({all[j].At})");
+									}
+								}
+							}
+							foreach (PlayPop pop in new[] { w.QaBar!.Speeds, w.QaBar.Louder })
+							{
+								if (pop == w.QaBar.Speeds && !w.QaBar.Speed.IsVisible) { continue; }
+								pop.Show();
+								Window inside = Window.GetWindow(w.QaBar);
+								if (pop.QaAt(inside) is var at && (at.Left < 11.0 || at.Right > inside.ActualWidth - 11.0))
+								{
+									over.Add($"{what}: a small pane from {at.Left:0} to {at.Right:0} of {inside.ActualWidth:0}");
+								}
+							}
+							Rect bar = all.FirstOrDefault(static p => p.Name == "the controls").At, rows = all.FirstOrDefault(static p => p.Name == "the list").At;
+							if (bar.Width <= 0.0)
+							{
+								gaps.Add($"{what}: no controls");
+							}
+							else if (kind is StyleKind.Mac or StyleKind.Windows11)
+							{
+								double left = bar.Left, right = (rows.Width > 0.0 && rows.Top < bar.Bottom && rows.Bottom > bar.Top ? rows.Left : w.ActualWidth) - bar.Right, foot = w.ActualHeight - bar.Bottom;
+								if (Math.Abs(left - right) > 1.0 || left < 11.5 || Math.Abs(foot - 12.0) > 0.5 || rows.Width > 0.0 && Math.Abs(w.ActualWidth - rows.Right - 12.0) > 0.5)
+								{
+									gaps.Add($"{what}: left {left:0.#}, right {right:0.#}, foot {foot:0.#}, list {w.ActualWidth - rows.Right:0.#}");
+								}
+							}
+							if (path == _mp3 && all.FirstOrDefault(static p => p.Name == "the picture").At is { Width: > 0.0 } cover)
+							{
+								Rect text = all.First(static p => p.Name == "the words").At, two = Rect.Union(cover, text);
+								double right = rows.Width > 0.0 ? rows.Left : w.ActualWidth;
+								if (Math.Abs(two.Left - (right - two.Right)) > 2.0)
+								{
+									gaps.Add($"{what}: the album from {two.Left:0.#} to {two.Right:0.#} of {right:0.#}");
+								}
+							}
+						}
+					}
+					w.Close();
+				}
+			}
+			finally
+			{
+				(ShellStyle.ForTest, FilesLook.ForTest) = (null, null);
+			}
+		}
+		Motion.Mode = moved;
+		AppsKept.Set("play.list", null);
+		T.Check("nothing lies on anything else, nothing leaves the window", over.Count == 0, string.Join("; ", over.Take(8)));
+		T.Check("equal distances", gaps.Count == 0, string.Join("; ", gaps.Take(8)));
+	}
+
+	// The controls come with the pointer and go; the album grows and shrinks; the sign in the list costs next to nothing.
+	private static void Moves()
+	{
+		MotionMode moved = Motion.UserMode;
+		bool calm = Motion.CalmOverride;
+		(Motion.Mode, Motion.CalmOverride, PlayWindow.QaHides) = (MotionMode.Authentic, false, 500.0);
+		try
+		{
+			Moving();
+		}
+		finally
+		{
+			(Motion.Mode, Motion.CalmOverride, PlayWindow.QaHides) = (moved, calm, 2400.0);
+		}
+	}
+
+	// What the sign in the list costs. (Other threads of the program have work now and then: then once more.)
+	private static double Sign(PlayRows rows, int ms)
+	{
+		double least = 100.0;
+		for (int i = 0; i < 3 && least >= 0.5; i++)
+		{
+			double none = Cycles(ms);
+			rows.Plays(true);
+			least = Math.Min(least, Cycles(ms) - none);
+			rows.Plays(false);
+		}
+		return least;
+	}
+
+	private static void Moving()
+	{
+		PlayWindow w = Opened(new[] { _film });
+		PlayEngine e = w.QaEngine!;
+		T.Until(() => w.QaOver is { IsVisible: true }, 1500);
+		bool came = w.QaOver is { IsVisible: true, IsActive: false } && e.Plays;
+		T.Until(() => w.QaOver is { IsVisible: false }, 4500);
+		bool went = w.QaOver is { IsVisible: false };
+		w.QaPress(Key.Space);
+		T.Until(() => !e.Plays);
+		T.Rest(60);
+		bool back = w.QaOver is { IsVisible: true };
+		T.Rest(700);
+		T.Check("over a film: the controls come, go while it plays, and stay while it stands still", came && went && back && w.QaOver is { IsVisible: true } && !w.QaRest, $"{came} {went} {back}");
+		w.List();
+		T.Until(() => !Frames.Moves, 2000);
+		T.Check("the list lies over the film, which keeps its place", w.QaListOver is { IsVisible: true, IsActive: false } && w.QaFilm.Width == w.ActualWidth && w.QaRows is { QaDrawn: > 0 });
+		double over = Sign(w.QaRows!, 700);
+		T.Check("the moving sign over a film", over < 0.5, $"{over:0.00} % of one core");
+		w.List();
+		w.List();
+		w.List();
+		T.Until(() => w.QaListOver == null && !Frames.Moves, 2000);
+		T.Check("and goes, whenever one changes one's mind", w.QaListOver == null && w.QaListAt == null);
+		(double quiet, string what) = QuietCount.During(200, 600);
+		T.Check("quiet while a film stands still", quiet < 20.0, $"{quiet:0} a second: {what}");
+		w.Close();
+
+		w = Opened(new[] { _mp3 });
+		e = w.QaEngine!;
+		T.Until(() => w.QaFacts != null && w.QaSong!.QaRests, 3000);
+		double playing = w.QaSong!.QaSize;
+		w.QaPress(Key.Space);
+		T.Until(() => !e.Plays);
+		T.Until(() => (w.QaSong.QaSize < 0.95 || w.Kind == StyleKind.Windows81) && w.QaSong.QaRests, 3000);
+		double still = w.QaSong.QaSize;
+		w.QaPress(Key.Space);
+		T.Until(() => e.Plays);
+		double most = 0.0;
+		T.Until(() => w.QaSong.QaSize > still, 1000);
+		T.Until(() =>
+		{
+			most = Math.Max(most, w.QaSong.QaSize);
+			return w.QaSong.QaRests;
+		}, 3000);
+		T.Check("the album is smaller while it is quiet and grows when it plays", w.Kind == StyleKind.Windows81 ? still == 1.0 : playing == 1.0 && still < 0.95 && w.QaSong.QaSize == 1.0 && most > 1.0, $"{playing} {still}, at most {most:0.000}");
+		T.Check("the ground has its colours", w.QaGround is { QaTinted: true });
+		w.List();
+		T.Until(() => !Frames.Moves, 2000);
+		T.Check("a sign moves at the one that plays", w.QaRows is { QaBeats: true });
+		w.QaPress(Key.Space);
+		T.Until(() => w.QaRows is { QaBeats: false }, 1500);
+		T.Check("and stands while it is quiet", w.QaRows is { QaBeats: false });
+		T.Until(() => w.QaSong.QaRests && !Frames.Moves, 2000);
+		(quiet, what) = QuietCount.During(250, 600);
+		T.Check("quiet while music stands still", quiet < 20.0, $"{quiet:0} a second: {what}");
+		// (what it costs is measured with the player standing still: its own work is larger than that and not always the same)
+		double sign = Sign(w.QaRows!, 900);
+		T.Check("the moving sign costs next to nothing", sign < 0.5, $"{sign:0.00} % of one core");
+		w.Close();
+	}
+
 	// Files of other makers, when somebody put some there (PLAY_EXTRA: a folder; their sound has to be silence as well).
 	private static void Extra()
 	{
@@ -671,10 +878,11 @@ internal static class PlayDiagnostics
 		GC.WaitForPendingFinalizers();
 		GC.Collect();
 		T.Rest(300);
-		// (the first few fill what Windows keeps for the next player; what counts is that it does not go on growing)
+		// (what the process holds goes up and down by some 15 MB from one round to the next, over forty films too; what is alive does not)
 		List<long> mb = new List<long>();
-		int times = int.TryParse(Environment.GetEnvironmentVariable("PLAY_TIMES"), out int asked) ? asked : 4;
-		for (int round = 0; round < 3; round++)
+		int times = int.TryParse(Environment.GetEnvironmentVariable("PLAY_TIMES"), out int asked) ? asked : 3;
+		List<double> live = new List<double>();
+		for (int round = 0; round < (int.TryParse(Environment.GetEnvironmentVariable("PLAY_ROUNDS"), out int rounds) ? rounds : 3); round++)
 		{
 			for (int i = 0; i < times; i++)
 			{
@@ -688,8 +896,9 @@ internal static class PlayDiagnostics
 			GC.Collect();
 			T.Rest(400);
 			mb.Add(Process.GetCurrentProcess().PrivateMemorySize64 >> 20);
+			live.Add(GC.GetTotalMemory(false) / 1048576.0);
 		}
-		T.Check("opened and closed again and again: nothing stays", mb[2] < mb[1] + 12, $"after {times}, {2 * times} and {3 * times} films: {string.Join(", ", mb)} MB; {Process.GetCurrentProcess().HandleCount} handles");
+		T.Check("opened and closed again and again: nothing stays", live[^1] < live[0] + 1.0 && mb[^1] < mb.Take(mb.Count - 1).Max() + 25, $"after {times}, {2 * times} and {3 * times} films: {string.Join(", ", mb)} MB, of it alive {string.Join(", ", live.Select(static l => l.ToString("0.0")))} MB; {Process.GetCurrentProcess().HandleCount} handles");
 	}
 
 	private static void Shots()
@@ -711,28 +920,129 @@ internal static class PlayDiagnostics
 			T.Until(() => p.QaEngine is null or { Plays: false, Seeking: false });
 			T.Rest(60);
 		}
-		T.Pictures((kind, glass) => new PlayWindow(new[] { _mp3 }, kind, glass), Still, 940.0, 620.0, "music");
-		AppsKept.Set("play.list", "1");
-		T.Pictures((kind, glass) => new PlayWindow(new[] { _film }, kind, glass), w =>
+		AppsKept.Set("play.list", null);
+		string Kind_(Window w) => ((PlayWindow)w).Kind.ToString().ToLowerInvariant() + (((PlayWindow)w).L.Dark ? "-dark" : "-light");
+		// what one really sees: the film as the compositor has it, and the windows over it
+		void Seen(Window w, string tag)
+		{
+			PlayWindow p = (PlayWindow)w;
+			T.Until(() => !Frames.Moves, 1500);
+			p.UpdateLayout();
+			if (Real(w) is not BitmapSource film)
+			{
+				return;
+			}
+			BitmapSource shot = T.Shot(w);
+			DrawingVisual v = new DrawingVisual();
+			using (DrawingContext dc = v.RenderOpen())
+			{
+				Rect at = p.QaFilm;
+				dc.DrawImage(shot, new Rect(0.0, 0.0, w.ActualWidth, w.ActualHeight));
+				dc.DrawImage(new CroppedBitmap(film, new Int32Rect((int)at.X, (int)at.Y, (int)Math.Min(at.Width, film.PixelWidth - at.X), (int)Math.Min(at.Height, film.PixelHeight - at.Y))), new Rect(at.X, at.Y, Math.Floor(at.Width), Math.Floor(at.Height)));
+				foreach (PlayOver o in p.QaAbove)
+				{
+					o.UpdateLayout();
+					RenderTargetBitmap b = new RenderTargetBitmap((int)o.ActualWidth, (int)o.ActualHeight, 96.0, 96.0, PixelFormats.Pbgra32);
+					b.Render((Visual)o.Content);
+					dc.DrawImage(b, new Rect(o.Left - w.Left, o.Top - w.Top, (int)o.ActualWidth, (int)o.ActualHeight));
+				}
+			}
+			RenderTargetBitmap all = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96.0, 96.0, PixelFormats.Pbgra32);
+			all.Render(v);
+			T.Save(all, "seen-" + Kind_(w) + "-" + tag);
+		}
+		void Also(Window w, string tag) => T.Save(T.Shot(w), Kind_(w) + "-" + tag);
+		PhotosDiagnostics.Pictures(T, (kind, glass) =>
+		{
+			AppsKept.Set("play.list", null);
+			return new PlayWindow(new[] { _mp3 }, kind, glass);
+		}, w =>
+		{
+			PlayWindow p = (PlayWindow)w;
+			Still(w);
+			T.Until(() => p.QaSong!.QaRests, 2500);
+			(w.Width, w.Height) = (520.0, 360.0);
+			T.Rest(20);
+			Also(w, "small");
+			(w.Width, w.Height) = (760.0, 480.0);
+			p.List();
+			T.Until(() => !Frames.Moves, 1500);
+			Also(w, "list");
+			(w.Width, w.Height) = (940.0, 620.0);
+			p.QaEngine!.Play();
+			T.Until(() => p.QaEngine!.Plays && p.QaSong!.QaRests, 2500);
+			if (p.Kind == StyleKind.Mac)
+			{
+				(w.Width, w.Height) = (1920.0, 1032.0);
+				Also(w, "large");
+				(w.Width, w.Height) = (940.0, 620.0);
+			}
+			T.Rest(20);
+		}, 940.0, 620.0, "music");
+		AppsKept.Set("play.list", null);
+		File.WriteAllText(Path.ChangeExtension(_film, ".srt"), "1\n00:00:02,000 --> 00:00:04,000\nA line that is said\n");
+		PhotosDiagnostics.Pictures(T, (kind, glass) => new PlayWindow(new[] { _film }, kind, glass), w =>
 		{
 			Still(w);
-			((PlayWindow)w).SetRate(1.5);
-			T.Rest(60);
-			if (((PlayWindow)w).Kind is StyleKind.Mac or StyleKind.Windows11 && Real(w) is BitmapSource b)
+			PlayWindow p = (PlayWindow)w;
+			T.Until(() => p.QaSaid.Length > 0, 1500);
+			p.QaBar!.Time.QaTouch(0.7);
+			Seen(w, "film");
+			if (p.QaBar.Time.QaLabel is FrameworkElement l && p.Kind == StyleKind.Mac)
 			{
-				T.Save(b, "film-real-" + ((PlayWindow)w).Kind + (((PlayWindow)w).L.Dark ? "-dark" : "-light"));
+				Save_(l, "pop-time-" + Kind_(w));
 			}
+			p.List();
+			p.SetRate(1.5);
+			p.QaBar.Speeds.Show();
+			p.QaBar.Louder.Show();
+			T.Until(() => !Frames.Moves, 1500);
+			Save_(p.QaBar.Speeds.Pane, "pop-speed-" + Kind_(w));
+			Save_(p.QaBar.Louder.Pane, "pop-loud-" + Kind_(w));
+			p.QaBar.Off();
+			Seen(w, "film-list");
+			p.List();
+			(w.Width, w.Height) = (520.0, 360.0);
+			T.Rest(330);
+			Seen(w, "film-small");
 		}, 940.0, 620.0, "film");
-		T.Pictures((kind, glass) => new PlayWindow(new[] { _mp3 }, kind, glass), Still, 620.0, 420.0, "list");
-		AppsKept.Set("play.list", null);
-		T.Pictures((kind, glass) => new PlayWindow(Array.Empty<string>(), kind, glass), w => T.Rest(50), 620.0, 420.0, "empty");
+		File.Delete(Path.ChangeExtension(_film, ".srt"));
 		string bad = Path.Combine(Here, "Holiday.mp4");
 		File.WriteAllText(bad, "no film at all");
-		T.Pictures((kind, glass) => new PlayWindow(new[] { bad }, kind, glass), w => T.Until(() => ((PlayWindow)w).QaTrouble.Length > 0, 8000), 400.0, 330.0, "trouble");
+		PhotosDiagnostics.Pictures(T, (kind, glass) => new PlayWindow(Array.Empty<string>(), kind, glass), w =>
+		{
+			Also(w, "empty");
+			if (((PlayWindow)w).Kind == StyleKind.Mac)
+			{
+				((PlayWindow)w).Waits(true);
+				Also(w, "drop");
+				((PlayWindow)w).Waits(false);
+			}
+			(w.Width, w.Height) = (400.0, 330.0);
+			((PlayWindow)w).Take(new[] { bad });
+			T.Until(() => ((PlayWindow)w).QaTrouble.Length > 0, 8000);
+		}, 620.0, 420.0, "trouble");
+	}
+
+	private static void Save_(FrameworkElement e, string name)
+	{
+		e.UpdateLayout();
+		RenderTargetBitmap b = new RenderTargetBitmap((int)e.ActualWidth * 2 + 32, (int)e.ActualHeight * 2 + 32, 192.0, 192.0, PixelFormats.Pbgra32);
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen())
+		{
+			dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x50, 0x70, 0x60)), null, new Rect(0.0, 0.0, e.ActualWidth + 16.0, e.ActualHeight + 16.0));
+			dc.DrawRectangle(new VisualBrush(e) { Stretch = Stretch.None }, null, new Rect(8.0, 8.0, e.ActualWidth, e.ActualHeight));
+		}
+		b.Render(v);
+		T.Save(b, name);
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
 	private struct Box { public int Left, Top, Right, Bottom; }
+
+	[DllImport("kernel32.dll")]
+	private static extern bool QueryProcessCycleTime(nint process, out ulong cycles);
 
 	[DllImport("user32.dll")]
 	private static extern bool GetClientRect(nint window, out Box at);

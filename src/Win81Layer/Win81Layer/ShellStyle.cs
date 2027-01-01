@@ -125,7 +125,7 @@ internal static class ShellStyle
 		case "taskbar.acpos":
 			return !dock;
 		case "taskbar.symbols":
-			return flat || TraySymbols.Style(s.TraySymbols) != TraySymbols.LineId;
+			return flat || dock || TraySymbols.Style(s.TraySymbols) != TraySymbols.LineId;
 		case "taskbar.hotcorners":
 			return k == StyleKind.Windows81 || (s.HotCornersEnabled && s.SwitcherEdgeReveal);
 		case "taskbar.edgecharms":
@@ -201,12 +201,31 @@ internal sealed class WindowButtons : StackPanel
 		_close = new Key(this, 'x', "Close", close ?? w.Close);
 		_min = new Key(this, '-', "Minimize", delegate { w.WindowState = WindowState.Minimized; }) { Visibility = canMinimize ? Visibility.Visible : Visibility.Collapsed };
 		_max = new Key(this, '+', "Maximize", delegate { w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; }) { Visibility = canEnlarge ? Visibility.Visible : Visibility.Collapsed };
-		w.StateChanged += delegate { Follow(); };
-		w.Activated += delegate { Again(); };
-		w.Deactivated += delegate { Again(); };
+		// (a window that changes its colours makes new ones: the old ones let go of it, or each change would leave a whole frame behind)
+		if (Last.TryGetValue(w, out WindowButtons? old))
+		{
+			old.Leave();
+		}
+		Last.AddOrUpdate(w, this);
+		w.StateChanged += OnState;
+		w.Activated += OnFront;
+		w.Deactivated += OnFront;
 		MouseEnter += delegate { Again(); };
 		MouseLeave += delegate { Again(); };
 		Background = Brushes.Transparent;
+	}
+
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, WindowButtons> Last = new System.Runtime.CompilerServices.ConditionalWeakTable<Window, WindowButtons>();
+
+	private void OnState(object? sender, EventArgs e) => Follow();
+
+	private void OnFront(object? sender, EventArgs e) => Again();
+
+	private void Leave()
+	{
+		_w.StateChanged -= OnState;
+		_w.Activated -= OnFront;
+		_w.Deactivated -= OnFront;
 	}
 
 	// The manner, dark or light, and the ink of the bar they stand on.

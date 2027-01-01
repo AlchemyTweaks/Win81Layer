@@ -93,21 +93,23 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	private DispatcherTimer? _late, _show, _rest, _noteOff;
 
-	private bool _strips, _details, _first = true, _fadeNext;
+	private bool _strips, _details, _first = true;
+
+	private PhotosComes _comes = PhotosComes.Slide;   // how the next one takes its place
 
 	private readonly long _born = Stopwatch.GetTimestamp();
 
-	internal PhotosWindow(string? path, StyleKind? kind = null, bool? glass = null) : base("photos", "Photos", Taken, 1040.0, 740.0, 600.0, 420.0, canEnlarge: true, kind, glass)
+	internal PhotosWindow(string? path, StyleKind? kind = null, bool? glass = null) : base("photos", "Photos", Taken, 1040.0, 740.0, 500.0, 360.0, canEnlarge: true, kind, glass)
 	{
 		_reader = new PhotosReader(Dispatcher, Came);
 		_full = new PhotosFull(this);
 		(_strips, _details) = (Kept("strip") == "1", Kept("details") == "1");
 		_stage.Wants = Wants;
-		_stage.Moved = delegate
-		{
-			Percent();
-			_crop?.InvalidateVisual();
-		};
+		_stage.Moved = Percent;
+		_stage.Placed = Placed;
+		_stage.Many = () => _all.Count > 1 && _at >= 0;
+		_stage.Beside = way => _at < 0 || _all.Count < 2 ? null : _sheets.GetValueOrDefault(PathOf(((_at + way) % _all.Count + _all.Count) % _all.Count));
+		_stage.BesideTurned = way => QuartersOf(PathOf(((_at + way) % _all.Count + _all.Count) % _all.Count));
 		_stage.Go = Go;
 		_stage.EdgeAt = p => _all.Count > 1 && !_stage.Larger && (p.X < EdgeWide || p.X > _stage.ActualWidth - EdgeWide);
 		_stage.Free = () => _crop == null;
@@ -147,9 +149,21 @@ internal sealed partial class PhotosWindow : SmallApp
 			Ask();   // (the room the picture has is known now)
 		}
 		Loaded += delegate { _stage.Focus(); };
+		SourceInitialized += delegate { HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(Tips); };
 	}
 
 	private const double EdgeWide = 96.0;
+
+	// Two fingers to the side on a touchpad, which WPF says nothing of.
+	private nint Tips(nint window, int what, nint w, nint l, ref bool handled)
+	{
+		if (what == 0x020E && _stage.IsMouseOver)
+		{
+			_stage.Sideways((short)((long)w >> 16));
+			handled = true;
+		}
+		return 0;
+	}
 
 	protected override void BackToWork() => _stage.Focus();
 
@@ -217,6 +231,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		_trouble = null;
 		if (newFolder)
 		{
+			_comes = PhotosComes.Grow;
 			_bad.Remove(path);
 			string folder = Path.GetDirectoryName(path) ?? path;
 			if (!folder.Equals(_folder, StringComparison.OrdinalIgnoreCase) || !Find())
@@ -241,10 +256,15 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		else if (!again)
 		{
+			// (a large one that is not read yet: the small picture of the strip goes ahead)
+			if (_comes == PhotosComes.Slide && _at >= 0 && _all[_at].Size > 1L << 20 && _strip?.Small(_at) is { } small && !_stage.Empty)
+			{
+				_stage.StandIn(small, QuartersOf(path), _way);
+			}
 			// (the last picture stays for a moment: no flash of nothing between two)
 			_late ??= Later(300.0, delegate
 			{
-				if (_stage.Sheet?.Path.Equals(_path, StringComparison.OrdinalIgnoreCase) != true)
+				if (_stage.Sheet?.Path.Equals(_path, StringComparison.OrdinalIgnoreCase) != true && !_stage.Stands)
 				{
 					_stage.Clear();
 				}
@@ -438,8 +458,8 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
 			dpi = MonitorDpi.ScaleFor(s);
-			w = Math.Min(Width, s.Width / dpi - 40.0) - _stage.Edge.Left - _stage.Edge.Right - (_details ? DetailsWide : 0.0);
-			h = Math.Min(Height, s.Height / dpi - 40.0) - _stage.Edge.Top - _stage.Edge.Bottom - (_strips ? StripHigh : 0.0) - Kind switch { StyleKind.Mac => 52.0, StyleKind.Windows11 => 48.0, StyleKind.Windows81 => 66.0, _ => 64.0 };
+			w = Math.Min(Width, s.Width / dpi - 40.0) - _stage.Edge.Left - _stage.Edge.Right;
+			h = Math.Min(Height, s.Height / dpi - 40.0) - _stage.Edge.Top - _stage.Edge.Bottom - Kind switch { StyleKind.Mac => 0.0, StyleKind.Windows11 => 48.0, StyleKind.Windows81 => 66.0, _ => 64.0 };
 		}
 		(int a, int b) = (Math.Max(16, (int)Math.Round(w * dpi)), Math.Max(16, (int)Math.Round(h * dpi)));
 		return QuartersOf(path) % 2 != 0 ? (b, a) : (a, b);
@@ -590,8 +610,9 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		bool again = _stage.Sheet?.Path == s.Path && _stage.Sheet.Changed == s.Changed && _stage.Sheet.Page == s.Page;
 		Away(_stage.Sharp);
-		_stage.Put(s, QuartersOf(s.Path), again && _stage.Quarters == QuartersOf(s.Path), _fadeNext);
-		_fadeNext = false;
+		_stage.Put(s, QuartersOf(s.Path), again && _stage.Quarters == QuartersOf(s.Path), _first ? PhotosComes.Grow : _comes, _way);
+		_comes = PhotosComes.Slide;
+		_ground?.Takes(s.Tones);
 		if (s.Film && _film == null)
 		{
 			_film = new PhotosFilm();
@@ -778,6 +799,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		ask.FilterIndex = 1 + Math.Max(0, Array.FindIndex(PhotosKeep.Kinds, k => k.Ext == Path.GetExtension(name)));
 		// (while it is asked the window goes on: a slide show rests, and what is saved is the picture of now)
 		int quarters = QuartersOf(path);
+		double lean = _stage.Lean;
 		bool shows = _show is { IsEnabled: true };
 		_show?.Stop();
 		bool yes = ask.ShowDialog(this) == true;
@@ -787,7 +809,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		if (yes && !IsOver)
 		{
-			CopyTo(ask.FileName, part, w, h, s, quarters);
+			CopyTo(ask.FileName, part, w, h, s, quarters, lean);
 		}
 	}
 
@@ -795,11 +817,11 @@ internal sealed partial class PhotosWindow : SmallApp
 	{
 		if (_stage.Sheet is PhotosSheet s)
 		{
-			CopyTo(to, part, w, h, s, QuartersOf(s.Path));
+			CopyTo(to, part, w, h, s, QuartersOf(s.Path), _stage.Lean);
 		}
 	}
 
-	private void CopyTo(string to, Int32Rect? part, int w, int h, PhotosSheet s, int quarters)
+	private void CopyTo(string to, Int32Rect? part, int w, int h, PhotosSheet s, int quarters, double lean)
 	{
 		string path = s.Path;
 		int page = s.Page;
@@ -828,7 +850,7 @@ internal sealed partial class PhotosWindow : SmallApp
 				string? trouble = null;
 				try
 				{
-					PhotosKeep.Copy(path, page, to, quarters, part, w, h, CancellationToken.None);
+					PhotosKeep.Copy(path, page, to, quarters, part, w, h, CancellationToken.None, lean);
 				}
 				catch (Exception ex)
 				{
@@ -897,6 +919,7 @@ internal sealed partial class PhotosWindow : SmallApp
 					else if (path.Equals(_path, StringComparison.OrdinalIgnoreCase))
 					{
 						int to = Math.Min(_way < 0 ? Math.Max(0, i - 1) : i, _all.Count - 1);
+						(_comes, _way) = (PhotosComes.Shrink, to < i ? -1 : 1);
 						Look(PathOf(to));
 						_strip?.Takes(_folder, _all.Select(s => (s.Name, s.Size, s.Changed)).ToList(), _at);
 					}
@@ -974,14 +997,13 @@ internal sealed partial class PhotosWindow : SmallApp
 			EndCrop();
 		}
 		Loose(_view!);
-		_stage.Edge = default;
 		_full.Begin(_view!);
 		if (!_full.On)
 		{
-			_stage.Edge = new Thickness(12.0);
 			_viewAt!.Children.Add(_view!);
 			return;
 		}
+		Lays(atOnce: true);
 		OnBlack(true);
 		_stage.Focus();
 		Hides();
@@ -995,7 +1017,7 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 		EndShow();
 		_full.End();
-		_stage.Edge = new Thickness(12.0);
+		Lays(atOnce: true);
 		Loose(_view!);
 		_viewAt!.Children.Insert(0, _view!);
 		OnBlack(false);
@@ -1006,21 +1028,36 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	private void OnBlack(bool on)
 	{
-		(_stage.PageDark, _back!.OnBlack, _on!.OnBlack) = (on || L.Dark, on, on);
-		_back.InvalidateVisual();
-		_on.InvalidateVisual();
+		_stage.PageDark = on || L.Dark;
+		_back!.Wears(on ? _black : _glass);
+		_on!.Wears(on ? _black : _glass);
+		_back.See(false);
+		_on.See(false);
+		NoNote();
+		_fullRise!.Go(on);
+		FullNow();
 	}
 
-	// In full screen the pointer and the buttons go after a moment.
+	// When the pointer rests, the buttons go; in full screen the pointer itself and everything else with them.
 	private void Hides()
 	{
-		_rest ??= Later(2500.0, delegate
+		_rest ??= Later(2200.0, delegate
 		{
-			if (_full.On && _view != null)
+			if (_view == null)
+			{
+				return;
+			}
+			if (_full.On && _fullBar!.IsMouseOver || _back!.IsMouseOver || _on!.IsMouseOver)
+			{
+				Hides();   // (it rests on one of them)
+				return;
+			}
+			_back.See(false);
+			_on.See(false);
+			if (_full.On)
 			{
 				_view.Cursor = Cursors.None;
-				_back!.See(false);
-				_on!.See(false);
+				_fullRise?.Go(false);
 			}
 		});
 		_rest.Stop();
@@ -1050,10 +1087,12 @@ internal sealed partial class PhotosWindow : SmallApp
 			Full();
 		}
 		_way = 1;
+		_fullRise?.Go(false);
 		_show = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromSeconds(ShowSeconds) };
 		_show.Tick += delegate { ShowNext(); };
 		_show.Start();
 		StayOn.Ask(this, true);
+		FullNow();
 	}
 
 	private void ShowNext()
@@ -1070,7 +1109,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			return;
 		}
 		_showWaits = false;
-		_fadeNext = true;
+		_comes = PhotosComes.Fade;
 		Go(1);
 		_show.Stop();
 		_show.Start();
@@ -1084,6 +1123,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			_show = null;
 			_showWaits = false;
 			StayOn.Ask(this, false);
+			FullNow();
 		}
 	}
 
@@ -1125,10 +1165,11 @@ internal sealed partial class PhotosWindow : SmallApp
 			{
 				return true;
 			}
-		}
-		if (_full.On && key is not Key.Escape)
-		{
-			Hides();
+			if (key is Key.OemComma or Key.OemPeriod && _scale != null)
+			{
+				_scale.Value += (key == Key.OemComma ? -1.0 : 1.0) * (shift ? 1.0 : 0.1);
+				return true;
+			}
 		}
 		switch (key)
 		{
@@ -1178,6 +1219,7 @@ internal sealed partial class PhotosWindow : SmallApp
 			_show.Start();
 			Say("Goes on", 1.2);
 		}
+		FullNow();
 	}
 
 	private void CopyPath()

@@ -19,7 +19,7 @@ using System.Windows.Threading;
 namespace Win81Layer;
 
 // Films and music. Windows' own decoders do the work (PlayEngine), the picture goes straight to the compositor (PlaySurface).
-internal sealed class PlayWindow : SmallApp
+internal sealed partial class PlayWindow : SmallApp
 {
 	internal static string Taken => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Media Player", "wmplayer.exe");
 
@@ -84,17 +84,39 @@ internal sealed class PlayWindow : SmallApp
 		_listed = Kept("list") == "1";
 		_volume = double.TryParse(Kept("volume"), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? Math.Clamp(v, 0.0, 1.0) : 0.8;
 		_tick = Later(250.0, Tick, again: true);
-		_rest = Later(2500.0, Hide_);
+		_rest = Later(QaHides, Hide_);
 		_click = Later(220.0, PlayPause);
 		_size = Later(140.0, () => Fits());
-		AllowDrop = true;
-		DragOver += (_, e) =>
+		Drops(this);
+		StateChanged += delegate { Ticks(); Words(); NoteOff(); _list?.Rows.Woken(); };
+		LocationChanged += delegate { Lie(); };
+		SizeChanged += delegate { Lie(); };
+		if (engine)
 		{
+			Dispatcher ui = Dispatcher;
+			_making = Task.Run(() => PlayEngine.Make(ui));
+		}
+		Dress();
+		if (paths.Length > 0)
+		{
+			Take(paths);
+		}
+	}
+
+	// Files can be dropped here, and on what floats over a film.
+	private void Drops(UIElement at)
+	{
+		at.AllowDrop = true;
+		at.DragLeave += delegate { Waits(false); };
+		at.DragOver += (_, e) =>
+		{
+			Waits(e.Data.GetDataPresent(DataFormats.FileDrop));
 			e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
 			e.Handled = true;
 		};
-		Drop += (_, e) =>
+		at.Drop += (_, e) =>
 		{
+			Waits(false);
 			if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
 			{
 				e.Handled = true;
@@ -108,19 +130,6 @@ internal sealed class PlayWindow : SmallApp
 				}
 			}
 		};
-		StateChanged += delegate { Ticks(); Words(); NoteOff(); };
-		LocationChanged += delegate { Lie(); };
-		SizeChanged += delegate { Lie(); };
-		if (engine)
-		{
-			Dispatcher ui = Dispatcher;
-			_making = Task.Run(() => PlayEngine.Make(ui));
-		}
-		Dress();
-		if (paths.Length > 0)
-		{
-			Take(paths);
-		}
 	}
 
 	private DispatcherTimer Later(double ms, Action act, bool again = false)
@@ -180,7 +189,7 @@ internal sealed class PlayWindow : SmallApp
 			{
 				Start(_shuffle ? _order[0] : 0, play: true);
 			}
-			_rows?.Takes(Names, _at);
+			ListTakes();
 			Marks();
 		}));
 	}
@@ -334,6 +343,7 @@ internal sealed class PlayWindow : SmallApp
 		Told();
 		Tick();
 		Ticks();
+		Wake();
 		Marks();
 		if (e.Lacks is string lacks)
 		{
@@ -353,6 +363,7 @@ internal sealed class PlayWindow : SmallApp
 	{
 		Ticks();
 		Bars();
+		Wake();
 		if (_engine is { Plays: false } && !_dragged)
 		{
 			Left_();
@@ -510,9 +521,7 @@ internal sealed class PlayWindow : SmallApp
 		Bars();
 	}
 
-	private ContextMenu SpeedMenu() => Menu(Rates.Select(r => (object)TaskbarContextMenu.Choice(Times_(r), Math.Abs(r - _rate) < 0.01, () => SetRate(r))).ToArray());
-
-	internal void Speeds(UIElement under) => Below(SpeedMenu(), under);
+	internal void RateOf(int i) => SetRate(Rates[i]);
 
 	private static string Times_(double r) => r.ToString("0.##", CultureInfo.CurrentCulture) + "\u00d7";
 
@@ -608,448 +617,6 @@ internal sealed class PlayWindow : SmallApp
 			_leftAt = Environment.TickCount64;
 			Left_();   // (so that little is forgotten if the PC goes out)
 		}
-	}
-
-	private void Times(TimeSpan now, TimeSpan all)
-	{
-		foreach (PlayBar b in new[] { _bar, _overBar }.OfType<PlayBar>())
-		{
-			string n = PlayFacts.Time(now), w = PlayFacts.Time(all);
-			if (b.Now.Text != n)
-			{
-				b.Now.Text = n;
-			}
-			if (b.Whole.Text != w)
-			{
-				b.Whole.Text = w;
-			}
-			b.Time.At = all > TimeSpan.Zero ? now / all : 0.0;
-		}
-	}
-
-	private void Bars()
-	{
-		bool ready = _engine is { Ready: true }, plays = _engine is { Plays: true };
-		foreach (PlayBar b in new[] { _bar, _overBar }.OfType<PlayBar>())
-		{
-			b.Play.Shows(plays ? 0xE769 : 0xE768, "");
-			b.Play.Named(plays ? "Pause (Space)" : "Play (Space)");
-			b.Play.IsEnabled = ready || _path.Length == 0;
-			b.Time.IsEnabled = ready && _engine!.Duration > TimeSpan.Zero;
-			b.Back.IsEnabled = ready || _all.Count > 1;
-			b.On.IsEnabled = _all.Count > 1;
-			b.Speed.Shows(0, Times_(_rate));
-			b.Speed.On = _rate != 1.0;
-			b.Full.IsEnabled = ready && _engine!.Video;
-			b.Loud.Shows(_mute || _volume == 0.0 ? 0xE74F : _volume < 0.34 ? 0xE993 : _volume < 0.67 ? 0xE994 : 0xE767, "");
-			b.Loud.Named(_mute ? "Sound on (M)" : "Sound off (M)");
-			b.Volume.At = _mute ? 0.0 : _volume;
-		}
-	}
-
-	// ----- what one sees
-
-	private Grid _filmAt = null!;
-
-	private PlaySurface? _surface;
-
-	private PlayBar? _bar, _overBar;
-
-	private PlayRows? _rows;
-
-	private Grid? _song;
-
-	private Border? _listAt, _barAt, _troubleCard, _emptyCard;
-
-	private TextBlock? _troubleText, _songTitle, _songBy;
-
-	private Border? _songPicture;
-
-	protected override void Fill()
-	{
-		if (_surface != null)
-		{
-			Loose(_surface);
-		}
-		FilesButton open = Act(0xE8E5, "", "Open files (Ctrl O)", Choose), list = Act(0xEA37, "", "List (L)", List, null, () => _listed), small = Act(0xE8A7, "", "Small window on top (T)", Small, () => _engine is { Ready: true } && !_full.On, () => _small), more = ActMenu(0xE712, "", "More", More);
-		if (Kind is StyleKind.Windows81 or StyleKind.Windows7)
-		{
-			Lead.Children.Add(open);
-			Tools.Children.Add(list);
-			Tools.Children.Add(small);
-			Tools.Children.Add(more);
-		}
-		else
-		{
-			Tools.Children.Add(Group(open, list, small, more));
-		}
-		Host.ColumnDefinitions.Add(new ColumnDefinition());
-		Host.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Host.RowDefinitions.Add(new RowDefinition());
-		Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-		_filmAt = new Grid { Background = Brushes.Transparent, ClipToBounds = true };
-		_filmAt.Children.Add(_song = Song());
-		_filmAt.Children.Add(_emptyCard = Card(0xE8B2, "Drop films or music here", 0xE8E5, "Open files", Choose, out _));
-		_filmAt.Children.Add(_troubleCard = Card(0xE8B2, "", 0xE7AC, "Open with another program", OpenWith, out _troubleText));
-		_filmAt.SizeChanged += delegate
-		{
-			Cover();
-			Lie();
-			_size.Stop();
-			_size.Start();
-		};
-		_filmAt.MouseLeftButtonDown += (_, e) =>
-		{
-			_click.Stop();
-			if (_engine is not { Ready: true, Video: true })
-			{
-				return;
-			}
-			if (e.ClickCount == 2)
-			{
-				Full();
-			}
-			else if (e.ClickCount == 1)
-			{
-				_click.Start();   // (the second click of two takes it back)
-			}
-		};
-		_filmAt.MouseWheel += (_, e) =>
-		{
-			e.Handled = true;
-			SetVolume((_mute ? 0.0 : _volume) + (e.Delta > 0 ? 0.05 : -0.05));
-			Wake();
-		};
-		_filmAt.MouseMove += (_, e) =>
-		{
-			Point p = e.GetPosition(_filmAt);
-			if (p != _lastMove)
-			{
-				_lastMove = p;
-				Wake();
-			}
-		};
-		_filmAt.MouseRightButtonUp += (_, e) =>
-		{
-			e.Handled = true;
-			ContextMenu m = More();
-			m.PlacementTarget = _filmAt;
-			m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-			m.IsOpen = true;
-		};
-		Host.Children.Add(_filmAt);
-
-		_bar = new PlayBar(L, this, over: false) { Margin = new Thickness(Mac ? 6.0 : 8.0, 0.0, Mac ? 6.0 : 8.0, 0.0) };
-		_barAt = Mac ? Pane(_bar, new Thickness(8.0)) : new Border { Child = _bar, BorderBrush = L.Line, BorderThickness = new Thickness(0.0, 1.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
-		Grid.SetRow(_barAt, 1);
-		Grid.SetColumnSpan(_barAt, 2);
-		Host.Children.Add(_barAt);
-		_rows = null;
-		if (_listed)
-		{
-			PutList();
-		}
-		if (_over != null)
-		{
-			_over.Close();
-			(_over, _overBar) = (null, null);
-		}
-		if (_full.On)
-		{
-			_barAt.Visibility = Visibility.Collapsed;
-		}
-		if (_surface != null)
-		{
-			_filmAt.Children.Insert(0, _surface);
-		}
-		_dressed = true;
-		Named();
-		Shows();
-		Music();
-		Tick();
-	}
-
-	private bool _dressed;
-
-	private Point _lastMove;
-
-	protected override void OnContentChanged(object oldContent, object newContent)
-	{
-		base.OnContentChanged(oldContent, newContent);
-		if (newContent is not Grid all || !_dressed)
-		{
-			return;
-		}
-		if (!Mac)
-		{
-			// the ground is that of the bar, or glass: one quiet area around the film or the picture of the album
-			Brush ground = !L.Glass ? L.Kind == StyleKind.Windows7 ? L.Page : L.Bar : L.Kind == StyleKind.Windows11 ? L.Side : WindowGlass.Tint(L.Dark ? Color.FromRgb(0x24, 0x2C, 0x36) : Color.FromRgb(0xC4, 0xD8, 0xEE), L.Ink);
-			foreach (Border b in all.Children.OfType<Border>())
-			{
-				if (Grid.GetRow(b) == 2 && b.Child == null && ReferenceEquals(b.Background, L.Page))
-				{
-					b.Background = ground;
-				}
-			}
-		}
-		_full.Cover(null, Host);   // (only when it fills the screen just now)
-	}
-
-	private Border Card(int sign, string text, int actSign, string word, Action act, out TextBlock words)
-	{
-		words = Text(text, 13.0, L.Ink);
-		(words.TextWrapping, words.TextTrimming, words.TextAlignment, words.MaxWidth) = (TextWrapping.Wrap, TextTrimming.None, TextAlignment.Center, 400.0);
-		FilesButton b = Act(actSign, word, word, act);
-		(b.HorizontalAlignment, b.Margin, b.On) = (HorizontalAlignment.Center, new Thickness(0.0, 16.0, 0.0, 0.0), true);
-		StackPanel all = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24.0, 8.0, 24.0, 8.0) };
-		all.Children.Add(new TextBlock { Text = char.ConvertFromUtf32(sign), FontFamily = PcSettingsWindow.Glyphs, FontSize = 40.0, Foreground = L.Ink2, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0.0, 0.0, 0.0, 14.0) });
-		all.Children.Add(words);
-		all.Children.Add(b);
-		return new Border { Child = all, Visibility = Visibility.Collapsed };
-	}
-
-	// Music: the picture of the album, and what it is.
-	private Grid Song()
-	{
-		Grid g = new Grid { Visibility = Visibility.Collapsed };
-		_songPicture = new Border { HorizontalAlignment = HorizontalAlignment.Center, CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 14.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 4.0, _ => 0.0 }) };
-		_songTitle = Text("", 20.0, L.Ink, strong: true);
-		_songBy = Text("", 14.0, L.Ink2);
-		(_songTitle.TextAlignment, _songBy.TextAlignment) = (TextAlignment.Center, TextAlignment.Center);
-		_songTitle.Margin = new Thickness(0.0, 22.0, 0.0, 0.0);
-		_songBy.Margin = new Thickness(0.0, 5.0, 0.0, 0.0);
-		StackPanel all = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(28.0, 12.0, 28.0, 16.0) };
-		all.Children.Add(_songPicture);
-		all.Children.Add(_songTitle);
-		all.Children.Add(_songBy);
-		g.Children.Add(all);
-		return g;
-	}
-
-	private void Cover()
-	{
-		if (_songPicture != null)
-		{
-			double side = Math.Floor(Math.Clamp(Math.Min(_filmAt.ActualWidth - 56.0, _filmAt.ActualHeight - 118.0), 48.0, 380.0));
-			(_songPicture.Width, _songPicture.Height) = (side, side);
-			if (_songPicture.Child is TextBlock t)
-			{
-				t.FontSize = Math.Round(side * 0.34);
-			}
-		}
-	}
-
-	private void Music()
-	{
-		if (_songPicture == null)
-		{
-			return;
-		}
-		if (_facts?.Shown is ImageSource s)
-		{
-			ImageBrush b = new ImageBrush(s) { Stretch = Stretch.UniformToFill };
-			RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality);
-			(_songPicture.Background, _songPicture.BorderThickness, _songPicture.Child) = (b, default, null);
-		}
-		else
-		{
-			_songPicture.Background = L.Row;
-			_songPicture.BorderBrush = L.Line;
-			_songPicture.BorderThickness = new Thickness(1.0);
-			_songPicture.Child = new TextBlock { Text = "\uE8D6", FontFamily = PcSettingsWindow.Glyphs, Foreground = L.Ink2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-		}
-		_songTitle!.Text = Name;
-		_songBy!.Text = string.Join("  \u00b7  ", new[] { _facts?.Artist ?? "", _facts?.Album ?? "" }.Where(x => x.Length > 0));
-		_songBy.Visibility = _songBy.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-		Cover();
-	}
-
-	private new string Name => _facts is { Title.Length: > 0 } f && !PlayFacts.Films.Contains(Path.GetExtension(_path)) ? f.Title : Path.GetFileNameWithoutExtension(_path);
-
-	private void Named()
-	{
-		Title = _path.Length > 0 ? Name : "Player";
-		if (_dressed)
-		{
-			Heading.Text = Title;
-		}
-	}
-
-	private void Told()
-	{
-		if (_engine is { Ready: true } e && _facts is { } f)
-		{
-			e.Names(Name, f.Artist, f.Album, f.Picture);
-		}
-	}
-
-	// One of: nothing yet, a word of trouble, a film, music.
-	private void Shows()
-	{
-		if (!_dressed)
-		{
-			return;
-		}
-		bool trouble = _trouble.Length > 0, none = _path.Length == 0 && !trouble, ready = _engine is { Ready: true };
-		bool film = !trouble && !none && (ready ? _engine!.Video : PlayFacts.Films.Contains(Path.GetExtension(_path))), song = !trouble && !none && !film;
-		if (film && _surface == null)
-		{
-			_surface = new PlaySurface();
-			_surface.Loaded += delegate { Pictured(); };
-			_filmAt.Children.Insert(0, _surface);
-		}
-		if (_surface != null)
-		{
-			_surface.Visibility = film ? Visibility.Visible : Visibility.Collapsed;
-		}
-		_filmAt.Background = film ? Brushes.Black : Brushes.Transparent;
-		_song!.Visibility = song ? Visibility.Visible : Visibility.Collapsed;
-		_emptyCard!.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
-		_troubleCard!.Visibility = trouble ? Visibility.Visible : Visibility.Collapsed;
-		_troubleText!.Text = _trouble;
-		if (film)
-		{
-			Pictured();
-		}
-		else if (_full.On && (trouble || song && ready))
-		{
-			Full();
-		}
-		Bars();
-	}
-
-	private void Pictured()
-	{
-		if (_surface is { Window: not 0 } s && _engine is { } e && !IsOver)
-		{
-			try
-			{
-				s.Show(e.Player);
-				Fits();
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Player: the picture: " + ex.Message);
-				Note("The film cannot be shown in this window: " + ex.Message);
-			}
-		}
-	}
-
-	private void Fits()
-	{
-		if (_surface != null && _engine is { Ready: true, Video: true } e)
-		{
-			_surface.Sized(e.Player, VisualTreeHelper.GetDpi(this).DpiScaleX, e.W, e.H);
-		}
-	}
-
-	private void Trouble(string why)
-	{
-		(_trouble, _ended) = (why, false);
-		Ticks();
-		Said("");
-		Shows();
-		Marks();
-		QaCame?.Invoke("trouble");
-	}
-
-	// A word, perhaps with something to do about it, that does not take the keyboard away. In a window of its own, for the film
-	// would hide anything that WPF draws in this one.
-	private void Note(string text, string word = "", Action? act = null)
-	{
-		NoteOff();
-		if (!IsVisible || WindowState == WindowState.Minimized)
-		{
-			return;
-		}
-		DockPanel d = new DockPanel();
-		if (act != null)
-		{
-			FilesButton b = new FilesButton(L, 0, word, word, delegate
-			{
-				NoteOff();
-				act();
-			}) { On = true, Margin = new Thickness(14.0, 0.0, 0.0, 0.0) };
-			DockPanel.SetDock(b, Dock.Right);
-			d.Children.Add(b);
-		}
-		TextBlock t = Text(text, 13.0, L.Ink);
-		(t.TextWrapping, t.TextTrimming) = (TextWrapping.Wrap, TextTrimming.None);
-		d.Children.Add(t);
-		Border card = new Border { Child = d, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 560.0, Margin = new Thickness(16.0, 4.0, 16.0, _full.On ? PlayBar.High + 48.0 : 16.0), Padding = new Thickness(16.0, 7.0, act != null ? 8.0 : 16.0, 7.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 12.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 3.0, _ => 0.0 }) };
-		_note = new PlayOver(this, FilmAt, new Grid { Children = { card } }, through: false, foot: true) { Topmost = Topmost };
-		_note.Lie();
-		_note.Show();
-		_noteOff ??= Later(7000.0, NoteOff);
-		_noteOff.Stop();
-		_noteOff.Start();
-	}
-
-	private PlayOver? _note;
-
-	private DispatcherTimer? _noteOff;
-
-	private void NoteOff()
-	{
-		_noteOff?.Stop();
-		_note?.Close();
-		_note = null;
-	}
-
-	internal PlayOver? QaNoted => _note;
-
-	// ----- the list
-
-	private void PutList()
-	{
-		_rows = new PlayRows(L, i =>
-		{
-			if (i == _at && _engine is { Ready: true })
-			{
-				PlayPause();
-			}
-			else
-			{
-				Start(i, play: true);
-			}
-		}, Out_) { Margin = new Thickness(0.0, Mac ? 6.0 : 4.0, 0.0, Mac ? 6.0 : 4.0) };
-		_listAt = Mac ? Pane(_rows, new Thickness(8.0, 0.0, 8.0, 0.0)) : new Border { Child = _rows, BorderBrush = L.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), Background = L.Glass ? Brushes.Transparent : L.Bar };
-		_listAt.Width = Mac ? 252.0 : 260.0;
-		_listAt.Visibility = _full.On || _small ? Visibility.Collapsed : Visibility.Visible;
-		Grid.SetColumn(_listAt, 1);
-		Host.Children.Add(_listAt);
-		_rows.Takes(Names, _at);
-	}
-
-	internal void List()
-	{
-		_listed = !_listed;
-		Keep("list", _listed ? "1" : null);
-		if (_listed)
-		{
-			PutList();
-		}
-		else if (_listAt != null)
-		{
-			Host.Children.Remove(_listAt);
-			(_listAt, _rows) = (null, null);
-		}
-		Marks();
-	}
-
-	// Out of the list, not off the disk.
-	private void Out_(int i)
-	{
-		if (i < 0 || i >= _all.Count || i == _at)
-		{
-			return;
-		}
-		_all.RemoveAt(i);
-		_order = _order.Where(o => o != i).Select(o => o > i ? o - 1 : o).ToArray();
-		_at = _at > i ? _at - 1 : _at;
-		_rows?.Takes(Names, _at);
-		Bars();
 	}
 
 	// ----- subtitles
@@ -1154,201 +721,6 @@ internal sealed class PlayWindow : SmallApp
 
 	internal string QaSaid => _saidNow;
 
-	private void Words()
-	{
-		bool on = _saidNow.Length > 0 && _engine is { Ready: true, Video: true } && IsVisible && WindowState != WindowState.Minimized && _surface != null;
-		if (!on)
-		{
-			if (_words is { IsVisible: true })
-			{
-				_words.Hide();
-			}
-			return;
-		}
-		if (_words == null)
-		{
-			_wordsDrawn = new PlayWords();
-			_words = new PlayOver(this, FilmAt, _wordsDrawn, through: true, foot: true);
-		}
-		_wordsDrawn!.Says(_saidNow, _filmAt.ActualHeight, _over is { IsVisible: true } ? PlayBar.High + 44.0 : 0.0);
-		_words.Topmost = Topmost;
-		_words.Lie();
-		if (!_words.IsVisible)
-		{
-			_words.Show();
-		}
-	}
-
-	// Where the film is on the screen, in pixels.
-	private Rect FilmAt() => _filmAt is { IsVisible: true } f && PresentationSource.FromVisual(f) != null ? new Rect(f.PointToScreen(default), f.PointToScreen(new Point(f.ActualWidth, f.ActualHeight))) : Rect.Empty;
-
-	private void Lie()
-	{
-		if (_words is { IsVisible: true })
-		{
-			_wordsDrawn!.Says(_saidNow, _filmAt.ActualHeight, _over is { IsVisible: true } ? PlayBar.High + 44.0 : 0.0);
-			_words.Lie();
-		}
-		if (_over is { IsVisible: true })
-		{
-			_over.Lie();
-		}
-		_note?.Lie();
-	}
-
-	// ----- full screen, and a small window on top
-
-	private readonly PhotosFull _full;
-
-	private PlayOver? _over;
-
-	private bool _small;
-
-	private (double L, double T, double W, double H, WindowState State) _before;
-
-	internal void Full()
-	{
-		_click.Stop();
-		if (!_full.On)
-		{
-			if (_engine is not { Ready: true, Video: true })
-			{
-				return;
-			}
-			if (_small)
-			{
-				Small();
-			}
-			NoteOff();
-			_barAt!.Visibility = Visibility.Collapsed;
-			if (_listAt != null)
-			{
-				_listAt.Visibility = Visibility.Collapsed;
-			}
-			_full.Begin(null, Host);
-			Wake();
-		}
-		else
-		{
-			_rest.Stop();
-			_over?.Hide();
-			_full.End();
-			_barAt!.Visibility = Visibility.Visible;
-			if (_listAt != null)
-			{
-				_listAt.Visibility = Visibility.Visible;
-			}
-			_filmAt.ClearValue(CursorProperty);
-		}
-		Marks();
-		Bars();
-		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate
-		{
-			if (!IsOver)
-			{
-				Fits();
-				Words();
-				Lie();
-			}
-		});
-	}
-
-	// The pointer moved: the bar comes over the film and goes again after a while.
-	private void Wake()
-	{
-		if (!_full.On || IsOver)
-		{
-			return;
-		}
-		_filmAt.ClearValue(CursorProperty);
-		if (_over == null)
-		{
-			_overBar = new PlayBar(L, this, over: true) { Margin = new Thickness(Mac ? 10.0 : 8.0, 0.0, Mac ? 10.0 : 8.0, 0.0) };
-			Border card = new Border { Child = _overBar, MaxWidth = 860.0, Margin = new Thickness(24.0, 8.0, 24.0, 28.0), Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = new CornerRadius(Kind switch { StyleKind.Mac => 16.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 4.0, _ => 0.0 }) };
-			_over = new PlayOver(this, FilmAt, new Grid { Children = { card } }, through: false, foot: true);
-			foreach (object key in Resources.Keys)
-			{
-				_over.Resources[key] = Resources[key];
-			}
-			Bars();
-			Tick();
-		}
-		if (!_over.IsVisible)
-		{
-			_over.Topmost = Topmost;
-			_over.Lie();
-			_over.Show();
-			Words();
-		}
-		_rest.Stop();
-		_rest.Start();
-	}
-
-	private void Hide_()
-	{
-		if (!_full.On)
-		{
-			return;
-		}
-		if (_over is { IsMouseOver: true } || _dragged || Mouse.Captured is ContextMenu)
-		{
-			_rest.Start();
-			return;
-		}
-		_over?.Hide();
-		_filmAt.Cursor = Cursors.None;
-		Words();
-	}
-
-	internal bool QaFull => _full.On;
-
-	internal PlayOver? QaOver => _over;
-
-	internal PlayOver? QaWords => _words;
-
-	internal void Small()
-	{
-		if (_full.On)
-		{
-			Full();
-		}
-		_small = !_small;
-		if (_small)
-		{
-			_before = (Left, Top, Width, Height, WindowState);
-			if (WindowState == WindowState.Maximized)
-			{
-				WindowState = WindowState.Normal;
-				_before = (Left, Top, Width, Height, WindowState.Maximized);
-			}
-			System.Drawing.Rectangle s = PhotosFull.QaScreen ?? System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
-			double k = VisualTreeHelper.GetDpi(this).DpiScaleX, w = 400.0, shape = _engine is { Ready: true, Video: true } e ? Math.Clamp((double)e.H / e.W, 0.4, 1.4) : 0.6;
-			double rest = ActualHeight - _filmAt.ActualHeight, h = Math.Min(Math.Round(w * shape + rest), s.Height / k - 32.0);
-			if (_listAt != null)
-			{
-				_listAt.Visibility = Visibility.Collapsed;
-			}
-			(Width, Height) = (w, Math.Max(MinHeight, h));
-			(Left, Top) = (s.Right / k - Width - 16.0, s.Bottom / k - Height - 16.0);
-			Topmost = true;
-		}
-		else
-		{
-			Topmost = false;
-			(Left, Top, Width, Height) = (_before.L, _before.T, _before.W, _before.H);
-			if (_listAt != null)
-			{
-				_listAt.Visibility = Visibility.Visible;
-			}
-			if (_before.State == WindowState.Maximized)
-			{
-				WindowState = WindowState.Maximized;
-			}
-		}
-		Marks();
-		Words();
-	}
-
 	// ----- the menu and the keys
 
 	private void Choose()
@@ -1382,6 +754,7 @@ internal sealed class PlayWindow : SmallApp
 	{
 		_repeat = how;
 		Keep("repeat", how.Length > 0 ? how : null);
+		Bars();
 	}
 
 	internal void SetShuffle(bool on)
@@ -1389,6 +762,7 @@ internal sealed class PlayWindow : SmallApp
 		_shuffle = on;
 		Keep("shuffle", on ? "1" : null);
 		Ordered(Math.Max(0, _at));
+		Bars();
 	}
 
 	private ContextMenu More()
@@ -1460,6 +834,17 @@ internal sealed class PlayWindow : SmallApp
 		case Key.F when !ctrl: Full(); return true;
 		case Key.M when !ctrl: Mute(); return true;
 		case Key.L when !ctrl && !_full.On: List(); return true;
+		case Key.S when !ctrl: SetShuffle(!_shuffle); return true;
+		case Key.R when !ctrl: Repeats(); return true;
+		case Key.Tab when _list is { Over: not null, Rise.There: true } l: l.Rows.Held = !l.Rows.Held; return true;   // (the keys go to the list, and back)
+		case Key.Escape when Both.Any(static b => b.Speeds.Open || b.Louder.Open):
+			foreach (PlayBar b in Both)
+			{
+				b.Speeds.Close();
+				b.Louder.Close();
+			}
+			return true;
+		case Key.Escape when _rows is { Held: true } r: r.Held = false; return true;
 		case Key.T when !ctrl:
 			if (_engine is { Ready: true })
 			{
@@ -1509,7 +894,8 @@ internal sealed class PlayWindow : SmallApp
 		_turn++;
 		NoteOff();
 		_words?.Close();
-		_over?.Close();
+		OverOff();
+		ListOff();
 		_surface?.Dispose();
 		_surface = null;
 		if (_engine != null)
@@ -1545,7 +931,7 @@ internal sealed class PlayWindow : SmallApp
 
 	internal PlayFacts? QaFacts => _facts;
 
-	internal string QaTime => _bar!.Now.Text + " of " + _bar.Whole.Text;
+	internal string QaTime => _engine is { } e ? PlayFacts.Time(e.Position) + " of " + PlayFacts.Time(e.Duration) : "";
 
 	internal PlayRows? QaRows => _rows;
 
@@ -1561,13 +947,13 @@ internal sealed class PlayWords : FrameworkElement
 {
 	private string _text = "";
 
-	private double _size = 24.0, _foot;
+	private double _size = 24.0, _foot, _right;
 
 	private static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-	internal void Says(string text, double filmHigh, double foot)
+	internal void Says(string text, double filmHigh, double foot, double right = 0.0)
 	{
-		(_text, _size, _foot) = (text, Math.Clamp(filmHigh * 0.052, 15.0, 52.0), foot);
+		(_text, _size, _foot, _right) = (text, Math.Clamp(filmHigh * 0.052, 15.0, 52.0), foot, right);
 		InvalidateMeasure();
 		InvalidateVisual();
 	}
@@ -1584,17 +970,17 @@ internal sealed class PlayWords : FrameworkElement
 	protected override Size MeasureOverride(Size room)
 	{
 		double w = double.IsInfinity(room.Width) ? 800.0 : room.Width;
-		return new Size(w, Math.Min(room.Height, Words(w).Height + _size * 1.2 + _foot));
+		return new Size(w, Math.Min(room.Height, Words(w - _right).Height + _size * 1.2 + _foot));
 	}
 
 	protected override void OnRender(DrawingContext dc)
 	{
-		if (_text.Length == 0 || ActualWidth < 60.0)
+		if (_text.Length == 0 || ActualWidth - _right < 60.0)
 		{
 			return;
 		}
-		FormattedText t = Words(ActualWidth);
-		Geometry g = t.BuildGeometry(new Point(ActualWidth * 0.07, ActualHeight - _foot - _size * 0.7 - t.Height));
+		FormattedText t = Words(ActualWidth - _right);
+		Geometry g = t.BuildGeometry(new Point((ActualWidth - _right) * 0.07, ActualHeight - _foot - _size * 0.7 - t.Height));
 		dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(0xD8, 0, 0, 0)), Math.Max(2.5, _size * 0.16)) { LineJoin = PenLineJoin.Round }, g);
 		dc.DrawGeometry(Brushes.White, null, g);
 	}

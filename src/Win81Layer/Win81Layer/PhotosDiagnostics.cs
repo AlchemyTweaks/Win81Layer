@@ -33,7 +33,7 @@ internal static class PhotosDiagnostics
 		Directory.CreateDirectory(Here);
 		FileShell.QaQuiet = true;
 		string only = Environment.GetEnvironmentVariable("PHOTOS_ONLY") ?? "";
-		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("full", Fulls), ("pictures", Shots) })
+		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("pictures", Shots) })
 		{
 			if (only.Length == 0 || only.Split(',').Contains(name))
 			{
@@ -521,13 +521,22 @@ internal static class PhotosDiagnostics
 		}
 		Point under = Of(at);
 		st.Near(1.6 / st.Dpi, at);
-		double most = 0.0;
+		double most = 0.0, small = 0.0;
 		for (int i = 0; i < 60; i++)
 		{
 			st.QaStep(1.0 / 60.0);
-			most = Math.Max(most, (Of(at) - under).Length);
+			// (until it is larger than the window it stays in the middle of the room it has, and the point under the pointer gives way a little)
+			double off = (Of(at) - under).Length;
+			if (st.Lies.Width > st.ActualWidth + 49.0 && st.Lies.Height > st.ActualHeight + 49.0)
+			{
+				most = Math.Max(most, off);
+			}
+			else
+			{
+				small = Math.Max(small, off);
+			}
 		}
-		T.Check("closer at the pointer", most < 1.5 && Math.Abs(st.Percent - 160.0) < 0.1, $"moved {most:0.00} pixels under the pointer, {st.Percent:0}%");
+		T.Check("closer at the pointer", most < 1.5 && small < 40.0 && (Of(at) - under).Length < 1.5 && Math.Abs(st.Percent - 160.0) < 0.1, $"moved {most:0.00} pixels under the pointer, {small:0.00} before it was larger than the window, {st.Percent:0}%");
 		T.Until(() => st.Sharp != null);
 		T.Check("its own pixels come when one is that close", st.Sharp is { } sharp && sharp.Picture.PixelWidth == s.W, st.Sharp?.Picture.PixelWidth + " of " + s.W);
 		T.Check("soft until 300%", st.QaMode == BitmapScalingMode.Linear);
@@ -618,7 +627,7 @@ internal static class PhotosDiagnostics
 			whole.Add(Ms(() => Read(large[0], 6000, 4000)));
 		}
 		T.Note($"     read for the window: {string.Join(", ", scaled.Select(m => m.ToString("0")))} ms; all its pixels: {string.Join(", ", whole.Select(m => m.ToString("0")))} ms");
-		for (int round = 0; round < 2; round++)
+		for (int round = 0; round < (int.TryParse(Environment.GetEnvironmentVariable("PHOTOS_ROUNDS"), out int rounds) ? rounds : 2); round++)
 		{
 			long t0 = Stopwatch.GetTimestamp();
 			PhotosWindow w = new PhotosWindow(large[0]);
@@ -840,13 +849,299 @@ internal static class PhotosDiagnostics
 		}
 	}
 
+	// Where everything stands, in every style and three sizes: the same gap on both sides of the picture, measured on what is drawn;
+	// nothing lies on anything else.
+	private static void Layouts()
+	{
+		string dir = Path.Combine(Here, "gaps");
+		Directory.CreateDirectory(dir);
+		uint[] green = Enumerable.Repeat(0xFF00C800u, 3000 * 900).ToArray();
+		File.WriteAllBytes(Path.Combine(dir, "a wide.png"), Png(Of(green, 3000, 900)));
+		File.WriteAllBytes(Path.Combine(dir, "b tall.png"), Png(Of(green, 900, 3000)));
+		File.WriteAllBytes(Path.Combine(dir, "c other.png"), Png(Of(green, 1500, 1000)));
+		List<string> gaps = new List<string>(), over = new List<string>(), said = new List<string>();
+		MotionMode moved = Motion.Mode;
+		Motion.Mode = MotionMode.Off;   // (only where things stand is asked here)
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+		{
+			ShellStyle.ForTest = FilesLook.ForTest = kind;
+			try
+			{
+				PhotosWindow w = new PhotosWindow(Path.Combine(dir, "a wide.png"), kind, false);
+				T.Show(w, 1040.0, 740.0);
+				T.Until(() => w.Stage.Sheet != null && w.Count == 3);
+				foreach ((double x, double y) in new[] { (520.0, 360.0), (1040.0, 740.0), (1920.0, 1032.0) })
+				{
+					(w.Width, w.Height) = (x, y);
+					foreach (string with in x > 1500.0 ? new[] { "", "strip details" } : new[] { "", "strip", "strip details", "details" })
+					{
+						if (with.Contains("strip") != (w.QaStrip != null)) { w.Strips(); }
+						w.UpdateLayout();
+						if (w.QaStrip is { } strip && strip.QaLies(w.QaNow) is var chosen && (chosen.Left < 0.0 || chosen.Right > strip.ActualWidth))
+						{
+							over.Add($"{kind} {x:0} {with}: the chosen one is not seen whole in the strip");
+						}
+						if (with.Contains("details") != (w.QaFacts > 0)) { w.Details(); T.Until(() => with.Contains("details") == (w.QaFacts > 0), 1500); }
+						T.Until(() => !w.Stage.Moving, 1500);
+						foreach (bool tall in new[] { false, true })
+						{
+							w.Look(Path.Combine(dir, tall ? "b tall.png" : "a wide.png"));
+							T.Until(() => w.Stage.Sheet?.Path == w.Shown && !w.Stage.Moving && !w.QaBusy, 3000);
+							w.UpdateLayout();
+							string what = $"{kind} {x:0}x{y:0} {with}{(tall ? " tall" : " wide")}";
+							Rect free = w.QaFree, lies = w.QaLies;
+							if (Math.Abs(w.ActualWidth - x) < 1.0)
+							{
+								(double l, double r, double t, double b) = Green(w);
+								double first = tall ? t - free.Top : l - free.Left, second = tall ? free.Bottom - b : free.Right - r;
+								if (Math.Abs(first - second) > 1.0 || Math.Abs(first - 12.0) > 1.0)
+								{
+									gaps.Add($"{what}: {first:0.#} and {second:0.#}");
+								}
+								else if (with.Length == 0)
+								{
+									said.Add($"{kind} {x:0} {(tall ? "above and below" : "at the sides")} {first:0.#}/{second:0.#}");
+								}
+							}
+							w.QaFlips();
+							w.UpdateLayout();
+							(Rect back, Rect on) = w.QaFlipsAt;
+							w.QaUnseen();
+							if (Math.Abs(back.Left - free.Left - (free.Right - on.Right)) > 1.0 || back.Left < lies.Left - 0.5 && back.Right > lies.Left + 0.5 || back.Right > on.Left)
+							{
+								over.Add($"{what}: the arrows {back.Left:0}..{back.Right:0} and {on.Left:0}..{on.Right:0} at a picture from {lies.Left:0} to {lies.Right:0}");
+							}
+							foreach ((string A, string B) in Crossed(w))
+							{
+								over.Add($"{what}: {A} on {B}");
+							}
+						}
+					}
+					if (w.QaFacts > 0) { w.Details(); }
+					T.Rest(20);
+					w.Crop();
+					T.Until(() => !w.Stage.Moving, 1500);
+					w.UpdateLayout();
+					Rect bar = w.Of(w.QaCropBar!), picture = w.QaLies;
+					if (w.QaFootSeen || bar.Left < 0.0 || bar.Right > w.ActualWidth || picture.IntersectsWith(bar) || picture.Height < 60.0)
+					{
+						over.Add($"{kind} {x:0}x{y:0} crop: {bar} and {picture}");
+					}
+					w.Crop();
+					T.Until(() => !w.Stage.Moving, 1500);
+				}
+				w.Close();
+			}
+			finally
+			{
+				(ShellStyle.ForTest, FilesLook.ForTest) = (null, null);
+			}
+		}
+		Motion.Mode = moved;
+		T.Check("the same gap on both sides, on what is drawn", gaps.Count == 0, gaps.Count == 0 ? string.Join(", ", said) : string.Join("; ", gaps.Take(12)));
+		T.Check("nothing lies on anything else", over.Count == 0, string.Join("; ", over.Distinct().Take(12)));
+	}
+
+	private static byte[] Png(BitmapSource b)
+	{
+		PngBitmapEncoder e = new PngBitmapEncoder();
+		e.Frames.Add(BitmapFrame.Create(b));
+		MemoryStream s = new MemoryStream();
+		e.Save(s);
+		return s.ToArray();
+	}
+
+	// The edges of what is green in the window, through the middle of the picture.
+	private static (double Left, double Right, double Top, double Bottom) Green(PhotosWindow w)
+	{
+		BitmapSource shot = T.Shot(w);
+		uint[] p = Dots(shot);
+		int sw = shot.PixelWidth, sh = shot.PixelHeight, mx = (int)(w.QaLies.X + w.QaLies.Width / 2.0), my = (int)(w.QaLies.Y + w.QaLies.Height * 0.25);
+		bool Is(int x, int y) => p[y * sw + x] is uint c && (c >> 8 & 255u) > 150u && (c >> 16 & 255u) < 70u && (c & 255u) < 70u;
+		// (from its middle outwards: its small picture in the strip is green too)
+		int l = mx, r = mx, t = my, b = my;
+		while (l > 0 && Is(l - 1, my)) { l--; }
+		while (r < sw - 1 && Is(r + 1, my)) { r++; }
+		while (t > 0 && Is(mx, t - 1)) { t--; }
+		while (b < sh - 1 && Is(mx, b + 1)) { b++; }
+		return (l, r + 1, t, b + 1);
+	}
+
+	private static IEnumerable<(string, string)> Crossed(PhotosWindow w)
+	{
+		List<(string Name, Rect At)> all = w.QaParts().ToList();
+		for (int i = 0; i < all.Count; i++)
+		{
+			Rect a = all[i].At;
+			if (a.Left < -0.5 || a.Top < -0.5 || a.Right > w.ActualWidth + 0.5 || a.Bottom > w.ActualHeight + 0.5)
+			{
+				yield return (all[i].Name, $"the edge of the window ({a})");
+			}
+			for (int j = i + 1; j < all.Count; j++)
+			{
+				Rect both = Rect.Intersect(a, all[j].At);
+				if (!both.IsEmpty && both.Width > 0.6 && both.Height > 0.6)
+				{
+					yield return (all[i].Name, all[j].Name);
+				}
+			}
+		}
+	}
+
+	// Going to the next one by key and by hand, turned round half way; the give at the ends; and all of it at once without movement.
+	private static void Moves()
+	{
+		string dir = Folder("moves", 5, 1500, 1000);
+		PhotosWindow w = Opened(Path.Combine(dir, "IMG 1.jpg"));
+		PhotosStage st = w.Stage;
+		T.Until(() => w.Count == 5 && !w.QaBusy && !st.Moving);
+		T.Rest(200);
+		double wide = st.ActualWidth;
+		w.QaPress(Key.Right);
+		double began = st.QaSlide;
+		st.QaStep(0.1);
+		double on = st.QaSlide;
+		bool two = st.QaOthers == 1;
+		T.Rest(140);
+		w.QaPress(Key.Left);   // (turned round before it was there)
+		double turned = st.QaSlide;
+		st.QaStep(1.2);
+		T.Check("the next one slides in, and can be turned round half way", began > wide * 0.9 && on < began && on > 0.0 && two && turned < 0.0 && turned > -wide && st.QaSlide == 0.0 && st.QaOthers == 0 && w.Shown.EndsWith("IMG 1.jpg"), $"{began:0}, after 0.1 s {on:0}, turned round at {turned:0}");
+		T.Until(() => !w.QaBusy);
+
+		// with the hand
+		st.BeginSwipe(new Point(500.0, 300.0));
+		st.Swipe(-80.0);
+		bool looks = st.QaOthers == 2;
+		st.EndSwipe(0.0);
+		st.QaStep(1.0);
+		bool back = w.Shown.EndsWith("IMG 1.jpg") && st.QaSlide == 0.0;
+		st.BeginSwipe(new Point(500.0, 300.0));
+		st.Swipe(-wide * 0.45);
+		st.EndSwipe(-900.0);
+		double at = st.QaSlide;
+		st.QaStep(1.2);
+		T.Check("with the hand: a little goes back, far enough goes on from where the hand was", looks && back && Math.Abs(at - wide * 0.55) < 2.0 && w.Shown.EndsWith("IMG 2.jpg") && st.QaSlide == 0.0 && st.QaOthers == 0, $"{looks} {back} goes on at {at:0} of {wide:0}, {w.Shown[^9..]}");
+
+		// the ends of its size
+		T.Until(() => !w.QaBusy);
+		double fit = st.Now;
+		st.By(0.8, new Point(300.0, 300.0));
+		double least = fit;
+		for (int i = 0; i < 90; i++)
+		{
+			st.QaStep(1.0 / 120.0);
+			least = Math.Min(least, st.Now);
+		}
+		T.Check("smaller than the whole gives a little and comes back", least < fit * 0.985 && least > fit * 0.9 && Math.Abs(st.Now - fit) < fit * 0.001 && st.Fits, $"down to {least / fit:0.000} of it");
+
+		// quick keys: each one simply stands there
+		for (int i = 0; i < 6; i++)
+		{
+			T.Until(() => w.QaHas(Path.Combine(dir, $"IMG {(i + 2) % 5 + 1}.jpg")), 2000);
+			w.QaPress(Key.Right);
+		}
+		T.Check("keys in a hurry do not slide", st.QaOthers <= 1 && w.Stage.Sheet?.Path == w.Shown, $"{st.QaOthers} on their way");
+		T.Until(() => !w.QaBusy && !st.Moving);
+
+		// turned, leant, cut: what is saved is what one saw
+		w.Crop();
+		w.QaLean(5.0);
+		st.QaStep(1.0);
+		Rect lies = st.Lies;
+		(Int32Rect? part, int cw, int ch) = w.Cut()!.Value;
+		(int lw, int lh) = PhotosKeep.Left(1500, 1000, 5.0);
+		T.Check("straightened: as much as is left without empty corners", part is { } q && (q.Width, q.Height) == (lw, lh) && lw is > 1250 and < 1400 && cw == 0 && ch == 0 && Math.Abs(lies.Width / lies.Height - 1.5) < 0.01, $"{lw} x {lh}");
+		w.Crop();
+		T.Check("and straight again when it is left", st.Lean == 0.0);
+
+		// the arrows come with the pointer and go when it rests
+		w.QaPoint(new Point(40.0, 400.0));
+		bool came = w.QaFlipsSeen;
+		T.Until(() => !w.QaFlipsSeen, 3500);
+		T.Check("the arrows come with the pointer and go when it rests", came && !w.QaFlipsSeen);
+		T.Until(() => !st.Moving && !w.QaBusy);
+		(double n, string what) = QuietCount.During(600, 800);
+		T.Check("quiet when it rests", n < 20.0 && !Frames.Moves, $"{n:0} a second: {what}");
+
+		MotionMode was = Motion.Mode;
+		Motion.Mode = MotionMode.Off;
+		try
+		{
+			w.QaPress(Key.Right);
+			bool stands = st.QaSlide == 0.0 && !st.Moving;
+			w.QaPress(Key.D1);
+			stands &= Math.Abs(st.Now * st.Dpi - 1.0) < 0.001 && !st.Moving;
+			w.QaPress(Key.D0);
+			w.Strips();
+			w.Details();
+			stands &= !st.Moving;
+			T.Check("without movement everything is where it goes at once", stands, st.QaRest);
+			w.Strips();
+			w.Details();
+		}
+		finally
+		{
+			Motion.Mode = was;
+		}
+		w.Close();
+
+		// what is saved straightened is the picture turned around its middle
+		BitmapSource marked = Read(Write("lean.jpg", Marked(1, 900, 600))).Picture;
+		BitmapSource leant = PhotosKeep.Leaned(marked, 7.0, null, CancellationToken.None);
+		double a = 7.0 * Math.PI / 180.0;
+		uint Seen(double u, double v) => At(marked, 0.5 + (Math.Cos(a) * u + Math.Sin(a) * v) / 900.0, 0.5 + (-Math.Sin(a) * u + Math.Cos(a) * v) / 600.0);
+		int wrong = 0;
+		foreach ((double u, double v) in new[] { (-300.0, -190.0), (300.0, -190.0), (-300.0, 190.0), (300.0, 190.0), (0.0, 0.0), (120.0, -60.0) })
+		{
+			wrong += Near(At(leant, 0.5 + u / leant.PixelWidth, 0.5 + v / leant.PixelHeight), Seen(u, v), 30) ? 0 : 1;
+		}
+		T.Check("straightened dot by dot", wrong == 0, $"{wrong} wrong, {leant.PixelWidth} x {leant.PixelHeight}, 24 MP in {Ms(() => PhotosKeep.Leaned(Scene(6000, 4000), 3.0, null, CancellationToken.None)):0} ms with making it");
+	}
+
+	// The program in each of the four styles in the dark, on a Mac in the light too (PICTURES_ALL=1: all in both).
+	internal static void Pictures(AppsDiagnostics.Test t, Func<StyleKind, bool, Window> make, Action<Window>? then, double width, double height, string tag = "")
+	{
+		Stopwatch sw = Stopwatch.StartNew();
+		MotionMode moved = Motion.UserMode;
+		Motion.Mode = MotionMode.Off;   // (everything is at its end at once: nothing to wait for)
+		foreach (bool dark in new[] { true, false })
+		{
+			ShellTheme.ForceForTest(dark);
+			foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+			{
+				if (!dark && kind != StyleKind.Mac && Environment.GetEnvironmentVariable("PICTURES_ALL") != "1")
+				{
+					continue;
+				}
+				(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (kind == StyleKind.Mac, kind, kind);
+				try
+				{
+					Window w = t.Show(make(kind, kind != StyleKind.Windows81), width, height);
+					then?.Invoke(w);
+					t.Rest(40);
+					t.Save(t.Shot(w), kind.ToString().ToLowerInvariant() + (dark ? "-dark" : "-light") + (tag.Length > 0 ? "-" + tag : ""));
+					w.Close();
+				}
+				finally
+				{
+					(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (false, null, null);
+				}
+			}
+		}
+		ShellTheme.ForceForTest(true);
+		Motion.Mode = moved;
+		t.Note($"     ({tag}: {sw.Elapsed.TotalSeconds:0.0} s)");
+	}
+
 	private static void Shots()
 	{
 		string dir = Path.Combine(Here, "Summer 2026");
 		Directory.CreateDirectory(dir);
+		byte[][] some = Enumerable.Range(1, 5).Select(i => Jpeg(Scene(i == 5 ? 800 : 1200, i == 5 ? 1100 : 800, i), 90)).ToArray();
 		for (int i = 1; i <= 24; i++)
 		{
-			File.WriteAllBytes(Path.Combine(dir, $"Evening {i}.jpg"), Jpeg(Scene(i % 5 == 0 ? 800 : 1200, i % 5 == 0 ? 1100 : 800, i), 90, i == 7 ? Notes() : null));
+			File.WriteAllBytes(Path.Combine(dir, $"Evening {i}.jpg"), i == 7 ? Jpeg(Scene(1200, 800, 7), 90, Notes()) : some[(i - 1) % 5]);
 		}
 		string one = Path.Combine(dir, "Evening 7.jpg");
 		AppsKept.Set("photos.strip", null);   // (an earlier part may have left it on)
@@ -855,38 +1150,70 @@ internal static class PhotosDiagnostics
 			PhotosWindow p = (PhotosWindow)w;
 			T.Until(() => p.Stage.Sheet?.Path == one && p.Count == 24 && !p.QaBusy, 6000);
 		}
-		T.Pictures((kind, glass) => new PhotosWindow(one, kind, glass), w =>
+		Pictures(T, (kind, glass) => new PhotosWindow(one, kind, glass), w =>
 		{
 			Ready(w);
 			((PhotosWindow)w).QaFlips();
 		}, 1040.0, 740.0);
 		AppsKept.Set("photos.strip", "1");
 		AppsKept.Set("photos.details", "1");
-		T.Pictures((kind, glass) => new PhotosWindow(one, kind, glass), w =>
+		Pictures(T, (kind, glass) => new PhotosWindow(one, kind, glass), w =>
 		{
 			PhotosWindow p = (PhotosWindow)w;
 			Ready(w);
-			T.Until(() => p.QaFacts > 10);
+			T.Until(() => p.QaFacts > 5 && p.QaStrip is { QaWaiting: 0 });
 			p.QaPress(Key.R);
 			if (!T.Until(() => !p.Stage.Moving && !p.QaBusy, 3000))
 			{
 				T.Check("it comes to rest", false, $"moving {p.Stage.Moving} ({p.Stage.QaRest}), reading {p.QaBusy} {p.QaState}");
 			}
 			p.QaNote("Deleted Evening 6.jpg");
-			T.Rest(200);
+			T.Rest(40);
 		}, 1040.0, 740.0, "details");
 		AppsKept.Set("photos.strip", null);
 		AppsKept.Set("photos.details", null);
-		T.Pictures((kind, glass) => new PhotosWindow(one, kind, glass), w =>
+		Pictures(T, (kind, glass) => new PhotosWindow(one, kind, glass), w =>
 		{
 			Ready(w);
-			((PhotosWindow)w).Crop();
+			PhotosWindow p = (PhotosWindow)w;
+			p.Crop();
 			w.UpdateLayout();
-			((PhotosWindow)w).QaCrop!.Set(new Rect(0.2, 0.15, 0.6, 0.6));
-		}, 820.0, 560.0, "crop");
+			p.QaShape(3);
+			p.QaLean(2.5);
+			T.Until(() => !p.Stage.Moving && !Frames.Moves, 1500);
+			p.QaCrop!.Set(new Rect(0.2, 0.1, 0.6222, 0.7));
+			p.QaCrop.Lines(true);
+			T.Until(() => !Frames.Moves, 1500);
+		}, 1040.0, 740.0, "crop");
+		Pictures(T, (kind, glass) => new PhotosWindow(one, kind, glass), w =>
+		{
+			Ready(w);
+			PhotosWindow p = (PhotosWindow)w;
+			p.Strips();
+			p.Crop();
+			p.Crop();
+			T.Until(() => !p.Stage.Moving && !Frames.Moves, 1500);
+			p.QaFlips();
+			p.QaPress(Key.T);
+			p.QaPress(Key.T);
+			p.Stage.Near(0.9, new Point(p.Stage.ActualWidth * 0.5, p.Stage.ActualHeight * 0.4), atOnce: true);
+			T.Until(() => !p.Stage.Moving && !Frames.Moves, 1500);
+			AppsKept.Set("photos.strip", null);
+		}, 520.0, 360.0, "small");
+		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1280, 720);
+		Pictures(T, (kind, glass) => new PhotosWindow(one, kind, glass), w =>
+		{
+			Ready(w);
+			PhotosWindow p = (PhotosWindow)w;
+			p.Full();
+			p.QaPoint(new Point(40.0, 300.0));
+			p.QaFlips();
+			T.Until(() => !p.Stage.Moving && !Frames.Moves && !p.QaBusy, 1500);
+		}, 1040.0, 740.0, "full");
+		PhotosFull.QaScreen = null;
 		string broken = Path.Combine(Here, "broken", "Holiday.jpg");
 		Directory.CreateDirectory(Path.GetDirectoryName(broken)!);
 		File.WriteAllText(broken, "no picture at all");
-		T.Pictures((kind, glass) => new PhotosWindow(broken, kind, glass), w => T.Until(() => ((PhotosWindow)w).QaTrouble.Length > 0), 820.0, 560.0, "trouble");
+		Pictures(T, (kind, glass) => new PhotosWindow(broken, kind, glass), w => T.Until(() => ((PhotosWindow)w).QaTrouble.Length > 0), 820.0, 560.0, "trouble");
 	}
 }
