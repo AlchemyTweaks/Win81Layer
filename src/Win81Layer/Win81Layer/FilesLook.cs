@@ -357,7 +357,15 @@ internal sealed class FilesButton : Button
 		if (_look.Mac && Motion.AllowPress)
 		{
 			_give ??= new Spring(1.0, 0.24, 0.52, 0.002);
-			_give.Target = IsPressed ? 0.86 : 1.0;
+			if (MacTokens.NewNow)
+			{
+				// as on a Mac: a little larger by a dot, and the light that comes at once
+				_give.To(IsPressed && !Motion.Still ? 1.0 + 1.0 / Math.Max(20.0, ActualWidth) : 1.0, IsPressed ? MacSprings.Of27.Press : MacSprings.Of27.Release);
+			}
+			else
+			{
+				_give.Go(IsPressed ? 0.86 : 1.0, MacSprings.Of27.Press);
+			}
 			RenderTransformOrigin = new Point(0.5, 0.5);
 			Frames.Run(Gives);
 		}
