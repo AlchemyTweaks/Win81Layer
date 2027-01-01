@@ -513,21 +513,25 @@ internal static class RegKeys
 		return e == Gone ? 0 : e;
 	}
 
-	internal static int Create(string path)
+	internal static int Create(string path) => Create(path, out _);
+
+	private static int Create(string path, out bool made)
 	{
+		made = false;
 		(nint root, string sub) = Split(path);
 		if (root == 0 || sub.Length == 0)
 		{
 			return root == 0 ? 87 : 0;
 		}
-		int e = RegCreateKeyExW(root, sub, 0, 0, 0, 0x20000 | 0x100, 0, out nint key, out _);
+		int e = RegCreateKeyExW(root, sub, 0, 0, 0, 0x20000 | 0x100, 0, out nint key, out int what);
 		if (e == ChildVolatile)
 		{
-			e = RegCreateKeyExW(root, sub, 0, 0, 1, 0x20000 | 0x100, 0, out key, out _);
+			e = RegCreateKeyExW(root, sub, 0, 0, 1, 0x20000 | 0x100, 0, out key, out what);
 		}
 		if (e == 0)
 		{
 			RegCloseKey(key);
+			made = what == 1;
 		}
 		return e;
 	}
@@ -587,10 +591,34 @@ internal static class RegKeys
 	// Makes the key and all below it as this branch is, touching only what is different.
 	internal static int Become(string path, RegBranch wanted)
 	{
-		int e = Create(path);
+		List<(string Path, byte[] Guard, bool Made)> guards = new List<(string, byte[], bool)>();
+		int e = Become(path, wanted, guards);
+		// (when all keys are there: rights that do not let us make keys would stand in the way before. The outer ones first, because they
+		// hand theirs on, and what a key below has of its own comes after that)
+		foreach ((string at, byte[] guard, bool made) in guards)
+		{
+			if (e == 0)
+			{
+				if (made)
+				{
+					HandOn(at, guard);
+				}
+				e = Protect(at, guard);
+			}
+		}
+		return e;
+	}
+
+	private static int Become(string path, RegBranch wanted, List<(string, byte[], bool)> guards)
+	{
+		int e = Create(path, out bool made);
 		if (e != 0)
 		{
 			return e;
+		}
+		if (wanted.Guard != null)
+		{
+			guards.Add((path, wanted.Guard, made));
 		}
 		List<RegVal> has = Values(path, out e);
 		if (e != 0)
@@ -627,9 +655,9 @@ internal static class RegKeys
 			{
 				return e;
 			}
-			e = Become(path + "\\" + s.Name, s);
+			e = Become(path + "\\" + s.Name, s, guards);
 		}
-		return e != 0 || wanted.Guard == null ? e : Protect(path, wanted.Guard);
+		return e;
 	}
 
 	// Owner and rights of a key, when they are its own: closed to what the key above hands down, or with an entry that did not come from there.
@@ -680,6 +708,25 @@ internal static class RegKeys
 		return own ? d.AsSpan(0, size).ToArray() : null;
 	}
 
+	// The keys below a key that was made anew were made before it had its rights again, and have those of the key above it. This gives them
+	// what it hands down; RegSetKeySecurity does that for no key that is there already.
+	private static unsafe void HandOn(string path, byte[] guard)
+	{
+		int e = Open(path, 0x60000 | 9, out nint key), at = BitConverter.ToInt32(guard, 16);
+		if (e == 0)
+		{
+			fixed (byte* g = guard)
+			{
+				e = SetSecurityInfo(key, 4, 4u | ((guard[3] & 0x10) != 0 ? 0x80000000u : 0x20000000u), 0, 0, at == 0 ? 0 : (nint)(g + at), 0);
+			}
+			RegCloseKey(key);
+		}
+		if (e != 0)
+		{
+			Logger.Log("Reg: " + path + ": its rights were not handed on: " + e);
+		}
+	}
+
 	private static int Protect(string path, byte[] guard)
 	{
 		if ((guard[3] & 4) != 0)
@@ -712,6 +759,8 @@ internal static class RegKeys
 	[DllImport("advapi32.dll", ExactSpelling = true)] private static extern int RegGetKeySecurity(nint key, int what, byte[] to, ref int size);
 
 	[DllImport("advapi32.dll", ExactSpelling = true)] private static extern int RegSetKeySecurity(nint key, int what, byte[] to);
+
+	[DllImport("advapi32.dll", ExactSpelling = true)] private static extern int SetSecurityInfo(nint handle, int kind, uint what, nint owner, nint group, nint list, nint audit);
 
 	[DllImport("advapi32.dll", ExactSpelling = true)] private static extern unsafe int RegEnumKeyExW(nint key, int i, char* name, ref int length, nint zero, nint kind, nint kindLength, nint written);
 

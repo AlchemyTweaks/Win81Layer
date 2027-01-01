@@ -16,6 +16,8 @@ internal static class RegDiagnostics
 {
 	private static string _top = "";
 
+	private static RegShots _shots = null!;
+
 	internal static void Run(AppsDiagnostics.Test t)
 	{
 		_top = @"HKEY_CURRENT_USER\Software\Win81Layer-RegTest-" + Guid.NewGuid().ToString("N").Substring(0, 10);
@@ -25,6 +27,7 @@ internal static class RegDiagnostics
 			Directory.Delete(journal, true);
 		}
 		RegJournal.QaFolder = journal;
+		_shots = new RegShots(t);
 		try
 		{
 			t.Check("the test key is new", !RegKeys.Exists(_top) && RegKeys.Create(_top) == 0);
@@ -46,6 +49,7 @@ internal static class RegDiagnostics
 			{
 				Pictures(t);
 			}
+			_shots.Save("window", 3);
 		}
 		finally
 		{
@@ -160,8 +164,7 @@ internal static class RegDiagnostics
 		RegKeys.Create(longest);
 		RegKeys.Set(longest, RegVal.Of(new string('n', 400), "long name"));
 		RegKeys.Unset(at, new string('n', 400));
-		RegFile.Export(longest, Path.Combine(t.Out, "long.reg"), new List<string>());
-		t.Check("a name of 400 letters is in the file too", RegFile.Load(Path.Combine(t.Out, "long.reg")).Wishes.Exists(w => w.Name?.Length == 400 && RegText.Str(w.Value!.Data) == "long name"));
+		t.Check("a name of 400 letters is in the file too", RegFile.Parse(RegFile.Text(longest, RegKeys.Branch(longest, new List<string>(), out _)!)).Wishes.Exists(w => w.Name?.Length == 400 && RegText.Str(w.Value!.Data) == "long name"));
 		string ours = Path.Combine(t.Out, "ours.reg"), theirs = Path.Combine(t.Out, "reg-exe.reg");
 		List<string> unread = new List<string>();
 		int e = RegFile.Export(at, ours, unread);
@@ -212,8 +215,9 @@ internal static class RegDiagnostics
 		RegVal[] all =
 		{
 			RegVal.Of("", "default"), RegVal.Of("plain", "a b"), RegVal.Of("quotes", "say \"hi\" \\"), RegVal.Of("path\\", "C:\\Program Files\\x\\"), RegVal.Of("percent", "%PATH% 100% %%"), RegVal.Of("exp", "%SystemRoot%\\x y", 2u), RegVal.Of("signs", "a & b | c > d ^ e ! ' ` $x"),
-			RegVal.Of("multi", new[] { "one two", "%TEMP%", "3" }), RegVal.Of("dw", 0xFFFFFFFFu), RegVal.Of("qw", 0xFFFFFFFFFFFFFFF0UL), new RegVal("bin", 3u, new byte[] { 0, 1, 255 }), RegVal.Of("empty", ""), RegVal.Of("star*[a]", "x"), RegVal.Of("Ελ", "αβ")
-		};
+			RegVal.Of("multi", new[] { "one two", "%TEMP%", "3" }), RegVal.Of("dw", 0xFFFFFFFFu), RegVal.Of("qw", 0xFFFFFFFFFFFFFFF0UL), new RegVal("bin", 3u, new byte[] { 0, 1, 255 }), RegVal.Of("empty", ""), RegVal.Of("star*[a]", "x"), RegVal.Of("Ελ", "αβ"),
+			RegVal.Of("two quoted", "\"C:\\x.exe\" \"http://x?a=1&ver\""), RegVal.Of("one quote", "5\" disk"), RegVal.Of("quoted percent", "\"%PATH%\""), RegVal.Of("percent after a stroke", "D:\\x\\%USERNAME%"), RegVal.Of("signs in quotes", "\"a & b | c\" > d ^ \"e (f) <g>"), RegVal.Of("a \"name\" & more", "x\\\"")
+		}, none = { new RegVal("no bytes", 3u, Array.Empty<byte>()), new RegVal("nothing", 0u, Array.Empty<byte>()) };
 		RegKeys.Create(from);
 		List<string> bat = new List<string>(), script = new List<string>();
 		foreach (RegVal v in all)
@@ -233,13 +237,15 @@ internal static class RegDiagnostics
 			script.Add(RegText.PowerShell(ps, v));
 		}
 		t.Check("commands for reg.exe do the same", bat.Count == 0, all.Length + " run " + string.Join("; ", bat));
+		script.AddRange(none.Select(v => RegText.PowerShell(ps, v)));
 		script.Add(RegText.PowerShell(ps, RegVal.Of("lines", "one\r\ntwo `$x \"q\"")));
 		string file = Path.Combine(t.Out, "commands.ps1");
 		File.WriteAllText(file, string.Join("\r\n", script), new UTF8Encoding(true));
 		(int e, string told) = Command(System32(@"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -ExecutionPolicy Bypass -File \"" + file + "\"");
-		List<string> bad = all.Append(RegVal.Of("lines", "one\r\ntwo `$x \"q\"")).Where(v => RegKeys.Value(ps, v.Name, out _) is not RegVal got || !got.Same(v)).Select(v => v.Name + " " + RegText.Show(RegKeys.Value(ps, v.Name, out _))).ToList();
+		List<string> bad = all.Concat(none).Append(RegVal.Of("lines", "one\r\ntwo `$x \"q\"")).Where(v => RegKeys.Value(ps, v.Name, out _) is not RegVal got || !got.Same(v)).Select(v => v.Name + " " + RegText.Show(RegKeys.Value(ps, v.Name, out _))).ToList();
 		t.Check("commands for PowerShell do the same", e == 0 && bad.Count == 0, string.Join("; ", bad) + " " + told);
-		t.Check("what a line cannot hold is not offered", RegText.RegExe(from, RegVal.Of("x", "one\r\ntwo")) == null && RegText.RegExe(from, new RegVal("x", 1u, U("open"))) == null);
+		t.Check("what a line cannot hold is not offered", RegText.RegExe(from, RegVal.Of("x", "one\r\ntwo")) == null && RegText.RegExe(from, new RegVal("x", 1u, U("open"))) == null && RegText.RegExe(from, RegVal.Of("x", new string('a', 7990))) == null && RegText.RegExe(from, RegVal.Of("x", new string('"', 3000))) == null && RegText.RegExe(from, none[0]) == null);
+		t.Check("a command that was copied here is understood again", RegKeys.Parse(RegText.RegExe(from, all[1])!) is (string back, "plain") && back == from && RegKeys.Parse(RegText.RegExe(from, all[6])!)?.Value == "signs");
 	}
 
 	// ----- a whole key as a script: what it makes is the key it was made from
@@ -247,15 +253,24 @@ internal static class RegDiagnostics
 	private static void Scripts(AppsDiagnostics.Test t)
 	{
 		string at = _top + @"\script & more";
-		foreach ((string key, RegVal v) in new[] { ("", RegVal.Of("", "default")), ("", RegVal.Of("percent", "%PATH% 100%")), ("", RegVal.Of("multi", new[] { "one two", "%TEMP%" })), ("\\in [a] %x%", RegVal.Of("dw", 7u)), ("\\in [a] %x%", RegVal.Of("quote", "say \"hi\" \\")), ("\\in [a] %x%\\empty", RegVal.Of("Ελ", "αβ")), ("\\second", new RegVal("bin", 3u, new byte[] { 0, 1, 255 })) })
+		foreach ((string key, RegVal v) in new[] { ("", RegVal.Of("", "default")), ("", RegVal.Of("percent", "%PATH% 100%")), ("", RegVal.Of("multi", new[] { "one two", "%TEMP%" })), ("\\in [a] %x%", RegVal.Of("dw", 7u)), ("\\in [a] %x%", RegVal.Of("quote", "say \"hi\" \\")), ("\\in [a] %x%\\empty", RegVal.Of("Ελ", "αβ")), ("\\second", new RegVal("bin", 3u, new byte[] { 0, 1, 255 })),
+			("\\second", RegVal.Of("two quoted", "\"C:\\x.exe\" \"http://x?a=1&ver\"")), ("\\second", RegVal.Of("one quote", "5\" disk")), ("\\second", RegVal.Of("quoted percent", "\"%PATH%\" \\\\%TEMP%\\")), ("\\second", RegVal.Of("percent after a stroke", "D:\\x\\%USERNAME%")), ("\\%x%\\below", RegVal.Of("%y%", "z")),
+			("\\AES 128/128", RegVal.Of("Enabled", 0u)), ("\\AES 128/128", RegVal.Of("", "text/html")), ("\\\"%q%\" & (co)\\in it", RegVal.Of("a/b", "c")), ("\\bytes", new RegVal("no bytes", 3u, Array.Empty<byte>())), ("\\bytes", new RegVal("nothing", 0u, Array.Empty<byte>())) })
 		{
 			RegKeys.Create(at + key);
 			RegKeys.Set(at + key, v);
 		}
+		RegKeys.Create(at + "\\%empty%");   // (made by a line of its own)
+		RegKeys.Create(at + "\\one/two");
 		RegBranch was = RegKeys.Branch(at, new List<string>(), out _)!;
 		static string Flat(RegBranch b, string from = "") => string.Concat(b.Values.OrderBy(v => v.Name, StringComparer.Ordinal).Select(v => from + "|" + v.Name + "|" + v.Type + "|" + Convert.ToHexString(v.Data) + "\n")) + string.Concat(b.Subs.OrderBy(k => k.Name, StringComparer.Ordinal).Select(k => from + "\\" + k.Name + "\n" + Flat(k, from + "\\" + k.Name)));
 		foreach (bool ps in new[] { true, false })
 		{
+			if (!ps)
+			{
+				RegKeys.Delete(at + "\\bytes");   // (reg.exe has no words for a value without bytes)
+				was = RegKeys.Branch(at, new List<string>(), out _)!;
+			}
 			string file = Path.Combine(t.Out, ps ? "key.ps1" : "key.cmd");
 			int e = RegFile.Script(at, file, ps, null, new List<string>(), out int left);
 			RegKeys.Delete(at);
@@ -263,11 +278,18 @@ internal static class RegDiagnostics
 			RegBranch? now = RegKeys.Branch(at, new List<string>(), out _);
 			t.Check("a whole key as " + (ps ? "a script for PowerShell" : "commands for reg.exe"), e == 0 && left == 0 && now != null && Flat(now) == Flat(was), exit + " " + told + (now == null ? " no key" : Flat(now) == Flat(was) ? "" : "\n" + Flat(was) + "---\n" + Flat(now)));
 		}
-		RegKeys.Set(at, RegVal.Of("lines", "one\r\ntwo"));
-		RegFile.Script(at, Path.Combine(t.Out, "left.cmd"), false, null, new List<string>(), out int missed);
-		t.Check("what does not fit into a command is told", missed == 1);
-		RegFile.Script(at, Path.Combine(t.Out, "one.cmd"), false, new List<RegVal> { RegVal.Of("only", "x") }, new List<string>(), out _);
-		t.Check("only the chosen values", File.ReadAllLines(Path.Combine(t.Out, "one.cmd")).Count(l => l.Contains(" /v ")) == 1);
+		using StringWriter few = new StringWriter();
+		RegFile.Script(at, few, false, new List<RegVal> { RegVal.Of("only", "x"), RegVal.Of("& lines", "one\r\ntwo") }, new List<string>(), out int missed);
+		string[] said = few.ToString().Split("\r\n");
+		t.Check("what does not fit into a command is told", missed == 1 && said.Count(l => l.StartsWith("rem left out", StringComparison.Ordinal) && l.EndsWith("& lines", StringComparison.Ordinal)) == 1);
+		t.Check("only the chosen values", said.Count(l => l.Contains(" /v ")) == 1);
+		// (one that is stopped, and one whose place is taken by a folder)
+		string never = Path.Combine(t.Out, "never.ps1"), taken = Path.Combine(t.Out, "cut");
+		Directory.CreateDirectory(taken);
+		int stopped = RegFile.Script(at, never, true, null, new List<string>(), out _, new CancellationToken(true));
+		bool fails = false;
+		try { RegFile.Script(at, taken, true, null, new List<string>(), out _); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fails = true; }
+		t.Check("a script is there as a whole or not at all", stopped == 0 && fails && !File.Exists(never) && !File.Exists(never + ".part") && !File.Exists(taken + ".part"));
 	}
 
 	// ----- what is known of keys, and who may do what
@@ -432,6 +454,22 @@ internal static class RegDiagnostics
 		two.Undo();
 		t.Check("two journals of one folder know of each other", all && apart && RegKeys.Values(at, out _).Select(v => v.Name).SequenceEqual(new[] { "one" }), string.Join(", ", two.All.TakeLast(5).Select(c => c.What)));
 
+		// an undo that was asked for anyway and does not work: the change stands as before, and is still the next one
+		string a = at + "\\name A", b = at + "\\name B";
+		RegKeys.Create(a);
+		one.Do("rename it", new[] { RegStep.Renamed(a, "name B") });
+		RegKeys.Create(a);   // (a program makes its key again)
+		bool Next(bool back, string what) => new[] { one, new RegJournal(RegJournal.Folder) }.All(x => (back ? x.Next.Undo : x.Next.Redo) == what && x.All[^1].What == what && x.All[^1].Done == back);
+		RegJournal.Answer asks = one.Undo(), forced = one.Undo(anyway: true);
+		bool stands = asks.Conflict != null && forced.Error?.Contains("already", StringComparison.Ordinal) == true && RegKeys.Exists(b) && Next(back: true, "rename it");
+		RegKeys.Delete(a);
+		RegJournal.Answer undone = one.Undo();
+		bool again = undone is { Error: null, Conflict: null } && RegKeys.Exists(a) && !RegKeys.Exists(b);
+		RegKeys.Create(b);
+		forced = one.Redo(anyway: true);
+		t.Check("an undo that fails leaves the change as done, and the next to undo", stands && again && forced.Error != null && Next(back: false, "rename it"), "undo " + stands + ", then " + again + ", redo " + forced.Error);
+		RegKeys.Delete(b);
+
 		// HKEY_CLASSES_ROOT is two hives in one: what was in the user's comes back into the user's
 		string name = "Win81Layer-RegTest-" + Guid.NewGuid().ToString("N").Substring(0, 10), mine = @"HKEY_CURRENT_USER\Software\Classes\" + name, seen = @"HKEY_CLASSES_ROOT\" + name, theirs = @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\" + name;
 		try
@@ -454,54 +492,65 @@ internal static class RegDiagnostics
 
 		// permissions of its own
 		string own = at + "\\own";
-		RegKeys.Create(own + "\\inner");
+		string[] keys = { own, own + "\\inner", own + "\\inner\\below", own + "\\more", own + "\\more\\below", own + "\\closed", own + "\\closed\\below" };
+		foreach (string k in keys)
+		{
+			RegKeys.Create(k);
+		}
 		string Rights(string path)
 		{
-			using Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(path.Substring(path.IndexOf('\\') + 1), Microsoft.Win32.RegistryKeyPermissionCheck.ReadSubTree, System.Security.AccessControl.RegistryRights.ReadPermissions)!;
-			return k.GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+			using Microsoft.Win32.RegistryKey? k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(path.Substring(path.IndexOf('\\') + 1), Microsoft.Win32.RegistryKeyPermissionCheck.ReadSubTree, System.Security.AccessControl.RegistryRights.ReadPermissions);
+			return k?.GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access) ?? "no key";
 		}
-		using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey((own + "\\inner").Substring(own.IndexOf('\\') + 1), true)!)
+		// (handed down to the keys below: Users on the outer one, guests on one of them, and a third that takes nothing from above)
+		foreach ((string path, System.Security.Principal.WellKnownSidType who, bool closed) in new[] { (own, System.Security.Principal.WellKnownSidType.BuiltinUsersSid, false), (own + "\\more", System.Security.Principal.WellKnownSidType.BuiltinGuestsSid, false), (own + "\\closed", System.Security.Principal.WellKnownSidType.BuiltinGuestsSid, true) })
 		{
+			using Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(path.Substring(path.IndexOf('\\') + 1), true)!;
 			System.Security.AccessControl.RegistrySecurity s = k.GetAccessControl();
-			s.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null), System.Security.AccessControl.RegistryRights.SetValue, System.Security.AccessControl.AccessControlType.Allow));
+			if (closed)
+			{
+				s.SetAccessRuleProtection(true, true);
+			}
+			s.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(new System.Security.Principal.SecurityIdentifier(who, null), System.Security.AccessControl.RegistryRights.SetValue, System.Security.AccessControl.InheritanceFlags.ContainerInherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
 			k.SetAccessControl(s);
 		}
-		string inner = Rights(own + "\\inner"), outer = Rights(own);
+		string[] had = keys.Select(Rights).ToArray();
 		string? gone = one.Do("with its permissions", new[] { RegStep.Key(own, null) });
 		bool away = !RegKeys.Exists(own);
 		new RegJournal(RegJournal.Folder).Undo();
-		t.Check("a deleted key comes back with its own permissions", gone == null && away && inner != outer && Rights(own + "\\inner") == inner && Rights(own) == outer, inner + " | " + Rights(own + "\\inner"));
+		string[] has = keys.Select(Rights).ToArray();
+		List<string> differ = keys.Select((k, i) => had[i] == has[i] ? "" : k.Substring(own.Length) + ": " + had[i] + " is " + has[i]).Where(s => s.Length > 0).ToList();
+		t.Check("a deleted key comes back with its own permissions, and the keys below with what it hands down", gone == null && away && had.Distinct().Count() > 4 && had[1].Contains(";BU)") && !had[1].Contains(";BG)") && differ.Count == 0, differ.Count == 0 ? had[2] : string.Join("; ", differ));
 		t.Check("a number below zero for 64 bits", RegText.Typed("-1", false, wide: true) == ulong.MaxValue && RegText.Typed("-1", false) == 0xFFFFFFFFUL && RegText.Number(RegText.As(RegVal.Of("", "-2"), 11u)) == ulong.MaxValue - 1UL);
 	}
 
 	private static void Cut(AppsDiagnostics.Test t)
 	{
-		string folder = Path.Combine(t.Out, "cut"), log = Path.Combine(folder, "changes.log");
-		Directory.CreateDirectory(folder);
+		// (in memory: a test on this PC writes only a few files)
 		byte[] all = File.ReadAllBytes(Path.Combine(RegJournal.Folder, "changes.log"));
-		int whole = new RegLog(Path.Combine(RegJournal.Folder, "changes.log")).All(out int broken).Count;
+		int whole = RegLog.Records(all, out int broken).Count;
 		Random dice = new Random(7);
 		bool good = broken == 0;
-		int least = whole;
 		for (int i = 0; i < 40; i++)
 		{
-			int at = dice.Next(1, all.Length);
-			File.WriteAllBytes(log, all.AsSpan(0, at).ToArray());
-			List<byte[]> left = new RegLog(log).All(out _);
-			RegLog more = new RegLog(log);
-			more.Add(new byte[] { 1, 2, 3 });
-			List<byte[]> then = more.All(out _);
-			good &= then.Count == left.Count + 1 && then[^1].Length == 3 && left.Count <= whole;
-			least = Math.Min(least, left.Count);
+			byte[] left = all.AsSpan(0, dice.Next(1, all.Length)).ToArray();
+			int n = RegLog.Records(left, out _).Count;
+			List<byte[]> then = RegLog.Records(left.Concat(RegLog.Packed(new byte[] { 1, 2, 3 })).ToArray(), out _);
+			good &= then.Count == n + 1 && then[^1].Length == 3 && n <= whole;
 		}
 		// one byte turned in the middle: only that record is lost
 		byte[] turned = all.ToArray();
 		turned[all.Length / 2] ^= 0x55;
-		File.WriteAllBytes(log, turned);
-		int rest = new RegLog(log).All(out int one).Count;
+		int rest = RegLog.Records(turned, out int one).Count;
 		t.Check("the journal survives being cut anywhere", good, "40 cuts of " + whole + " records, what is added afterwards is found");
 		t.Check("and a damaged place", rest >= whole - 2 && rest < whole && one >= 1, rest + " of " + whole);
+		string folder = Path.Combine(t.Out, "cut"), log = Path.Combine(folder, "changes.log");
+		Directory.CreateDirectory(folder);
 		File.WriteAllBytes(log, all.AsSpan(0, all.Length - 5).ToArray());
+		RegLog cut = new RegLog(log);
+		int before = cut.All(out _).Count;
+		cut.Add(new byte[] { 1, 2, 3 });
+		t.Check("a record added to a cut file is found", cut.All(out _) is var added && added.Count == before + 1 && added[^1].Length == 3);
 		RegJournal j = new RegJournal(folder);
 		t.Check("a cut journal still opens", j.All.Count > 0, j.All.Count + " changes, " + j.Broken + " broken");
 	}
@@ -622,7 +671,7 @@ internal static class RegDiagnostics
 		t.Rest(60);
 		t.Check("a key with 10 000 keys opens at once", n == 10000 && node.Kids!.Count == 10000 && open < 250.0, "names " + names.ToString("0") + " ms, in the tree after " + open.ToString("0") + " ms (made in " + made + " ms)");
 		t.Check("in the order one expects", node.Kids[2].Name == "key 2" && node.Kids[10].Name == "key 10");
-		t.Save(t.Shot(w), "many");
+		_shots.Add(w, "many");
 		w.Close();
 		RegKeys.Delete(at);
 	}
@@ -796,7 +845,7 @@ internal static class RegDiagnostics
 		w.Offer(_top + "\\");
 		t.Until(() => w.QaHints > 0);
 		t.Rest(40);
-		t.Save(t.Shot(w), "offered");
+		_shots.Add(w, "offered");
 		// remembered and compared
 		w.Go(at);
 		t.Until(() => w.QaLoaded);
@@ -812,10 +861,23 @@ internal static class RegDiagnostics
 		w.CompareWithKey(at);
 		t.Check("a key with itself: nothing", t.Until(() => w.QaOther.Count == 0) && w.QaTold.Contains("no difference"), w.QaTold);
 		string file = Path.Combine(t.Out, "compare.reg");
-		RegFile.Export(at, file, new List<string>());
+		File.WriteAllText(file, RegFile.Text(at, RegKeys.Branch(at, new List<string>(), out _)!), Encoding.Unicode);
 		RegKeys.Set(at, RegVal.Of("Later", 10u));
 		w.CompareWithFile(file);
 		t.Check("against a file", t.Until(() => w.QaOther.Count == 1) && w.QaOther[0].Name == "Later");
+		// a file that names two places far from each other: only those two are looked at
+		string far = @"HKEY_LOCAL_MACHINE\SOFTWARE\Win81Layer-not-there-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+		File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + at + "\\sub two]\r\n\"in the file\"=\"1\"\r\n\r\n[" + far + "]\r\n\"x\"=dword:00000001\r\n\r\n[" + at + "\\sub two\\below]\r\n", Encoding.Unicode);
+		List<(string Path, RegBranch Is)> places = RegFile.Places(RegFile.Load(file));
+		w.CompareWithFile(file);
+		t.Check("a file with two places far apart", places.Count == 2 && places[0].Is.Subs.Count == 1 && t.Until(() => w.QaOther.Count == 4) && w.QaOther.All(o => o.What == RegDiff.Gone) && w.QaOther.Count(o => o.Path == far) == 2 && w.At == at + "\\sub two", w.At + ": " + string.Join(", ", w.QaOther.Take(8).Select(o => o.What + " " + RegKeys.Short(o.Path) + " " + o.Name)));
+		_shots.Add(w, "two places");
+		w.Go(at);
+		w.CompareWithFile(file);
+		w.CompareWithKey(at);   // (the first one is given up)
+		t.Until(() => w.QaOther.Count == 0);
+		t.Rest(300);
+		t.Check("a new comparison ends the one before", w.QaOther.Count == 0 && w.At == at && w.QaTold.Contains("no difference"), w.QaTold);
 		// a file, looked at and taken
 		File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + at + "]\r\n\"Later\"=dword:0000000a\r\n\"Imported\"=\"yes\"\r\n", Encoding.Unicode);
 		w.ShowImport(file);
@@ -832,7 +894,7 @@ internal static class RegDiagnostics
 		t.Check("putting back what was changed since asks", t.Until(() => w.QaCard.Contains("Something else")), w.QaCard);
 		w.Show("changes");
 		t.Rest(150);
-		t.Save(t.Shot(w), "window");
+		_shots.Add(w, "window");
 		w.Close();
 		GC.Collect();
 	}
@@ -883,30 +945,35 @@ internal static class RegDiagnostics
 			t.Rest(60);
 			w.QaList.Select("Language", show: true);
 		}
-		t.Pictures(Made, w => Ready((RegWindow)w), 1080.0, 660.0, "values");
-		t.Pictures(Made, x =>
+		foreach (bool dark in new[] { true, false })
 		{
-			RegWindow w = (RegWindow)x;
-			Ready(w);
-			w.QaList.Select("Placement", show: true);
-			w.EditValue();
-		}, 1080.0, 660.0, "hex");
-		t.Pictures(Made, x =>
-		{
-			RegWindow w = (RegWindow)x;
-			Ready(w);
-			w.Show("search");
-			w.Search("example", RegHow.Text, here: true);
-			t.Until(() => !w.Searching);
-			t.Rest(60);
-		}, 1080.0, 660.0, "search");
-		t.Pictures(Made, x =>
-		{
-			RegWindow w = (RegWindow)x;
-			Ready(w);
-			w.Show("changes");
-			t.Rest(80);
-		}, 1080.0, 660.0, "changes");
+			RegShots all = new RegShots(t);
+			all.Styles(dark, Made, w => Ready((RegWindow)w), 1080.0, 660.0, "values");
+			all.Styles(dark, Made, x =>
+			{
+				RegWindow w = (RegWindow)x;
+				Ready(w);
+				w.QaList.Select("Placement", show: true);
+				w.EditValue();
+			}, 1080.0, 660.0, "hex");
+			all.Styles(dark, Made, x =>
+			{
+				RegWindow w = (RegWindow)x;
+				Ready(w);
+				w.Show("search");
+				w.Search("example", RegHow.Text, here: true);
+				t.Until(() => !w.Searching);
+				t.Rest(60);
+			}, 1080.0, 660.0, "search");
+			all.Styles(dark, Made, x =>
+			{
+				RegWindow w = (RegWindow)x;
+				Ready(w);
+				w.Show("changes");
+				t.Rest(80);
+			}, 1080.0, 660.0, "changes");
+			all.Save(dark ? "dark" : "light", 4);
+		}
 		// and two more pages, in two manners
 		foreach ((StyleKind kind, string page) in new[] { (StyleKind.Mac, "rights"), (StyleKind.Windows11, "number"), (StyleKind.Mac, "text"), (StyleKind.Windows81, "new"), (StyleKind.Windows7, "compare") })
 		{
@@ -923,9 +990,77 @@ internal static class RegDiagnostics
 			default: w.CompareWithKey(at + "\\Window"); t.Until(() => w.QaOther.Count > 0); break;
 			}
 			t.Rest(120);
-			t.Save(t.Shot(w), "page-" + page);
+			_shots.Add(w, "page-" + page);
 			w.Close();
 			(ShellStyle.ForTest, FilesLook.ForTest) = (null, null);
 		}
+	}
+}
+
+// Pictures of a test, many in one file. A test on this PC makes only a few files: one that makes hundreds is taken for an attack.
+internal sealed class RegShots
+{
+	private readonly AppsDiagnostics.Test _t;
+
+	private readonly List<(string Name, System.Windows.Media.Imaging.BitmapSource Shot)> _all = new List<(string, System.Windows.Media.Imaging.BitmapSource)>();
+
+	internal RegShots(AppsDiagnostics.Test t) => _t = t;
+
+	internal void Add(Window w, string name, double scale = 1.0) => _all.Add((name, _t.Shot(w, scale)));
+
+	// The program in each of the four styles, as Test.Pictures has it.
+	internal void Styles(bool dark, Func<StyleKind, bool, Window> make, Action<Window> then, double width, double height, string tag = "")
+	{
+		ShellTheme.ForceForTest(dark);
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+		{
+			(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (kind == StyleKind.Mac, kind, kind);
+			try
+			{
+				Window w = _t.Show(make(kind, kind != StyleKind.Windows81), width, height);
+				then(w);
+				_t.Rest(150);
+				Add(w, kind + (dark ? " dark " : " light ") + tag);
+				w.Close();
+				_t.Rest(30);
+			}
+			finally
+			{
+				(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (false, null, null);
+			}
+		}
+		ShellTheme.ForceForTest(true);
+	}
+
+	// All of them side by side, with their names above, in one file.
+	internal void Save(string name, int across)
+	{
+		if (_all.Count == 0)
+		{
+			return;
+		}
+		const double head = 22.0, gap = 8.0;
+		double wide = 0.0, high = 0.0;
+		System.Windows.Media.DrawingVisual v = new System.Windows.Media.DrawingVisual();
+		using (System.Windows.Media.DrawingContext d = v.RenderOpen())
+		{
+			foreach ((string Name, System.Windows.Media.Imaging.BitmapSource Shot)[] row in _all.Chunk(across))
+			{
+				double x = 0.0;
+				foreach ((string word, System.Windows.Media.Imaging.BitmapSource shot) in row)
+				{
+					d.DrawText(new System.Windows.Media.FormattedText(word, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new System.Windows.Media.Typeface("Segoe UI"), 14.0, System.Windows.Media.Brushes.Gray, 1.0), new Point(x + 4.0, high + 1.0));
+					d.DrawImage(shot, new Rect(x, high + head, shot.PixelWidth, shot.PixelHeight));
+					x += shot.PixelWidth + gap;
+				}
+				wide = Math.Max(wide, x - gap);
+				high += head + row.Max(s => s.Shot.PixelHeight) + gap;
+			}
+		}
+		System.Windows.Media.Imaging.RenderTargetBitmap r = new System.Windows.Media.Imaging.RenderTargetBitmap((int)wide, (int)high, 96.0, 96.0, System.Windows.Media.PixelFormats.Pbgra32);
+		r.Render(v);
+		r.Freeze();
+		_t.Save(r, name);
+		_all.Clear();
 	}
 }

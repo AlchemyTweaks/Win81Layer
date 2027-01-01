@@ -82,9 +82,9 @@ internal static class TskWords
 		0x8004130Fu or 0x80041310u => "Its account or password is not right",
 		0x800710E0u => "Was not let run",
 		0x800704DDu => "Nobody was signed in",
-		0x80070002u or 2u => "Its file is not there",
+		0x80070002u => "Its file is not there",
 		0x80070003u => "The folder of its file is not there",
-		0x80070005u or 5u => "It was not allowed",
+		0x80070005u => "It was not allowed",
 		0x8007042Bu => "Ended unexpectedly",
 		0x800706BAu => "Another part of Windows did not answer",
 		0x8007045Bu => "Windows was shutting down",
@@ -130,6 +130,21 @@ internal static class TskWords
 	private static string Every(string iso) => Span(iso) is string s && s.StartsWith("1 ", StringComparison.Ordinal) && s.IndexOf(' ', 2) < 0 ? "every " + s.Substring(2) : "every " + Span(iso);
 
 	private static readonly XNamespace N = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+	// A description as it stands in a file, without the line that says how its bytes are to be read: here it is text already, and the
+	// scheduler refuses a text that names anything but UTF-16 there.
+	internal static string Told(byte[] b)
+	{
+		string? s = null;
+		if (Array.IndexOf(b, (byte)0) < 0 && !System.Text.Unicode.Utf8.IsValid(b))
+		{
+			// (one byte for each letter: that line knows which letters they are, otherwise it has to be guessed)
+			System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(Encoding.ASCII.GetString(b, 0, Math.Min(b.Length, 200)), "^\\s*<\\?xml[^>]*?\\bencoding\\s*=\\s*[\"']([^\"']+)");
+			s = m.Success ? CodePagesEncodingProvider.Instance.GetEncoding(m.Groups[1].Value)?.GetString(b) : null;
+		}
+		s = (s ?? PlayText.Decode(b)).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+		return s.StartsWith("<?xml", StringComparison.Ordinal) && s.IndexOf("?>", StringComparison.Ordinal) is > 0 and int end ? s.Substring(end + 2).TrimStart() : s;
+	}
 
 	private static string V(XElement? e, string name) => e?.Element(N + name)?.Value.Trim() ?? "";
 
@@ -451,11 +466,16 @@ internal sealed class TskReal : ITskHost
 		List<string> folders = new List<string>();
 		void Walk(ITaskFolder f)
 		{
-			folders.Add(f.GetPath());
-			ITaskFolderCollection all = f.GetFolders(0);
-			for (int i = 1, n = all.Count(); i <= n; i++)
+			string path = f.GetPath();
+			folders.Add(path);
+			try
 			{
-				Walk(all.Item(i));
+				ITaskFolderCollection all = f.GetFolders(0);
+				Each(path, all.Count(), i => Walk(all.Item(i)));
+			}
+			catch (Exception ex) when (Unread(ex))
+			{
+				Logger.Log("Tasks: below " + path + ": " + ex.Message);
 			}
 		}
 		Walk(s.GetFolder("\\"));
@@ -465,12 +485,9 @@ internal sealed class TskReal : ITskHost
 			try
 			{
 				IRegisteredTaskCollection all = mine.GetFolder(folder).GetTasks(1);   // the hidden ones too
-				for (int i = 1, n = all.Count(); i <= n; i++)
-				{
-					found.Add(Of(all.Item(i)));
-				}
+				Each(folder, all.Count(), i => found.Add(Of(all.Item(i))));
 			}
-			catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException)
+			catch (Exception ex) when (Unread(ex))
 			{
 				Logger.Log("Tasks: " + folder + ": " + ex.Message);
 			}
@@ -479,12 +496,25 @@ internal sealed class TskReal : ITskHost
 		return found.ToList();
 	}
 
+	// (.NET has names of its own for some errors of Windows: a file that is not there, a right that is missing)
+	private static bool Unread(Exception ex) => ex is COMException or UnauthorizedAccessException or IOException;
+
+	// One after the other. One that cannot be read, because it is being made anew just now or its file is gone, costs only itself.
+	internal static void Each(string where, int count, Action<int> one)
+	{
+		for (int i = 1; i <= count; i++)
+		{
+			try { one(i); }
+			catch (Exception ex) when (Unread(ex)) { Logger.Log("Tasks: number " + i + " in " + where + ": " + ex.Message); }
+		}
+	}
+
 	private TskTask Of(IRegisteredTask r)
 	{
 		TskTask t = new TskTask { Path = r.GetPath() };
 		t.Name = t.Path.Substring(t.Path.LastIndexOf('\\') + 1);
 		t.State = r.GetState();
-		try { t.Xml = r.GetXml(); } catch (COMException ex) { Logger.Log("Tasks: " + t.Path + ": " + ex.Message); }
+		try { t.Xml = r.GetXml(); } catch (Exception ex) when (Unread(ex)) { Logger.Log("Tasks: " + t.Path + ": " + ex.Message); }
 		(t.Last, t.Next, t.Result, t.Missed) = (Real(r.GetLastRunTime()), Real(r.GetNextRunTime()), unchecked((uint)r.GetLastTaskResult()), r.GetNumberOfMissedRuns());
 		// (what stands in the description has only to be put into words again when it is another one)
 		if (_known.TryGetValue(t.Path, out (string Xml, TskTask Read) k) && k.Xml == t.Xml)
@@ -523,10 +553,12 @@ internal sealed class TskReal : ITskHost
 
 	private ITaskService? _mine;
 
+	internal const string Password = "it needs the password of its account, which only Windows' own list can ask for";
+
 	internal static string Why(Exception ex) => unchecked((uint)ex.HResult) switch
 	{
 		0x80070005u => RegKeys.Why(RegKeys.Denied), 0x80070002u => "it is not there any more", 0x80041326u => "it is off", 0x8004131Fu => "it is running already", 0x8004130Bu => "it does not run", 0x800700B7u => "there is one with this name already",
-		0x8004130Fu or 0x8007052Eu => "it needs the password of its account, which only Windows' own can ask for", 0x80041309u or 0x8004131Au or 0x80041316u or 0x80041317u or 0x80041318u or 0x80041319u => "Windows does not understand its description", _ => ex.Message.TrimEnd('.', ' ', '\r', '\n')
+		0x8004130Fu or 0x8007052Eu => Password, 0x80041309u or 0x8004131Au or 0x80041316u or 0x80041317u or 0x80041318u or 0x80041319u => "Windows does not understand its description", _ => ex.Message.TrimEnd('.', ' ', '\r', '\n')
 	};
 
 	private static string? Do(string path, Action<IRegisteredTask> act)
@@ -727,6 +759,13 @@ internal static class TskBook
 
 	private static readonly object Gate = new object();
 
+	// (the tests keep all of it here instead: on this PC a test makes only a few files)
+	internal static ConcurrentDictionary<string, string>? QaKept;
+
+	private static string[] Lines(string file) => QaKept != null ? QaKept.GetValueOrDefault(file)?.Split("\r\n", StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>() : File.Exists(file) ? File.ReadAllLines(file) : Array.Empty<string>();
+
+	internal static string Text(string file) => QaKept == null ? File.ReadAllText(file) : QaKept.TryGetValue(file, out string? s) ? s : throw new FileNotFoundException(file);
+
 	// By its path: whether it was on before the first change here.
 	internal static Dictionary<string, bool> Before()
 	{
@@ -741,7 +780,7 @@ internal static class TskBook
 	private static Dictionary<string, bool> Exactly()
 	{
 		Dictionary<string, bool> d = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-		foreach (string line in File.Exists(Switched) ? File.ReadAllLines(Switched) : Array.Empty<string>())
+		foreach (string line in Lines(Switched))
 		{
 			if (line.Length > 2 && line[1] == '|')
 			{
@@ -753,22 +792,45 @@ internal static class TskBook
 
 	private static void Write(string file, IEnumerable<string> lines)
 	{
+		if (QaKept != null)
+		{
+			QaKept[file] = string.Join("\r\n", lines);
+			return;
+		}
 		Directory.CreateDirectory(Folder);
 		File.WriteAllLines(file + ".new", lines);
 		File.Move(file + ".new", file, true);
 	}
 
-	// Null: done. What it was is written down first.
+	// Null: done. What it was is written down first, and that is asked of Windows: the list may show what it was a while ago.
 	internal static string? Set(ITskHost host, TskTask t, bool on)
 	{
 		lock (Gate)
 		{
-			bool was = t.State != TskTask.Off;
+			if (host.One(t.Path) is not TskTask now)
+			{
+				return "it is not there any more";
+			}
+			bool was = now.State != TskTask.Off;
+			Dictionary<string, bool> before;
 			if (was == on)
 			{
+				// (somebody else has done it: when it is as it was before, there is nothing left to put back)
+				try
+				{
+					before = Exactly();
+					if (before.TryGetValue(t.Path, out bool first) && first == on)
+					{
+						before.Remove(t.Path);
+						Write(Switched, before.Select(p => (p.Value ? "1|" : "0|") + p.Key));
+					}
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Logger.Log("Tasks: " + ex.Message);
+				}
 				return null;
 			}
-			Dictionary<string, bool> before;
 			bool added;
 			try
 			{
@@ -799,22 +861,41 @@ internal static class TskBook
 		internal string Line => string.Join("|", When.ToString("s", CultureInfo.InvariantCulture), Logon.ToString(CultureInfo.InvariantCulture), File, Convert.ToBase64String(Encoding.UTF8.GetBytes(Guard ?? "")), Path);
 	}
 
+	// The lines as they stand in the file, understood or not. Another program may hold it for a moment; when it stays held the caller has
+	// to know, because what could not be read must not be written over.
+	private static string[] GoneLines()
+	{
+		for (int tries = 0; ; tries++)
+		{
+			try { return Lines(Gone); }
+			catch (Exception ex) when (tries < 3 && ex is IOException or UnauthorizedAccessException) { System.Threading.Thread.Sleep(15); }
+		}
+	}
+
+	// The ones that can be shown.
 	internal static List<Deleted> All()
 	{
 		List<Deleted> all = new List<Deleted>();
 		try
 		{
-			foreach (string line in File.Exists(Gone) ? File.ReadAllLines(Gone) : Array.Empty<string>())
+			foreach (string line in GoneLines())
 			{
 				string[] p = line.Split('|', 5);
 				if (p.Length == 5 && DateTime.TryParse(p[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime when) && int.TryParse(p[1], out int logon))
 				{
-					string guard = Encoding.UTF8.GetString(Convert.FromBase64String(p[3]));
-					all.Add(new Deleted(when, p[4], p[2], logon, guard.Length > 0 ? guard : null));
+					try
+					{
+						string guard = Encoding.UTF8.GetString(Convert.FromBase64String(p[3]));
+						all.Add(new Deleted(when, p[4], p[2], logon, guard.Length > 0 ? guard : null));
+					}
+					catch (FormatException ex)
+					{
+						Logger.Log("Tasks: a line of the deleted ones is damaged: " + p[4] + ": " + ex.Message);
+					}
 				}
 			}
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
 			Logger.Log("Tasks: deleted ones: " + ex.Message);
 		}
@@ -832,33 +913,34 @@ internal static class TskBook
 				return "its description could not be read, so it was not deleted: " + wrong;
 			}
 			string name = string.Concat(t.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c == '|' ? '_' : c)), file = Path.Combine(Folder, (name.Length > 80 ? name.Substring(0, 80) : name) + " " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss.fff", CultureInfo.InvariantCulture) + ".xml");
-			List<Deleted> all = All();
 			try
 			{
-				Directory.CreateDirectory(Folder);
-				File.WriteAllText(file, xml, Encoding.Unicode);
-				Write(Gone, all.Prepend(new Deleted(DateTime.Now, t.Path, file, t.LogonKind, guard)).Select(d => d.Line));
+				string[] before = GoneLines();
+				Keep(file, xml);
+				Write(Gone, before.Prepend(new Deleted(DateTime.Now, t.Path, file, t.LogonKind, guard).Line));
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
+				Away(file);   // (no list knows of it)
 				return "its copy could not be written, so it was not deleted: " + ex.Message;
 			}
 			wrong = host.Delete(t.Path);
 			if (wrong != null)
 			{
-				Forget(all, file);
+				Forget(file);
 			}
 			Logger.Log("Tasks: " + t.Path + ": deleted: " + (wrong ?? "done"));
 			return wrong;
 		}
 	}
 
-	private static void Forget(List<Deleted> left, string file)
+	// Only the line of this one goes. When the list cannot be read, both stay.
+	private static void Forget(string file)
 	{
 		try
 		{
-			Write(Gone, left.Select(d => d.Line));
-			File.Delete(file);
+			Write(Gone, GoneLines().Where(line => line.Split('|', 5) is not [_, _, string f, ..] || !f.Equals(file, StringComparison.OrdinalIgnoreCase)));
+			Away(file);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
@@ -866,20 +948,41 @@ internal static class TskBook
 		}
 	}
 
+	private static void Keep(string file, string xml)
+	{
+		if (QaKept != null)
+		{
+			QaKept[file] = xml;
+			return;
+		}
+		Directory.CreateDirectory(Folder);
+		File.WriteAllText(file, xml, Encoding.Unicode);
+	}
+
+	private static void Away(string file)
+	{
+		if (QaKept != null)
+		{
+			QaKept.TryRemove(file, out _);
+			return;
+		}
+		try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
+	}
+
 	internal static string? PutBack(ITskHost host, Deleted d)
 	{
 		lock (Gate)
 		{
 			string xml;
-			try { xml = File.ReadAllText(d.File); }
+			try { xml = Text(d.File); }
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "its copy cannot be read: " + ex.Message; }
 			string? wrong = host.Register(d.Path, xml, d.Guard, d.Logon);
 			if (wrong == null)
 			{
-				Forget(All().Where(x => x.File != d.File).ToList(), d.File);
+				Forget(d.File);
 			}
 			Logger.Log("Tasks: " + d.Path + ": put back: " + (wrong ?? "done"));
-			return wrong;
+			return wrong != null && d.Logon == 1 ? wrong + ". Export it here and import it in Windows' own list, which asks for the password." : wrong;
 		}
 	}
 }
@@ -905,10 +1008,13 @@ internal sealed class TskNew
 	// (at the start of the PC nobody is signed in yet: then it runs in your account without a window)
 	internal int Logon => When == Start ? 2 : 3;
 
+	// The next time this hour comes. (A start that is over already would be made up for at once.)
+	internal static DateTime Coming(TimeSpan clock) => DateTime.Today + clock is var t && t > DateTime.Now ? t : t.AddDays(1.0);
+
 	internal string Xml(string user)
 	{
 		XNamespace n = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-		string at = At.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+		string at = (When == Daily && At <= DateTime.Now ? Coming(At.TimeOfDay) : At).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
 		XElement trigger = When switch
 		{
 			SignIn => new XElement(n + "LogonTrigger", new XElement(n + "Enabled", "true"), new XElement(n + "UserId", user)),

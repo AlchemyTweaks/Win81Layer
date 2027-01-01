@@ -37,7 +37,7 @@ internal sealed partial class RegWindow
 			TaskbarContextMenu.Leaf("Search in it…", 0xE721, delegate { _query.Here = true; Show("search"); }), TaskbarContextMenu.Sub("Compare", compare.ToArray()), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Leaf("Who may change it", 0xE72E, delegate { Show("rights"); }), TaskbarContextMenu.Leaf("Export…", ExportKey), TaskbarContextMenu.Leaf("Import…", AskImport), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Sub("Copy", TaskbarContextMenu.Leaf("Name", delegate { CopyText(RegKeys.NameOf(p)); }), TaskbarContextMenu.Leaf("Address", delegate { CopyText(p); }), TaskbarContextMenu.Leaf("Short address", delegate { CopyText(RegKeys.Short(p)); }),
-				TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { CopyText(RegText.RegExe(p, null)!); }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyText(RegText.PowerShell(p, null)); })),
+				TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { if (RegText.RegExe(p, null) is string line) { CopyText(line); } else { Say("A line for reg.exe cannot hold this name. The command for PowerShell can."); } }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyText(RegText.PowerShell(p, null)); })),
 			TaskbarContextMenu.Leaf(_places.Rows.Contains(p) ? "Remove from the favourites" : "Add to the favourites", 0xE734, delegate { Favourite(p); }));
 	}
 
@@ -651,11 +651,11 @@ internal sealed partial class RegWindow
 			{
 				if (Path.GetExtension(file).ToLowerInvariant() is var kind && kind is ".ps1" or ".cmd" or ".bat")
 				{
-					e = RegFile.Script(path, file, kind == ".ps1", only, unread, out left);
+					e = RegFile.Script(path, file, kind == ".ps1", only, unread, out left, _closed.Token);
 				}
 				else if (only == null)
 				{
-					e = RegFile.Export(path, file, unread);
+					e = RegFile.Export(path, file, unread, _closed.Token);
 				}
 				else
 				{

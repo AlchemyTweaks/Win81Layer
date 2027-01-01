@@ -179,10 +179,14 @@ internal sealed partial class TskWindow : SvcTool
 	private static Tsk Row(TskBook.Deleted d)
 	{
 		TskTask t = new TskTask { Path = d.Path, Name = d.Path.Substring(d.Path.LastIndexOf('\\') + 1), Result = TskWords.Never };
-		try { t.Xml = System.IO.File.ReadAllText(d.File); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
+		try { t.Xml = TskBook.Text(d.File); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Logger.Log("Tasks: " + ex.Message); }
 		TskWords.Fill(t);
 		return new Tsk { T = t, Gone = d };
 	}
+
+	private int _looks, _orders;   // (how often it was read; how often an order was given or carried out)
+
+	internal bool QaReading => _reading;
 
 	internal void Look(Action? then = null)
 	{
@@ -191,6 +195,7 @@ internal sealed partial class TskWindow : SvcTool
 			return;
 		}
 		_reading = true;
+		int mine = ++_looks, orders = _orders;
 		Off(() =>
 		{
 			long t = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -201,7 +206,16 @@ internal sealed partial class TskWindow : SvcTool
 			return (all, before);
 		}, seen =>
 		{
+			if (mine != _looks && then == null)
+			{
+				return;   // a later one is on its way
+			}
 			_reading = false;
+			if (orders != _orders)
+			{
+				Look(then);   // what was seen is from before an order
+				return;
+			}
 			_readAt = Environment.TickCount64;
 			Dictionary<object, string> doing = _all.Where(r => r.Doing != null).ToDictionary(r => r.Id, r => r.Doing!);
 			(_all, _before, _have) = (seen.all, seen.before, true);
@@ -238,6 +252,7 @@ internal sealed partial class TskWindow : SvcTool
 			return;
 		}
 		_peeking = true;
+		int orders = _orders;
 		HashSet<string> was = _running;
 		Off(() =>
 		{
@@ -255,6 +270,10 @@ internal sealed partial class TskWindow : SvcTool
 		{
 			_peeking = false;
 			QaPeeks++;
+			if (orders != _orders)
+			{
+				return;   // (from before an order; the next one is in a moment)
+			}
 			_running = seen.Item1;
 			if (seen.Item2.Count > 0)
 			{
@@ -349,7 +368,8 @@ internal sealed partial class TskWindow : SvcTool
 			_wanted = path;
 			return;
 		}
-		Tsk? r = _all.FirstOrDefault(x => x.Gone == null && x.T.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) ?? _all.FirstOrDefault(x => x.Gone == null && x.T.Name.Equals(path.TrimStart('\\'), StringComparison.OrdinalIgnoreCase));
+		Tsk? r = _all.FirstOrDefault(x => x.Gone == null && x.T.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) ?? _all.FirstOrDefault(x => x.Gone == null && x.T.Name.Equals(path.TrimStart('\\'), StringComparison.OrdinalIgnoreCase))
+			?? _all.FirstOrDefault(x => x.Gone != null && x.Gone.File.Equals(path, StringComparison.OrdinalIgnoreCase));   // (a deleted one goes by its copy)
 		if (r == null)
 		{
 			Say("There is no task called \"" + path + "\".");
@@ -358,7 +378,7 @@ internal sealed partial class TskWindow : SvcTool
 		Cover("", null);
 		if (_rows.IndexOf(r.Id) < 0)
 		{
-			(_group, _folder, _words) = (G.All, "", "");
+			(_group, _folder, _words) = (r.Gone != null ? G.Gone : G.All, "", "");
 			_find.Text = "";
 			Filter();
 		}
@@ -531,7 +551,7 @@ internal sealed partial class TskWindow : SvcTool
 		}
 		if (all.All(r => r.Gone != null))
 		{
-			return Menu(TaskbarContextMenu.Leaf("Put back", 0xE7A7, delegate { Restore(all); }), TaskbarContextMenu.Sep(), TaskbarContextMenu.Leaf("Copy the name", delegate { CopyText(string.Join("\r\n", all.Select(r => r.T.Path))); }));
+			return Menu(TaskbarContextMenu.Leaf("Put back", 0xE7A7, delegate { Restore(all); }), TaskbarContextMenu.Sep(), Signed("Export…", 0xEDE1, AskExport, all.Count == 1 && all[0].T.Xml.Length > 0), TaskbarContextMenu.Leaf("Copy the name", delegate { CopyText(string.Join("\r\n", all.Select(r => r.T.Path))); }));
 		}
 		bool single = all.Count == 1;
 		Tsk one = all[0];

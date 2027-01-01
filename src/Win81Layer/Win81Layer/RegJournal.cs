@@ -24,14 +24,21 @@ internal sealed class RegLog
 	// Whether everything in it has been read. Not when reading failed, and not when a window of its own rights has written to it.
 	internal bool Known => _end >= 0L && _end == (new FileInfo(_file) is { Exists: true } f ? f.Length : 0L);
 
-	internal void Add(byte[] record)
+	// A record as it stands in the file.
+	internal static byte[] Packed(byte[] record)
 	{
-		Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
 		byte[] all = new byte[record.Length + 12];
 		Mark.CopyTo(all);
 		BitConverter.TryWriteBytes(all.AsSpan(4), record.Length);
 		BitConverter.TryWriteBytes(all.AsSpan(8), Sum(record));
 		record.CopyTo(all, 12);
+		return all;
+	}
+
+	internal void Add(byte[] record)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+		byte[] all = Packed(record);
 		using FileStream f = new FileStream(_file, FileMode.Append, FileAccess.Write, FileShare.Read, 1);
 		long was = f.Length;
 		f.Write(all);
@@ -41,12 +48,10 @@ internal sealed class RegLog
 
 	internal List<byte[]> All(out int broken)
 	{
-		List<byte[]> records = new List<byte[]>();
-		broken = 0;
 		if (!File.Exists(_file))
 		{
-			_end = 0L;
-			return records;
+			(_end, broken) = (0L, 0);
+			return new List<byte[]>();
 		}
 		byte[] all;
 		using (FileStream f = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -55,6 +60,13 @@ internal sealed class RegLog
 			f.ReadExactly(all);
 		}
 		_end = all.Length;
+		return Records(all, out broken);
+	}
+
+	internal static List<byte[]> Records(byte[] all, out int broken)
+	{
+		List<byte[]> records = new List<byte[]>();
+		broken = 0;
 		for (int at = 0; at + 12 <= all.Length;)
 		{
 			if (all.AsSpan(at, 4).SequenceEqual(Mark) && BitConverter.ToInt32(all, at + 4) is int length && length >= 0 && length <= all.Length - at - 12
@@ -713,7 +725,12 @@ internal sealed class RegJournal
 				{
 					// what is there now is not what we know: it becomes a change of its own, so that it is not lost
 					Note(back ? Kind.Undone : Kind.Redone, c);
-					return new Answer(Do((back ? "Undo: " : "Redo: ") + c.What, steps.Select(Fresh).ToList()), null, c);
+					string? wrong = Do((back ? "Undo: " : "Redo: ") + c.What, steps.Select(Fresh).ToList());
+					if (wrong != null)
+					{
+						Note(back ? Kind.Redone : Kind.Undone, c);   // (nothing has changed: it stands as before, and is the next one again)
+					}
+					return new Answer(wrong, null, c);
 				}
 				(int at, int error) = Run(steps);
 				if (error != 0)

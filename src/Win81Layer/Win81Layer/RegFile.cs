@@ -15,61 +15,74 @@ internal static class RegFile
 {
 	private const string Head = "Windows Registry Editor Version 5.00\r\n\r\n";
 
-	// Everything below a key, as a file. Written beside its place first; returns the error, 0: done. What could not be read is named.
-	internal static int Export(string path, string to, List<string> unread, CancellationToken stop = default)
+	// Written beside its place first, so that the file is there as a whole or not at all. Returns the error, 0: done.
+	private static int Whole(string to, Encoding how, CancellationToken stop, Func<StreamWriter, int> write)
 	{
 		string part = to + ".part";
-		int error;
-		using (StreamWriter w = new StreamWriter(new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16), new UnicodeEncoding(false, true)))
+		bool done = false;
+		try
 		{
-			w.Write(Head);
-			error = Key(w, path, unread, stop, 0);
-			w.Flush();
-			((FileStream)w.BaseStream).Flush(true);
-		}
-		if (error != 0 || stop.IsCancellationRequested)
-		{
-			File.Delete(part);
+			int error;
+			using (StreamWriter w = new StreamWriter(new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16), how))
+			{
+				error = write(w);
+				w.Flush();
+				((FileStream)w.BaseStream).Flush(true);
+			}
+			if (error == 0 && !stop.IsCancellationRequested)
+			{
+				File.Move(part, to, overwrite: true);
+				done = true;
+			}
 			return error;
 		}
-		File.Move(part, to, overwrite: true);
-		return 0;
+		finally
+		{
+			if (!done)
+			{
+				try { File.Delete(part); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log("Reg: " + ex.Message); }
+			}
+		}
 	}
+
+	// Everything below a key, as a file. What could not be read is named.
+	internal static int Export(string path, string to, List<string> unread, CancellationToken stop = default) => Whole(to, new UnicodeEncoding(false, true), stop, w =>
+	{
+		w.Write(Head);
+		return Key(w, path, unread, stop, 0);
+	});
 
 	// The same as commands: a script for PowerShell, or lines for reg.exe in a batch file. What a line of a batch file cannot hold is told.
 	internal static int Script(string path, string to, bool powerShell, List<RegVal>? only, List<string> unread, out int left, CancellationToken stop = default)
 	{
-		StringBuilder b = new StringBuilder(powerShell ? "# " + path + "\r\n" : "@echo off\r\nchcp 65001 >nul\r\n");
 		int missed = 0;
+		int e = Whole(to, new UTF8Encoding(powerShell), stop, w => Script(path, w, powerShell, only, unread, out missed, stop));
+		left = missed;
+		return e;
+	}
+
+	internal static int Script(string path, TextWriter w, bool powerShell, List<RegVal>? only, List<string> unread, out int left, CancellationToken stop = default)
+	{
+		int missed = 0;
+		static string Said(string s) => string.Concat(s.Select(c => c is '\r' or '\n' or '%' ? ' ' : c));
 		void Put(string at, List<RegVal> values)
 		{
 			if (powerShell)
 			{
 				string head = RegText.PowerShell(at, null);
-				b.Append("\r\n").Append(head).Append("\r\n");
+				w.Write("\r\n" + head + "\r\n");
 				foreach (RegVal v in values)
 				{
 					string one = RegText.PowerShell(at, v);
-					b.Append(one.StartsWith(head, StringComparison.Ordinal) ? one.Substring(head.Length).TrimStart('\r', '\n') : one).Append("\r\n");
+					w.Write((one.StartsWith(head, StringComparison.Ordinal) ? one.Substring(head.Length).TrimStart('\r', '\n') : one) + "\r\n");
 				}
 				return;
 			}
-			// (in a batch file % is written twice, at the prompt it has to stand alone)
-			if (values.Count == 0)
+			foreach (RegVal? v in values.Count == 0 ? new List<RegVal?> { null } : values)   // (a key with values is made with the first of them)
 			{
-				b.Append(RegText.RegExe(at, null)!.Replace("\"^%\"", "%%")).Append(" >nul\r\n");   // (the others are made with their first value)
-			}
-			foreach (RegVal v in values)
-			{
-				if (RegText.RegExe(at, v) is string line)
-				{
-					b.Append(line.Replace("\"^%\"", "%%")).Append(" >nul\r\n");
-				}
-				else
-				{
-					missed++;
-					b.Append("rem ").Append(string.Concat(RegText.NameOf(v.Name).Select(c => c is '\r' or '\n' or '%' ? ' ' : c))).Append(": this data does not fit into a command\r\n");
-				}
+				string? line = RegText.RegExe(at, v, batch: true);
+				missed += line == null ? 1 : 0;
+				w.Write(line != null ? line + " >nul\r\n" : "rem left out, it does not fit into a command: " + Said(v == null ? at : RegText.NameOf(v.Name)) + "\r\n");
 			}
 		}
 		int Walk(string at, int depth)
@@ -90,22 +103,16 @@ internal static class RegFile
 			}
 			return 0;
 		}
-		int e = 0;
-		if (only != null)
+		w.Write(powerShell ? "# " + Said(path) + "\r\n" : "@echo off\r\nchcp 65001 >nul\r\n");
+		if (only == null)
 		{
-			Put(path, only);
+			int e = Walk(path, 0);
+			left = missed;
+			return e;
 		}
-		else
-		{
-			e = Walk(path, 0);
-		}
+		Put(path, only);
 		left = missed;
-		if (e == 0 && !stop.IsCancellationRequested)
-		{
-			File.WriteAllText(to + ".part", b.ToString(), new UTF8Encoding(powerShell));
-			File.Move(to + ".part", to, overwrite: true);
-		}
-		return e;
+		return 0;
 	}
 
 	private static int Key(TextWriter w, string path, List<string> unread, CancellationToken stop, int depth)
@@ -201,6 +208,41 @@ internal static class RegFile
 		internal readonly List<string> Odd = new List<string>();   // lines that say nothing we know, with their numbers
 
 		internal bool IsReg;
+	}
+
+	// What is to be there, as branches: one for each key that is named and does not lie below another one that is.
+	internal static List<(string Path, RegBranch Is)> Places(Read_ r)
+	{
+		List<Wish> all = r.Wishes.Where(w => !w.Away).ToList();
+		HashSet<string> named = all.Select(w => w.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		Dictionary<string, RegBranch> by = new Dictionary<string, RegBranch>(StringComparer.OrdinalIgnoreCase);
+		List<(string, RegBranch)> places = new List<(string, RegBranch)>();
+		foreach (Wish w in all)
+		{
+			string top = w.Path;
+			for (string p = RegKeys.ParentOf(top); p.Length > 0; p = RegKeys.ParentOf(p))
+			{
+				top = named.Contains(p) ? p : top;
+			}
+			if (!by.TryGetValue(top, out RegBranch? b))
+			{
+				places.Add((top, by[top] = b = new RegBranch(RegKeys.NameOf(top))));
+			}
+			foreach (string part in w.Path.Substring(top.Length).Split('\\', StringSplitOptions.RemoveEmptyEntries))
+			{
+				RegBranch? sub = b.Sub(part);
+				if (sub == null)
+				{
+					b.Subs.Add(sub = new RegBranch(part));
+				}
+				b = sub;
+			}
+			if (w.Value != null)
+			{
+				b.Put(w.Value);
+			}
+		}
+		return places;
 	}
 
 	internal static Read_ Load(string file) => Parse(Decode(File.ReadAllBytes(file)));

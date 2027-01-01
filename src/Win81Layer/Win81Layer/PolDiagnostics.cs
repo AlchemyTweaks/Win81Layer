@@ -71,7 +71,7 @@ internal static class PolDiagnostics
 		string own = Path.Combine(t.Out, "definitions");
 		Directory.CreateDirectory(Path.Combine(own, "en-US"));
 		Directory.CreateDirectory(Path.Combine(own, "el-GR"));
-		foreach (string f in new[] { "CloudContent", "Power", "ControlPanel" })
+		foreach (string f in new[] { "Power", "ControlPanel" })
 		{
 			File.Copy(Path.Combine(PolBook.Definitions, f + ".admx"), Path.Combine(own, f + ".admx"), true);
 			File.Copy(Path.Combine(PolBook.Definitions, "en-US", f + ".adml"), Path.Combine(own, "en-US", f + ".adml"), true);
@@ -694,30 +694,35 @@ internal static class PolDiagnostics
 		PolWindow.QaReal = m => m ? real : store.User;
 		Window Made(StyleKind kind, bool glass) => new PolWindow(null, kind, glass, store);
 		void Ready(PolWindow w) => t.Until(() => w.QaReady, 8000);
-		t.Pictures(Made, x =>
+		RegShots all = new RegShots(t);   // (a few files instead of many)
+		foreach (bool dark in new[] { true, false })
 		{
-			PolWindow w = (PolWindow)x;
-			Ready(w);
-			w.QaReveal(w.QaFind("AutoUpdateCfg", true)!);
-			t.Rest(60);
-		}, 1180.0, 740.0, "policy");
-		t.Pictures(Made, x =>
-		{
-			PolWindow w = (PolWindow)x;
-			Ready(w);
-			w.Search("telemetry");
-			t.Until(() => w.QaRows.Count < 60);
-			w.Choose(w.QaFind("AllowTelemetry", true)!);
-			w.Set(PolState.Disabled);
-			t.Rest(60);
-		}, 1180.0, 740.0, "search");
-		t.Pictures(Made, x =>
-		{
-			PolWindow w = (PolWindow)x;
-			Ready(w);
-			w.QaPage(true);
-			t.Rest(80);
-		}, 1180.0, 740.0, "changes");
+			all.Styles(dark, Made, x =>
+			{
+				PolWindow w = (PolWindow)x;
+				Ready(w);
+				w.QaReveal(w.QaFind("AutoUpdateCfg", true)!);
+				t.Rest(60);
+			}, 1180.0, 740.0, "policy");
+			all.Styles(dark, Made, x =>
+			{
+				PolWindow w = (PolWindow)x;
+				Ready(w);
+				w.Search("telemetry");
+				t.Until(() => w.QaRows.Count < 60);
+				w.Choose(w.QaFind("AllowTelemetry", true)!);
+				w.Set(PolState.Disabled);
+				t.Rest(60);
+			}, 1180.0, 740.0, "search");
+			all.Styles(dark, Made, x =>
+			{
+				PolWindow w = (PolWindow)x;
+				Ready(w);
+				w.QaPage(true);
+				t.Rest(80);
+			}, 1180.0, 740.0, "changes");
+			all.Save(dark ? "dark" : "light", 4);
+		}
 		foreach ((StyleKind kind, string name, bool machine) in new[] { (StyleKind.Mac, "ApprovedActiveXInstallSites", true), (StyleKind.Windows11, "LetAppsAccessAccountInfo", true), (StyleKind.Windows7, "W32TIME_POLICY_CONFIGURE_NTPCLIENT", true), (StyleKind.Windows81, "NoControlPanel", false) })
 		{
 			(ShellStyle.ForTest, FilesLook.ForTest) = (kind, kind);
@@ -733,9 +738,10 @@ internal static class PolDiagnostics
 				w.Set(PolState.Enabled);
 			}
 			t.Rest(160);
-			t.Save(t.Shot(w), "page-" + name);
+			all.Add(w, "page-" + name);
 			w.Close();
 			(ShellStyle.ForTest, FilesLook.ForTest) = (null, null);
 		}
+		all.Save("pages", 2);
 	}
 }

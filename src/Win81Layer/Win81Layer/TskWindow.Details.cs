@@ -110,7 +110,7 @@ internal sealed partial class TskWindow
 		if (r.Gone != null)
 		{
 			FilesButton back = Push(0xE7A7, "Put back", "Make this task again from the copy that was kept", delegate { Restore(new List<Tsk> { r }); }, r.Doing == null);
-			p.Children.Add(Keys(back));
+			p.Children.Add(Keys(back, Push(0xEDE1, "Export", "Write its description to a file (Ctrl+E)", AskExport, t.Xml.Length > 0)));
 			_firstKey = back;
 		}
 		else
@@ -147,13 +147,7 @@ internal sealed partial class TskWindow
 			p.Children.Add(Quiet(string.Join(".  ", t.Only) + "."));
 		}
 
-		p.Children.Add(Head("What it does"));
-		foreach (TskAct a in t.Acts)
-		{
-			Border card = Lines(Alone(a.What, 0xE756), a.File.Length > 0 ? Line("File", Soft(a.File)) : null, a.Arguments.Length > 0 ? Line("With", Soft(a.Arguments.Length > 700 ? a.Arguments.Substring(0, 700) + "…" : a.Arguments)) : null, a.Folder.Length > 0 ? Line("Starts in", Soft(a.Folder)) : null);
-			card.Margin = new Thickness(0.0, a == t.Acts[0] ? 0.0 : 8.0, 0.0, 0.0);
-			p.Children.Add(card);
-		}
+		Does(p, t, 700);
 
 		p.Children.Add(Head("How it runs"));
 		p.Children.Add(Lines(
@@ -166,6 +160,48 @@ internal sealed partial class TskWindow
 			RunsPart(p, r);
 		}
 		Pages(p);
+	}
+
+	private void Does(StackPanel p, TskTask t, int most)
+	{
+		p.Children.Add(Head("What it does"));
+		for (int i = 0; i < t.Acts.Length; i++)
+		{
+			TskAct a = t.Acts[i];
+			Border card = Lines(Alone(a.What, 0xE756), a.File.Length > 0 ? Line("File", Soft(a.File)) : null, a.Arguments.Length > 0 ? Line("With", Soft(a.Arguments.Length > most ? a.Arguments.Substring(0, most) + "… (" + a.Arguments.Length.ToString("N0", CultureInfo.InvariantCulture) + " characters in all)" : a.Arguments)) : null, a.Folder.Length > 0 ? Line("Starts in", Soft(a.Folder)) : null);
+			card.Margin = new Thickness(0.0, i == 0 ? 0.0 : 8.0, 0.0, 0.0);
+			p.Children.Add(card);
+		}
+	}
+
+	// A task from a file, before it is let in: all it does and with which words, because it may come from anywhere. (A question at the
+	// bottom has no room for that: what does not fit there would be agreed to without being seen.)
+	private void ComingPage(TskTask t, Action take)
+	{
+		StackPanel p = new StackPanel { Width = 520.0, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(Edge, 4.0, Edge, 24.0) };
+		p.Children.Add(Para(t.Name, 17.0, L.Ink, strong: true));
+		p.Children.Add(Para("It is not among your tasks yet." + (t.Acts.Length > 1 ? " It does " + t.Acts.Length + " things, one after the other." : "") + " Take it in only if you know where the file comes from.", 12.5, L.Ink2, above: 3.0));
+		if (t.Highest || t.Service)
+		{
+			p.Children.Add(Warned("It runs with administrator rights: it may change anything on this PC.", SvcArt.Mood.Half));
+		}
+		Does(p, t, 4000);
+		p.Children.Add(Head("What starts it"));
+		p.Children.Add(Lines(t.When.Length == 0 ? new UIElement?[] { Alone("Nothing by itself: it is started by hand or by a program.", 0xE8B0) } : t.When.Select(w => (UIElement?)Alone(w, SignOf(w))).ToArray()));
+		if (t.Account.Length > 0)
+		{
+			p.Children.Add(Head("How it runs"));
+			p.Children.Add(Lines(Line("Runs as", TskWords.Cap(TskWords.User(t.Account))), t.Hidden ? Line("Hidden", "Yes, Windows' own list leaves it out") : null));
+		}
+		if (t.About.Length > 0 || t.Maker.Length > 0)
+		{
+			p.Children.Add(Head("What its file says of it"));
+			p.Children.Add(Lines(t.Maker.Length > 0 ? Line("Maker", Soft(t.Maker)) : null, t.About.Length > 0 ? Line("Purpose", t.About) : null));
+		}
+		FilesButton no = Word("Cancel", delegate { Cover("", null); _list.Keys.Focus(); }, name: "Back to the list (Esc)");
+		Cover("A task from a file", new ScrollViewer { Template = PcSettingsWindow.HubScrollViewerTemplate, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Content = p }, "",
+			no, Word("Take it in", take, main: true));
+		no.Focus();   // (not the other one: a key still held down from choosing the file would agree at once)
 	}
 
 	private static int SignOf(string when) => when.Contains(" sign", StringComparison.Ordinal) ? 0xE77B : when.StartsWith("When this PC starts", StringComparison.Ordinal) ? 0xE7E8 : when.StartsWith("When nobody", StringComparison.Ordinal) ? 0xE708 : when.StartsWith("When", StringComparison.Ordinal) ? 0xE945 : 0xE823;
@@ -320,6 +356,19 @@ internal sealed partial class TskWindow
 		p.Children.Add(argField);
 
 		p.Children.Add(Head("When"));
+		(Border dayField, TextBox day) = Area("Day, as 2027-01-31", _new.At.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+		(Border timeField, TextBox time) = Area("Time, as 09:00", _new.At.ToString("HH:mm", CultureInfo.InvariantCulture));
+		// (what the fields say means another moment for "Every day" than for "Once", so it is worked out again when the choice changes)
+		void Moment()
+		{
+			bool dated = DateTime.TryParseExact(day.Text.Trim(), new[] { "yyyy-MM-dd", "yyyy-M-d" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime d);
+			_newTime = TimeSpan.TryParseExact(time.Text.Trim(), new[] { "h\\:mm", "hh\\:mm" }, CultureInfo.InvariantCulture, out TimeSpan c) && (dated || _new.When != TskNew.Once);
+			if (_newTime)
+			{
+				_new.At = _new.When == TskNew.Once ? d + c : TskNew.Coming(c);
+			}
+			NewCheck();
+		}
 		StackPanel ticks = new StackPanel { Margin = new Thickness(12.0, 5.0, 8.0, 5.0) };
 		List<RegTick> all = new List<RegTick>();
 		for (int i = 0; i < TskNew.Words.Length; i++)
@@ -333,29 +382,18 @@ internal sealed partial class TskWindow
 				{
 					o.IsChecked = false;
 				}
-				NewCheck();
+				Moment();
 			};
 			all.Add(t);
 			ticks.Children.Add(t);
 		}
 		p.Children.Add(Lines(ticks));
-		(Border dayField, TextBox day) = Area("Day, as 2027-01-31", _new.At.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-		(Border timeField, TextBox time) = Area("Time, as 09:00", _new.At.ToString("HH:mm", CultureInfo.InvariantCulture));
 		(dayField.Width, timeField.Width, timeField.Margin) = (110.0, 70.0, new Thickness(8.0, 0.0, 0.0, 0.0));
 		TextBlock at = Text("At", 13.0, L.Ink2);
 		at.Margin = new Thickness(1.0, 0.0, 10.0, 0.0);
 		_newAt = Row(at, dayField, timeField);
 		_newAt.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
 		_newDay = dayField;
-		void Moment()
-		{
-			_newTime = DateTime.TryParseExact(day.Text.Trim(), new[] { "yyyy-MM-dd", "yyyy-M-d" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime d) & TimeSpan.TryParseExact(time.Text.Trim(), new[] { "h\\:mm", "hh\\:mm" }, CultureInfo.InvariantCulture, out TimeSpan c);
-			if (_newTime)
-			{
-				_new.At = (_new.When == TskNew.Daily ? DateTime.Today : d) + c;
-			}
-			NewCheck();
-		}
 		day.TextChanged += delegate { Moment(); };
 		time.TextChanged += delegate { Moment(); };
 		p.Children.Add(_newAt);
@@ -397,7 +435,7 @@ internal sealed partial class TskWindow
 		bool timed = _new.When is TskNew.Daily or TskNew.Once;
 		_newAt.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
 		_newDay.Visibility = _new.When == TskNew.Once ? Visibility.Visible : Visibility.Collapsed;
-		string? wrong = _new.Wrong ?? (timed && !_newTime ? "Write the day as 2027-01-31 and the time as 09:00." : null);
+		string? wrong = _new.Wrong ?? (timed && !_newTime ? _new.When == TskNew.Once ? "Write the day as 2027-01-31 and the time as 09:00." : "Write the time as 09:00." : null);
 		_newMake.IsEnabled = wrong == null;
 		_newSays.Text = wrong ?? (_new.When == TskNew.Start ? "It runs in your account before anyone signs in, so it can show no window." : "");
 		_newSays.Visibility = _newSays.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

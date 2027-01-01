@@ -62,6 +62,8 @@ internal sealed partial class RegWindow : SmallApp
 
 	private CancellationTokenSource _stop = new CancellationTokenSource();
 
+	private readonly CancellationTokenSource _closed = new CancellationTokenSource();   // (_stop ends whenever another key is opened)
+
 	private RegWatch? _watch;
 
 	private (int Subs, int Values, DateTime Written) _info;
@@ -294,8 +296,15 @@ internal sealed partial class RegWindow : SmallApp
 		});
 	}
 
+	// The open key, when it went away a moment ago. It may only have another name: when the disk is busy Windows tells of the old one that is
+	// gone before the journal tells of the new one.
+	private string? _lost;
+
+	private long _lostAt;
+
 	internal void Go(string path, string? value = null, bool remember = true)
 	{
+		_lost = null;
 		if (path != _path)
 		{
 			if (remember && _path.Length > 0)
@@ -379,8 +388,10 @@ internal sealed partial class RegWindow : SmallApp
 			_watch = r.watch ?? _watch;
 			if (r.error is RegKeys.Gone or RegKeys.DeletedKey && path.Contains('\\'))
 			{
+				string lost = _lost ?? path;
 				_path = "";
 				Go(RegKeys.ParentOf(path), remember: false);
+				(_lost, _lostAt) = (lost, Environment.TickCount64);
 				return;
 			}
 			_nothing = r.error == 0 ? "" : "Windows does not let you read this key with your rights.";
@@ -482,6 +493,7 @@ internal sealed partial class RegWindow : SmallApp
 			return;
 		}
 		string? to = null;
+		string here = _lost != null && Environment.TickCount64 - _lostAt < 3000L ? _lost : _path;
 		foreach (RegStep s in c.Steps.Where(s => s.Act != RegAct.Value))
 		{
 			(string from, string now) = s.Act == RegAct.Rename ? c.Done ? (s.Path, s.NewPath) : (s.NewPath, s.Path) : ("", "");
@@ -493,7 +505,7 @@ internal sealed partial class RegWindow : SmallApp
 					continue;
 				}
 				_tree.Again(RegKeys.ParentOf(path), () => _keys.Select(_tree.Find(_path), show: false, tell: false));
-				to = from.Length > 0 && seen(from) is string was && seen(now) is string it && RegKeys.Below(_path, was) ? it + _path.Substring(was.Length) : to;
+				to = from.Length > 0 && seen(from) is string was && seen(now) is string it && RegKeys.Below(here, was) ? it + here.Substring(was.Length) : to;
 			}
 		}
 		if (to != null)
@@ -717,7 +729,7 @@ internal sealed partial class RegWindow : SmallApp
 		case Key.S when ctrl && _page == "edit": Save(); return true;
 		case Key.Escape when _hints.IsVisible: HideHints(); return true;
 		case Key.Escape when _address.IsKeyboardFocused: _address.Text = Spelled; _list.Keys.Focus(); return true;
-		case Key.Escape when _list.QaEdit is { IsKeyboardFocused: true } || _keys.QaEdit is { IsKeyboardFocused: true }: return false;
+		case Key.Escape when _list.QaEdit is { IsKeyboardFocused: true } || _keys.QaEdit is { IsKeyboardFocused: true } || _favs.QaEdit is { IsKeyboardFocused: true }: return false;
 		case Key.Escape when _page.Length > 0: Show(""); _list.Keys.Focus(); return true;
 		}
 		if (typing)
@@ -767,6 +779,8 @@ internal sealed partial class RegWindow : SmallApp
 		Journal.Changed -= Happened;
 		_stop.Cancel();
 		_hintStop.Cancel();
+		_comparing.Cancel();
+		_closed.Cancel();
 		_watch?.Dispose();
 		_watch = null;
 		_fade?.Stop();

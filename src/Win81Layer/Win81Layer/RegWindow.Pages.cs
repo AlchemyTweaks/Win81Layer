@@ -631,10 +631,26 @@ internal sealed partial class RegWindow
 		}, r => Say(r.e != 0 ? Sentence(RegKeys.Why(r.e)) + "." : "Remembered: " + RegText.Many(r.size.Keys + 1, "key", "keys") + " and " + RegText.Many(r.size.Values, "value", "values") + (r.unread > 0 ? ", " + r.unread + " keys could not be read" : "") + ". Compare it later from the menu of this key.", 6.0));
 	}
 
+	private CancellationTokenSource _comparing = new CancellationTokenSource();
+
+	// One at a time: a new one ends the one before, and so does closing the window.
+	private void Compare<T>(Func<CancellationToken, T> work, Action<T> then)
+	{
+		_comparing.Cancel();
+		CancellationTokenSource stop = _comparing = new CancellationTokenSource();
+		Off(() => work(stop.Token), r =>
+		{
+			if (!stop.IsCancellationRequested)
+			{
+				then(r);
+			}
+		});
+	}
+
 	internal void CompareWith(string file, DateTime when)
 	{
 		string path = _path;
-		Off(() => RegDiff.Of(RegPack.Load(file), RegKeys.Branch(path, new List<string>(), out _), path), all => Compared(all, path, RegKeys.NameOf(path) + " since " + When(when), "Then", "Now"));
+		Compare(stop => RegDiff.Of(RegPack.Load(file), RegKeys.Branch(path, new List<string>(), out _, stop), path), all => Compared(all, path, RegKeys.NameOf(path) + " since " + When(when), "Then", "Now"));
 	}
 
 	internal void CompareWithKey(string other)
@@ -645,9 +661,9 @@ internal sealed partial class RegWindow
 			Say("This is not the address of a key.");
 			return;
 		}
-		Off(() =>
+		Compare(stop =>
 		{
-			RegBranch? a = RegKeys.Branch(path, new List<string>(), out _), b = RegKeys.Branch(to, new List<string>(), out int e);
+			RegBranch? a = RegKeys.Branch(path, new List<string>(), out _, stop), b = RegKeys.Branch(to, new List<string>(), out int e, stop);
 			return (e, all: RegDiff.Of(a, b, path));
 		}, r =>
 		{
@@ -669,51 +685,21 @@ internal sealed partial class RegWindow
 		}
 	}
 
-	// What the file holds against what is there now. The file says below which key that is.
-	internal void CompareWithFile(string file) => Off(() =>
+	// What the file holds against what is there now, in each of the places it names and nowhere else.
+	internal void CompareWithFile(string file) => Compare(stop =>
 	{
 		RegFile.Read_ r = RegFile.Load(file);
-		string? top = null;
-		foreach (string p in r.Wishes.Where(w => !w.Away).Select(w => w.Path))
-		{
-			top ??= p;
-			while (!RegKeys.Below(p, top) && top.Contains('\\'))
-			{
-				top = RegKeys.ParentOf(top);
-			}
-		}
-		if (!r.IsReg || top == null)
-		{
-			return (top: "", all: new List<RegOther>());
-		}
-		RegBranch then = new RegBranch(RegKeys.NameOf(top));
-		foreach (RegFile.Wish w in r.Wishes.Where(w => !w.Away && RegKeys.Below(w.Path, top)))
-		{
-			RegBranch b = then;
-			foreach (string part in w.Path.Substring(top.Length).Split('\\', StringSplitOptions.RemoveEmptyEntries))
-			{
-				RegBranch? sub = b.Sub(part);
-				if (sub == null)
-				{
-					b.Subs.Add(sub = new RegBranch(part));
-				}
-				b = sub;
-			}
-			if (w.Value != null)
-			{
-				b.Put(w.Value);
-			}
-		}
-		return (top, all: RegDiff.Of(then, RegKeys.Branch(top, new List<string>(), out _), top));
+		List<(string Path, RegBranch Is)> places = r.IsReg ? RegFile.Places(r) : new List<(string, RegBranch)>();
+		return (tops: places.ConvertAll(p => p.Path), all: places.SelectMany(p => RegDiff.Of(p.Is, RegKeys.Branch(p.Path, new List<string>(), out _, stop), p.Path)).ToList());
 	}, r =>
 	{
-		if (r.top.Length == 0)
+		if (r.tops.Count == 0)
 		{
 			Say(Path.GetFileName(file) + " holds no keys.");
 			return;
 		}
-		Go(r.top);
-		Compared(r.all, r.top, "Since " + Path.GetFileName(file), "In the file", "Now");
+		Go(r.tops[0]);
+		Compared(r.all, r.tops.Count == 1 ? r.tops[0] : "", "Since " + Path.GetFileName(file), "In the file", "Now");
 	});
 
 	private void OtherPage(DockPanel body)

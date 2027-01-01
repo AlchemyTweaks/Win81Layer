@@ -38,6 +38,7 @@ internal sealed partial class TskWindow
 			r.Doing = doing;
 		}
 		_giving++;
+		_orders++;
 		_list.Refresh();
 		Follow();
 		Off(() =>
@@ -47,6 +48,7 @@ internal sealed partial class TskWindow
 		}, x =>
 		{
 			_giving--;
+			_orders++;
 			foreach (Tsk r in _all)
 			{
 				if (all.Any(a => a.Id.Equals(r.Id)))
@@ -211,9 +213,11 @@ internal sealed partial class TskWindow
 	private void Registered(string path, string xml, int logon, string did)
 	{
 		_giving++;
+		_orders++;
 		Off(() => _host.Register(path, xml, null, logon), wrong =>
 		{
 			_giving--;
+			_orders++;
 			string name = path.Substring(path.LastIndexOf('\\') + 1);
 			if (wrong != null)
 			{
@@ -233,7 +237,7 @@ internal sealed partial class TskWindow
 
 	private void AskExport()
 	{
-		if (Picked() is not [Tsk { Gone: null } r] || r.T.Xml.Length == 0)
+		if (Picked() is not [Tsk r] || r.T.Xml.Length == 0)
 		{
 			Say("Choose one task to export it.");
 			return;
@@ -265,7 +269,7 @@ internal sealed partial class TskWindow
 	{
 		try
 		{
-			TskTask t = new TskTask { Name = Path.GetFileNameWithoutExtension(file), Xml = File.ReadAllText(file) };
+			TskTask t = new TskTask { Name = Path.GetFileNameWithoutExtension(file), Xml = TskWords.Told(File.ReadAllBytes(file)) };
 			TskWords.Fill(t);
 			return (t, wrong: "");
 		}
@@ -287,7 +291,7 @@ internal sealed partial class TskWindow
 			Say("There is a task called \"" + t.Name + "\" already.");
 			return;
 		}
-		Ask("\"" + t.Name + "\" " + Names(t.Acts.Select(a => Small(a.What) + (a.File.Length > 0 ? " (" + a.File + ")" : "")).ToList(), 3) + ". It starts: " + (t.When.Length > 0 ? Names(t.When.Select(Small).ToList(), 3) : "only by hand") + "." + (t.Account.Length > 0 ? " It runs as " + TskWords.User(t.Account) + (t.Highest || t.Service ? ", with administrator rights" : "") + "." : "") + " Take it in?", ("Take it in", delegate { Registered(path, t.Xml, t.LogonKind, "taken in"); }));
+		ComingPage(t, delegate { Registered(path, t.Xml, t.LogonKind, "taken in"); });
 	});
 
 	// ----- elsewhere
@@ -322,6 +326,13 @@ internal sealed partial class TskWindow
 	internal void QaFind(string words) => _find.Text = words;
 
 	internal List<string> QaPage => SvcWindow.QaTexts(Details);
+
+	// A field, a choice or a key of the page that lies over the list.
+	internal T QaPart<T>(string name) where T : FrameworkElement
+	{
+		static IEnumerable<DependencyObject> Below(DependencyObject o) => LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>().SelectMany(c => Below(c).Prepend(c));
+		return Below(Host.Children[3]).OfType<T>().First(e => System.Windows.Automation.AutomationProperties.GetName(e) == name);
+	}
 
 	internal List<string> QaCover => Host.Children.Count > 3 ? SvcWindow.QaTexts(Host.Children[3]) : new List<string>();
 
