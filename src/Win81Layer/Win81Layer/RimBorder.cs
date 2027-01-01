@@ -111,7 +111,7 @@ public class RimBorder : Border
 	{
 		if (of is RimBorder b)
 		{
-			b._shadow?.Hide();
+			b._shadow?.Hide(fades: true);
 			return;
 		}
 		if (VisualTreeHelper.GetChildrenCount(of) > 0)
@@ -166,7 +166,7 @@ public class RimBorder : Border
 				Point at = Resting(m);
 				place = new System.Drawing.Rectangle((int)Math.Round(at.X), (int)Math.Round(at.Y), (int)Math.Round(ActualWidth * m.M11), (int)Math.Round(ActualHeight * m.M22));
 			}
-			(_shadow ??= new PanelShadow()).Show(source.Handle, place.Value, m.M11, CornerRadius.TopLeft);
+			(_shadow ??= new PanelShadow()).Show(source.Handle, place.Value, m.M11, CornerRadius.TopLeft, this);
 		});
 	}
 

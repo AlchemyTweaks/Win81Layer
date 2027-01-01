@@ -14,7 +14,8 @@ namespace Win81Layer;
 // while it is still opening turns round where it is. While it moves it is one picture that is made bigger, not drawn anew.
 internal static class Bloom
 {
-	internal static bool On => Look.Premium && Motion.AllowScale;
+	// (with reduced motion the new design of the macOS style keeps this way too: then nothing grows, and only the fade is left)
+	internal static bool On => Look.Premium && (Motion.AllowScale || Motion.Still && Motion.Enabled);
 
 	// The tests: they turn the pictures themselves.
 	internal static bool QaStill;
@@ -32,19 +33,53 @@ internal static class Bloom
 		internal Func<double, bool> Turn = null!;
 
 		internal DispatcherTimer? Late;
+
+		internal Action? With;   // what goes along with it: its shadow
+
+		internal double Flat = 1.0;   // how much faster its height grows than its width (out of a button: both begin as the button)
+
+		internal FrameworkElement[]? Inner;   // what is written on it comes a moment after the body
+
+		internal void Say(double seen)
+		{
+			foreach (FrameworkElement e in Inner ?? Array.Empty<FrameworkElement>())
+			{
+				e.Opacity = seen;
+			}
+		}
+
+		internal readonly Spring Written = new Spring(1.0, 0.2, 1.0, 0.01);
+
+		internal double Since;
+
+		internal bool Moving => !K.Resting || !See.Resting || Inner != null && !Written.Resting;
 	}
+
+	private const double Later = 0.04;
 
 	private static readonly DependencyProperty MoveProperty = DependencyProperty.RegisterAttached("Move", typeof(Move), typeof(Bloom), new PropertyMetadata(null));
 
+	// Something moves this way for the first time (for a shadow that was there before that).
+	internal static event Action? Began;
+
 	private static Move Of(FrameworkElement root)
 	{
+		bool first = false;
 		if (root.GetValue(MoveProperty) is Move m)
 		{
-			return m;
+			if (ReferenceEquals(root.RenderTransform, m.Size) || root.RenderTransform is TransformGroup g && g.Children.Contains(m.Size))
+			{
+				return m;
+			}
+			// (something else has moved it since, in another style)
 		}
-		m = new Move();
-		m.Turn = dt => Step(root, m, dt);
-		root.SetValue(MoveProperty, m);
+		else
+		{
+			m = new Move();
+			m.Turn = dt => Step(root, m, dt);
+			root.SetValue(MoveProperty, m);
+			first = true;
+		}
 		// (a slide the element already has stays what it is)
 		Transform own = root.RenderTransform;
 		if (own == null || own is MatrixTransform { Matrix.IsIdentity: true })
@@ -55,11 +90,18 @@ internal static class Bloom
 		{
 			root.RenderTransform = new TransformGroup { Children = { m.Size, own } };
 		}
+		if (first)
+		{
+			Began?.Invoke();
+		}
 		return m;
 	}
 
-	// from: the point it grows out of, in its own coordinates, and it may lie outside. small: the size it begins with.
-	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80)
+	// from: the point it grows out of, in its own coordinates, and it may lie outside. small: the size it begins with. now: the
+	// same in the new design of the macOS style, which has one spring for all panels (Panel) and one for all that go (Leave).
+	// light: the seconds of its fade there. inner: what is written on it, which comes a little later. shape: the button it grows out
+	// of, as it sees it, its width and its height each from the button's.
+	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80, double now = 0.90, MacSpring? how = null, double? light = null, FrameworkElement[]? inner = null, Rect? shape = null)
 	{
 		if (root == null)
 		{
@@ -77,6 +119,37 @@ internal static class Bloom
 			return;
 		}
 		double w = root.ActualWidth, h = root.ActualHeight;
+		if (MacTokens.NewNow)
+		{
+			MacSprings s = MacTokens.Now.Springs;
+			if (!turned && !(m.Moving && root.Opacity > 0.0))
+			{
+				(m.Flat, m.Since) = (1.0, 0.0);
+				if (shape is Rect b && b.Width > 0.0 && b.Width < w && b.Height > 0.0 && b.Height < h)
+				{
+					double wide = b.Width / w, high = b.Height / h;
+					(now, m.Flat) = (wide, (1.0 - high) / (1.0 - wide));
+					(m.Size.CenterX, m.Size.CenterY) = (b.X / (1.0 - wide), b.Y / (1.0 - high));
+				}
+				else
+				{
+					m.Size.CenterX = Math.Clamp(from.X, -40.0, w + 40.0);
+					m.Size.CenterY = Math.Clamp(from.Y, -40.0, h + 40.0);
+				}
+				m.K = new Spring(Motion.Still ? 1.0 : now, s.Panel, 0.0008);
+				m.See = new Spring(0.0, s.Panel, 0.01);
+				m.Say(1.0);
+				m.Inner = Motion.Still ? null : inner;
+				m.Written.Jump(0.0);
+			}
+			// (else it turns round where it is, and round the point it grew from: another one would make it jump aside)
+			m.K.To(1.0, how ?? s.Panel);
+			m.See.Fade(1.0, Motion.Still ? s.FadeIn : light ?? s.FadeIn);
+			m.Written.Fade(1.0, s.FadeIn);
+			Run(root, m);
+			return;
+		}
+		m.Flat = 1.0;
 		m.Size.CenterX = Math.Clamp(from.X, -40.0, w + 40.0);
 		m.Size.CenterY = Math.Clamp(from.Y, -40.0, h + 40.0);
 		double k = turned ? m.K.Value : small, see = turned ? m.See.Value : 0.0;
@@ -85,7 +158,7 @@ internal static class Bloom
 		Run(root, m);
 	}
 
-	internal static void Close(FrameworkElement? root, Action done, double small = 0.95)
+	internal static void Close(FrameworkElement? root, Action done, double small = 0.95, double now = 0.95)
 	{
 		if (root == null || !On)
 		{
@@ -96,8 +169,17 @@ internal static class Bloom
 		m.Done = done;
 		m.Going = true;
 		root.BeginAnimation(UIElement.OpacityProperty, null);
-		m.K = new Spring(m.K.Value, 0.24 * Motion.Factor, 1.0, 0.0008) { Target = small, Speed = Math.Min(0.0, m.K.Speed) };
-		m.See = new Spring(m.See.Value, 0.15 * Motion.Factor, 1.0, 0.02) { Target = 0.0 };
+		if (MacTokens.NewNow)
+		{
+			MacSprings s = MacTokens.Now.Springs;
+			m.K.To(Motion.Still ? m.K.Value : now, s.Leave);
+			m.See.Fade(0.0, s.FadeOut);
+		}
+		else
+		{
+			m.K = new Spring(m.K.Value, 0.24 * Motion.Factor, 1.0, 0.0008) { Target = small, Speed = Math.Min(0.0, m.K.Speed) };
+			m.See = new Spring(m.See.Value, 0.15 * Motion.Factor, 1.0, 0.02) { Target = 0.0 };
+		}
 		// (no pictures, as on a locked screen: it goes all the same)
 		m.Late ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500.0), DispatcherPriority.Normal, delegate
 		{
@@ -127,8 +209,34 @@ internal static class Bloom
 			m.See.Jump(1.0);
 			m.Size.ScaleX = m.Size.ScaleY = 1.0;
 			root.Opacity = 1.0;
+			if (m.Inner != null)
+			{
+				m.Written.Jump(1.0);
+				m.Say(1.0);
+				m.Inner = null;
+			}
 			root.ClearValue(UIElement.CacheModeProperty);
+			m.With?.Invoke();
 		}
+	}
+
+	// What moves around this thing (the thing itself, or what it lies in), and how: its size, the point it grows from as of sees
+	// it, and how much of it is seen. with: called for each of its pictures, until somebody else asks for that.
+	internal static (double Wide, double High, Point From, double Seen)? Around(FrameworkElement of, Action? with)
+	{
+		for (DependencyObject? d = of; d != null; d = VisualTreeHelper.GetParent(d))
+		{
+			if (d is FrameworkElement root && root.GetValue(MoveProperty) is Move m)
+			{
+				if (with != null)
+				{
+					m.With = with;
+				}
+				Point at = ReferenceEquals(root, of) ? default : of.TranslatePoint(default, root);
+				return (m.Size.ScaleX, m.Size.ScaleY, new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y), m.Moving || m.Going ? root.Opacity : 1.0);
+			}
+		}
+		return null;
 	}
 
 	private static void Run(FrameworkElement root, Move m)
@@ -149,14 +257,26 @@ internal static class Bloom
 
 	private static void Show(FrameworkElement root, Move m)
 	{
-		m.Size.ScaleX = m.Size.ScaleY = m.K.Value;
+		m.Size.ScaleX = m.K.Value;
+		m.Size.ScaleY = 1.0 - (1.0 - m.K.Value) * m.Flat;
 		root.Opacity = Math.Clamp(m.See.Value, 0.0, 1.0);
+		m.Say(m.Written.Value);
+		m.With?.Invoke();
 	}
 
 	private static bool Step(FrameworkElement root, Move m, double dt)
 	{
+		if (Motion.Still && m.Going)
+		{
+			m.K.Jump(m.K.Value);   // (less motion was asked for while it goes: it goes on as it is)
+		}
 		bool more = m.K.Step(dt) | m.See.Step(dt);
-		if (m.Going && m.See.Value < 0.03)
+		if (m.Inner != null && !m.Going)   // (what goes does not get more to read on its way)
+		{
+			m.Since += dt;
+			more |= m.Since < Later || m.Written.Step(Math.Min(dt, m.Since - Later));
+		}
+		if (m.Going && m.See.Value < (MacTokens.NewNow ? 0.001 : 0.03))
 		{
 			Gone(root, m);
 			return false;
@@ -180,6 +300,23 @@ internal static class Bloom
 		{
 			Rest(root);
 		}
+	}
+
+	// The thing inside that comes and goes this way.
+	internal static FrameworkElement? QaIn(DependencyObject of)
+	{
+		if (of is FrameworkElement e && e.GetValue(MoveProperty) is Move)
+		{
+			return e;
+		}
+		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(of); i++)
+		{
+			if (QaIn(VisualTreeHelper.GetChild(of, i)) is FrameworkElement found)
+			{
+				return found;
+			}
+		}
+		return null;
 	}
 
 	internal static (double Size, double Opacity) QaStep(FrameworkElement root, double dt)
@@ -247,6 +384,7 @@ internal static class Bloom
 	// ----- menus
 
 	// Windows Presentation Foundation can fade a popup that closes; it only has to be told once it is open.
+	// (the new design of the macOS style: in a tenth of a second, a little faster than that fade, which has a time of its own)
 	internal static void FadeAway(ContextMenu menu)
 	{
 		if (On && menu.Parent is Popup { AllowsTransparency: true } p)
@@ -261,6 +399,10 @@ internal static class Bloom
 				{
 					open.RemoveValueChanged(menu, shut);
 					RimBorder.Sink(menu);
+					if (MacTokens.NewNow && p.PopupAnimation == PopupAnimation.Fade)
+					{
+						Springs.Fade(menu, 0.0);
+					}
 				}
 			};
 			open.AddValueChanged(menu, shut);
