@@ -213,9 +213,9 @@ internal static class Bloom
 			{
 				m.Written.Jump(1.0);
 				m.Say(1.0);
-				m.Inner = null;
 			}
-			root.ClearValue(UIElement.CacheModeProperty);
+			Free(root, m);
+			m.Inner = null;
 			m.With?.Invoke();
 		}
 	}
@@ -245,6 +245,10 @@ internal static class Bloom
 		{
 			double dpi = PresentationSource.FromVisual(root)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
 			root.CacheMode = new BitmapCache(dpi);
+			foreach (FrameworkElement e in m.Inner ?? Array.Empty<FrameworkElement>())
+			{
+				e.CacheMode = new BitmapCache(dpi);   // (while it gets its light the picture of the whole is made anew each time: from this, and not from every sign and letter)
+			}
 		}
 		Show(root, m);
 		if (!QaStill)
@@ -284,9 +288,19 @@ internal static class Bloom
 		Show(root, m);
 		if (!more)
 		{
-			root.ClearValue(UIElement.CacheModeProperty);
+			Free(root, m);
 		}
 		return more;
+	}
+
+	// It stands: it is drawn as it is again, and not as a picture of itself.
+	private static void Free(FrameworkElement root, Move m)
+	{
+		root.ClearValue(UIElement.CacheModeProperty);
+		foreach (FrameworkElement e in m.Inner ?? Array.Empty<FrameworkElement>())
+		{
+			e.ClearValue(UIElement.CacheModeProperty);
+		}
 	}
 
 	private static void Gone(FrameworkElement root, Move m)
