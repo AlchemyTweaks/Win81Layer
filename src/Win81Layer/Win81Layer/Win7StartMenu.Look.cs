@@ -148,7 +148,11 @@ public sealed partial class Win7StartMenu
     }
 
     // QA (--looktest): the glass again for the picture that follows.
-    internal void QaTakeGlass() => ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(0, 0, (int)_layout.Gw, (int)_layout.Gh));
+    internal void QaTakeGlass()
+    {
+        RimBorder.QaNoneOpen();
+        ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(0, 0, (int)_layout.Gw, (int)_layout.Gh));
+    }
 
     private UIElement BuildPremiumRoot()
     {

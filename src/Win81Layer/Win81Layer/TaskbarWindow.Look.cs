@@ -36,6 +36,10 @@ public partial class TaskbarWindow
 		{
 			islandRadius += 4.0;
 		}
+		if (MacTokens.Now.New)
+		{
+			islandRadius = MacTokens.Now.BarCorner(bar).Outer;
+		}
 
 		r["TB.TileMargin"] = !premium ? default : islands ? new Thickness(2.0, inset + head, 2.0, inset) : new Thickness(step, 2.0, step, 2.0);
 		r["TB.TileRadius"] = premium ? new CornerRadius(islandRadius - step) : default;
@@ -206,8 +210,18 @@ public partial class TaskbarWindow
 		base.Resources["TB.Island"] = kind == "None" ? Brushes.Transparent : fill;
 		AppIsland.BorderBrush = TrayIsland.BorderBrush = kind == "None" ? Brushes.Transparent : day ? Daylight.Rim : Look.Rim;
 		Size whole = _role == BarRole.One && OnSide ? new Size(HeightPx, System.Math.Max(1.0, base.ActualHeight)) : new Size(System.Math.Max(1.0, base.ActualWidth), HeightPx);
-		AppIsland.SetGlass(glass?.Image, whole);
-		TrayIsland.SetGlass(glass?.Image, whole);
+		foreach (RimBorder island in new[] { AppIsland, TrayIsland })
+		{
+			island.Panel = true;
+			if (glass?.Pane != null)
+			{
+				island.SetPane(_under != null && _underBody == body ? _under : glass.Pane, part: true);
+			}
+			else
+			{
+				island.SetGlass(glass?.Image, whole);
+			}
+		}
 		// without a body the symbols and the clock need an edge of their own on the picture
 		TrayRoot.Effect = kind != GlassBack.NoneId ? null : day ? OnBrightPicture : OnPicture;
 		if (_role is BarRole.Menu or BarRole.One)

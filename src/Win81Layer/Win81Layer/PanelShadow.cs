@@ -235,14 +235,17 @@ internal sealed class PanelShadow
 
 	internal static double LastMs { get; private set; }
 
+	private static (double Wide, double Down, double Strength) Now => MacTokens.Now is { New: true } t ? (t.ShadowPanel.Sigma, t.ShadowPanel.Down, t.ShadowPanel.Strength) : (14.0, 12.0, 0.46);
+
 	// A shadow this soft is the same as that of a sharp-cornered box, and that one is a row times a column.
 	// under: how far it reaches under its panel.
 	private unsafe void Draw(Rectangle at, double k, double round, byte alpha, int under)
 	{
 		long start = System.Diagnostics.Stopwatch.GetTimestamp();
-		(int side, int down) = ((int)Math.Round(36.0 * k), (int)Math.Round(12.0 * k));
+		(double wide, double lower, double strength) = Now;
+		(int side, int down) = ((int)Math.Round(2.58 * wide * k), (int)Math.Round(lower * k));
 		int w = at.Width + 2 * side, h = at.Height + 2 * side;
-		float[] across = Edge(w, side, at.Width, 14.0 * k), along = Edge(h, side, at.Height, 14.0 * k);
+		float[] across = Edge(w, side, at.Width, wide * k), along = Edge(h, side, at.Height, wide * k);
 		nint screen = GetDC(0), mem = CreateCompatibleDC(screen), dib = 0, old = 0;
 		try
 		{
@@ -253,7 +256,9 @@ internal sealed class PanelShadow
 				return;
 			}
 			old = SelectObject(mem, dib);
-			Fill((uint*)bits, w, h, side, down, at.Width, at.Height, (float)(round * k), across, along, under);
+			// (the continuous corner is worked out for each size: only for the one it stands in. On its way the hole lies under the panel)
+			Outline.Corner? bent = under == 0 && round > 0.0 && MacTokens.Now.New ? Outline.CornerOf(round * k, 2.0, at.Width, at.Height) : null;
+			Fill((uint*)bits, w, h, side, down, at.Width, at.Height, (float)(round * k), across, along, under, (float)strength, bent);
 			GdiFlush();
 			Point to = new Point(at.X - side, at.Y - side + down), from = default;
 			Size size = new Size(w, h);
@@ -270,15 +275,15 @@ internal sealed class PanelShadow
 		}
 	}
 
-	private static unsafe void Fill(uint* p, int w, int h, int side, int down, int wide, int tall, float r, float[] across, float[] along, int less = 0)
+	private static unsafe void Fill(uint* p, int w, int h, int side, int down, int wide, int tall, float r, float[] across, float[] along, int less = 0, float strength = 0.46f, Outline.Corner? bent = null)
 	{
 		// What the panel itself covers stays empty, round corners included: a shadow that comes to lie over its panel must not show on it.
-		int round = (int)Math.Ceiling(r) + 1, x0 = side + 1 + less, x1 = side + wide - 1 - less, y0 = side - down + less, y1 = side + tall - down - less;
+		int round = bent?.Size ?? (int)Math.Ceiling(r) + 1, x0 = side + 1 + less, x1 = side + wide - 1 - less, y0 = side - down + less, y1 = side + tall - down - less;
 		r = less > 0 ? Math.Max(0f, r - less) : r;
 		float midX = side + wide * 0.5f, midY = side - down + tall * 0.5f, flatX = wide * 0.5f - less - r, flatY = tall * 0.5f - less - r;
 		for (int y = 0; y < h; y++, p += w)
 		{
-			float row = along[y] * 0.46f * 255.0f;
+			float row = along[y] * strength * 255.0f;
 			bool under = y > y0 && y < y1;
 			int cut = under && (y - y0 < round || y1 - y <= round) ? round : 0;
 			for (int x = 0; x < w; x++)
@@ -292,12 +297,27 @@ internal sealed class PanelShadow
 				{
 					// (how far this pixel is outside the panel's edge; the first one inside still has its shadow under it)
 					float qx = Math.Abs(x + 0.5f - midX) - flatX, qy = Math.Abs(y + 0.5f - midY) - flatY;
-					float away = MathF.Sqrt(MathF.Max(qx, 0f) * MathF.Max(qx, 0f) + MathF.Max(qy, 0f) * MathF.Max(qy, 0f)) + MathF.Min(MathF.Max(qx, qy), 0f) - r;
+					int cx = Math.Min(x - side, side + wide - 1 - x), cy = Math.Min(y - side + down, side - down + tall - 1 - y);
+					float away = bent != null ? cx >= 0 && cy >= 0 && cx < bent.Size && cy < bent.Size ? -bent.Away[cy * bent.Size + cx] : -Math.Min(cx, cy) - 0.5f : MathF.Sqrt(MathF.Max(qx, 0f) * MathF.Max(qx, 0f) + MathF.Max(qy, 0f) * MathF.Max(qy, 0f)) + MathF.Min(MathF.Max(qx, qy), 0f) - r;
 					much *= Math.Clamp(away + 1.5f, 0f, 1f);
 				}
 				p[x] = (uint)(much + 0.5f) << 24;
 			}
 		}
+	}
+
+	// The shadow as a picture, and where it lies beside the panel's corner, in pixels.
+	internal static unsafe (System.Windows.Media.Imaging.BitmapSource Picture, double X, double Y) QaPicture(Rectangle at, double k, double round)
+	{
+		(double wide, double lower, double strength) = Now;
+		(int side, int down) = ((int)Math.Round(2.58 * wide * k), (int)Math.Round(lower * k));
+		int w = at.Width + 2 * side, h = at.Height + 2 * side;
+		uint[] px = new uint[w * h];
+		fixed (uint* p = px)
+		{
+			Fill(p, w, h, side, down, at.Width, at.Height, (float)(round * k), Edge(w, side, at.Width, wide * k), Edge(h, side, at.Height, wide * k), 0, (float)strength, MacTokens.Now.New ? Outline.CornerOf(round * k, 2.0, at.Width, at.Height) : null);
+		}
+		return (System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96.0, 96.0, System.Windows.Media.PixelFormats.Pbgra32, null, px, w * 4), -side, down - side);
 	}
 
 	// ----- QA: nothing of the shadow lies on its panel, corners included; it is there outside them; and it stays right behind a panel

@@ -66,7 +66,7 @@ internal sealed class LevelCard : Window
 		StackPanel row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
 		row.Children.Add(_picture);
 		row.Children.Add(right);
-		_card = new RimBorder { Width = CardWidth, CornerRadius = Look.PanelRadius, BorderBrush = Look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(16.0, 12.0, 0.0, 14.0), Child = row };
+		_card = new RimBorder { Clear = true, Width = CardWidth, CornerRadius = Look.PanelRadius, BorderBrush = Look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(16.0, 12.0, 0.0, 14.0), Child = row };
 		Content = _card;
 		_hide.Tick += delegate
 		{

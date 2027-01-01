@@ -86,7 +86,7 @@ internal static class TokenDiagnostics
 		static string N(FormattableString f) => FormattableString.Invariant(f);
 		static string Sizes(MacSet m) => N($"{m.PanelPadding} {m.LargePadding} {m.TitleBarHeight} {m.ToolButtonHeight} {m.ToolInset} {m.ToolGap} {m.SideRowHeight} {m.SideRowInset} {m.MenuRowHeight} {m.MenuRowTouchHeight} {m.MenuSeparatorHeight} {m.SettingsRowHeight} {m.SettingsRowTwoHeight} {m.FileRowHeight} {m.ProcessRowHeight} {m.ControlHeight} {m.GapToBar}");
 		static string Round(MacCorner c) => N($"{c.Outer}/{c.Gap}/{c.Inner}");
-		static string Glass(MacGlass g) => N($"{g.Shrink} {g.Radius} {g.Saturation} {g.Tint} {g.Veil} {g.Read} {g.BandWide} {g.BandDark} {g.LensWide} {g.LensBend} {g.LensMix} {g.Grain} {g.RimOuter} {g.RimTop} {g.RimFoot} {g.RimSide} {g.Under}");
+		static string Glass(MacGlass g) => N($"{g.Shrink} {g.Radius} {g.Saturation} {g.Tint} {g.Veil} {g.Read} {g.BandWide} {g.BandDark} {g.LensWide} {g.LensBend} {g.LensMix} {g.Grain} {g.RimOuter} {g.RimTop} {g.RimFoot} {g.RimSide} {g.Under} {g.Light}");
 		void Same27(string what, string got, string want) => t.Check(what, got == want, got == want ? "" : got + " instead of " + want);
 		MacSet now27 = MacSet.Of27(false, false, false, null, null);
 		Same27("letters of 2.2", string.Join(", ", new[] { now27.TextLarge, now27.TextFigure, now27.TextTitle, now27.TextSubtitle, now27.TextBody, now27.TextBodyStrong, now27.TextNote, now27.TextSmall, now27.TextSmallStrong, now27.TextTiny }.Select(f => N($"{f.Size}/{f.Line} {f.Family.Source.Split(',')[0].Split(' ')[^1]} {f.Weight}"))),
@@ -96,7 +96,7 @@ internal static class TokenDiagnostics
 		{
 			Same27("corners of 2.4", string.Join(" ", new[] { now27.PopupCorner, now27.MenuCorner, now27.PanelCorner, now27.LargeCorner, now27.WindowCorner, now27.BarCorner(48.0), now27.BarCorner(54.0), now27.BarCorner(78.0) }.Select(Round)) + " " + now27.ControlCorner, "10/4/6 12/5/7 16/8/8 24/12/12 8/10/8 14/4/10 15/4/11 22/4/18 7");
 		}
-		Same27("glass of 2.5", Glass(now27.GlassRegular) + " | " + Glass(now27.GlassClear), "8 3 1.8 0.16 0.125 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0 | 4 3 1.45 0.08 0.09 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0.35");
+		Same27("glass of 2.5", Glass(now27.GlassRegular) + " | " + Glass(now27.GlassClear), "8 3 1.8 0.16 0.05 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0 0.55 | 4 3 1.45 0.08 0.04 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0.35 0.4");
 		Same27("shadows of 2.6", N($"{now27.ShadowFloat.Sigma} {now27.ShadowFloat.Down} {now27.ShadowFloat.Strength} | {now27.ShadowPanel.Sigma} {now27.ShadowPanel.Down} {now27.ShadowPanel.Strength}"), "6 2 0.1 | 24 10 0.4");
 		MacSprings sp = now27.Springs;
 		Same27("springs of 2.7", string.Join(" ", new[] { sp.Panel, sp.GrowWide, sp.GrowHigh, sp.Control, sp.Move, sp.Settle, sp.Large, sp.Leave, sp.Press, sp.Release, sp.Scroll, sp.Refuse }.Select(x => N($"{x.Time}/{x.Bounce}"))) + N($" {sp.FadeIn} {sp.FadeOut} {sp.HoverOut} {sp.PressOut}"),

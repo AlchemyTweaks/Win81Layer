@@ -122,7 +122,7 @@ internal static class WindowGlass
 
 	// (the page of a window, where one reads, keeps more of its own colour than its side). A Mac's window is glass one looks through:
 	// far less colour, and lighter soft letters instead (HubPalette).
-	private static byte Share(bool dark, bool clear, bool page) => Airy
+	private static byte Share(bool dark, bool clear, bool page, bool airy) => airy
 		? (byte)(dark ? page ? clear ? 0x4C : 0x68 : clear ? 0x38 : 0x52 : page ? clear ? 0x62 : 0x88 : clear ? 0x4E : 0x6C)
 		: (byte)((dark ? clear ? 0x98 : 0xB0 : clear ? 0xA6 : 0xC4) + (page ? 0x16 : 0));
 
@@ -177,25 +177,36 @@ internal static class WindowGlass
 	// with that the text itself more than 4.5:1). What Windows makes of a white page is a grey of 150, of a black one 134.
 	internal static Brush Tint(Color c, Brush text, bool page = false)
 	{
-		bool clear = GlassBack.Kind == GlassBack.ClearId;
-		if (text is SolidColorBrush { Color: { A: 0xFF } ink })
+		SolidColorBrush b = new SolidColorBrush(Laid(c, text is SolidColorBrush { Color: { A: 0xFF } ink } ? ink : null, GlassBack.Kind == GlassBack.ClearId, page, Airy, MacTokens.Now.New));
+		b.Freeze();
+		return b;
+	}
+
+	internal static Color Laid(Color c, Color? text, bool clear, bool page, bool airy, bool fresh)
+	{
+		if (text is Color ink)
 		{
 			bool dark = IsDark(c);
-			double share = Share(dark, clear, page) / 255.0, behind = (1.0 - share) * (dark ? 150.0 : 134.0), of = GlassBack.Light(ink.R, ink.G, ink.B);
-			for (int i = 0; i < 40; i++)
+			byte laid = Share(dark, clear, page, airy);
+			double of = GlassBack.Light(ink.R, ink.G, ink.B);
+			for (int i = 0; i < (fresh ? 120 : 40); i++)
 			{
-				double under = GlassBack.Light(c.R * share + behind, c.G * share + behind, c.B * share + behind);
-				if ((Math.Max(under, of) + 0.05) / (Math.Min(under, of) + 0.05) >= (Airy ? 3.1 : clear ? 3.7 : 4.5))
+				double share = laid / 255.0, behind = (1.0 - share) * (dark ? 150.0 : 134.0), under = GlassBack.Light(c.R * share + behind, c.G * share + behind, c.B * share + behind);
+				if ((Math.Max(under, of) + 0.05) / (Math.Min(under, of) + 0.05) >= (fresh ? 4.5 : airy ? 3.1 : clear ? 3.7 : 4.5))
 				{
 					break;
 				}
+				if (fresh && i >= 8)
+				{
+					// (the new design of the macOS style: 4.5:1 for every letter, and more of the colour for it instead of a black one)
+					laid = (byte)Math.Min(0xFF, laid + 2);
+					continue;
+				}
 				c = dark ? Color.FromRgb((byte)(c.R * 0.94), (byte)(c.G * 0.94), (byte)(c.B * 0.94)) : Color.FromRgb((byte)(c.R + (255 - c.R + 9) / 10), (byte)(c.G + (255 - c.G + 9) / 10), (byte)(c.B + (255 - c.B + 9) / 10));
 			}
+			return Color.FromArgb(laid, c.R, c.G, c.B);
 		}
-		byte a = Share(IsDark(c), clear, page);
-		SolidColorBrush b = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B));
-		b.Freeze();
-		return b;
+		return Color.FromArgb(Share(IsDark(c), clear, page, airy), c.R, c.G, c.B);
 	}
 
 	// Glass over a dark wallpaper has nothing to show, so it carries a light of its own: from above, gone where the files begin

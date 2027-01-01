@@ -488,13 +488,13 @@ internal readonly record struct MacCorner(double Outer, double Gap, double Least
 internal readonly record struct MacShadow(double Sigma, double Down, double Strength);
 
 // What glass does to the picture behind it. Shrink, Radius: of its blur; Veil: the light the pane holds in the dark; Read: the
-// contrast letters keep at least; Band: a darker line inside the edge; Lens: the edge that shows the sharp picture, bent
+// contrast letters keep at least; Light: how far the brightness behind is drawn towards that of the body, apart from the tint; Band: a darker line inside the edge; Lens: the edge that shows the sharp picture, bent
 // inwards; Grain in steps of 255; the rim: a dark line outside, a light one inside it. Zero: not there.
-internal sealed record MacGlass(int Shrink, int Radius, double Saturation, double Tint, double Veil, double Read, double BandWide = 0.0, double BandDark = 0.0, double LensWide = 0.0, double LensBend = 0.0, double LensMix = 0.0, double Grain = 0.0, double RimOuter = 0.18, double RimTop = 0.55, double RimFoot = 0.45, double RimSide = 0.19, double Under = 0.0)
+internal sealed record MacGlass(int Shrink, int Radius, double Saturation, double Tint, double Veil, double Read, double BandWide = 0.0, double BandDark = 0.0, double LensWide = 0.0, double LensBend = 0.0, double LensMix = 0.0, double Grain = 0.0, double RimOuter = 0.18, double RimTop = 0.55, double RimFoot = 0.45, double RimSide = 0.19, double Under = 0.0, double Light = 0.0)
 {
-	internal static readonly MacGlass Regular27 = new MacGlass(8, 3, 1.8, 0.16, 0.125, 4.5, 6.0, 0.06, 10.0, 8.0, 0.5, 1.0);
+	internal static readonly MacGlass Regular27 = new MacGlass(8, 3, 1.8, 0.16, 0.05, 4.5, 6.0, 0.06, 10.0, 8.0, 0.5, 1.0, Light: 0.55);
 
-	internal static readonly MacGlass Clear27 = new MacGlass(4, 3, 1.45, 0.08, 0.09, 4.5, 6.0, 0.06, 10.0, 8.0, 0.5, 1.0, Under: 0.35);
+	internal static readonly MacGlass Clear27 = new MacGlass(4, 3, 1.45, 0.08, 0.04, 4.5, 6.0, 0.06, 10.0, 8.0, 0.5, 1.0, Under: 0.35, Light: 0.40);
 
 	internal static readonly MacGlass RegularBefore = new MacGlass(8, 3, 1.8, 0.16, 0.125, 4.5, RimOuter: 0.47, RimFoot: 0.27);
 

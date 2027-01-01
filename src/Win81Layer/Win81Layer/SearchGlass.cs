@@ -35,6 +35,24 @@ internal sealed class SearchGlass : FrameworkElement
 
 	internal Rect GlassAt;
 
+	// The new glass of the macOS style: its numbers, and the continuous edge. Null: as before.
+	private MacGlass? _fresh;
+
+	private bool _madeFresh;
+
+	// What lies behind the largest pane, in pixels of the screen. While the pane unfolds its edge is another one in every picture, so here
+	// the glass is the soft picture alone, without the lens that a panel of one size has.
+	internal void Take(System.Drawing.Rectangle at, Brush body, double scale)
+	{
+		if (!MacTokens.IsNew(SettingsStore.Peek()))
+		{
+			(_fresh, Glass) = (null, GlassBack.Behind(at, body));
+			return;
+		}
+		GlassPane? pane = GlassBack.PaneBehind(at, body, 0.0, scale, soft: true);
+		(_fresh, Glass) = (pane?.Glass ?? MacTokens.Now.GlassRegular, pane?.Soft());
+	}
+
 	private const double Field = 58.0, Strip = 48.0;
 
 	// The pane in pieces, one below the other: while it unfolds the ones that are there already stay as they are, and only its foot is
@@ -121,6 +139,12 @@ internal sealed class SearchGlass : FrameworkElement
 		{
 			Shade(dc);
 		}
+		if (_fresh != null && Radius > 0.0)
+		{
+			dc.DrawGeometry(body, null, Outline.Of(_card, r));
+			GlassPane.Edge(dc, _card, r, Dark, _k, _fresh, top, foot);
+			return;
+		}
 		dc.DrawRoundedRectangle(body, null, _card, r, r);
 		Look.GlassEdge(dc, _card, r, Dark, top, foot);
 	}
@@ -146,10 +170,12 @@ internal sealed class SearchGlass : FrameworkElement
 	// One small soft picture in nine parts: the corners as they are, the sides drawn out.
 	private void Shade(DrawingContext dc)
 	{
-		if (_parts == null || _madeFor != _k)
+		bool fresh = _fresh != null;
+		if (_parts == null || _madeFor != _k || _madeFresh != fresh)
 		{
-			_madeFor = _k;
-			_shade = Soft((int)Math.Round(Reach * _k), (int)Math.Round(Radius * _k));
+			(_madeFor, _madeFresh) = (_k, fresh);
+			// (new: that of every panel, as far as it goes: the window ends where the shadow before it ended)
+			_shade = fresh ? Soft((int)Math.Round(Reach * _k), (int)Math.Round(Radius * _k), 0.386, (float)MacTokens.Now.ShadowPanel.Strength) : Soft((int)Math.Round(Reach * _k), (int)Math.Round(Radius * _k));
 			_parts = new Brush[9];
 			double n = _shade.PixelWidth, c = (n - 1.0) / 2.0;
 			for (int i = 0; i < 9; i++)
@@ -161,7 +187,7 @@ internal sealed class SearchGlass : FrameworkElement
 				_parts[i] = b;
 			}
 		}
-		double corner = (_shade!.PixelWidth - 1.0) / 2.0 / _k, reach = Math.Round(Reach * _k) / _k, down = Math.Round(Down * _k) / _k;
+		double corner = (_shade!.PixelWidth - 1.0) / 2.0 / _k, reach = Math.Round(Reach * _k) / _k, down = Math.Round((fresh ? MacTokens.Now.ShadowPanel.Down : Down) * _k) / _k;
 		Rect all = new Rect(_card.X - reach, _card.Y - reach + down, _card.Width + 2.0 * reach, _card.Height + 2.0 * reach);
 		double cw = Math.Min(corner, all.Width * 0.5), ch = Math.Min(corner, all.Height * 0.5);
 		for (int i = 0; i < 9; i++)
@@ -180,9 +206,10 @@ internal sealed class SearchGlass : FrameworkElement
 	}
 
 	// A round-cornered box, blurred: three running averages each way.
-	private static BitmapSource Soft(int reach, int round)
+	private static BitmapSource Soft(int reach, int round, double sigma = 0.0, float strength = 0.62f)
 	{
-		int n = 2 * (reach + round) + 1, wide = Math.Max(1, reach / 3 - 1);
+		// (three averages of n places blur as much as a bell of n / 2)
+		int n = 2 * (reach + round) + 1, wide = sigma > 0.0 ? Math.Max(1, (int)Math.Round(sigma * reach - 0.5)) : Math.Max(1, reach / 3 - 1);
 		float[] a = new float[n * n], b = new float[n * n];
 		double middle = (n - 1) * 0.5;
 		for (int y = 0; y < n; y++)
@@ -213,7 +240,7 @@ internal sealed class SearchGlass : FrameworkElement
 		byte[] px = new byte[n * n * 4];
 		for (int i = 0; i < a.Length; i++)
 		{
-			px[i * 4 + 3] = (byte)Math.Clamp(a[i] * 0.62f * 255.0f + 0.5f, 0.0f, 255.0f);
+			px[i * 4 + 3] = (byte)Math.Clamp(a[i] * strength * 255.0f + 0.5f, 0.0f, 255.0f);
 		}
 		BitmapSource made = BitmapSource.Create(n, n, 96.0, 96.0, PixelFormats.Pbgra32, null, px, n * 4);
 		made.Freeze();

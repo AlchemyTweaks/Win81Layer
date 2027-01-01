@@ -256,6 +256,10 @@ internal static class PaceDiagnostics
 		Cloak(h);
 	}
 
+	internal static void Place(nint window, int x, int y) => SetWindowPos(window, 0, x, y, 0, 0, 0x0015);   // (size, order and activity stay)
+
+	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
+
 	internal static void Cloak(nint window)
 	{
 		int on = 1;
