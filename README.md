@@ -59,7 +59,8 @@ The app UI only. These are synthetic renders with sample data, not real content.
 - Desktop pictures of its own, sorted by what goes with the style, and twelve more that
   are worked out for the size of the screen. Nothing is set until you choose one, and your
   own picture can be put back, screen by screen
-- Widgets on the desktop: clock, calendar, weather, music, system, notes and more
+- Widgets on the desktop: clock, calendar, weather, music, system, notes and more. Each
+  style has its own frame, clock, dials and lists for them, in light and dark
 - Desktop and file menus that open at once, act on every selected icon, work with
   7-Zip, and can still open the full Windows menu (or hold Shift)
 - Arranging windows by dragging them to an edge, or with Win+Z
@@ -170,7 +171,9 @@ there, right-click the arrow for a list, or use the switches in PC settings.
 Right-click the desktop and choose "Widgets" to put cards on it: clock, calendar,
 weather, music, your usual apps, system, drives, notes, a photo, GitHub, Linear,
 Slack, notifications, a map, web search. Each card comes in up to three sizes. Drag a card to
-move it, right-click it for its choices, and press the cross on it to close it.
+move it, right-click it for its choices, and press the cross on it to close it. The cards
+take the body of the style you chose: glass and round dials in macOS, plates with a title in
+Windows 11, flat coloured tiles in Windows 8.1, gadgets in Windows 7.
 
 The GitHub card uses GitHub's own command line program if you are signed in there, or
 a key of yours. The Linear card needs a key of yours. Keys are kept encrypted for your
