@@ -241,13 +241,17 @@ internal static class PaceDiagnostics
 		return w;
 	}
 
-	private static void Hide(Window w)
+	internal static void Hide(Window w)
 	{
 		w.ShowActivated = false;
 		nint h = new WindowInteropHelper(w).EnsureHandle();
 		SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08000000);   // (never the window that is used)
 		Cloak(h);
 	}
+
+	internal static void Place(nint window, int x, int y) => SetWindowPos(window, 0, x, y, 0, 0, 0x0015);   // (size, order and activity stay)
+
+	[DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint flags);
 
 	private static void Cloak(nint window)
 	{
