@@ -3,6 +3,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 
@@ -16,6 +17,46 @@ internal static class ToolRun
 	internal const string Switch = "--tool", Policy = "policy", Registry = "registry", Services = "Services", Svc = "svc", Tsk = "tsk", Auto = "auto";
 
 	internal static bool On { get; private set; }
+
+	private const string From = "--for=";
+
+	// The one whose desktop this is, when the window runs in another account: on a standard account Windows asks for the password of an
+	// administrator, and HKEY_CURRENT_USER, the startup folder and the folders for data are then that person's. Null: it is the same account.
+	internal static SecurityIdentifier? For { get; private set; }
+
+	// "DESKTOP\Maria", or the number when Windows has no name for it.
+	internal static string NameOf(SecurityIdentifier who)
+	{
+		try
+		{
+			return who.Translate(typeof(NTAccount)).Value;
+		}
+		catch (Exception)
+		{
+			return who.Value;
+		}
+	}
+
+	internal static SecurityIdentifier? Other(string? said, SecurityIdentifier? own)
+	{
+		try
+		{
+			return said != null && own != null && said.StartsWith(From, StringComparison.Ordinal) && new SecurityIdentifier(said.Substring(From.Length)) is { } who && who.IsAccountSid() && who != own ? who : null;
+		}
+		catch (ArgumentException)
+		{
+			return null;
+		}
+	}
+
+	private static SecurityIdentifier? Own
+	{
+		get
+		{
+			using WindowsIdentity me = WindowsIdentity.GetCurrent();
+			return me.User;
+		}
+	}
 
 	// A process that changes nothing: a test, and not one of these.
 	internal static bool Testing => SettingsStore.ReadOnlyDiagnostics && !On && !VmDiagnostics.Running;
@@ -32,6 +73,7 @@ internal static class ToolRun
 			return false;
 		}
 		SettingsStore.ReadOnlyDiagnostics = true;
+		For = Other(args[^1], Own);
 		Mark();
 		return On = true;
 	}
@@ -69,7 +111,7 @@ internal static class ToolRun
 	{
 		app.ShutdownMode = ShutdownMode.OnLastWindowClose;
 		try { ShellTheme.Initialize(); ShellTheme.ApplyResourceTokens(); } catch (Exception) { }
-		string? where = args.Length > 2 ? args[2] : null;
+		string? where = args.Length > 2 && !args[2].StartsWith(From, StringComparison.Ordinal) ? args[2] : null;
 		switch (args[1])
 		{
 			case Policy: PolWindow.Open(where); break;
@@ -93,6 +135,10 @@ internal static class ToolRun
 			if (!string.IsNullOrEmpty(where))
 			{
 				p.ArgumentList.Add(where);
+			}
+			if (Own is { } me)
+			{
+				p.ArgumentList.Add(From + me.Value);
 			}
 			using Process? _ = Process.Start(p);
 			return true;

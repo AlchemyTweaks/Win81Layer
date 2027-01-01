@@ -34,10 +34,12 @@ internal static partial class AppsDiagnostics
 			Note((ok ? "PASS " : "FAIL ") + name + "  " + note);
 		}
 
+		internal static readonly System.Text.Encoding Plain = new System.Text.UTF8Encoding(false);   // (half a letter in a test value is written as a question mark, not thrown)
+
 		internal void Note(string line)
 		{
 			Lines.Add(line);
-			File.AppendAllText(Path.Combine(Out, "going.txt"), line + "\n");   // (seen even when the test never ends)
+			File.AppendAllText(Path.Combine(Out, "going.txt"), line + "\n", Plain);   // (seen even when the test never ends)
 		}
 
 		internal void Rest(int ms)
@@ -180,7 +182,7 @@ internal static partial class AppsDiagnostics
 				t.Check("error", false, ex.ToString());
 			}
 			t.Lines.Add($"     {sw.Elapsed.TotalSeconds:0.0} s");
-			File.WriteAllLines(Path.Combine(to, which + ".txt"), t.Lines);
+			File.WriteAllLines(Path.Combine(to, which + ".txt"), t.Lines, Test.Plain);
 			app.Shutdown(t.Good ? 0 : 1);
 		});
 	}
