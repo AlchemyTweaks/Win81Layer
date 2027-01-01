@@ -40,6 +40,7 @@ internal static class RunDiagnostics
 			InPlace(t);
 			WayOut(t);
 			Pictures(t);
+			Collection(t);
 		}
 		finally
 		{
@@ -122,6 +123,52 @@ internal static class RunDiagnostics
 		t.Check("None is set by itself", OwnArt.IsOurs(Path.Combine(OwnArt.Folder, "ember-1x1.png")) && !OwnArt.IsOurs(@"C:\Pictures\mine.png") && !OwnArt.IsOurs(null));
 	}
 
+	// The collection in C:\Windows\Web: what its list may name, the order for a style, and the page that shows it (with the real
+	// pictures when WIN81LAYER_WEB names their folder).
+	private static void Collection(AppsDiagnostics.Test t)
+	{
+		string dir = Path.Combine(t.Out, "web");
+		Directory.CreateDirectory(dir);
+		void Save(string name, OwnArt.Art art)
+		{
+			System.Windows.Media.Imaging.JpegBitmapEncoder jpg = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 80 };
+			jpg.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(OwnArt.Picture(art, 480, 270)));
+			using FileStream to = File.Create(Path.Combine(dir, name));
+			jpg.Save(to);
+		}
+		Save("one.jpg", OwnArt.All[0]);
+		Save("two.jpg", OwnArt.All[2]);
+		File.WriteAllText(Path.Combine(dir, "pictures.json"), """
+			[{"file":"one.jpg","name":"One","group":"Shapes","styles":["Mac","Windows11"],"dark":true},
+			 {"file":"two.jpg","name":"Two","group":"no such group","styles":["Mac"],"dark":false},
+			 {"file":"..\\web\\one.jpg","name":"Out of the folder","group":"City","styles":["Mac"],"dark":true},
+			 {"file":"missing.jpg","name":"Missing","group":"City","styles":["Mac"],"dark":true},
+			 {"file":"two.jpg","name":"","group":"City","styles":["Mac"],"dark":true}]
+			""");
+		try
+		{
+			WebPictures.FolderForTest = dir;
+			WebPictures.Item[] all = WebPictures.All();
+			string day = string.Join(",", WebPictures.For(all, StyleKind.Mac, dark: false).Select(i => i.Name)), night = string.Join(",", WebPictures.For(all, StyleKind.Mac, dark: true).Select(i => i.Name)), eleven = string.Join(",", WebPictures.For(all, StyleKind.Windows11, dark: false).Select(i => i.Name));
+			t.Check("The collection: only files of its own folder", all.Length == 2 && all[1].Group == WebPictures.Groups[^1], string.Join(", ", all.Select(i => i.Name + " in " + i.Group)));
+			t.Check("The collection: the style's own first, light by day", day == "Two,One" && night == "One,Two" && eleven == "One", $"{day} / {night} / {eleven}");
+			t.Check("The collection is ours", OwnArt.IsOurs(all[0].Path) && !OwnArt.IsMade(all[0].Path) && !OwnArt.IsOurs(@"C:\Windows\Web\Wallpaper\Windows\img0.jpg"));
+			File.WriteAllText(Path.Combine(dir, "pictures.json"), "{ not a list");
+			t.Check("The collection: a broken list shows none", WebPictures.All().Length == 0);
+			if (Environment.GetEnvironmentVariable("WIN81LAYER_WEB") is { Length: > 0 } real)
+			{
+				WebPictures.FolderForTest = real;
+				PcSettingsWindow hub = new PcSettingsWindow(null!) { Left = -6000.0, Top = -6000.0, ShowActivated = false, ShowInTaskbar = false };
+				hub.QaRender(Path.Combine(t.Out, "collection.png"), "appearance/pictures", 1100.0, 1900.0);
+				t.Check("The collection: the page", File.Exists(Path.Combine(t.Out, "collection.png")), WebPictures.All().Length + " pictures");
+			}
+		}
+		finally
+		{
+			WebPictures.FolderForTest = null;
+		}
+	}
+
 	// Which of the launcher's own programs opens what.
 	private static void InPlace(AppsDiagnostics.Test t)
 	{
@@ -133,7 +180,7 @@ internal static class RunDiagnostics
 		t.Check("A chosen editor keeps its files", By("C:\\a\\b.json", code) == null && By("C:\\a\\b.txt", plus) == null);
 		t.Check("What does something is never only shown", new[] { "a.bat", "a.reg", "a.ps1", "a.lnk", "a.exe", "a.html", "a" }.All(n => By("C:\\a\\" + n, old) == null && By("C:\\a\\" + n, "") == null));
 		const string viewer = "C:\\Windows\\System32\\rundll32.exe \"C:\\Program Files\\Windows Photo Viewer\\PhotoViewer.dll\", ImageView_Fullscreen %1", vlc = "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe";
-		t.Check("Registry and policies", OwnApps.ByName("regedit")?.Id == "reg" && OwnApps.ByName("C:\\Windows\\regedit.exe")?.Id == "reg" && OwnApps.ByName("gpedit.msc")?.Id == "pol" && OwnApps.ByName("C:\\Windows\\System32\\gpedit.msc")?.Id == "pol" && OwnApps.ByName("services.msc") == null && !new AppSettings().OwnAdvanced);
+		t.Check("Registry and policies", OwnApps.ByName("regedit")?.Id == "reg" && OwnApps.ByName("C:\\Windows\\regedit.exe")?.Id == "reg" && OwnApps.ByName("gpedit.msc")?.Id == "pol" && OwnApps.ByName("C:\\Windows\\System32\\gpedit.msc")?.Id == "pol" && OwnApps.ByName("services.msc")?.Id == "svc" && OwnApps.ByName("taskschd.msc")?.Id == "tsk" && OwnApps.ByName("diskmgmt.msc") == null && !new AppSettings().OwnAdvanced);
 		t.Check("Pictures and films", By("C:\\a\\b.JPG", viewer) == "photos" && By("C:\\a\\b.png", "Microsoft.Windows.Photos_8wekyb3d8bbwe!App") == "photos" && By("C:\\a\\b.png", "") == "photos" && By("C:\\a\\b.mp4", vlc) == null && By("C:\\a\\b.mp4", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic") == "play");
 		s.OwnPlayer = OwnUse.Always;
 		t.Check("A chosen player gives way only when that is said", By("C:\\a\\b.mp4", vlc) == "play");

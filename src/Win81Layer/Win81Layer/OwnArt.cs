@@ -386,29 +386,20 @@ internal static class OwnArt
 
 	private static string BeforeFile => Path.Combine(Folder, "before.json");
 
-	internal static bool IsOurs(string? path) => !string.IsNullOrEmpty(path) && path.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase);
+	internal static bool IsMade(string? path) => !string.IsNullOrEmpty(path) && path.StartsWith(Folder + "\\", StringComparison.OrdinalIgnoreCase);
+
+	internal static bool IsOurs(string? path) => IsMade(path) || WebPictures.IsOurs(path);
 
 	internal static bool CanPutBack => File.Exists(BeforeFile);
 
 	// Only on the user's own click. Made for the largest screen; what was there is kept the first time.
 	internal static string Set(Art art)
 	{
-		SettingsGuard.ThrowIfReadOnly("the desktop picture");
-		if (SeasonalTheme.OwnsDesktopWallpaper)
+		if (Keep() is { Length: > 0 } no)
 		{
-			return "Dark rest has a picture of its own. Choose Light or Dark first.";
+			return no;
 		}
-		Directory.CreateDirectory(Folder);
 		System.Drawing.Rectangle big = System.Windows.Forms.Screen.AllScreens.Select(s => s.Bounds).OrderByDescending(r => (long)r.Width * r.Height).First();
-		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out string? skip);
-		if (skip != null)
-		{
-			return "Your desktop shows a " + skip + ", which could not be put back. Choose a picture in Windows' settings first.";
-		}
-		if (!now.Monitors.Any(m => IsOurs(m.Path)))
-		{
-			File.WriteAllText(BeforeFile, JsonSerializer.Serialize(now));
-		}
 		string file = Path.Combine(Folder, $"{art.Id}-{big.Width}x{big.Height}.png");
 		if (!File.Exists(file))
 		{
@@ -424,6 +415,39 @@ internal static class OwnArt
 			Logger.Log($"Desktop picture {art.Id}: made in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms, {new FileInfo(file).Length / 1048576.0:0.0} MB");
 		}
 		return DesktopWallpaperApi.SetAll(file) ? "" : "Windows did not take the picture.";
+	}
+
+	// A picture of the collection, on every screen or on the one with these bounds.
+	internal static string SetFile(string file, System.Drawing.Rectangle? screen = null)
+	{
+		if (Keep() is { Length: > 0 } no)
+		{
+			return no;
+		}
+		bool done = screen is System.Drawing.Rectangle r ? DesktopWallpaperApi.IdAt(r) is string id && DesktopWallpaperApi.SetOn(new[] { id }, file) : DesktopWallpaperApi.SetAll(file);
+		Logger.Log($"Desktop picture {Path.GetFileName(file)}: {(done ? "set" : "not taken")}{(screen is System.Drawing.Rectangle on ? $" on the screen at {on.X},{on.Y}" : "")}");
+		return done ? "" : "Windows did not take the picture.";
+	}
+
+	// What is there is kept before the first of ours is set; the words say why none can be.
+	private static string Keep()
+	{
+		SettingsGuard.ThrowIfReadOnly("the desktop picture");
+		if (SeasonalTheme.OwnsDesktopWallpaper)
+		{
+			return "Dark rest has a picture of its own. Choose Light or Dark first.";
+		}
+		Directory.CreateDirectory(Folder);
+		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out string? skip);
+		if (skip != null)
+		{
+			return "Your desktop shows a " + skip + ", which could not be put back. Choose a picture in Windows' settings first.";
+		}
+		if (!now.Monitors.Any(m => IsOurs(m.Path)))
+		{
+			File.WriteAllText(BeforeFile, JsonSerializer.Serialize(now));
+		}
+		return "";
 	}
 
 	internal static string PutBack()

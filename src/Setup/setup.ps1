@@ -23,6 +23,7 @@ $homeDir=Join-Path $env:USERPROFILE 'Win81Layer'
 $data=Join-Path $env:LOCALAPPDATA 'Win81Layer'
 $before=Join-Path $homeDir 'before.json'
 $keptSetup=Join-Path $homeDir 'setup'
+$web=Join-Path $env:windir 'Web\Alchemy'   # the desktop pictures that come with the shell, beside those of Windows
 $tasks='Win81Layer Logon','Win81Layer Boot','Win81Layer Warm'
 $listed='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AlchemyShell'
 $said=New-Object Collections.Generic.List[string]
@@ -135,7 +136,7 @@ if($Do -eq 'install'){
   $free=(New-Object IO.DriveInfo ($homeDir.Substring(0,1))).AvailableFreeSpace/1GB
   if($free -lt 1.5){ Say ('Only {0:0.0} GB are free; 1.5 GB are needed. Nothing was changed.' -f $free); Done 2 }
   $update=Test-Path (Exe)
-  $look=Join-Path (Split-Path $PSScriptRoot) 'look'
+  $look=Join-Path (Split-Path $PSScriptRoot) 'look'; $pictures=Join-Path (Split-Path $PSScriptRoot) 'pictures'
   Say ("Alchemy Launcher for this PC: Windows 11 {0} (build {1}), {2}." -f $os.DisplayVersion,$build,$kind)
   if(-not $Quiet){
     Write-Host ''
@@ -182,6 +183,7 @@ if($Do -eq 'install'){
     $run='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Do uninstall' -f "$keptSetup\setup.ps1"
     foreach($v in @('DisplayName','Alchemy Launcher'),@('DisplayVersion',(Get-Item (Exe)).VersionInfo.ProductVersion.Split('+')[0]),@('Publisher','AlchemyTweaks'),@('DisplayIcon',"$(Exe),0"),@('InstallLocation',$live),@('UninstallString',$run),@('QuietUninstallString',"$run -Quiet")){ Set-ItemProperty $listed $v[0] $v[1] }
     Set-ItemProperty $listed NoModify 1 -Type DWord; Set-ItemProperty $listed NoRepair 1 -Type DWord
+    if(Test-Path "$pictures\pictures.json"){ try { New-Item -ItemType Directory -Force $web | Out-Null; Copy-Item "$pictures\*" $web -Force; Say 'The desktop pictures are in their place too. Yours stays until you choose another.' } catch { Say "The desktop pictures could not be copied: $($_.Exception.Message)" } }
     Say 'Alchemy Launcher runs. To take it away: Settings > Apps > Installed apps > Alchemy Launcher, or Uninstall.cmd.'; Done 0 } }
 
 # ==============================================================================================================================
@@ -207,6 +209,16 @@ if($Do -eq 'uninstall'){
   for($i=0;$i -lt 30 -and -not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s });$i++){ Start-Sleep -Milliseconds 500 }
   if(-not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $s })){ Start-Process explorer.exe }
   foreach($x in $live,"$live.prev","$live.new","$live.bad"){ if(Test-Path $x){ for($i=0;$i -lt 5;$i++){ try { Remove-Item -LiteralPath $x -Recurse -Force; break } catch { Start-Sleep -Milliseconds 600 } }; if(Test-Path $x){ $good=$false; Say "  still there (in use): $x" } } }
+  # the pictures: only those on our own list, and never the one that is on the desktop
+  if(Test-Path "$web\pictures.json"){
+    try {
+      $shown=@((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper); $stays=$false
+      foreach($p in @(Get-Content "$web\pictures.json" -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })){
+        $f=Join-Path $web ([IO.Path]::GetFileName($p.file)); if(-not (Test-Path -LiteralPath $f)){ continue }
+        if($shown -contains $f){ $stays=$true; Say "  on your desktop, so it stays: $f"; continue }
+        Remove-Item -LiteralPath $f -Force }
+      Remove-Item -LiteralPath "$web\pictures.json" -Force
+      if(-not $stays -and -not (Get-ChildItem -LiteralPath $web -Force)){ Remove-Item -LiteralPath $web -Force } } catch { $good=$false; Say "  NOT taken away: $web ($($_.Exception.Message))" } }
   if($RemoveSettings -and (Test-Path $data)){ Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue; Say '  your settings of the shell are gone too' }
   if(Test-Path $listed){ Remove-Item $listed -Recurse -Force }
   if($good){ Remove-Item -LiteralPath $before,(Join-Path $homeDir 'put-back.txt') -Force -ErrorAction SilentlyContinue; if($PSScriptRoot -ne $keptSetup -or $true){ Remove-Item -LiteralPath $keptSetup -Recurse -Force -ErrorAction SilentlyContinue }

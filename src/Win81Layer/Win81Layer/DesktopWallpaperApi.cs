@@ -188,6 +188,32 @@ internal static class DesktopWallpaperApi
 		return null;
 	}
 
+	// Windows' own name of the monitor with these bounds.
+	internal static string? IdAt(System.Drawing.Rectangle monitor)
+	{
+		IDesktopWallpaper? dw = null;
+		try
+		{
+			dw = Create();
+			foreach (string id in AttachedMonitors(dw))
+			{
+				RECT r = dw.GetMonitorRECT(id);
+				if (r.Left == monitor.Left && r.Top == monitor.Top)
+				{
+					return id;
+				}
+			}
+		}
+		catch
+		{
+		}
+		finally
+		{
+			Release(dw);
+		}
+		return null;
+	}
+
 	internal static bool SetPosition(int position)
 	{
 		GuardWrites();
