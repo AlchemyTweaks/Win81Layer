@@ -18,6 +18,7 @@ namespace Win81Layer;
 //   WorkBook    the file: tasks, blocks of the day, timers, habits, goals, the shelf, project folders, colours, sums.
 //   WorkDesk    reads it once in the background when the first card asks for it, changes it, keeps the last deletion for an undo.
 //   WorkClock   one timer for all of them, set to the very moment the next timer, task or rest is due. No beat; none: no timer.
+//   ClockWatch  hears when the clock of this PC is set or Windows is in another time zone.
 //   WorkBell    what is told when such a moment comes, in one place.
 
 internal sealed class WorkTask
@@ -57,6 +58,8 @@ internal sealed class WorkTimer
 	public int Length { get; set; } = 300;   // seconds
 
 	public long Until { get; set; }   // it runs: when it ends, UTC ticks
+
+	public bool Fixed { get; set; }   // it ends at an hour of the clock ("call at 11:00"), not after a length
 
 	public int Left { get; set; }   // it pauses: seconds left
 
@@ -113,7 +116,9 @@ internal sealed class WorkGone
 
 internal sealed class WorkBook
 {
-	public int Version { get; set; } = 1;
+	internal const int Current = 1;
+
+	public int Version { get; set; } = Current;
 
 	public List<WorkTask> Tasks { get; set; } = new List<WorkTask>();
 
@@ -158,12 +163,15 @@ internal static class WorkDesk
 
 	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = false, PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault };
 
-	internal static readonly string[] Kinds = { "tasks", "plan", "timers", "habits", "goals", "shelf", "folders", "colour", "calc", "rest" };
+	internal static readonly string[] Kinds = { "tasks", "plan", "timers", "habits", "goals", "shelf", "folders", "colour", "calc", "rest", "clipboard", "convert", "screen" };
 
 	internal static WorkBook Book { get; private set; } = new WorkBook();
 
 	// The file has been read: only then is anything shown or changed.
 	internal static bool Ready { get; private set; }
+
+	// It is there, but another program holds it: the cards say so, and nothing that is typed is taken until it has been read.
+	internal static bool Held { get; private set; }
 
 	private static bool _asked;
 
@@ -225,21 +233,18 @@ internal static class WorkDesk
 		}
 		_asked = true;
 		Dispatcher ui = Dispatcher.CurrentDispatcher;
-		Task.Run(delegate
+		Task.Run(async delegate
 		{
-			WorkBook? book = null;
-			try
+			DateTime written = DurableStateStore.GetStateStampUtc(StateName, FilePath);
+			(bool known, WorkBook? book) = await Fetch(() => DurableStateStore.Read(StateName, FilePath, null, j => Read(j) != null, 4).Json, Open, Aside, Task.Delay, () => ui.BeginInvoke(DispatcherPriority.Normal, (Action)Hold));
+			_ = ui.BeginInvoke(DispatcherPriority.Normal, (Action)delegate
 			{
-				string? json = DurableStateStore.Read(StateName, FilePath, null, j => Read(j) != null, 4).Json;
-				book = json == null ? null : Read(json);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Work cards: not read: " + ex.GetType().Name);
-			}
-			ui.BeginInvoke(DispatcherPriority.Normal, (Action)delegate
-			{
-				Use(book ?? new WorkBook());
+				if (!known)
+				{
+					_asked = false;   // (the next card that is made, or the next thing that is typed, asks again)
+					return;
+				}
+				Use(book ?? new WorkBook(), written);
 				foreach (string kind in Kinds)
 				{
 					Widgets.Refresh(kind);
@@ -250,11 +255,131 @@ internal static class WorkDesk
 		});
 	}
 
-	internal static void Use(WorkBook book)
+	// How long it is waited before the file is tried again, in milliseconds: two minutes in all. At a cold start the scanner and the indexer
+	// have held such a file for seconds.
+	internal static readonly int[] Patience = { 250, 500, 1000, 2000, 4000, 8000, 15000, 30000, 60000 };
+
+	// The book as it is in the files. Known: it was read, or there is none (null). Not known: there is one that nobody could read, and then
+	// nothing may be written over it. A file that is there and not understood is copied aside before a new book takes its place.
+	internal static async Task<(bool Known, WorkBook? Book)> Fetch(Func<string?> store, Func<string, string?> open, Action<string> aside, Func<int, Task> wait, Action held)
 	{
-		Tidy(book, Now);
+		for (int i = 0; ; i++)
+		{
+			try
+			{
+				WorkBook? book = store() is string json ? Read(json) : null;
+				string? strange = book == null || book.Version > WorkBook.Current ? Strange(open, book != null) : null;   // (throws while a file is held)
+				if (strange != null)
+				{
+					aside(strange);
+					Logger.Log("Work cards: a file of another form was copied aside");
+				}
+				if (book != null)
+				{
+					book.Version = WorkBook.Current;
+				}
+				return (true, book);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Work cards: not read: " + ex.GetType().Name);
+			}
+			if (i == 0)
+			{
+				held();
+			}
+			if (i >= Patience.Length)
+			{
+				return (false, null);
+			}
+			await wait(Patience[i]).ConfigureAwait(false);
+		}
+	}
+
+	// A file with a text in it that is no book for this launcher (or any: one of a newer launcher); null: there is none.
+	private static string? Strange(Func<string, string?> open, bool any)
+	{
+		string? found = null;
+		foreach (string path in new[] { FilePath, DurableStateStore.LastGoodPath(StateName), DurableStateStore.PendingPath(StateName) })
+		{
+			if (open(path) is string text && !string.IsNullOrWhiteSpace(text.Trim('\0')))
+			{
+				if (!any && Read(text) != null)
+				{
+					throw new IOException();   // (it can be read now: from the beginning)
+				}
+				found ??= path;
+			}
+		}
+		return found;
+	}
+
+	// The text of a file; null: there is none.
+	private static string? Open(string path)
+	{
+		try
+		{
+			return File.ReadAllText(path);
+		}
+		catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return null;
+		}
+	}
+
+	// (named after the time it was written: the same file is kept once, however often it is met)
+	private static void Aside(string path)
+	{
+		string to = Path.Combine(DurableStateStore.RecoveryRoot, StateName + ".strange-" + File.GetLastWriteTimeUtc(path).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".json");
+		if (!File.Exists(to))
+		{
+			Directory.CreateDirectory(DurableStateStore.RecoveryRoot);
+			File.Copy(path, to);
+		}
+	}
+
+	internal static void Hold()
+	{
+		(Ready, Held) = (false, true);
+		foreach (WidgetWindow w in Widgets.Windows.ToArray())
+		{
+			if (w.View is WorkView)
+			{
+				w.Refresh(Environment.TickCount64, false);
+			}
+		}
+		Widgets.Plan();
+	}
+
+	private static DateTime _written = DateTime.MaxValue;
+
+	private static bool _untidy;
+
+	// written: when the file was written last, UTC; without it the clock is believed.
+	internal static void Use(WorkBook book, DateTime? written = null)
+	{
+		_written = written is DateTime w && w > DateTime.MinValue ? w : DateTime.MaxValue;
+		_untidy = !Believes();
+		if (!_untidy)
+		{
+			Tidy(book, Now);
+		}
 		Book = book;
-		Ready = true;
+		(Ready, Held) = (true, false);
+	}
+
+	// A PC with an empty battery starts with any date. Far from the day the file was written nothing is thrown away; that waits until the
+	// clock is set, or until the next start.
+	private static bool Believes() => _written == DateTime.MaxValue || Math.Abs((Utc - _written).TotalDays) <= 30.0;
+
+	// The clock was set: what was left at the start is done now.
+	internal static void ClockSet()
+	{
+		if (Ready && _untidy && Believes())
+		{
+			_untidy = false;
+			Tidy(Book, Now);
+		}
 	}
 
 	// What nobody needs any more goes: tasks done a week ago, plans of past days, a deletion of yesterday, marks older than a year.
@@ -296,6 +421,7 @@ internal static class WorkDesk
 	{
 		if (!Ready)
 		{
+			Want();
 			return;
 		}
 		change(Book);
@@ -404,6 +530,15 @@ internal static class WorkClock
 
 	private static bool _watches;
 
+	// Where the clock stood when it was looked at last, and how long the PC had been on then (sleep included): time that passes moves both,
+	// a clock that is set moves only the first. Null: nothing runs that this matters for.
+	internal static (long Utc, long Count)? Mark;
+
+	internal static Func<long> Count = () => (long)GetTickCount64();
+
+	[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+	private static extern ulong GetTickCount64();
+
 	internal static Func<string, bool> On = Widgets.Any;
 
 	internal static void Begin(Dispatcher ui)
@@ -453,7 +588,11 @@ internal static class WorkClock
 			return;
 		}
 		DateTime? next = Next(WorkDesk.Book);
-		Watch(next != null);
+		Watch(next != null || (WorkDesk.Book.Watch.Since > 0L && On("timers")));
+		if (Mark is { } was && Math.Abs(Jump(was, WorkDesk.Utc, Count())) <= Small)
+		{
+			Mark = (WorkDesk.Utc.Ticks, Count());   // (small corrections over days do not add up to one that counts)
+		}
 		if (next == null)
 		{
 			_timer?.Stop();
@@ -475,12 +614,12 @@ internal static class WorkClock
 		WorkBook b = WorkDesk.Book;
 		DateTime now = WorkDesk.Utc;
 		List<(string Title, string Text)> says = new List<(string, string)>();
-		bool changed = false;
+		bool changed = Moved(b, now);
 		if (On("timers"))
 		{
 			foreach (WorkTimer t in b.Timers.Where(t => t.Until > 0L && t.Until <= now.Ticks))
 			{
-				(t.Ended, t.Until, t.Left) = (t.Until, 0L, 0);
+				(t.Ended, t.Until, t.Left, t.Fixed) = (t.Until, 0L, 0, false);
 				says.Add((t.Name, "Time is up: " + WorkWords.Length(t.Length)));
 				changed = true;
 			}
@@ -520,7 +659,35 @@ internal static class WorkClock
 		Plan();
 	}
 
-	// The PC was asleep, or its clock was set: a timer of Windows does not count that.
+	// The clock was set by more than a few seconds: what counts a length goes with it, so ten minutes stay ten minutes. An alarm for an hour
+	// of the clock stays at that hour.
+	private static bool Moved(WorkBook b, DateTime now)
+	{
+		if (Mark is not { } was)
+		{
+			return false;
+		}
+		long count = Count(), by = Jump(was, now, count);
+		Mark = (now.Ticks, count);
+		if (Math.Abs(by) <= Small)
+		{
+			return false;
+		}
+		foreach (WorkTimer t in b.Timers.Where(t => t.Until > 0L && !t.Fixed))
+		{
+			t.Until = Math.Max(1L, t.Until + by);
+		}
+		b.Watch.Since = b.Watch.Since > 0L ? Math.Max(1L, b.Watch.Since + by) : 0L;
+		b.RestAt = b.RestAt > 0L ? Math.Max(1L, b.RestAt + by) : 0L;
+		b.RestFrom = b.RestFrom > 0L ? Math.Max(1L, b.RestFrom + by) : 0L;
+		return true;
+	}
+
+	private const long Small = 5L * TimeSpan.TicksPerSecond;
+
+	private static long Jump((long Utc, long Count) was, DateTime now, long count) => now.Ticks - was.Utc - (count - was.Count) * TimeSpan.TicksPerMillisecond;
+
+	// The PC was asleep: a timer of Windows does not count that. (A clock that is set: ClockWatch.)
 	private static void Watch(bool on)
 	{
 		if (_watches == on)
@@ -528,15 +695,14 @@ internal static class WorkClock
 			return;
 		}
 		_watches = on;
+		Mark = on ? (WorkDesk.Utc.Ticks, Count()) : null;
 		if (on)
 		{
 			SystemEvents.PowerModeChanged += Woke;
-			SystemEvents.TimeChanged += Set;
 		}
 		else
 		{
 			SystemEvents.PowerModeChanged -= Woke;
-			SystemEvents.TimeChanged -= Set;
 		}
 	}
 
@@ -544,9 +710,58 @@ internal static class WorkClock
 	{
 		if (e.Mode == PowerModes.Resume)
 		{
-			Set(sender, e);
+			_ui?.BeginInvoke(DispatcherPriority.Background, (Action)Look);
+		}
+	}
+}
+
+// The clock of this PC was set, or Windows is in another time zone. .NET keeps the zone it has read first until it is told otherwise, so
+// without this every hour in the launcher stays that of the old zone until it is started again. One notice of Windows, no timer.
+internal static class ClockWatch
+{
+	private static Dispatcher? _ui;
+
+	private static long _gap;
+
+	private static string _zone = "";
+
+	// Once, when the launcher starts.
+	internal static void Begin(Dispatcher ui)
+	{
+		if (_ui == null)
+		{
+			_ui = ui;
+			(_gap, _zone) = (Gap(), Zone());
+			SystemEvents.TimeChanged += Told;
+			IntlWatch.Changed += delegate { Told(null, EventArgs.Empty); };   // (Windows' own page for the region and the time)
 		}
 	}
 
-	private static void Set(object? sender, EventArgs e) => _ui?.BeginInvoke(DispatcherPriority.Background, (Action)Look);
+	private static long Gap() => DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond - WorkClock.Count();
+
+	private static string Zone() => TimeZoneInfo.Local.Id + TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
+
+	// At once and on the thread of the notice: before anybody asks what time it is. The cards only when the time here is really another one,
+	// not each time the clock is corrected by a moment.
+	internal static void Told(object? sender, EventArgs e)
+	{
+		TimeZoneInfo.ClearCachedData();
+		long gap = Gap();
+		string zone = Zone();
+		bool other = Math.Abs(gap - _gap) > 2000L || zone != _zone;
+		(_gap, _zone) = (gap, zone);
+		_ui?.BeginInvoke(DispatcherPriority.Background, (Action)(other ? Again : WorkClock.Look));
+	}
+
+	// Everything that shows a time or a day looks at the clock anew. (The bars do so by themselves every other second.)
+	private static void Again()
+	{
+		WorkDesk.ClockSet();
+		WorkClock.Look();
+		foreach (WidgetWindow w in Widgets.Windows.ToArray())
+		{
+			w.Refresh(Environment.TickCount64, false);
+		}
+		Widgets.Plan();
+	}
 }

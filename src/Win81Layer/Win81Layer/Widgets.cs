@@ -741,7 +741,7 @@ internal static class Widgets
 		bool any = false;
 		foreach (WidgetWindow w in Open)
 		{
-			if (w.Late && w.View.OnlyWhenSeen && !IsFull(w.Item))
+			if (w.Late && !IsFull(w.Item))
 			{
 				w.Due = Math.Min(w.Due, Environment.TickCount64 + 300);
 				any = true;
@@ -750,6 +750,26 @@ internal static class Widgets
 		if (any)
 		{
 			Plan();
+		}
+	}
+
+	private static (nint Window, Rectangle At) _front;
+
+	// The window in front became smaller or went elsewhere and stayed in front: its restore button, Win+Down, half of the screen, a drag.
+	// That brings no other window to the front, so the tick of the bars says where it is now (once a second while somebody is at the PC);
+	// only when it left a place that it had are the covered cards told.
+	internal static void FrontAt(nint hwnd)
+	{
+		if (Open.Count == 0 || !GetWindowRect(hwnd, out EDGES r))
+		{
+			return;
+		}
+		Rectangle at = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+		(nint had, Rectangle was) = _front;
+		_front = (hwnd, at);
+		if (had == hwnd && at != was && !at.Contains(was))
+		{
+			Uncovered();
 		}
 	}
 
@@ -764,7 +784,7 @@ internal static class Widgets
 		{
 			return;
 		}
-		if (Open.Any(w => w.Item.Front))
+		if (Open.Any(w => w.Item.Front || w.View.Forward))
 		{
 			Order();
 		}
@@ -920,6 +940,16 @@ internal static class Widgets
 		Tone = tone;
 	}
 
+	// For the tests: a card they opened by themselves counts as one of the desktop, until it is taken out again.
+	internal static void QaOpen(WidgetWindow w, bool on)
+	{
+		Open.Remove(w);
+		if (on)
+		{
+			Open.Add(w);
+		}
+	}
+
 	private delegate void WinEventProc(nint hook, uint ev, nint hwnd, int idObject, int idChild, uint thread, uint time);
 
 	[DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint mod, WinEventProc cb, uint pid, uint thread, uint flags);
@@ -933,6 +963,10 @@ internal static class Widgets
 	[DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
 
 	[DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+	[StructLayout(LayoutKind.Sequential)] private struct EDGES { public int Left, Top, Right, Bottom; }
+
+	[DllImport("user32.dll")] private static extern bool GetWindowRect(nint h, out EDGES r);
 
 	[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint h, out int pid);
 

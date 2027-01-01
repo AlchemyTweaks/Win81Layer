@@ -36,7 +36,12 @@ internal abstract class WorkView : WidgetView
 
 	protected WorkBook Book => Sample ? WorkSample.Book : WorkDesk.Book;
 
-	protected bool Ready => Sample || WorkDesk.Ready;
+	// (the clipboard, screen time and the converter keep nothing in the book)
+	private bool Bookless => !WorkDesk.Kinds.Contains(Item.Kind);
+
+	protected bool Ready => Sample || WorkDesk.Ready || (WorkDesk.Held && Bookless);
+
+	private bool _held;
 
 	protected DateTime Now => Sample ? WorkSample.Now : WorkDesk.Now;
 
@@ -62,9 +67,23 @@ internal abstract class WorkView : WidgetView
 
 	internal sealed override void Refresh()
 	{
-		if (_all == null || !Ready)
+		if (_all == null)
 		{
 			return;
+		}
+		if (!Ready)
+		{
+			if (WorkDesk.Held)
+			{
+				_held = true;
+				Aside("Not read yet");
+			}
+			return;
+		}
+		if (_held)
+		{
+			_held = false;
+			Aside("");
 		}
 		Fill();
 		bool gone = !Sample && WorkDesk.JustGone(Item.Kind);
@@ -87,7 +106,8 @@ internal abstract class WorkView : WidgetView
 	internal sealed override long Next(long now)
 	{
 		long next = Later(now);
-		return !Sample && _undo != null && WorkDesk.Book.Gone is WorkGone g ? Math.Min(next, now + Math.Max(50L, (long)(WorkDesk.UndoSeconds * 1000.0) - (WorkDesk.Utc.Ticks - g.When) / 10000L + 50L)) : next;
+		// (only while it can be taken back: over a covered card the button stays until the card is seen again, and is no reason to wake)
+		return !Sample && _undo != null && WorkDesk.JustGone(Item.Kind) && WorkDesk.Book.Gone is WorkGone g ? Math.Min(next, now + Math.Max(50L, (long)(WorkDesk.UndoSeconds * 1000.0) - (WorkDesk.Utc.Ticks - g.When) / 10000L + 50L)) : next;
 	}
 
 	// The room the undo stands in: above the line to write on, where there is one.
@@ -234,7 +254,18 @@ internal abstract class WorkView : WidgetView
 		t.Start();
 	}
 
-	protected WorkField Field(double high, string says, int glyph, Action<string> enter, FrameworkElement? end = null) => new WorkField(this, high, says, glyph, enter, end);
+	// (while the book cannot be read the line stays as it was typed, and the file is asked for again)
+	protected WorkField Field(double high, string says, int glyph, Action<string> enter, FrameworkElement? end = null) => new WorkField(this, high, says, glyph, text =>
+	{
+		if (Ready || Bookless)
+		{
+			enter(text);
+		}
+		else
+		{
+			WorkDesk.Want();
+		}
+	}, end);
 
 	// The title of a line becomes a line to write on. Enter or a click elsewhere keeps it, Esc does not.
 	protected void Edit(WorkRow row, string text, Action<string> kept)

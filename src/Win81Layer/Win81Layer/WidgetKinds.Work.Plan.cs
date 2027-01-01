@@ -92,6 +92,7 @@ internal sealed class PlanView : WorkView
 
 	private void Turn(bool tomorrow)
 	{
+		_told = null;
 		Keep("day", tomorrow ? "tomorrow" : null);
 		_which?.Set(tomorrow ? 1 : 0);
 		Close();
@@ -156,10 +157,19 @@ internal sealed class PlanView : WorkView
 		{
 			return;
 		}
+		if (_told is { } old && Environment.TickCount64 >= old.Until)
+		{
+			_told = null;   // (also while the pointer lies on a block: otherwise the card would be woken for it again and again)
+		}
 		if (_day.Over is WorkDay.Piece over)
 		{
 			_what!.Text = over.Text;
 			_when!.Text = WorkDay.Span(over.From, over.To) + (over.Kind == WorkDay.Of.Calendar ? ", from your calendar" : over.Kind == WorkDay.Of.Task ? ", from your tasks" : "");
+			return;
+		}
+		if (_told is { } told && Size != "S")
+		{
+			(_what!.Text, _when!.Text) = (told.What, told.When);
 			return;
 		}
 		int now = Tomorrow ? 0 : (int)Now.TimeOfDay.TotalMinutes;
@@ -178,9 +188,15 @@ internal sealed class PlanView : WorkView
 
 	protected override long Later(long now)
 	{
-		DateTime t = DateTime.Now;
-		return now + 300000 - (t.Minute % 5 * 60000 + t.Second * 1000 + t.Millisecond) + 50;
+		DateTime t = Now;
+		long next = now + 300000 - (t.Minute % 5 * 60000 + t.Second * 1000 + t.Millisecond) + 50;
+		return _told is { } told && told.Until > now ? Math.Min(next, told.Until + 50) : next;
 	}
+
+	// A block was put on the day that is not shown: said for a few seconds beside the line.
+	private (string What, string When, long Until)? _told;
+
+	internal void QaLater(long ms) => _told = _told is { } told ? told with { Until = told.Until - ms } : null;
 
 	// ----- writing: the line beside the day becomes the one to write on
 
@@ -237,8 +253,6 @@ internal sealed class PlanView : WorkView
 	{
 		string? id = _day?.Chosen;
 		(int From, int To)? hours = _hours;
-		string day = WorkDesk.Key(Shown);
-		int now = (int)Now.TimeOfDay.TotalMinutes;
 		Close();
 		Do(b =>
 		{
@@ -250,28 +264,43 @@ internal sealed class PlanView : WorkView
 				}
 				return;
 			}
-			(string name, int? from, int? to) = WorkWords.Block(text);
-			if (hours is { } h && from == null)
+			WorkBlock made = New(text, hours, Shown, Now, b.Blocks);
+			b.Blocks.Add(made);
+			if (made.Day != WorkDesk.Key(Shown))
 			{
-				(from, to) = h;
+				_told = (made.Text, WorkWords.Day(WorkDesk.Day(made.Day)!.Value, Now.Date) + ", " + WorkDay.Span(made.From, made.To), Environment.TickCount64 + 6000);
 			}
-			int start = from ?? Free(b.Blocks.Where(x => x.Day == day).Select(x => (x.From, x.To)).ToList(), Tomorrow ? 540 : (now + 14) / 15 * 15);
-			b.Blocks.Add(new WorkBlock { Text = name, Day = day, From = Math.Min(start, 1425), To = Math.Clamp(to ?? start + 60, Math.Min(start, 1425) + 15, 1440) });
 		});
 	}
 
-	// The next hour nobody has, from this minute on.
-	internal static int Free(List<(int From, int To)> taken, int from)
+	// A block as it was typed: on the day that was said, otherwise on the one that is shown; at the hour that was said or dragged over,
+	// otherwise at the next free one; as long as was said or dragged over, otherwise an hour.
+	internal static WorkBlock New(string text, (int From, int To)? hours, DateTime shown, DateTime now, List<WorkBlock> blocks)
 	{
-		int at = Math.Min(from, 1380);
+		WorkWords.Slot s = WorkWords.Block(text, now.Date);
+		string day = WorkDesk.Key(s.Day ?? shown);
+		int? from = s.From, to = s.To;
+		if (hours is { } h && from == null)
+		{
+			(from, to) = (h.From, s.Long == null ? h.To : null);
+		}
+		int length = Math.Clamp(s.Long ?? 60, 15, 1440);
+		int start = Math.Min(from ?? Free(blocks.Where(x => x.Day == day).Select(x => (x.From, x.To)).ToList(), day == WorkDesk.Key(now) ? ((int)now.TimeOfDay.TotalMinutes + 14) / 15 * 15 : 540, length), 1425);
+		return new WorkBlock { Text = s.Name, Day = day, From = start, To = Math.Clamp(to ?? start + length, start + 15, 1440) };
+	}
+
+	// The next time nobody has, from this minute on: an hour, or as long as it takes.
+	internal static int Free(List<(int From, int To)> taken, int from, int length = 60)
+	{
+		int last = Math.Max(1440 - length, Math.Min(from, 1380)), at = Math.Min(from, last);   // (what is longer than the rest of the day ends with it)
 		foreach ((int f, int t) in taken.OrderBy(x => x.From))
 		{
-			if (f < at + 60 && t > at)
+			if (f < at + length && t > at)
 			{
 				at = t;
 			}
 		}
-		return at <= 1380 ? at : Math.Min(from, 1380);
+		return at <= last ? at : Math.Min(from, last);
 	}
 
 	private void Remove(string id)

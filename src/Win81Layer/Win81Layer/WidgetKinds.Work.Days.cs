@@ -586,21 +586,46 @@ internal sealed class GoalsView : WorkView
 		}
 	}
 
+	// A goal as it would be typed: the number first, so that a number in its name is not taken for it.
+	internal static string Written(WorkGoal g) => g.Unit.Length > 0 ? WorkWords.Bare(g.Whole) + " " + g.Unit + " " + g.Name : g.Name + " " + WorkWords.Bare(g.Whole);
+
+	// A goal was written anew. While its number and unit stand there as they were offered only the name is new; without any number too.
+	internal static void Rewrite(WorkGoal g, string typed)
+	{
+		typed = typed.Trim();
+		string number = WorkWords.Bare(g.Whole) + (g.Unit.Length > 0 ? " " + g.Unit : "");
+		bool first = g.Unit.Length > 0;
+		if (typed == number || (first ? typed.StartsWith(number + " ", StringComparison.Ordinal) : typed.EndsWith(" " + number, StringComparison.Ordinal)))
+		{
+			string name = (first ? typed.Substring(number.Length) : typed.Substring(0, typed.Length - number.Length)).Trim(' ', ',', ':', '-');
+			g.Name = name.Length > 0 ? WorkWords.Cap(name) : g.Name;
+		}
+		else if (WorkWords.Goal(typed, out bool counted) is { } n)
+		{
+			g.Name = n.Name;
+			if (counted)
+			{
+				(g.Whole, g.Unit, g.Done) = (n.Whole, n.Unit, Math.Min(n.Done > 0.0 ? n.Done : g.Done, n.Whole));
+			}
+		}
+	}
+
 	private void One(ContextMenu m, WorkGoal g, WorkRow? row)
 	{
 		m.Items.Add(TaskbarContextMenu.Leaf("How far are you?\u2026", 0xE70F, delegate
 		{
-			if (TextPrompt.Show(g.Name + ", of " + WorkWords.Number(g.Whole) + (g.Unit.Length > 0 ? " " + g.Unit : ""), WorkWords.Number(g.Done), "Goal") is string typed && WorkWords.Number(typed.Trim()) is double d)
+			string was = WorkWords.Bare(g.Done);
+			if (TextPrompt.Show(g.Name + ", of " + WorkWords.Number(g.Whole) + (g.Unit.Length > 0 ? " " + g.Unit : ""), was, "Goal") is string typed && typed.Trim() != was && WorkWords.Number(typed.Trim()) is double d)
 			{
 				Do(_ => g.Done = Math.Clamp(d, 0.0, g.Whole));
 			}
 		}));
 		m.Items.Add(TaskbarContextMenu.Leaf("Change the goal\u2026", 0xE7C1, delegate
 		{
-			string was = g.Name + " " + WorkWords.Number(g.Whole) + " " + g.Unit;
-			if (TextPrompt.Show("For example: read 300 pages", was, "Goal") is string typed && WorkWords.Goal(typed) is { } n)
+			string was = Written(g);
+			if (TextPrompt.Show("For example: read 300 pages", was, "Goal") is string typed && typed.Trim() != was && typed.Trim().Length > 0)
 			{
-				Do(_ => (g.Name, g.Whole, g.Unit, g.Done) = (n.Name, n.Whole, n.Unit, Math.Min(g.Done, n.Whole)));
+				Do(_ => Rewrite(g, typed));
 			}
 		}));
 		m.Items.Add(TaskbarContextMenu.Leaf("Delete", 0xE74D, delegate { Delete(Book.Goals, x => x.Id == g.Id, g.Name); }));

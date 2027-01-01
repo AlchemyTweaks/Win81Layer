@@ -524,6 +524,9 @@ public partial class App : System.Windows.Application
 	// The running shell itself, not a test or a maintenance command.
 	internal bool IsRunningShell => _isPrimary && !SettingsStore.ReadOnlyDiagnostics;
 
+	// Whether the bars of this screen are away for something that fills it.
+	internal bool BarsAwayOn(System.Drawing.Rectangle screen) => _taskbar?.Bars.Any(b => b.AwayOn(screen)) == true;
+
 	private bool _restarting;
 
 	// Look.Premium is read once at start.
@@ -3127,6 +3130,7 @@ public partial class App : System.Windows.Application
 			Logger.Log("Self-heal (--healed): acquired the shell from the degraded instance.");
 		}
 		BootTimeline.Mark("mutex");
+		Program.Stand(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));   // (never in the launcher's own folder)
 		// Lighter rendering (PC settings > Launcher > Performance): set before the shell's first window, read once.
 		ApplyProcessRenderMode(SettingsStore.FastSnapshot);
 		object obj = _003C_003Ec._003C_003E9__30_2;
@@ -3838,11 +3842,13 @@ public partial class App : System.Windows.Application
 		BootTimeline.Mark("first heartbeat");
 		_shellClock.Start();
 		UiStallWatch.Start(((DispatcherObject)this).Dispatcher);
+		ClockWatch.Begin(((DispatcherObject)this).Dispatcher);
 		SystemEvents.DisplaySettingsChanged += delegate
 		{
 			EveningLight.ScreensChanged();
 			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)delegate
 			{
+				ShowTools.ScreensChanged();
 				TaskbarManager? taskbar = _taskbar;
 				if (taskbar != null && taskbar.IsActive)
 				{

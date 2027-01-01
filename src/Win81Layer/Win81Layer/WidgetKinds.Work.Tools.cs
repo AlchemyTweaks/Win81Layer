@@ -60,6 +60,8 @@ internal sealed class ConvertView : WorkView
 
 	private FrameworkElement? _press1, _press2, _copy;
 
+	private string? _plain;   // what a click on the result copies; null: there is no result
+
 	internal override bool Titled => true;
 
 	internal override bool OnlyWhenSeen => true;
@@ -96,10 +98,12 @@ internal sealed class ConvertView : WorkView
 			Item.Set["value"] = text;
 			Show();
 		};
-		if (_field.Box != null)
+		// (heard by the field: its text box may be made later, with the first click)
+		_field.AddHandler(Keyboard.LostKeyboardFocusEvent, (KeyboardFocusChangedEventHandler)delegate
 		{
-			_field.Box.LostKeyboardFocus += delegate { Changed?.Invoke(); };
-		}
+			Taken();
+			Changed?.Invoke();
+		}, handledEventsToo: true);
 		_result = Figure("", Size == "S" ? 20.0 : 26.0);
 		_result.VerticalAlignment = VerticalAlignment.Center;
 		_day = Text("", Tone.Small, Tone.Ink2);
@@ -128,11 +132,35 @@ internal sealed class ConvertView : WorkView
 
 	private string Value => Sample ? WorkSample.State == "full" ? "123456789.5" : Zones ? "18:00" : "12" : _field?.Text ?? "";
 
-	private CalcNumber? Number()
+	// What stands in the field: the number (or the sum), and the units it is asked in. Those written behind it count more than the chosen
+	// ones: "5 km" is five kilometers whatever is chosen. Known: there is no word in it that is not understood.
+	private readonly record struct Asked(string Number, CalcUnit From, CalcUnit To, bool Known)
 	{
-		// (a sum as it is, or a number with its unit behind it)
+		internal CalcNumber? Value => !Known ? null : Number.Length == 0 ? CalcNumber.Of(1) : WorkSums.Read(Number, true);
+	}
+
+	private Asked Typed()
+	{
 		string text = Value.Trim();
-		return text.Length == 0 ? CalcNumber.Of(1) : WorkSums.Read(text, true) ?? WorkSums.Read(Tail.Replace(text, ""), true);
+		(CalcUnit from, CalcUnit to) = (From, To_);
+		if (WorkSums.Read(text, true) != null || Tail.Match(text) is not { Success: true } tail)
+		{
+			return new Asked(text, from, to, true);
+		}
+		string number = text.Substring(0, tail.Index), word = tail.Value.Trim(), begun = Begun.Replace(word, "");
+		CalcUnit? own = Find(word, from) ?? (begun != word ? Find(begun, from) : null), other = null;
+		if (own == null && Both.Match(word) is { Success: true } both)
+		{
+			// "5 km in mi", "5 in mi"
+			own = both.Groups["from"].Success ? Find(both.Groups["from"].Value, from) : from;
+			other = own == null ? null : Find(both.Groups["to"].Value, own.Kind == to.Kind ? to : own.Kind.To, only: true);
+			own = other == null ? null : own;
+		}
+		if (own == null)
+		{
+			return new Asked(number, from, to, false);
+		}
+		return new Asked(number, own, other ?? (own.Kind == to.Kind && own != to ? to : own.Kind.To != own ? own.Kind.To : own.Kind.From), true);
 	}
 
 	private void Show()
@@ -147,22 +175,26 @@ internal sealed class ConvertView : WorkView
 			ShowZones();
 			return;
 		}
-		(_unit1!.Text, _unit2!.Text) = (From.Sign, To_.Sign);
-		_press1!.ToolTip = From.Name + ". Click for another unit";
-		_press2!.ToolTip = To_.Name + ". Click for another unit";
+		// (a unit of another kind is taken over with Enter, or when the field is left; until then there is no result, and not that of another unit)
+		Asked asked = Typed();
+		bool here = asked.Known && asked.From.Kind == Kind;
+		(CalcUnit from, CalcUnit to) = here ? (asked.From, asked.To) : (From, To_);
+		(_unit1!.Text, _unit2!.Text) = (from.Sign, to.Sign);
+		_press1!.ToolTip = from.Name + ". Click for another unit";
+		_press2!.ToolTip = to.Name + ". Click for another unit";
 		if (Sample)
 		{
 			_field.Pretend(Value);
 		}
 		_field.Hint = Sample ? Value : "1";
 		_day!.Text = "";
-		CalcNumber? x = Number();
-		int most = Size == "S" ? 6 : 7;
-		_result.Text = x is CalcNumber n ? WorkSums.Show(CalcUnit.From(n, From, To_), most) : "\u2013";
+		CalcNumber? x = here ? asked.Value : null, result = CalcUnit.Try(x, from, to);
+		_result.Text = result is CalcNumber n ? WorkSums.Show(n, Size == "S" ? 6 : 7) : "\u2013";
+		_plain = result is CalcNumber p ? WorkSums.Plain(p) : null;
 		Fit();
-		Aside(Size != "S" ? "1 " + From.Sign + " = " + WorkSums.Show(CalcUnit.From(CalcNumber.Of(1), From, To_), 5) + " " + To_.Sign : "");
-		AutomationProperties.SetName(_copy!, Value + " " + From.Name + " is " + _result.Text + " " + To_.Name);
-		List?.Set(Kind.Units.Where(u => u != From && u != To_).Select(u => new WorkLine(u.Id, "", 27.0, () =>
+		Aside(Size != "S" && CalcUnit.Try(CalcNumber.Of(1), from, to) is CalcNumber one ? "1 " + from.Sign + " = " + WorkSums.Show(one, 5) + " " + to.Sign : "");
+		AutomationProperties.SetName(_copy!, _plain == null ? "No result" : (asked.Number.Length > 0 ? asked.Number : "1") + " " + from.Name + " is " + _result.Text + " " + to.Name);
+		List?.Set(Kind.Units.Where(u => u != from && u != to).Select(u => new WorkLine(u.Id, "", 27.0, () =>
 		{
 			WorkRow r = Entry(u.Id, 27.0, null, u.Name, end: " ");
 			r.Title!.Foreground = Tone.Ink2;
@@ -172,7 +204,7 @@ internal sealed class ConvertView : WorkView
 			r.Click = delegate { Unit("to", u); };
 			r.ToolTip = "Show it in " + u.Name.ToLowerInvariant();
 			return r;
-		}, r => r.End!.Text = x is CalcNumber v ? WorkSums.Show(CalcUnit.From(v, From, u), 7) + " " + u.Sign : "")));
+		}, r => r.End!.Text = CalcUnit.Try(x, from, u) is CalcNumber v ? WorkSums.Show(v, 7) + " " + u.Sign : "\u2013")));
 	}
 
 	// The whole number is always there: the longer, the smaller.
@@ -182,22 +214,48 @@ internal sealed class ConvertView : WorkView
 
 	private static DateTime InZone(DateTime utc, string city) => city == Here ? utc.ToLocalTime() : WorldView.There(utc, WorldView.Cities.First(c => c.City == city).Zone);
 
-	// A time of today in one city, as the moment it is.
+	private static TimeZoneInfo ZoneOf(string city)
+	{
+		try
+		{
+			return city == Here ? TimeZoneInfo.Local : TimeZoneInfo.FindSystemTimeZoneById(WorldView.Cities.First(c => c.City == city).Zone);
+		}
+		catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException or System.Security.SecurityException)
+		{
+			return TimeZoneInfo.Utc;   // (as WorldView.There does)
+		}
+	}
+
+	// A time of today in one city, as the moment it is. Reckoned from what the clocks there show at that time, not from now: between the two
+	// they may be changed. (A time that is left out on that day gets the offset before the change, and so is later by as much.)
 	internal static DateTime Moment(DateTime utcNow, string city, int? minutes)
 	{
 		if (minutes is not int m)
 		{
 			return utcNow;
 		}
-		DateTime there = InZone(utcNow, city);
-		return utcNow + (there.Date.AddMinutes(m) - there);
+		DateTime wall = DateTime.SpecifyKind(InZone(utcNow, city).Date.AddMinutes(m), DateTimeKind.Unspecified);
+		return DateTime.SpecifyKind(wall - ZoneOf(city).GetUtcOffset(wall), DateTimeKind.Utc);
+	}
+
+	private const DateTimeStyles Loose = DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AllowWhiteSpaces;
+
+	// "18:30", "18.30", "1830", "6", "6 pm", and as this language writes it. null: it is no time.
+	internal static int? TimeOf(string typed, DateTime now)
+	{
+		typed = typed.Trim();
+		string plain = Regex.Replace(typed, "^(\\d{1,2}) ?[.,hH:]? ?(\\d{2})(?!\\d)", "$1:$2");
+		// (a word that is left over was not understood, and it may be the one for the afternoon)
+		return WorkWords.Task("x " + Regex.Replace(plain, "^(\\d{1,2}) ?[:hH.]?$", "$1:00"), now) is { Text: "x", At: int at } ? at
+			: (DateTime.TryParseExact(typed, "t", CultureInfo.CurrentCulture, Loose, out DateTime t) || DateTime.TryParse(typed, CultureInfo.CurrentCulture, Loose, out t) && t.Date == DateTime.MinValue ? (int)t.TimeOfDay.TotalMinutes : null);
 	}
 
 	private void ShowZones()
 	{
 		DateTime utc = Now.ToUniversalTime();
 		string typed = Value.Trim();
-		int? at = WorkWords.Task("x " + (Regex.IsMatch(typed, "^\\d{1,2}$") ? typed + ":00" : typed), Now).At;
+		int? at = typed.Length == 0 ? null : TimeOf(typed, Now);
+		bool known = typed.Length == 0 || at != null;   // (what is no time has no answer either: not the time that is now)
 		DateTime moment = Moment(utc, FromCity, at), from = InZone(moment, FromCity), to = InZone(moment, ToCity);
 		(_unit1!.Text, _unit2!.Text) = (Size == "S" ? Few(FromCity) : FromCity, Size == "S" ? Few(ToCity) : ToCity);
 		_press1!.ToolTip = FromCity + ". Click for another city";
@@ -207,12 +265,13 @@ internal sealed class ConvertView : WorkView
 			_field!.Pretend(Value);
 		}
 		_field!.Hint = Sample ? Value : WorkWords.Clock((int)InZone(utc, FromCity).TimeOfDay.TotalMinutes);
-		_result!.Text = WorkWords.Clock((int)to.TimeOfDay.TotalMinutes);
+		_result!.Text = known ? WorkWords.Clock((int)to.TimeOfDay.TotalMinutes) : "\u2013";
+		_plain = known ? _result.Text : null;
 		Fit();
-		string day = to.Date > from.Date ? "next day" : to.Date < from.Date ? "day before" : "";
+		string day = !known ? "not a time" : to.Date > from.Date ? "next day" : to.Date < from.Date ? "day before" : "";
 		_day!.Text = Size == "S" ? "" : day;
 		Aside(Size == "S" ? "" : WorldView.Apart(from, to).Replace("Tomorrow, ", "").Replace("Yesterday, ", ""));
-		AutomationProperties.SetName(_copy!, _result.Text + " in " + ToCity + (day.Length > 0 ? ", the " + day : ""));
+		AutomationProperties.SetName(_copy!, !known ? "No result, this is not a time" : _result.Text + " in " + ToCity + (day.Length > 0 ? ", the " + day : ""));
 		List?.Set(WorldView.Cities.Select(c => c.City).Where(c => c != FromCity && c != ToCity).OrderBy(c => InZone(moment, c)).Select(c => new WorkLine(c, "", 27.0, () =>
 		{
 			WorkRow r = Entry(c, 27.0, null, c, end: " ");
@@ -224,7 +283,7 @@ internal sealed class ConvertView : WorkView
 		}, r =>
 		{
 			DateTime t = InZone(moment, c);
-			r.End!.Text = (t.Date > from.Date ? "+1  " : t.Date < from.Date ? "\u22121  " : "") + WorkWords.Clock((int)t.TimeOfDay.TotalMinutes);
+			r.End!.Text = !known ? "\u2013" : (t.Date > from.Date ? "+1  " : t.Date < from.Date ? "\u22121  " : "") + WorkWords.Clock((int)t.TimeOfDay.TotalMinutes);
 			r.End.Visibility = Visibility.Visible;
 		})));
 	}
@@ -247,6 +306,8 @@ internal sealed class ConvertView : WorkView
 
 	private void Unit(string key, CalcUnit u)
 	{
+		Taken();
+		Item.Set["kind"] = u.Kind.Id;   // (what was typed may have brought another kind since this unit was offered)
 		// (the same unit on both sides says nothing: they change places)
 		if (key == "to" && u == From)
 		{
@@ -268,6 +329,7 @@ internal sealed class ConvertView : WorkView
 			Put("zto", a);
 			return;
 		}
+		Taken();
 		(CalcUnit from, CalcUnit to) = (From, To_);
 		Item.Set["from"] = to.Id;
 		Put("to", from.Id);
@@ -275,6 +337,7 @@ internal sealed class ConvertView : WorkView
 
 	private void Into(string kind)
 	{
+		Taken();
 		Item.Set.Remove("from");
 		Item.Set.Remove("to");
 		if ((kind == "zones") != Zones && _field?.Box != null)
@@ -326,51 +389,70 @@ internal sealed class ConvertView : WorkView
 		m.Items.Add(TaskbarContextMenu.Leaf("Copy the result", 0xE8C8, Copy));
 	}
 
-	private static readonly Regex Tail = new Regex(@"(?<=[\d)%!])\s*(\p{L}|[°µ$€/²³])[\p{L}°/²³\d .]*$", RegexOptions.CultureInvariant);
+	// The unit behind a number. (Not the power of ten of "1.5e3 m", and not the "/2" of "1/2 cup": that is the number.)
+	private static readonly Regex Tail = new Regex(@"(?<=[\d)%!])\s*(?![eE][+\-]?\d)(\p{L}|[°µ$€²³])[\p{L}°/²³\d .]*$", RegexOptions.CultureInvariant),
+		Both = new Regex(@"^(?:(?<from>.+?)\s+)?(?:in|to|as|σε)\s+(?<to>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+		Begun = new Regex(@"\s+(?:i|in|t|to|a|as|σ|σε)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);   // ("5 km in" on the way to "5 km in mi")
 
-	// "5 km", "5 km in miles": the units that were written with it are taken over.
-	private void Enter(string text)
+	// "5 km", "5 km in miles": the units that were written with it are the chosen ones from now on, and the number stands alone.
+	private bool Taken()
 	{
-		if (Sample || Zones || Tail.Match(text) is not { Success: true } m)
+		if (Sample || Zones || _field?.Box == null || Typed() is not { Known: true } asked || asked.Number == Value.Trim())
 		{
-			Changed?.Invoke();
-			return;
+			return false;
 		}
-		string[] parts = Regex.Split(m.Value.Trim(), @"\s+(?:in|to|as|σε)\s+", RegexOptions.IgnoreCase);
-		CalcUnit? from = Find(parts[0], Kind);
-		if (from == null)
-		{
-			return;
-		}
-		CalcUnit? to = parts.Length > 1 ? Find(parts[1], from.Kind, only: true) : null;
-		CalcKindOf was = Kind;
-		CalcUnit before = To_;
-		_field!.Text = Tail.Replace(text, "");
-		(Item.Set["kind"], Item.Set["from"]) = (from.Kind.Id, from.Id);
-		CalcUnit then = to ?? (from.Kind == was && before != from ? before : from.Kind.To != from ? from.Kind.To : from.Kind.From);
-		Put("to", then.Id);
-		_field.Box!.SelectAll();
+		(Item.Set["kind"], Item.Set["from"], Item.Set["to"]) = (asked.From.Kind.Id, asked.From.Id, asked.To.Id);
+		_field.Text = asked.Number.TrimEnd();
+		return true;
 	}
 
-	// A unit by its sign or its name; one of the kind that is shown goes first.
-	internal static CalcUnit? Find(string word, CalcKindOf first, bool only = false)
+	private void Enter(string text)
 	{
-		word = word.Trim();
-		IEnumerable<CalcUnit> all = only ? first.Units : first.Units.Concat(CalcKindOf.All.Where(k => k != first).SelectMany(k => k.Units));
-		return all.FirstOrDefault(u => u.Sign == word) ?? all.FirstOrDefault(u => u.Sign.Equals(word, StringComparison.OrdinalIgnoreCase)) ?? all.FirstOrDefault(u => u.Name.Equals(word, StringComparison.OrdinalIgnoreCase) || u.Name.Equals(word + "s", StringComparison.OrdinalIgnoreCase))
-			?? (word.Length > 2 ? all.Where(u => u.Matches(word)).OrderBy(u => u.Rank(word)).FirstOrDefault(u => u.Rank(word) <= 3) : null);
+		bool taken = Taken();
+		Changed?.Invoke();
+		if (taken)
+		{
+			_field!.Box!.SelectAll();
+		}
+	}
+
+	// "20°", "20 degrees": of which kind is not said. "20 ° C", "72 deg F": the mark and its letter, a little apart.
+	private static readonly Regex Degrees = new Regex(@"^(?:\u00B0|deg(?:rees?)?\.?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), Apart = new Regex(@"^(?:\u00B0|deg\.?)\s+(?=\p{L}$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+	// A unit by its sign, its name or another name of it. Everything the kind of the chosen one has goes before all others: "20 c" is twenty
+	// degrees on the card for temperatures, and not twenty times the speed of light.
+	internal static CalcUnit? Find(string word, CalcUnit chosen, bool only = false)
+	{
+		word = word.Trim().Replace('\u03BC', '\u00B5').Replace('\u00BA', '\u00B0').Replace("metre", "meter", StringComparison.OrdinalIgnoreCase).Replace("litre", "liter", StringComparison.OrdinalIgnoreCase);
+		word = Apart.Replace(word, "\u00B0");
+		if (word.Length == 0)
+		{
+			return null;
+		}
+		CalcUnit[] first = chosen.Kind.Units;
+		if (Degrees.IsMatch(word) && first.FirstOrDefault(Marked) is CalcUnit usual)
+		{
+			return Marked(chosen) ? chosen : usual;
+		}
+		CalcUnit[] others = only ? Array.Empty<CalcUnit>() : CalcKindOf.All.Where(k => k != chosen.Kind).SelectMany(k => k.Units).ToArray();
+		return Among(first) ?? Among(others) ?? (word.Length > 2 ? first.Concat(others).Where(u => u.Matches(word)).OrderBy(u => u.Rank(word)).FirstOrDefault(u => u.Rank(word) <= 3) : null);
+
+		// (a name goes before another name: on the card for data "gigabytes" are those of 1000)
+		CalcUnit? Among(CalcUnit[] all) => all.FirstOrDefault(u => u.Sign == word) ?? all.FirstOrDefault(u => Letter(u) == word) ?? all.FirstOrDefault(u => Same(u.Sign, word) || Same(Letter(u), word))
+			?? all.FirstOrDefault(u => u.Named(word)) ?? all.FirstOrDefault(u => u.Begins(word)) ?? all.FirstOrDefault(u => u.Called(word));
+
+		static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
+
+		static string Letter(CalcUnit u) => u.Sign.TrimStart('\u00B0');
+
+		static bool Marked(CalcUnit u) => u.Sign.Length > 1 && u.Sign[0] == '\u00B0';   // (a temperature in degrees)
 	}
 
 	private void Copy()
 	{
-		if (Sample || _result == null)
+		if (!Sample && _result != null && _plain != null)
 		{
-			return;
-		}
-		string? text = Zones ? _result.Text : Number() is CalcNumber n ? WorkSums.Plain(CalcUnit.From(n, From, To_)) : null;
-		if (text != null)
-		{
-			FileShell.CopyText(text);
+			FileShell.CopyText(_plain);
 			Copied(_result, Show);
 		}
 	}
@@ -565,7 +647,8 @@ internal sealed class RestView : WorkView
 
 	internal override bool Titled => true;
 
-	internal override bool OnlyWhenSeen => true;
+	// A rest that begins or ends is shown also under a window: the card itself has to come forward then, and to go back.
+	internal override bool OnlyWhenSeen => !_front && (Sample || Book.RestFrom == 0L || Book.RestStay);
 
 	internal override bool Forward => _front;
 
@@ -674,7 +757,7 @@ internal sealed class RestView : WorkView
 		}
 	}
 
-	// Once a minute while it can be seen; each second only during the rest itself.
+	// Once a minute while it can be seen; each second only during the rest itself, and not under a game, a film or another window.
 	protected override long Later(long now)
 	{
 		if (Sample || Book.RestOff || Book.RestAt == 0L)
@@ -682,6 +765,11 @@ internal sealed class RestView : WorkView
 			return long.MaxValue;
 		}
 		long utc = WorkDesk.Utc.Ticks;
+		if (Book.RestFrom > 0L && Owner?.Seen() == false)
+		{
+			Owner.Late = true;   // (it goes on as soon as it is seen again)
+			return now + Math.Max(50L, (Book.RestAt - utc) / 10000L + 20L);
+		}
 		return Book.RestFrom > 0L ? now + 1000L - (utc - Book.RestFrom) / 10000L % 1000L + 10L : now + Math.Max(50L, (Book.RestAt - utc) / 10000L % 60000L + 20L);
 	}
 

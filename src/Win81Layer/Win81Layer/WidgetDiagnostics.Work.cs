@@ -27,8 +27,10 @@ internal static partial class WorkDiagnostics
 	{
 		Words(check);
 		Store(check);
+		Kept(check);
 		Cards(outDir, save, check);
 		More(picture, check);
+		Again(outDir, save, check);
 		States(outDir, scene, picture, save, overflow, check);
 	}
 

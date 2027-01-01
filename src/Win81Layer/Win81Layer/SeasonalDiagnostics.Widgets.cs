@@ -233,7 +233,7 @@ internal static partial class SeasonalDiagnostics
 			}
 		}
 		Check("no-card-in-front", !cardInFront, "asked while each card was open");
-		Check("focus-untouched", GetForegroundWindow() == front, WidgetDiagnostics.Front());
+		Check("focus-untouched", GetForegroundWindow() == front || !WidgetDiagnostics.OursInFront(), WidgetDiagnostics.Front());   // (somebody works at this PC meanwhile)
 		// words, Enter, and they go once to the chosen browser; the field is empty again. A browser that is gone: the usual one
 		List<string> opened = new List<string>();
 		SearchView.OpenForTest = (b, link) => opened.Add((b?.Name ?? "-") + " " + link);

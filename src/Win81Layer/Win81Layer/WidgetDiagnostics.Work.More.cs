@@ -44,8 +44,8 @@ internal static partial class WorkDiagnostics
 			day.QaDrag("p", 690, 2000, false);
 			check("work-plan-dragged", moved == "690-750" && longer == "690-795" && p.To == 1440 && p.To - p.From == 105, moved + " " + longer + " " + p.From + "-" + p.To);
 			w.Leave(false);
-			string Said((string Name, int? From, int? To) x) => x.Name + "|" + x.From + "|" + x.To;
-			string blocks = string.Join(" ", new[] { "Report 9-11", "Lunch 13:00", "gym 18:00 1h 30m", "call at 9:30 20 min", "Write" }.Select(x => Said(WorkWords.Block(x))));
+			string Said(WorkWords.Slot x) => x.Name + "|" + x.From + "|" + x.To;
+			string blocks = string.Join(" ", new[] { "Report 9-11", "Lunch 13:00", "gym 18:00 1h 30m", "call at 9:30 20 min", "Write" }.Select(x => Said(WorkWords.Block(x, now.Date))));
 			int free = PlanView.Free(new List<(int, int)> { (600, 660), (660, 700), (800, 900) }, 610);
 			check("work-plan-words", blocks == "Report|540|660 Lunch|780| Gym|1080|1170 Call|570|590 Write||" && free >= 700 && free < 800, blocks + " free " + free);
 

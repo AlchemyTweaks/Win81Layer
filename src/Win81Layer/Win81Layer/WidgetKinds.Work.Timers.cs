@@ -52,7 +52,7 @@ internal sealed class TimersView : WorkView
 		_meant = Even(new TextBlock { FontFamily = Tone.Words, FontSize = Tone.Small, Foreground = Tone.Tiles && !Tone.Contrast ? WidgetTone.B(Tone.Body) : Tone.Accent, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0.0, 0.0, 10.0, 1.0) });
 		_field = Field(30.0, "10 tea", 0xE710, Add, _meant);
 		_field.ToolTip = "Write how long and what for, then Enter: \u201C10 tea\u201D, \u201C1h 20m report\u201D, \u201Ccall at 11:00\u201D";
-		_field.Typed = text => _meant.Text = WorkWords.Timer(text, Now) is { } t ? WorkWords.Left(t.Seconds) : "";
+		_field.Typed = text => _meant.Text = Meant(text, Now);
 		_which = new WorkSwitch(Tone, "Show", new[] { "Timers", "Stopwatch" }, Watches ? 1 : 0, i => Turn(i == 1));
 		// (the place of the field is kept while the stopwatch is shown: the switch does not move)
 		DockPanel foot = new DockPanel { Height = 30.0, Margin = new Thickness(0.0, 6.0, 0.0, 0.0), Children = { To(Put(_which, 8.0), Dock.Right), _field } };
@@ -273,12 +273,15 @@ internal sealed class TimersView : WorkView
 
 	// ----- what the user does
 
+	// What is understood while it is typed. An hour of the clock is shown as one: 11:00 alone would be eleven minutes.
+	internal static string Meant(string text, DateTime now) => WorkWords.Counted(text, now) is not { } t ? "" : t.End is DateTime end ? "until " + end.ToLocalTime().ToString("t", CultureInfo.CurrentCulture) : WorkWords.Left(t.Seconds);
+
 	private void Add(string text)
 	{
-		if (WorkWords.Timer(text, Now) is { } t)
+		if (WorkWords.Counted(text, Now) is { } t)
 		{
 			_field!.Text = "";
-			Begin(t.Seconds, t.Name);
+			Begin(t.Seconds, t.Name, t.End);
 		}
 		else
 		{
@@ -286,9 +289,9 @@ internal sealed class TimersView : WorkView
 		}
 	}
 
-	private void Begin(int seconds, string name)
+	private void Begin(int seconds, string name, DateTime? end = null)
 	{
-		WorkTimer t = new WorkTimer { Name = name, Length = seconds, Until = UtcNow.Ticks + seconds * 10000000L };
+		WorkTimer t = new WorkTimer { Name = name, Length = seconds, Until = end?.Ticks ?? UtcNow.Ticks + seconds * 10000000L, Fixed = end != null };
 		Do(b => b.Timers.Add(t));
 		List?.Show(t.Id);
 	}
@@ -311,7 +314,7 @@ internal sealed class TimersView : WorkView
 		}
 		else if (t.Until > 0L)
 		{
-			(t.Left, t.Until) = (Math.Max(1, LeftOf(t, utc)), 0L);
+			(t.Left, t.Until, t.Fixed) = (Math.Max(1, LeftOf(t, utc)), 0L, false);
 		}
 		else
 		{
@@ -320,7 +323,41 @@ internal sealed class TimersView : WorkView
 	});
 
 	// From the start: it goes on running if it ran.
-	private void Back(string id) => With(id, t => (t.Until, t.Left, t.Ended) = (t.Until > 0L || t.Ended > 0L ? UtcNow.Ticks + t.Length * 10000000L : 0L, 0, 0L));
+	private void Back(string id) => With(id, t => (t.Until, t.Left, t.Ended, t.Fixed) = (t.Until > 0L || t.Ended > 0L ? UtcNow.Ticks + t.Length * 10000000L : 0L, 0, 0L, false));
+
+	// A timer as it would be typed.
+	internal static string Written(WorkTimer t) => WorkWords.Length(t.Length) + (t.Name == WorkWords.Length(t.Length) ? "" : " " + t.Name);
+
+	// A timer was written anew. Its length is offered without the seconds of a long one, so it is compared with what was offered: only
+	// another one begins anew, a new name leaves the timer alone.
+	internal static void Rewrite(WorkTimer t, string text, DateTime now)
+	{
+		string length = WorkWords.Length(t.Length);
+		text = text.Trim();
+		if (text == length || text.StartsWith(length + " ", StringComparison.Ordinal))
+		{
+			string name = text.Substring(length.Length).Trim(' ', ',', ':', '-');
+			if (!WorkWords.IsLong(name) || (t.Name != length && WorkWords.IsLong(t.Name)))   // ("4 h 35 min 30 s call" is another length)
+			{
+				t.Name = name.Length > 0 ? WorkWords.Cap(name) : length;
+				return;
+			}
+		}
+		if (WorkWords.Counted(text, now) is not { } n)
+		{
+			t.Name = text;
+			return;
+		}
+		t.Name = n.Name;
+		if (n.End is DateTime end)
+		{
+			(t.Length, t.Left, t.Ended, t.Until, t.Fixed) = (n.Seconds, 0, 0L, end.Ticks, true);   // (an hour of the clock: it waits for that, whatever it did)
+		}
+		else if (n.Seconds != t.Length && n.Seconds != WorkWords.Counted(length, now)?.Seconds)
+		{
+			(t.Length, t.Left, t.Ended, t.Until, t.Fixed) = (n.Seconds, 0, 0L, t.Until > 0L ? now.ToUniversalTime().Ticks + n.Seconds * 10000000L : 0L, false);
+		}
+	}
 
 	private void Remove(string id)
 	{
@@ -365,25 +402,13 @@ internal sealed class TimersView : WorkView
 		m.Items.Add(TaskbarContextMenu.Leaf("From the start", 0xE72C, delegate { Back(id); }));
 		if (t.Until > 0L || t.Ended > 0L)
 		{
-			m.Items.Add(TaskbarContextMenu.Leaf("One minute more", 0xE710, delegate { With(id, x => (x.Until, x.Ended) = ((x.Until > 0L ? x.Until : UtcNow.Ticks) + 600000000L, 0L)); }));
+			m.Items.Add(TaskbarContextMenu.Leaf("One minute more", 0xE710, delegate { With(id, x => (x.Until, x.Ended, x.Fixed) = ((x.Until > 0L ? x.Until : UtcNow.Ticks) + 600000000L, 0L, x.Fixed && x.Until > 0L)); }));
 		}
 		if (row != null)
 		{
 			m.Items.Add(TaskbarContextMenu.Leaf("Change\u2026", 0xE70F, delegate
 			{
-				Edit(row, WorkWords.Length(t.Length) + (t.Name == WorkWords.Length(t.Length) ? "" : " " + t.Name), text =>
-				{
-					(int Seconds, string Name)? now = WorkWords.Timer(text, Now);
-					With(id, x =>
-					{
-						x.Name = now?.Name ?? text;
-						if (now is { } n && n.Seconds != x.Length)
-						{
-							(x.Length, x.Left, x.Ended) = (n.Seconds, 0, 0L);
-							x.Until = x.Until > 0L ? UtcNow.Ticks + n.Seconds * 10000000L : 0L;
-						}
-					});
-				});
+				Edit(row, Written(t), text => With(id, x => Rewrite(x, text, Now)));
 			}));
 		}
 		m.Items.Add(TaskbarContextMenu.Leaf("Delete", 0xE74D, delegate { Remove(id); }));
@@ -401,10 +426,10 @@ internal sealed class TimersView : WorkView
 			List<object> some = new[] { 5, 10, 15, 25, 60 }.Select(n => (object)TaskbarContextMenu.Leaf(n + " minutes", delegate { Turn(false); Begin(n * 60, n + " min"); })).ToList();
 			some.Add(TaskbarContextMenu.Leaf("Another\u2026", delegate
 			{
-				if (TextPrompt.Show("How long and what for: \u201C10 tea\u201D", "", "New timer") is string typed && WorkWords.Timer(typed, Now) is { } n)
+				if (TextPrompt.Show("How long and what for: \u201C10 tea\u201D", "", "New timer") is string typed && WorkWords.Counted(typed, Now) is { } n)
 				{
 					Turn(false);
-					Begin(n.Seconds, n.Name);
+					Begin(n.Seconds, n.Name, n.End);
 				}
 			}));
 			m.Items.Add(TaskbarContextMenu.Sub("New timer", 0xE710, some.ToArray()));

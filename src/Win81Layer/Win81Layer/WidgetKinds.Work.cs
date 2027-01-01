@@ -191,7 +191,7 @@ internal sealed class TasksView : WorkView
 		WorkTick tick = new WorkTick(Tone, t.Done > 0L, "Done: " + t.Text, on => Tick(id, on), 22.0, Size == "L" ? 17.0 : 16.0) { Margin = new Thickness(-3.0, 0.0, 0.0, 0.0), ToolTip = "Done" };
 		WorkRow r = Entry(id, RowHigh, tick, t.Text, end: " ");
 		r.Mark!.Margin = new Thickness(-3.0, 0.0, 6.0, 0.0);
-		r.Click = delegate { if (Find(id) is WorkTask now) { Edit(r, Written(now), text => Rewrite(id, text)); } };
+		r.Click = delegate { if (Find(id) is WorkTask now) { Edit(r, Written(now, Now), text => Rewrite(id, text)); } };
 		r.Tools = Size == "S" ? new (int, string, Action)[] { (0xE711, "Delete", delegate { Remove(id); }) } : new (int, string, Action)[] { (0xE787, "Another day", delegate { AskDay(id); }), (0xE711, "Delete", delegate { Remove(id); }) };
 		r.Moves = true;
 		return r;
@@ -259,20 +259,70 @@ internal sealed class TasksView : WorkView
 	});
 
 	// A task as it would be typed.
-	private static string Written(WorkTask t) => t.Text + (WorkDesk.Day(t.Day) is DateTime d && WorkWords.Time(t.At) is int m ? " " + d.ToString("d/M", CultureInfo.InvariantCulture) + " " + WorkWords.TimeKey(m) : "");
+	internal static string Written(WorkTask t, DateTime now) => t.Text + When(t, now);
+
+	private static string When(WorkTask t, DateTime now) => WorkDesk.Day(t.Day) is DateTime d && WorkWords.Time(t.At) is int m ? " " + WorkWords.Date(d, now.Date) + " " + WorkWords.TimeKey(m) : "";
 
 	private void Rewrite(string id, string text) => Do(b =>
 	{
 		if (Find(id) is WorkTask t)
 		{
-			WorkWords.Due d = WorkWords.Task(text, Now);
-			t.Text = d.Text;
-			if (d.Day is DateTime day)
-			{
-				SetDay(t, WorkDesk.Key(day), d.At is int m ? WorkWords.TimeKey(m) : null);
-			}
+			Rewrite(t, text, Now);
 		}
 	});
+
+	// A task was written anew. What was not typed stays: the day and the time while they stand there as they were offered, and the day
+	// when only a time was added.
+	internal static void Rewrite(WorkTask t, string text, DateTime now)
+	{
+		text = text.Trim();
+		string when = When(t, now);
+		string line = " " + text + " ";
+		int at = when.Length > 0 ? line.LastIndexOf(when + " ", StringComparison.Ordinal) : -1;
+		if (at >= 0)
+		{
+			string words = (line.Substring(0, at).Trim() + " " + line.Substring(at + when.Length).Trim()).Trim();
+			t.Text = words.Length > 0 ? words : t.Text;
+			return;
+		}
+		WorkWords.Due d = WorkWords.Task(text, now), was = WorkWords.Task(t.Text, now);
+		if (when.Length == 0 && was.Day != null && was.Day == d.Day && was.At == d.At)
+		{
+			t.Text = text;   // the day in it was a word of the task before
+			return;
+		}
+		if (was.Day == null && d.Ahead.Length > 0 && WorkDesk.Day(t.Day) is DateTime has && has >= now.Date && (t.Text + " ").StartsWith(d.Ahead, StringComparison.OrdinalIgnoreCase))
+		{
+			d = d with { Text = d.Whole, Assumed = true };   // ("Friday dinner" of another day became "Friday at 6 dinner": only the hour was typed)
+		}
+		t.Text = d.Text;
+		SetWhen(t, d, false, now);
+	}
+
+	// What was typed for the day of a task. A time alone leaves the day it has, if that is not over; a day alone leaves the time (keep).
+	private static void SetWhen(WorkTask t, WorkWords.Due d, bool keep, DateTime now)
+	{
+		if (d.Day is not DateTime day)
+		{
+			return;
+		}
+		if (d.Assumed && WorkDesk.Day(t.Day) is DateTime has && has >= now.Date)
+		{
+			day = has;
+		}
+		SetDay(t, WorkDesk.Key(day), d.At is int m ? WorkWords.TimeKey(m) : keep ? t.At : null);
+	}
+
+	// The answer to "Another day or a time".
+	internal static bool Answer(WorkTask t, string typed, DateTime now)
+	{
+		if (WorkWords.Task("x " + typed, now) is not { Day: not null, Text: "x" } d)
+		{
+			return false;
+		}
+		SetWhen(t, d, true, now);
+		return true;
+	}
 
 	private static void SetDay(WorkTask t, string? day, string? at)
 	{
@@ -307,9 +357,9 @@ internal sealed class TasksView : WorkView
 		yield return TaskbarContextMenu.Leaf("Another day or a time\u2026", 0xE787, delegate
 		{
 			string? typed = TextPrompt.Show("For example: friday, 24/12, in 3 days, tomorrow 18:00", "", "When");
-			if (typed != null && WorkWords.Task("x " + typed, Now) is { Day: DateTime day } d && d.Text == "x")
+			if (typed != null && WorkWords.Task("x " + typed, Now) is { Day: not null, Text: "x" })
 			{
-				Do(b => { if (Find(id) is WorkTask t) { SetDay(t, WorkDesk.Key(day), d.At is int m ? WorkWords.TimeKey(m) : null); } });
+				Do(b => { if (Find(id) is WorkTask t) { Answer(t, typed, Now); } });
 			}
 		});
 	}

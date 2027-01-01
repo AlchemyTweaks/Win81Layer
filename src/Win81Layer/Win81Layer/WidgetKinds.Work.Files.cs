@@ -29,7 +29,7 @@ internal sealed class ClipboardView : WorkView
 {
 	internal sealed record Kept(string Id, string Text, ImageSource? Picture, object? From);
 
-	private enum State { Asking, Off, Denied, Here }
+	internal enum State { Asking, Off, Denied, Here }
 
 	private State _state = State.Asking;
 
@@ -155,11 +155,7 @@ internal sealed class ClipboardView : WorkView
 				{
 					return;
 				}
-				(_state, _kept) = (state, kept);
-				if (Owner != null && Owner.Seen())
-				{
-					Show();
-				}
+				Came(state, kept);
 				if (_again)
 				{
 					_again = false;
@@ -167,6 +163,25 @@ internal sealed class ClipboardView : WorkView
 				}
 			});
 		});
+	}
+
+	// Windows' answer. Under a window it is only kept; the card then knows that it has something new to show once it is seen again. (What was
+	// taken off the list must not stand there any longer than that.)
+	internal void Came(State state, List<Kept> kept)
+	{
+		(_state, _kept) = (state, kept);
+		if (Owner == null)
+		{
+			return;
+		}
+		if (Owner.Seen())
+		{
+			Show();
+		}
+		else
+		{
+			Owner.Late = true;
+		}
 	}
 
 	// Only the beginning of a text is taken, and a picture as small as it is shown.
@@ -412,6 +427,27 @@ internal sealed class WorkPictures
 {
 	private readonly Dictionary<string, ImageSource?> _had = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 
+	// (the tests put their own in place of these)
+	internal static Func<string, FileAttributes> Is = File.GetAttributes;
+
+	internal static Func<string, int, ImageSource?> Photo = FilePictures.Photo, Icon = AppInventory.LoadShellIcon;
+
+	// The picture that was made while the file was away is not the one it has now.
+	internal void Forget(string path) => _had.Remove(path);
+
+	// A file that is in the cloud only is never looked into: that would bring it down. Its icon is asked for by its name alone, and a program,
+	// whose icon is in the file itself, gets a plain sheet.
+	internal static (ImageSource? Picture, bool Sheet) Make(string path, int px)
+	{
+		FileAttributes a = Is(path);
+		bool away = (a & FilePictures.Away) != 0;
+		if (away && Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".scr" or ".dll" or ".cpl" or ".ico")
+		{
+			return (null, true);
+		}
+		return ((away || (a & FileAttributes.Directory) != 0 ? null : Photo(path, px)) ?? Icon(path, px), false);
+	}
+
 	internal void Later(string path, Image into, int px)
 	{
 		if (_had.TryGetValue(path, out ImageSource? had))
@@ -423,9 +459,10 @@ internal sealed class WorkPictures
 		Task.Run(delegate
 		{
 			ImageSource? s = null;
+			bool sheet = false;
 			try
 			{
-				s = (File.Exists(path) ? FilePictures.Photo(path, px) : null) ?? AppInventory.LoadShellIcon(path, px);
+				(s, sheet) = Make(path, px);
 			}
 			catch (Exception ex) when (ex is not OutOfMemoryException)
 			{
@@ -436,8 +473,115 @@ internal sealed class WorkPictures
 			}
 			ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 			{
-				_had[path] = s;
-				into.Source = s;
+				_had[path] = into.Source = sheet ? FilePictures.Paper(Path.GetExtension(path), px) : s;
+			});
+		});
+	}
+}
+
+// What is at the end of a path. Shut: the place answers, but does not let us in (no sign-in yet, or no right to read there).
+internal enum WorkReach { Here, Shut, Gone }
+
+// Opens what a line of a card stands for. What is on another PC is asked for first, on a thread of its own: when that PC is off, Windows waits
+// half a minute for it, and the two workers that start every program of this shell must not wait with it. Until it has answered, more clicks
+// on the same line do nothing.
+internal static class WorkOpen
+{
+	private static readonly HashSet<string> Asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	// (the tests put their own in place of these)
+	internal static Func<string, bool> Far = Away;
+
+	internal static Func<string, WorkReach> There = Ask;
+
+	internal static Action<string> Start = FileShell.Open, Sign = ByWindows;
+
+	internal static WorkReach Ask(string path)
+	{
+		try
+		{
+			File.GetAttributes(path);
+			return WorkReach.Here;
+		}
+		catch (Exception ex) when (ex is not OutOfMemoryException)
+		{
+			return Of(ex);
+		}
+	}
+
+	// Gone is only what Windows says is not there, or not to be reached: the file, the folder, the drive, the PC or the network. Any other
+	// answer comes from a place that is there.
+	internal static WorkReach Of(Exception ex) => ex is ArgumentException or NotSupportedException || (ex.HResult & 0xFFFF0000L) == 0x80070000L
+		&& (ex.HResult & 0xFFFF) is 2 or 3 or 15 or 20 or 21 or 51 or 53 or 55 or 59 or 64 or 67 or 121 or 123 or 161 or 206 or 1167 or 1203 or 1222 or 1225 or 1231 or 1232 or 1233 or 1236 or 1460 ? WorkReach.Gone : WorkReach.Shut;
+
+	// Windows' own way in: it asks for the sign-in, or says why there is none. It waits for the answer, so it is not for one of the two workers.
+	private static void ByWindows(string path)
+	{
+		try
+		{
+			Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, ErrorDialog = true })?.Dispose();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("open " + path + ": " + ex.Message);
+		}
+	}
+
+	// (the folder it is in, with the file marked; Windows is asked there as well)
+	internal static readonly Action<string> Show = path => ShellLaunch.Run(delegate { FileShell.OpenLocation(path); });
+
+	// (a drive letter may stand for a folder of another PC)
+	private static bool Away(string path) => path.StartsWith("\\\\", StringComparison.Ordinal) || Path.GetPathRoot(path) is { Length: > 1 } root && new DriveInfo(root).DriveType == DriveType.Network;
+
+	// waits: it takes a while now. answered: and this came of it. Both only for what is far.
+	internal static void Open(string path, Action<string> how, Action waits, Action<WorkReach> answered)
+	{
+		if (!Asked.Add(path))
+		{
+			return;
+		}
+		Dispatcher ui = Dispatcher.CurrentDispatcher;
+		Task.Run(delegate
+		{
+			bool far = false;
+			try
+			{
+				far = Far(path);
+			}
+			catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+			{
+			}
+			if (!far)
+			{
+				how(path);
+				ui.BeginInvoke(DispatcherPriority.Normal, (Action)delegate { Asked.Remove(path); });
+				return;
+			}
+			ui.BeginInvoke(DispatcherPriority.Normal, waits);
+			FileShell.Work("open from a card", delegate
+			{
+				WorkReach at = WorkReach.Gone;
+				try
+				{
+					at = There(path);
+					if (at == WorkReach.Here)
+					{
+						how(path);
+					}
+					else if (at == WorkReach.Shut)
+					{
+						Sign(how == Show ? Path.GetDirectoryName(path) ?? path : path);
+						at = There(path);   // (signed in by now?)
+					}
+				}
+				finally
+				{
+					ui.BeginInvoke(DispatcherPriority.Normal, (Action)delegate
+					{
+						Asked.Remove(path);
+						answered(at);
+					});
+				}
 			});
 		});
 	}
@@ -480,7 +624,7 @@ internal sealed class ShelfView : WorkView
 {
 	private readonly WorkPictures _pictures = new WorkPictures();
 
-	private readonly Dictionary<string, bool> _there = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+	private readonly Dictionary<string, WorkReach> _at = new Dictionary<string, WorkReach>(StringComparer.OrdinalIgnoreCase);   // (not in it: here, as far as is known)
 
 	private FrameworkElement? _none;
 
@@ -519,58 +663,105 @@ internal sealed class ShelfView : WorkView
 		}) };
 		_none = Empty(0xE896, Size == "S" ? "Drop files here" : "Drop files or links here", Size == "L" ? "Drag them out again where you need them" : "");
 		_none.IsHitTestVisible = false;
-		return new Grid { Children = { Put(List, -6.0, 0.0, -6.0), _none } };
+		Grid whole = new Grid { Background = Win81Layer.Look.HitOnly, Children = { Put(List, -6.0, 0.0, -6.0), _none } };
+		whole.MouseEnter += delegate { Pointed(); };
+		return whole;
+	}
+
+	// (a drive that was away may be back, and a file may have gone since)
+	internal void Pointed()
+	{
+		if (Environment.TickCount64 - Looked > 30000L)
+		{
+			Look();
+		}
 	}
 
 	protected override void Fill()
 	{
+		Draw();
+		Look();
+	}
+
+	private void Draw()
+	{
 		List<string> all = Things;
 		_none!.Visibility = all.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 		Aside(all.Count > 1 ? all.Count.ToString(Local) : "");
-		List!.Set(all.Select(s => new WorkLine(s, _there.TryGetValue(s, out bool t) && !t ? "gone" : "", High, () => Line(s))));
-		Look(all);
+		List!.Set(all.Select(s => new WorkLine(s, _at.GetValueOrDefault(s) switch { WorkReach.Gone => "gone", WorkReach.Shut => "shut", _ => "" }, High, () => Line(s))));
 	}
 
-	// Is each file still where it was? Asked in the background: a drive that sleeps or is away takes its time.
-	private bool _looking;
+	// Is each file still where it was? Asked in the background, every drive and every other PC by itself: one that sleeps or is away takes its
+	// time, and must not hold up what is known of the others.
+	private readonly HashSet<string> _asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-	private void Look(List<string> all)
+	internal long Looked;
+
+	internal static Func<string, WorkReach> There = WorkOpen.Ask;   // (the tests put their own in its place)
+
+	private void Look()
 	{
-		string[] ask = all.Where(s => !IsLink(s)).ToArray();
-		if (Sample || _looking || ask.Length == 0)
+		if (Sample)
 		{
 			return;
 		}
-		_looking = true;
+		Looked = Environment.TickCount64;
 		Dispatcher ui = Dispatcher.CurrentDispatcher;
-		Task.Run(delegate
+		foreach (IGrouping<string, string> drive in Things.Where(s => !IsLink(s)).Distinct(StringComparer.OrdinalIgnoreCase).GroupBy(s => Path.GetPathRoot(s) ?? "", StringComparer.OrdinalIgnoreCase))
 		{
-			Dictionary<string, bool> now = ask.Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(s => s, s => File.Exists(s) || Directory.Exists(s), StringComparer.OrdinalIgnoreCase);
-			ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate
+			if (!_asked.Add(drive.Key))
 			{
-				bool other = now.Any(n => !_there.TryGetValue(n.Key, out bool had) ? !n.Value : had != n.Value);
-				foreach (KeyValuePair<string, bool> n in now)
+				continue;
+			}
+			// (only what is other than it was has to be told)
+			(string root, (string, WorkReach)[] ask) = (drive.Key, drive.Select(s => (s, _at.GetValueOrDefault(s))).ToArray());
+			Task.Run(delegate
+			{
+				bool dead = false;
+				foreach ((string s, WorkReach was) in ask)
 				{
-					_there[n.Key] = n.Value;
+					Stopwatch sw = Stopwatch.StartNew();
+					WorkReach at = dead ? WorkReach.Gone : There(s);
+					// (a PC that is off makes each question wait as long: after the first one only its root is asked)
+					dead = dead || at == WorkReach.Gone && sw.ElapsedMilliseconds > 3000L && root.Length > 0 && There(root) == WorkReach.Gone;
+					if (at != was)
+					{
+						ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate { Found(s, at); });
+					}
 				}
-				if (other)
-				{
-					Fill();
-				}
-				_looking = false;
+				ui.BeginInvoke(DispatcherPriority.Background, (Action)delegate { _asked.Remove(root); });
 			});
-		});
+		}
+	}
+
+	private void Found(string s, WorkReach at)
+	{
+		WorkReach was = _at.GetValueOrDefault(s);
+		_at[s] = at;
+		if (was == at)
+		{
+			return;
+		}
+		if (at == WorkReach.Here)
+		{
+			_pictures.Forget(s);
+		}
+		if (List != null)
+		{
+			Draw();
+		}
 	}
 
 	private WorkRow Line(string s)
 	{
-		bool link = IsLink(s), gone = _there.TryGetValue(s, out bool t) && !t;
+		WorkReach at = _at.GetValueOrDefault(s);
+		bool link = IsLink(s), gone = at == WorkReach.Gone, shut = at == WorkReach.Shut;
 		double side = Size == "L" ? 28.0 : 22.0;
 		WorkRow r = new WorkRow(Tone, s, High);
 		FrameworkElement mark;
-		if (link || gone)
+		if (link || gone || shut)
 		{
-			mark = new Grid { Children = { Put(Glyph(gone ? 0xE7BA : 0xE71B, 16.0, Tone.Ink2), down: VerticalAlignment.Center) } };
+			mark = new Grid { Children = { Put(Glyph(gone ? 0xE7BA : shut ? 0xE72E : 0xE71B, 16.0, Tone.Ink2), down: VerticalAlignment.Center) } };
 		}
 		else
 		{
@@ -588,7 +779,7 @@ internal sealed class ShelfView : WorkView
 		(mark.Width, mark.Height) = (side, side);
 		r.Title = Text(NameOf(s), Tone.Normal);
 		StackPanel two = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { r.Title } };
-		string where = gone ? "Not there any more" : link ? "Link" : NameOf(Path.GetDirectoryName(s) ?? "");
+		string where = gone ? "Not there any more" : shut ? "No access now" : link ? "Link" : NameOf(Path.GetDirectoryName(s) ?? "");
 		if (Size == "L" && where.Length > 0)
 		{
 			two.Children.Add(r.Under = Text(where, Tone.Small, Tone.Ink2));
@@ -599,7 +790,7 @@ internal sealed class ShelfView : WorkView
 		}
 		DockPanel inside = new DockPanel { Children = { To(Put(mark, 0.0, 0.0, 10.0), Dock.Left), two } };
 		// (the whole line can be taken and dragged out)
-		WorkPull pull = new WorkPull(delegate { Open(s); }, delegate { Pull(r, new[] { s }); }) { ToolTip = link || gone ? null : s };
+		WorkPull pull = new WorkPull(delegate { Open(s); }, delegate { Pull(r, new[] { s }); }) { ToolTip = link || gone ? null : shut ? "Open it: Windows may ask you to sign in" : s };
 		AutomationProperties.SetName(pull, NameOf(s));
 		r.Middle.VerticalAlignment = VerticalAlignment.Stretch;
 		r.Middle.Children.Add(inside);
@@ -611,7 +802,7 @@ internal sealed class ShelfView : WorkView
 		return r;
 	}
 
-	private void Open(string s)
+	private void Open(string s, Action<string>? how = null)
 	{
 		if (Sample)
 		{
@@ -623,24 +814,39 @@ internal sealed class ShelfView : WorkView
 		}
 		else
 		{
-			FileShell.Open(s);
+			WorkOpen.Open(s, how ?? WorkOpen.Start, delegate { Wait(true); }, at =>
+			{
+				Wait(false);
+				Found(s, at);
+			});
+		}
+
+		void Wait(bool on)
+		{
+			if (List?.Find(s) is WorkRow r)
+			{
+				r.Middle.Opacity = on ? 0.5 : 1.0;
+			}
 		}
 	}
 
 	private void Off(string s) => Delete(Book.Shelf, x => x == s, NameOf(s));
 
+	internal static Func<DependencyObject, object, DragDropEffects, DragDropEffects> Drag = DragDrop.DoDragDrop;   // (the tests put their own in its place)
+
 	// Out of the card: copied or linked where they are dropped, never moved away from their place.
-	private void Pull(UIElement from, string[] what)
+	internal void Pull(UIElement from, string[] what)
 	{
 		if (Sample || what.Length == 0)
 		{
 			return;
 		}
 		DragDropEffects done = DragDropEffects.None;
+		_back = false;   // (what was put down here before does not count, only where this one is dropped)
 		try
 		{
 			from.Opacity = 0.5;
-			done = DragDrop.DoDragDrop(from, Pack(what), DragDropEffects.Copy | DragDropEffects.Link);
+			done = Drag(from, Pack(what), DragDropEffects.Copy | DragDropEffects.Link);
 		}
 		catch (Exception ex)
 		{
@@ -654,10 +860,9 @@ internal sealed class ShelfView : WorkView
 		{
 			Delete(Book.Shelf, x => what.Contains(x), what.Length == 1 ? NameOf(what[0]) : what.Length + " things");
 		}
-		_back = false;
 	}
 
-	private bool _back;
+	private static bool _back;   // (of all shelf cards: they show the same shelf)
 
 	internal static DataObject Pack(string[] what)
 	{
@@ -706,7 +911,7 @@ internal sealed class ShelfView : WorkView
 		m.Items.Add(TaskbarContextMenu.Leaf("Open", 0xE8E5, delegate { Open(s); }));
 		if (!IsLink(s))
 		{
-			m.Items.Add(TaskbarContextMenu.Leaf("Show in its folder", 0xED25, delegate { ShellLaunch.Run(delegate { FileShell.OpenLocation(s); }); }));
+			m.Items.Add(TaskbarContextMenu.Leaf("Show in its folder", 0xED25, delegate { Open(s, WorkOpen.Show); }));
 		}
 		m.Items.Add(TaskbarContextMenu.Leaf(IsLink(s) ? "Copy the link" : "Copy its path", 0xE8C8, delegate { FileShell.CopyText(s); }));
 		m.Items.Add(TaskbarContextMenu.Leaf("Take it off the shelf", 0xE711, delegate { Off(s); }));
@@ -735,7 +940,7 @@ internal sealed class ShelfView : WorkView
 
 internal sealed class FoldersView : WorkView
 {
-	internal sealed record Newest(string? File, DateTime When, bool There);
+	internal sealed record Newest(string? File, DateTime When, bool There, bool Shut = false);
 
 	private static readonly Dictionary<string, Newest> Known = new Dictionary<string, Newest>(StringComparer.OrdinalIgnoreCase);
 
@@ -827,7 +1032,7 @@ internal sealed class FoldersView : WorkView
 	private void Update(WorkRow r, string f)
 	{
 		Newest? n = Sample ? new Newest(new[] { "Offer.docx", "Ηλεκτροεγκεφαλογράφημα και ωτορινολαρυγγολόγος.docx", "Cut 3.mp4" }[f.Length % 3], DateTime.Now.AddMinutes(-f.Length * f.Length), true) : Known.GetValueOrDefault(f);
-		r.Under!.Text = n == null ? "" : !n.There ? "Not there now" : n.File == null ? "Empty" : Path.GetFileName(n.File);
+		r.Under!.Text = n == null ? "" : n.Shut ? "No access now" : !n.There ? "Not there now" : n.File == null ? "Empty" : Path.GetFileName(n.File);
 		r.End!.Text = n is { There: true, File: not null } && Size != "S" ? NewsView.Ago(n.When, DateTime.Now) : "";
 		r.End.Visibility = r.End.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 		r.Title!.Foreground = n is { There: false } ? Tone.Ink2 : Tone.Ink;
@@ -861,6 +1066,9 @@ internal sealed class FoldersView : WorkView
 		});
 	}
 
+	// Whether a folder below is looked into: not a link to another place. (What OneDrive keeps carries the same mark, and is no link.)
+	internal static bool Enters(FileAttributes a, Func<string?> target) => (a & FileAttributes.ReparsePoint) == 0 || target() == null;
+
 	// The file changed last in this folder and up to three below it. Hidden ones and those programs make by the thousand are passed by.
 	internal static Newest Find(string folder, int ms)
 	{
@@ -869,13 +1077,14 @@ internal sealed class FoldersView : WorkView
 		Stopwatch sw = Stopwatch.StartNew();
 		try
 		{
-			if (!Directory.Exists(folder))
+			WorkReach at = WorkOpen.Ask(folder);
+			if (at != WorkReach.Here || !Directory.Exists(folder))
 			{
-				return new Newest(null, when, false);
+				return new Newest(null, when, false, at == WorkReach.Shut);
 			}
 			Queue<(DirectoryInfo D, int Deep)> next = new Queue<(DirectoryInfo, int)>();
 			next.Enqueue((new DirectoryInfo(folder), 0));
-			EnumerationOptions how = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint };
+			EnumerationOptions how = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
 			int seen = 0;
 			while (next.Count > 0 && sw.ElapsedMilliseconds < ms && seen < 20000)
 			{
@@ -885,7 +1094,7 @@ internal sealed class FoldersView : WorkView
 					seen++;
 					if (i is DirectoryInfo sub)
 					{
-						if (deep < 3 && !sub.Name.StartsWith('.') && !Passed.Contains(sub.Name, StringComparer.OrdinalIgnoreCase))
+						if (deep < 3 && !sub.Name.StartsWith('.') && !Passed.Contains(sub.Name, StringComparer.OrdinalIgnoreCase) && Enters(sub.Attributes, () => sub.LinkTarget))
 						{
 							next.Enqueue((sub, deep + 1));
 						}
@@ -911,15 +1120,43 @@ internal sealed class FoldersView : WorkView
 	{
 		if (!Sample)
 		{
-			FileShell.Open(f);
+			Open(f, f, WorkOpen.Start);
 		}
 	}
 
-	private void OpenNewest(string f)
+	private void OpenNewest(string f, Action<string>? how = null)
 	{
 		if (!Sample && Known.GetValueOrDefault(f)?.File is string file)
 		{
-			FileShell.Open(file);
+			Open(f, file, how ?? WorkOpen.Start);
+		}
+	}
+
+	private void Open(string f, string what, Action<string> how)
+	{
+		WorkOpen.Open(what, how, delegate { Wait(true); }, at =>
+		{
+			Wait(false);
+			if (at == WorkReach.Gone && what == f)
+			{
+				Known[f] = new Newest(null, DateTime.MinValue, false);
+				if (List?.Find(f) is WorkRow r)
+				{
+					Update(r, f);
+				}
+			}
+			else if (at != WorkReach.Here || Known.GetValueOrDefault(f) is { There: false })
+			{
+				Look();   // (the newest file is another one by now, the folder is away or shut, or it is open to us again)
+			}
+		});
+
+		void Wait(bool on)
+		{
+			if (List?.Find(f) is WorkRow r)
+			{
+				r.Middle.Opacity = on ? 0.5 : 1.0;
+			}
 		}
 	}
 
@@ -968,7 +1205,7 @@ internal sealed class FoldersView : WorkView
 		if (Known.GetValueOrDefault(f)?.File is string newest)
 		{
 			m.Items.Add(TaskbarContextMenu.Leaf("Open \u201C" + Short(Path.GetFileName(newest)) + "\u201D", 0xE8A5, delegate { OpenNewest(f); }));
-			m.Items.Add(TaskbarContextMenu.Leaf("Show its newest file", 0xED25, delegate { ShellLaunch.Run(delegate { FileShell.OpenLocation(newest); }); }));
+			m.Items.Add(TaskbarContextMenu.Leaf("Show its newest file", 0xED25, delegate { OpenNewest(f, WorkOpen.Show); }));
 		}
 		m.Items.Add(TaskbarContextMenu.Leaf("Take it off this card (the folder stays)", 0xE711, delegate { Remove(f); }));
 	}

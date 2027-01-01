@@ -43,51 +43,80 @@ internal static class WorkWords
 
 	private static readonly HashSet<string> Before = new HashSet<string>(StringComparer.Ordinal) { "on", "at", "by", "for", "until", "due", "την", "τη", "το", "στισ", "στη", "στην", "στο", "μεχρι", "εωσ", "για", "@" };
 
-	private static readonly Regex TimeShape = new Regex("^(\\d{1,2}):(\\d{2})(am|pm|πμ|μμ)?$", RegexOptions.CultureInvariant), HourShape = new Regex("^(\\d{1,2})(am|pm|πμ|μμ)$", RegexOptions.CultureInvariant), DateShape = new Regex("^(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?$", RegexOptions.CultureInvariant);
+	// A weekday at the beginning of a line is the day when one of these stands before it. ("στην πέμπτη δόση", "για τρίτη φορά" are no days.)
+	private static readonly HashSet<string> Firm = new HashSet<string>(StringComparer.Ordinal) { "on", "by", "until", "due", "την", "τη", "το", "μεχρι", "εωσ" };
 
-	internal readonly record struct Due(string Text, DateTime? Day, int? At);
+	// After one of these a number is an hour in the line of a timer.
+	private static readonly HashSet<string> Until = new HashSet<string>(StringComparer.Ordinal) { "at", "by", "until", "till", "στισ", "στη", "μεχρι", "εωσ", "ωσ", "@" };
+
+	private static readonly Regex TimeShape = new Regex("^(\\d{1,2})(?:([:.])(\\d{2}))?(am|pm|πμ|μμ)?$", RegexOptions.CultureInvariant), Figures = new Regex("^\\d[\\d.:,]*$", RegexOptions.CultureInvariant), DateShape = new Regex("^(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?$", RegexOptions.CultureInvariant);
+
+	// Assumed: the day was not said, it is only the next one with this time, or one that may as well be a word of the task.
+	// Whole: the task with the words of its day still in it. Ahead: those of them that stood before it.
+	internal readonly record struct Due(string Text, DateTime? Day, int? At, bool Assumed = false, string Whole = "", string Ahead = "");
 
 	// The day and the time in a task, and the task without them.
 	internal static Due Task(string typed, DateTime now)
 	{
 		List<string> words = typed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
-		string all = string.Join(" ", words);
+		string all = string.Join(" ", words), ahead = "", behind = "";
 		DateTime? day = null;
 		int? at = null;
+		bool assumed = false;
 		// from the end: one day and one time, in any order
 		for (int round = 0; round < 2 && words.Count > 0; round++)
 		{
 			int took = 0;
+			bool dated = false;
 			if (at == null && TimeAt(words, fromEnd: true, out took) is int t)
 			{
 				at = t;
 			}
 			else if (day == null && DayAt(words, fromEnd: true, now.Date, out took) is DateTime d)
 			{
-				day = d;
+				(day, dated) = (d, true);
 			}
 			else
 			{
 				break;
 			}
-			words.RemoveRange(words.Count - took, took);
-			while (words.Count > 1 && Before.Contains(Plain(words[^1])))
+			int keep = words.Count - took;
+			while (keep > 1 && Before.Contains(Plain(words[keep - 1])))
 			{
-				words.RemoveAt(words.Count - 1);
+				keep--;
 			}
+			behind = dated ? " " + string.Join(" ", words.Skip(keep)) : behind;
+			words.RemoveRange(keep, words.Count - keep);
 		}
 		// "tomorrow 18:00 call the bank"
+		bool timed = false;
 		for (int round = 0; round < 2 && words.Count > 1; round++)
 		{
 			int skip = Before.Contains(Plain(words[0])) ? 1 : 0, took = 0;
 			List<string> rest = words.GetRange(skip, words.Count - skip);
 			if (day == null && DayAt(rest, fromEnd: false, now.Date, out took) is DateTime d)
 			{
+				if (IsWeekday(rest[0]) && rest.Count > 1 && char.IsAsciiDigit(rest[1][0]) && DayAt(rest.Skip(1).ToList(), fromEnd: false, now.Date, out int more) is DateTime date)
+				{
+					(d, took) = (date, took + more);   // "Tuesday 5/1 dentist"
+				}
+				else if (IsWeekday(rest[0]) && !(timed || (skip == 1 && Firm.Contains(Plain(words[0]))) || Apart(rest)))
+				{
+					// "Friday report", "Τρίτη δόση" (the third instalment): it may be a word of the task, so it stays where it is
+					(day, assumed) = at == null ? (day, false) : (d, true);
+					break;
+				}
 				day = d;
+				ahead = string.Join(" ", words.Take(skip + took)) + " ";
 			}
 			else if (at == null && TimeAt(rest, fromEnd: false, out took) is int t)
 			{
 				at = t;
+				timed = true;
+			}
+			else if (at == null && ahead.Length > 0 && HourAfter(words[0], words[1]) is int hour)
+			{
+				(at, took) = (hour, 1);   // "Friday at 6 dentist": beside its day it is the hour ("at 6 dentist" alone stays as it is)
 			}
 			else
 			{
@@ -102,10 +131,54 @@ internal static class WorkWords
 		}
 		if (at is int m && day == null)
 		{
-			day = now.Date.AddMinutes(m) > now ? now.Date : now.Date.AddDays(1.0);
+			(day, assumed) = (now.Date.AddMinutes(m) > now ? now.Date : now.Date.AddDays(1.0), true);
 		}
-		return new Due(text, day, at);
+		return new Due(text, day, at, assumed, ahead + text + behind, ahead);
 	}
+
+	private static bool IsWeekday(string word)
+	{
+		string w = Plain(word).TrimEnd('.', ',', ':');
+		return Array.Exists(Weekdays, d => d.Contains(w));
+	}
+
+	// Set apart from what follows, as a day is: "Friday: ...", "Friday, ...", "Friday - ...", "Friday 18:00 ...", "Friday at 6 ...".
+	private static bool Apart(List<string> words)
+	{
+		if (words[0][^1] is ':' or ',' || (words.Count > 1 && words[1] is "-" or "\u2013" or ":"))
+		{
+			return true;
+		}
+		List<string> next = words.Skip(words.Count > 2 && Before.Contains(Plain(words[1])) ? 2 : 1).ToList();
+		return TimeAt(next, fromEnd: false, out _) != null || (words.Count > 2 && HourAfter(words[1], words[2]) != null);
+	}
+
+	// Without accents and without the dots of "p.m." and "μ.μ."
+	private static string Tight(string word) => Plain(word).TrimEnd('.', ',').Replace("a.m", "am").Replace("p.m", "pm").Replace("π.μ", "πμ").Replace("μ.μ", "μμ");
+
+	// An hour of the day in minutes: 18:30, 6pm, 6.30pm. Bare: a word before it says that it is an hour, so 18 and 18.30 are too.
+	private static int? HourOf(string w, bool bare = false)
+	{
+		Match m = TimeShape.Match(w);
+		string half = m.Groups[4].Value;
+		if (!m.Success || (!bare && half.Length == 0 && m.Groups[2].Value != ":"))
+		{
+			return null;
+		}
+		int h = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), min = m.Groups[3].Success ? int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) : 0;
+		if (half.Length > 0)
+		{
+			if (h is < 1 or > 12)
+			{
+				return null;
+			}
+			h = h % 12 + (half is "pm" or "μμ" ? 12 : 0);
+		}
+		return h <= 23 && min <= 59 ? h * 60 + min : null;
+	}
+
+	// "at 6", "@ 18.30", "στις 6", "στη 1": the word before a number says that it is an hour. (Only one o'clock has στη: "στη 4" is a place.)
+	private static int? HourAfter(string lead, string word) => Plain(lead) is var l && l is "at" or "@" or "στισ" or "στη" && HourOf(Tight(word), bare: true) is int m && (l != "στη" || m / 60 == 1) ? m : null;
 
 	private static int? TimeAt(List<string> words, bool fromEnd, out int took)
 	{
@@ -114,54 +187,29 @@ internal static class WorkWords
 		{
 			return null;
 		}
-		string last = Plain(words[fromEnd ? words.Count - 1 : 0]).TrimEnd('.', ','), prior = fromEnd && words.Count > 1 ? Plain(words[^2]) : "", next = !fromEnd && words.Count > 1 ? Plain(words[1]) : "";
-		if (Shape(last) is int t)
+		string last = Tight(words[fromEnd ? words.Count - 1 : 0]), prior = fromEnd && words.Count > 1 ? Plain(words[^2]) : "", next = !fromEnd && words.Count > 1 ? Tight(words[1]) : "";
+		if (HourOf(last) is int t)
 		{
 			took = 1;
 			return t;
 		}
 		// "at 6", "στις 6", "6 pm"
-		if (fromEnd && last is "am" or "pm" or "πμ" or "μμ" && Shape(prior + last) is int apart)
+		if (fromEnd && last is "am" or "pm" or "πμ" or "μμ" && HourOf(prior + last) is int apart)
 		{
 			took = 2;
 			return apart;
 		}
-		if (!fromEnd && next is "am" or "pm" or "πμ" or "μμ" && Shape(last + next) is int apart2)
+		if (!fromEnd && next is "am" or "pm" or "πμ" or "μμ" && HourOf(last + next) is int apart2)
 		{
 			took = 2;
 			return apart2;
 		}
-		if (fromEnd && prior is "at" or "στισ" or "@" && int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out int hour) && hour is >= 0 and <= 23)
+		if (fromEnd && HourAfter(prior, last) is int hour)
 		{
 			took = 2;
-			return hour * 60;
+			return hour;
 		}
 		return null;
-
-		static int? Shape(string w)
-		{
-			Match m = TimeShape.Match(w);
-			if (!m.Success)
-			{
-				m = HourShape.Match(w);
-				if (!m.Success)
-				{
-					return null;
-				}
-			}
-			bool clock = m.Groups.Count > 3;
-			int h = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), min = clock ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
-			string half = m.Groups[clock ? 3 : 2].Value;
-			if (half.Length > 0)
-			{
-				if (h is < 1 or > 12)
-				{
-					return null;
-				}
-				h = h % 12 + (half is "pm" or "μμ" ? 12 : 0);
-			}
-			return h <= 23 && min <= 59 ? h * 60 + min : null;
-		}
 	}
 
 	private static DateTime? DayAt(List<string> words, bool fromEnd, DateTime today, out int took)
@@ -200,6 +248,10 @@ internal static class WorkWords
 		{
 			if (Weekdays[d].Contains(one))
 			{
+				if (d == 3 && words[fromEnd ? words.Count - 1 : 0].Normalize(NormalizationForm.FormC).StartsWith("τέ", StringComparison.OrdinalIgnoreCase))
+				{
+					break;   // Τέταρτη is the fourth, Τετάρτη is Wednesday
+				}
 				took = fromEnd && two is "next" or "επομενη" or "επομενο" ? 2 : 1;
 				int away = (d - (int)today.DayOfWeek + 7) % 7;
 				return today.AddDays(away == 0 ? 7 : away);
@@ -208,7 +260,7 @@ internal static class WorkWords
 		if (DateShape.Match(one) is { Success: true } m)
 		{
 			int x = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), y = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-			if (CultureInfo.CurrentCulture.DateTimeFormat.ShortDatePattern.StartsWith('M'))
+			if (MonthFirst)
 			{
 				(x, y) = (y, x);
 			}
@@ -252,7 +304,12 @@ internal static class WorkWords
 		return null;
 	}
 
+	private static bool MonthFirst => CultureInfo.CurrentCulture.DateTimeFormat.ShortDatePattern.StartsWith('M');
+
 	// ----- and back into words
+
+	// A date as it is read above: in the order of this language, and with the year when it would be taken for another one without it.
+	internal static string Date(DateTime day, DateTime today) => (MonthFirst ? day.Month + "/" + day.Day : day.Day + "/" + day.Month) + (Make(day.Day, day.Month, null, today) == day.Date ? "" : "/" + day.Year);
 
 	// "HH:mm" as minutes
 	internal static int? Time(string? at) => at is { Length: 5 } && at[2] == ':' && int.TryParse(at.AsSpan(0, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int h) && int.TryParse(at.AsSpan(3), NumberStyles.None, CultureInfo.InvariantCulture, out int m) && h < 24 && m < 60 ? h * 60 + m : null;
@@ -291,8 +348,13 @@ internal static class WorkWords
 
 	internal const int Longest = 99 * 3600;
 
+	// A timer as it was typed. End: it was an hour of the clock and not a length; that moment, UTC.
+	internal readonly record struct Run(int Seconds, string Name, DateTime? End);
+
 	// "10 tea", "tea 4 min", "1h 20m report", "1:30 egg" (as a timer shows it), "call at 18:30" (until then). Seconds and a name.
-	internal static (int Seconds, string Name)? Timer(string typed, DateTime now)
+	internal static (int Seconds, string Name)? Timer(string typed, DateTime now) => Counted(typed, now) is { } t ? (t.Seconds, t.Name) : null;
+
+	internal static Run? Counted(string typed, DateTime now, TimeZoneInfo? zone = null)
 	{
 		List<string> words = typed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 		if (words.Count == 0)
@@ -301,47 +363,38 @@ internal static class WorkWords
 		}
 		double seconds = 0.0;
 		int from = -1, to = -1;
-		for (int i = 0; i < words.Count; i++)
+		DateTime? until = null;
+		for (int i = 0; i < words.Count && from < 0; i++)
 		{
-			string w = Plain(words[i]);
-			if (i > 0 && Plain(words[i - 1]) is "at" or "στισ" or "@" or "until" or "μεχρι" && Time(w.Length == 4 ? "0" + w : w) is int clock)
+			string w = Tight(words[i]);
+			if (Lengths(words, i, out to) is > 0.0 and double length)
 			{
-				DateTime end = now.Date.AddMinutes(clock);
-				seconds = Math.Ceiling(((end > now ? end : end.AddDays(1.0)) - now).TotalSeconds);
-				(from, to) = (i - 1, i + 1);
-				break;
+				(from, seconds) = (i, length);
 			}
-			if (Count.Match(w) is { Success: true } c)
+			// "call at 11", "until 18:30", "μέχρι τις 6 μ.μ.": an hour of the day, never eleven minutes
+			else if (i > 0 && Figures.IsMatch(w.TrimEnd('a', 'p', 'm', 'π', 'μ')) && Lead(i) is int lead and >= 0)
+			{
+				bool half = i + 1 < words.Count && Tight(words[i + 1]) is "am" or "pm" or "πμ" or "μμ";
+				// "look at 3 emails 10 min": a number with nothing that makes it an hour is none when the line says how long
+				if (!half && w.All(char.IsAsciiDigit) && Enumerable.Range(i + 1, words.Count - i - 1).FirstOrDefault(n => Lengths(words, n, out _) > 0.0) is int said and > 0)
+				{
+					i = said - 1;
+					continue;
+				}
+				if (HourOf(half ? w + Tight(words[i + 1]) : w, bare: true) is not int hour)
+				{
+					return null;   // (there is no such hour)
+				}
+				DateTime end = now.Date.AddMinutes(hour);
+				until = Utc(end > now ? end : end.AddDays(1.0), zone);
+				seconds = Math.Ceiling((until.Value - Utc(now, zone)).TotalSeconds);
+				(from, to) = (lead, i + (half ? 2 : 1));
+			}
+			else if (Count.Match(w) is { Success: true } c)
 			{
 				int a = int.Parse(c.Groups[1].Value, CultureInfo.InvariantCulture), b = int.Parse(c.Groups[2].Value, CultureInfo.InvariantCulture);
 				seconds = c.Groups[3].Success ? a * 3600 + b * 60 + int.Parse(c.Groups[3].Value, CultureInfo.InvariantCulture) : a * 60 + b;
 				(from, to) = (i, i + 1);
-				break;
-			}
-			if (Part.Match(w) is { Success: true } p)
-			{
-				string unit = p.Groups[2].Value;
-				int took = 1;
-				if (unit.Length == 0 && i + 1 < words.Count && Units.ContainsKey(Plain(words[i + 1]).TrimEnd('.')))
-				{
-					unit = Plain(words[i + 1]).TrimEnd('.');
-					took = 2;
-				}
-				if (unit.Length > 0 && Units.TryGetValue(unit, out int each))
-				{
-					if (from >= 0 && to != i)
-					{
-						break;
-					}
-					seconds += double.Parse(p.Groups[1].Value.Replace(',', '.'), CultureInfo.InvariantCulture) * each;
-					from = from < 0 ? i : from;
-					to = i + took;
-					i += took - 1;
-				}
-			}
-			else if (from >= 0)
-			{
-				break;
 			}
 		}
 		if (from < 0)
@@ -361,53 +414,115 @@ internal static class WorkWords
 		{
 			return null;
 		}
+		string name = Without(words, from, to);
+		int whole = (int)Math.Round(seconds);
+		return new Run(whole, name.Length > 0 ? name : Length(whole), until);
+
+		// where the words begin that say that an hour follows; -1: none do
+		int Lead(int i)
+		{
+			string one = Plain(words[i - 1]), two = i > 1 ? Plain(words[i - 2]) : "";
+			return one == "τισ" && two is "μεχρι" or "εωσ" or "ωσ" or "για" ? i - 2 : Until.Contains(one) ? i - 1 : -1;
+		}
+	}
+
+	// A moment of the clock here as UTC. (An hour that the clocks leave out in spring is taken as the one after it.)
+	private static DateTime Utc(DateTime local, TimeZoneInfo? zone) => zone == null && local.Kind == DateTimeKind.Local ? local.ToUniversalTime() : DateTime.SpecifyKind(local - (zone ?? TimeZoneInfo.Local).GetUtcOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)), DateTimeKind.Utc);
+
+	// A length with its unit that begins at this word, in seconds: "4 min", "1h 20m". 0: none does. to: the word behind it.
+	private static double Lengths(List<string> words, int i, out int to)
+	{
+		double all = 0.0;
+		for (to = i; to < words.Count;)
+		{
+			if (Part.Match(Plain(words[to])) is not { Success: true } p)
+			{
+				break;
+			}
+			string unit = p.Groups[2].Value;
+			int took = 1;
+			if (unit.Length == 0 && to + 1 < words.Count)
+			{
+				unit = Plain(words[to + 1]).TrimEnd('.');
+				took = 2;
+			}
+			if (!Units.TryGetValue(unit, out int each))
+			{
+				break;
+			}
+			all += double.Parse(p.Groups[1].Value.Replace(',', '.'), CultureInfo.InvariantCulture) * each;
+			to += took;
+		}
+		return all;
+	}
+
+	internal static bool IsLong(string s) => Lengths(s.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList(), 0, out _) > 0.0;
+
+	// What is left as a name when these words are taken out: "pizza for 12 minutes".
+	private static string Without(List<string> words, int from, int to)
+	{
 		if (from > 0 && Plain(words[from - 1]) is "for" or "in" or "για" or "σε")
 		{
 			from--;
 		}
-		words.RemoveRange(from, to - from);
-		string name = Cap(string.Join(" ", words).Trim(' ', ',', ':', '-'));
-		int whole = (int)Math.Round(seconds);
-		return (whole, name.Length > 0 ? name : Length(whole));
+		return Cap(string.Join(" ", words.Where((_, i) => i < from || i >= to)).Trim(' ', ',', ':', '-'));
 	}
-
-	private static readonly Regex Hour = new Regex("^\\d{1,2}:\\d{2}$", RegexOptions.CultureInvariant);
 
 	private static readonly Regex Range = new Regex("^(\\d{1,2})(?::(\\d{2}))?[-\u2013](\\d{1,2})(?::(\\d{2}))?$", RegexOptions.CultureInvariant);
 
-	// "Report 9-11", "Lunch 13:00", "gym 18:00 1h 30m": a block of the day. What is not said stays empty.
-	internal static (string Name, int? From, int? To) Block(string typed)
+	// A block of the day as it was typed; what was not said stays empty. Long: how many minutes. Day: only today or tomorrow, the two days
+	// the plan has; another day stays in the name.
+	internal readonly record struct Slot(string Name, int? From, int? To, int? Long = null, DateTime? Day = null);
+
+	// "Report 9-11", "Lunch 13:00", "gym 18:00 1h 30m", "Dentist tomorrow 10:00", "Report 90 min".
+	internal static Slot Block(string typed, DateTime today)
 	{
 		// (the two hours of a range belong together however they were typed)
 		List<string> words = Regex.Replace(typed, "(?<=\\d)\\s*([-\u2013])\\s*(?=\\d)", "$1").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
-		foreach (int i in new[] { words.Count - 1, 0 })
+		for (int i = words.Count - 1; i >= 0; i--)
 		{
-			if (i >= 0 && i < words.Count && Range.Match(words[i]) is { Success: true } m)
+			if (Range.Match(words[i]) is not { Success: true } m || !Outside(i, i + 1))
 			{
-				int Read(int h, int n) => int.Parse(m.Groups[h].Value, CultureInfo.InvariantCulture) * 60 + (m.Groups[n].Success ? int.Parse(m.Groups[n].Value, CultureInfo.InvariantCulture) : 0);
-				(int from, int to) = (Read(1, 2), Read(3, 4));
-				if (to <= from && to <= 720 && from < 720)
-				{
-					to += 720;   // (11-1)
-				}
-				if (from < to && to <= 1440)
-				{
-					words.RemoveAt(i);
-					string rest = Cap(string.Join(" ", words).Trim(' ', ',', ':', '-'));
-					return (rest.Length > 0 ? rest : "Block", from, to);
-				}
+				continue;
+			}
+			int Read(int h, int n) => int.Parse(m.Groups[h].Value, CultureInfo.InvariantCulture) * 60 + (m.Groups[n].Success ? int.Parse(m.Groups[n].Value, CultureInfo.InvariantCulture) : 0);
+			(int from, int to) = (Read(1, 2), Read(3, 4));
+			if (to <= from && to <= 720 && from < 720)
+			{
+				to += 720;   // (11-1)
+			}
+			if (from < to && to <= 1440)
+			{
+				words.RemoveAt(i);
+				string rest = string.Join(" ", words).Trim(' ', ',', ':', '-');
+				Due r = Rest(rest);
+				return Of(r.At == null ? r : new Due(rest, null, null)) with { From = from, To = to };
 			}
 		}
-		string left = typed;
 		int? wide = null;
-		// (18:00 is an hour of the day here, not 18 minutes)
-		string[] clocks = words.Where(w => Hour.IsMatch(w)).ToArray();
-		if (words.Count > 1 && Regex.IsMatch(Plain(typed), "\\d\\s*\\p{L}+\\s*$") && Timer(string.Join(" ", words.Where(w => !Hour.IsMatch(w))), DateTime.Today) is { } t && t.Seconds >= 300)
+		// (only a number with a unit is a length here: 18:00 is an hour of the day, and "10 emails" are ten emails)
+		for (int i = 0; i < words.Count; i++)
 		{
-			(wide, left) = (t.Seconds / 60, t.Name + " " + string.Join(" ", clocks));
+			if (Lengths(words, i, out int end) is >= 300.0 and <= 86400.0 and double seconds && Outside(i, end) && (i == 0 || Plain(words[i - 1]) is not ("in" or "σε")))
+			{
+				wide = (int)(seconds / 60.0);
+				i -= i > 0 && Plain(words[i - 1]) is "for" or "για" ? 1 : 0;
+				words.RemoveRange(i, end - i);
+				break;
+			}
 		}
-		Due d = Task(left, DateTime.Today.AddMilliseconds(-1.0));
-		return (Cap(d.Text), d.At, d.At is int at && wide is int w ? Math.Min(1440, at + w) : null);
+		Due d = wide == null ? Task(string.Join(" ", words), today) : Rest(string.Join(" ", words));
+		return Of(d) with { From = d.At, To = d.At is int at && wide is int w ? Math.Min(1440, at + w) : null, Long = wide };
+
+		// without its hours or its length; only a day or an hour may be left, then it has no name
+		Due Rest(string s) => s.Length == 0 ? new Due("Block", null, null) : Task("x " + s, today) is { Text: "x" } bare ? bare with { Text = "Block", Whole = "Block" + bare.Whole.Substring(1) } : Task(s, today);
+
+		Slot Of(Due x) => !x.Assumed && x.Day is DateTime day && (day == today || day == today.AddDays(1.0)) ? new Slot(Cap(x.Text), null, null, null, day) : new Slot(Cap(x.Whole.Length > 0 ? x.Whole : x.Text), null, null);
+
+		// at one end of the line, or with only a day or an hour between it and the end
+		bool Outside(int from, int to) => Only(words.Take(from)) || Only(words.Skip(to));
+
+		bool Only(IEnumerable<string> some) => string.Join(" ", some) is var s && (s.Length == 0 || Task("x " + s, today).Text == "x");
 	}
 
 	// "4:00", "1:20:00"
@@ -428,17 +543,22 @@ internal static class WorkWords
 
 	// ----- numbers
 
-	private static readonly Regex Amount = new Regex("^([^\\d\\p{L}]?)(\\d[\\d.,]*)(\\D*)$", RegexOptions.CultureInvariant);
+	// (some languages part the thousands with a narrow space or an apostrophe)
+	private static readonly Regex Amount = new Regex("^([^\\d\\p{L}]?)(\\d(?:[\\d.,]|[\u00A0\u202F\u2009\u2019'](?=\\d))*)(\\D*)$", RegexOptions.CultureInvariant);
 
 	// "read 300 pages", "12/300 pages read", "save 1.500 €"; without a number it is a share of a hundred.
-	internal static (string Name, double Done, double Whole, string Unit)? Goal(string typed)
+	internal static (string Name, double Done, double Whole, string Unit)? Goal(string typed) => Goal(typed, out _);
+
+	internal static (string Name, double Done, double Whole, string Unit)? Goal(string typed, out bool counted)
 	{
+		counted = false;
 		List<string> words = typed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 		if (words.Count == 0)
 		{
 			return null;
 		}
-		for (int i = 0; i < words.Count; i++)
+		// the number that has a unit first: in "read in 2027 12 books" the year is no goal
+		foreach (int i in Enumerable.Range(0, words.Count).OrderBy(i => Amount.Match(words[i]) is { Success: true } a && a.Groups[1].Length + a.Groups[3].Length == 0 && (i + 1 == words.Count || Counts(words[i + 1]))))
 		{
 			string w = words[i];
 			double done = 0.0;
@@ -453,16 +573,19 @@ internal static class WorkWords
 			}
 			string unit = m.Groups[3].Value.Trim() + m.Groups[1].Value;
 			int took = 1;
-			if (unit.Length == 0 && i + 1 < words.Count)
+			if (unit.Length == 0 && i + 1 < words.Count && !Counts(words[i + 1]))
 			{
 				unit = words[i + 1];
 				took = 2;
 			}
+			counted = true;
 			words.RemoveRange(i, took);
 			string name = Cap(string.Join(" ", words).Trim(' ', ',', ':', '-'));
 			return (name.Length > 0 ? name : Cap(unit.Length > 0 ? unit : "Goal"), Math.Min(done, whole), whole, unit);
 		}
 		return (Cap(string.Join(" ", words)), 0.0, 100.0, "%");
+
+		static bool Counts(string w) => Amount.IsMatch(w.Substring(w.IndexOf('/') + 1));
 	}
 
 	private static readonly Regex Thousands = new Regex("^[1-9]\\d{0,2}(?:\\.\\d{3})+$|^[1-9]\\d{0,2}(?:,\\d{3})+$", RegexOptions.CultureInvariant);
@@ -483,6 +606,9 @@ internal static class WorkWords
 
 	// One letter for a weekday, as the calendar of this language has it.
 	internal static string Letter(DateTime day) => CultureInfo.CurrentCulture.DateTimeFormat.GetShortestDayName(day.DayOfWeek) is { Length: > 0 } n ? n.Substring(0, 1).ToUpper(CultureInfo.CurrentCulture) : "";
+
+	// The same to be written on: without signs between the thousands.
+	internal static string Bare(double d) => d.ToString("0.##", CultureInfo.CurrentCulture);
 
 	internal static string Number(double d) => d.ToString(Math.Abs(d) < 1000.0 ? "0.##" : "#,0.#", CultureInfo.CurrentCulture);
 }
