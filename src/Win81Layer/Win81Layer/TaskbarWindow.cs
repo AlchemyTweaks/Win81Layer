@@ -2613,6 +2613,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				return;
 			}
 			UpdateClockText();
+			SeePlain();
 			ArmMinuteClock();
 		};
 		ArmMinuteClock();
@@ -2883,6 +2884,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				}
 			}
 			catch { }
+		}
+		if (msg == WM_SETTINGCHANGE)
+		{
+			GlassBack.LookAgain();
+			SeePlain();
 		}
 		if (msg == WM_SETTINGCHANGE && _isPrimary)
 		{
