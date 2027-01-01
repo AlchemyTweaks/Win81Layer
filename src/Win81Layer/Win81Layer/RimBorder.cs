@@ -117,7 +117,7 @@ public class RimBorder : Border
 	// panel's place in device pixels.
 	internal void TakeGlass(System.Drawing.Rectangle place)
 	{
-		_panel = true;
+		_panel = _took = true;
 		if (MacTokens.IsNew(SettingsStore.Peek()))
 		{
 			_place = place;
@@ -363,7 +363,33 @@ public class RimBorder : Border
 	// The panes that are open now.
 	private static readonly List<RimBorder> Up = new List<RimBorder>();
 
+	// (a test that never closes what it has drawn)
+	internal static void QaNoneOpen() => Up.Clear();
+
 	private System.Drawing.Rectangle _place;
+
+	private bool _took;
+
+	// A panel that is plain for once: sharp letters that shine through it are not glass.
+	private static Brush Opaque(Brush b)
+	{
+		if (b is SolidColorBrush { Color: { A: >= 0xC0 and < 0xFF } c })
+		{
+			b = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B));
+			b.Freeze();
+		}
+		else if (b is GradientBrush g && System.Linq.Enumerable.All(g.GradientStops, s => s.Color.A >= 0xC0) && System.Linq.Enumerable.Any(g.GradientStops, s => s.Color.A < 0xFF))
+		{
+			g = g.Clone();
+			foreach (GradientStop s in g.GradientStops)
+			{
+				s.Color = Color.FromRgb(s.Color.R, s.Color.G, s.Color.B);
+			}
+			g.Freeze();
+			return g;
+		}
+		return b;
+	}
 
 	// Glass does not lie on glass: what opens over a panel, and not beside it, is plain. (Not when that panel is on its way out.)
 	private bool OnAnother(System.Drawing.Rectangle place)
@@ -371,7 +397,7 @@ public class RimBorder : Border
 		foreach (RimBorder b in Up)
 		{
 			System.Drawing.Rectangle both = System.Drawing.Rectangle.Intersect(b._place, place);
-			if (b != this && b.IsVisible && !Bloom.Going(b) && 2L * both.Width * both.Height > (long)place.Width * place.Height)
+			if (b != this && b.IsVisible && !Bloom.Going(b) && PresentationSource.FromVisual(b) is System.Windows.Interop.HwndSource source && IsWindowVisible(source.Handle) && 2L * both.Width * both.Height > (long)place.Width * place.Height)
 			{
 				return true;
 			}
@@ -401,7 +427,7 @@ public class RimBorder : Border
 		{
 			if (Background is Brush plain)
 			{
-				dc.DrawGeometry(plain, null, body);
+				dc.DrawGeometry(Glass || _took ? Opaque(plain) : plain, null, body);
 			}
 			if (line > 0.0 && BorderBrush is Brush edge)
 			{
