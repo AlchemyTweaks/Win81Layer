@@ -545,7 +545,8 @@ internal sealed partial class NotesWindow
 	{
 		TextDocument? d = _shown?.Document;
 		bool picked = _shown?.SelectionLength > 0;
-		return Menu(
+		List<object> rows = new List<object>
+		{
 			Leaf("Undo", "Ctrl+Z", () => _shown?.Undo(), d?.UndoStack.CanUndo == true),
 			Leaf("Redo", "Ctrl+Y", () => _shown?.Redo(), d?.UndoStack.CanRedo == true),
 			Sep(),
@@ -557,7 +558,13 @@ internal sealed partial class NotesWindow
 			Leaf("Select all", "Ctrl+A", () => _shown?.SelectAll()),
 			Leaf("Find", "Ctrl+F", () => Find(false)),
 			Sep(),
-			TaskbarContextMenu.Sub(KindWord, KindRows()));
+			TaskbarContextMenu.Sub(KindWord, KindRows())
+		};
+		if (picked && AskMenu.Words(() => _shown?.SelectedText) is { } ask)
+		{
+			rows.Insert(rows.Count - 2, ask);
+		}
+		return Menu(rows.ToArray());
 	}
 
 	private ContextMenu TabMenu(NotesTab? t)

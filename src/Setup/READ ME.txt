@@ -18,6 +18,21 @@ What the installation changes
   - its desktop pictures: C:\Windows\Web\Alchemy. Your own desktop picture is not changed
   - icons, sounds, pointers and colours of Windows, only when you choose others in its settings
     (or when your own look came with this package: a folder named "look" beside Install.cmd)
+
+Microsoft Defender
+  When Microsoft Defender is the antivirus of the PC, the installation asks one question: whether
+  Defender should leave the launcher's own folder out of its checks
+  (C:\Users\<you>\Win81Layer\Launcher-x64, or Launcher-arm64). The installation never leaves out
+  anything else.
+  What it is for: Defender then never takes the launcher for something harmful by mistake.
+  The risk: a harmful file that something else puts into this folder would not be found.
+  To refuse: answer N. The launcher works without it, and you are not asked again.
+  To take it back at any time: PC settings of the launcher, Privacy & security, Defender; or Windows
+  Security, Virus & threat protection, Manage settings, Exclusions. Uninstall.cmd takes it back too.
+  Without questions (setup.ps1 -Quiet) it only happens when -DefenderExclusion is given as well.
+  With another antivirus nothing is changed: the installation only names the folder to allow there by
+  hand, should that antivirus complain.
+
 What was there before is written down first (Win81Layer\before.json). Please use Uninstall.cmd and do not
 delete the folder by hand: only the uninstaller tells Windows that its own programs are back in place.
 

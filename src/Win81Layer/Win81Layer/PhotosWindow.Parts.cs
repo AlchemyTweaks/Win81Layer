@@ -940,6 +940,10 @@ internal sealed partial class PhotosWindow
 		Add("Copy path", 0xE71B, CopyPath, has);
 		Add("Show in folder", 0xE838, () => FileShell.OpenLocation(_path), has);
 		Add("Open with\u2026", 0xE7AC, OpenWith, has);
+		if (has && AskMenu.Files(new[] { _path }) is { } ask)
+		{
+			rows.Add(ask);
+		}
 		rows.Add(TaskbarContextMenu.Sep());
 		if (_stage.Sheet?.Jpeg == true)
 		{

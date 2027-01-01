@@ -224,7 +224,7 @@ internal sealed class AskWindow : SmallApp
 
 	// ----- its buttons
 
-	private sealed class Key_ : Button
+	internal sealed class Key_ : Button
 	{
 		private readonly FilesLook _l;
 

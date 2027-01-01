@@ -443,6 +443,12 @@ public sealed class AppSettings
 	// With OwnOutside: in Windows' page of default programs too. Only after the user has asked for that page.
 	public bool OwnKinds { get; set; }
 
+	// "Ask ..." on the right click of files and picked words: which assistant ("" = no such row), and in the assistant's own program
+	// where it has one and it is installed.
+	public string AskWho { get; set; } = "";
+
+	public bool AskInApp { get; set; } = true;
+
 	// "Control Panel" opens the page of it in PC settings, at once; Windows' own is one click away there.
 	public bool OwnControlPanel { get; set; } = true;
 

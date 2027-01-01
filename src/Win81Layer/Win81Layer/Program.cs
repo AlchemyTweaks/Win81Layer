@@ -40,6 +40,12 @@ internal static class Program
 			Environment.ExitCode = MemorySavers.Run(args);   // with administrator rights, on the user's own click, and ends
 			return;
 		}
+		if (args.Length > 0 && args[0] == DefendHelper.Switch)
+		{
+			ToolRun.Mark();
+			Environment.ExitCode = DefendHelper.Run(args);   // what Defender leaves out: with administrator rights, on the user's own click, and ends
+			return;
+		}
 		if (args.Length > 0 && args[0] == Rescue.Switch)
 		{
 			ToolRun.Mark();

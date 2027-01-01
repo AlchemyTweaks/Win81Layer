@@ -219,6 +219,11 @@ internal static class FileContextMenu
 		{
 			menu.Items.Add(Row("Compress to ZIP", 0xF012, t => FileShell.SendToZip(t.Path)));
 		}
+		if (!isDir && !isLnk && !isExe)
+		{
+			MenuItem ask = Row(AskMenu.Word, 0xE8BD, t => AskSend.Files(t.All));
+			menu.Items.Add(Only(t => AskMenu.Dress(ask, t.All), ask));
+		}
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		menu.Items.Add(Row("Cut", 0xE8C6, t => FileShell.Cut(t.Path)));
 		menu.Items.Add(Row("Copy", 0xE8C8, t => FileShell.Copy(t.Path)));
@@ -275,6 +280,11 @@ internal static class FileContextMenu
 		}
 		more.Items.Add(BuildSendToSub(capture));
 		menu.Items.Add(more);
+		if (!isLnk)
+		{
+			MenuItem guard = Row(DefendMenu.Leave, DefendMenu.Sign, t => DefendMenu.Clicked(t.Path));
+			menu.Items.Add(Only(t => DefendMenu.Dress(guard, t.Path), guard));
+		}
 		menu.Items.Add(Only(t => t.ShowNative != null, Row("Full Windows menu", 0xE8FD, t => t.ShowNative?.Invoke())));
 		menu.Items.Add(Row("Properties", 0xE946, t => FileShell.Properties(t.Path)));
 		Mods.ApplyTo(menu, isDir ? "folder" : "file", () => (menu.Tag as MenuTarget)?.Path);
@@ -306,6 +316,10 @@ internal static class FileContextMenu
 				TaskbarContextMenu.Leaf("ZIP file", 0xF012, () => ArchiveTools.CompressTo(all, "zip")),
 				TaskbarContextMenu.Leaf("7z file (smaller)", 0xF012, () => ArchiveTools.CompressTo(all, "7z"))));
 		}
+		if (AskMenu.Files(all) is { } ask)
+		{
+			menu.Items.Add(ask);
+		}
 		menu.Items.Add(TaskbarContextMenu.Sep());
 		menu.Items.Add(TaskbarContextMenu.Leaf("Cut" + count, 0xE8C6, () => FileShell.Cut(all)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Copy" + count, 0xE8C8, () => FileShell.Copy(all)));
@@ -319,6 +333,10 @@ internal static class FileContextMenu
 		menu.Items.Add(TaskbarContextMenu.Leaf("Copy to\u2026", 0xF413, () => FileShell.BringTo(all, move: false)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Move to\u2026", 0xE8DE, () => FileShell.BringTo(all, move: true)));
 		menu.Items.Add(TaskbarContextMenu.Leaf("Share", 0xE72D, () => FileVerbs.Share(all)));
+		if (DefendMenu.Many(all) is { } guard)
+		{
+			menu.Items.Add(guard);
+		}
 		if (target.ShowNative != null)
 		{
 			menu.Items.Add(TaskbarContextMenu.Leaf("Full Windows menu", 0xE8FD, target.ShowNative));

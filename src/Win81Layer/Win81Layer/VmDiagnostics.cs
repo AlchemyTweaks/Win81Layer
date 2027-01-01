@@ -36,8 +36,73 @@ internal static class VmDiagnostics
 			Pictures(t);
 			return;
 		}
+		if (t.More[0] == "defender")
+		{
+			Defender(t);
+			return;
+		}
+		if (t.More[0] == "ask")
+		{
+			Clipboard_(t);
+			return;
+		}
 		Services(t);
 		Tasks(t);
+	}
+
+	// What Defender leaves out, with the real one: its state, one folder in, read back, out again, read back.
+	private static void Defender(AppsDiagnostics.Test t)
+	{
+		bool was = SettingsStore.ReadOnlyDiagnostics;
+		SettingsStore.ReadOnlyDiagnostics = false;
+		string folder = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "Alchemy test " + Guid.NewGuid().ToString("N").Substring(0, 8));
+		try
+		{
+			DefendReal real = new DefendReal();
+			t.Check("Defender is the antivirus here", real.Works());
+			string[]? before = real.List();
+			t.Check("its list can be read", before != null, before == null ? "administrator rights?" : string.Join(", ", before));
+			Directory.CreateDirectory(folder);
+			DefendSaid said = Defend.Do(real, add: true, new[] { folder }, DefendPlaces.Here);
+			t.Check("left out, and read back", said.Answer == DefendAnswer.Done && said.List!.Contains(folder, StringComparer.OrdinalIgnoreCase), said.Answer + " " + said.Why);
+			said = Defend.Do(real, add: false, new[] { folder }, DefendPlaces.Here);
+			t.Check("checked again, and read back", said.Answer == DefendAnswer.Done, said.Answer + " " + said.Why);
+			t.Check("the list is as it was", before != null && real.List() is { } now && now.OrderBy(x => x).SequenceEqual(before.OrderBy(x => x)));
+			t.Check("the folder of Windows is refused", Defend.Do(real, add: true, new[] { Environment.SystemDirectory }, DefendPlaces.Here).Answer == DefendAnswer.Refused);
+			// and the same through the helper, as from a menu
+			said = DefendHelper.Ask(DefendHelper.Add, new[] { folder });
+			t.Check("through the helper", said.Answer == DefendAnswer.Done && said.List?.Contains(folder, StringComparer.OrdinalIgnoreCase) == true, said.Answer + " " + said.Why);
+			said = DefendHelper.Ask(DefendHelper.Remove, new[] { folder });
+			t.Check("and back", said.Answer == DefendAnswer.Done && said.List?.Contains(folder, StringComparer.OrdinalIgnoreCase) == false, said.Answer + " " + said.Why);
+		}
+		finally
+		{
+			try { Directory.Delete(folder); } catch (IOException) { }
+			SettingsStore.ReadOnlyDiagnostics = was;
+		}
+	}
+
+	// What waits on the clipboard for a chat, and what was there before, with the clipboard of Windows. Nothing is opened.
+	private static void Clipboard_(AppsDiagnostics.Test t)
+	{
+		AskDesk desk = AskDesk.Real;
+		System.Windows.DataObject had = new System.Windows.DataObject();
+		had.SetData(System.Windows.DataFormats.UnicodeText, "what was there \u03b1");
+		had.SetData(System.Windows.DataFormats.Html, "Version:0.9\r\nStartHTML:0000000000\r\n<b>what</b>");
+		System.Windows.Clipboard.SetDataObject(had, copy: true);
+		AskKept kept = desk.Keep();
+		t.Check("kept: words and their form", kept is { Lost: false, Secret: false } && kept.All.Count >= 2, kept.All.Count.ToString());
+		uint n = desk.Put(null, new[] { Environment.SystemDirectory + "\\notepad.exe" });
+		t.Check("a file waits", n != 0 && System.Windows.Clipboard.ContainsFileDropList() && System.Windows.Clipboard.GetFileDropList()[0]!.EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase) && !System.Windows.Clipboard.ContainsText());
+		t.Check("and goes again", desk.GiveBack(kept, n) && System.Windows.Clipboard.GetText() == "what was there \u03b1" && System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.Html) && !System.Windows.Clipboard.ContainsFileDropList());
+		n = desk.Put("words", null);
+		System.Windows.Clipboard.SetText("newer");
+		t.Check("something newer stays", !desk.GiveBack(kept, n) && System.Windows.Clipboard.GetText() == "newer");
+		System.Windows.DataObject secret = new System.Windows.DataObject();
+		secret.SetData(System.Windows.DataFormats.UnicodeText, "a password");
+		secret.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 1, 0, 0, 0 }));
+		System.Windows.Clipboard.SetDataObject(secret, copy: true);
+		t.Check("a password is not kept", desk.Keep() is { Secret: true, Empty: true });
 	}
 
 	// The user's own desktop picture, with Windows itself: it comes back also when its file is gone, and a plain colour too.

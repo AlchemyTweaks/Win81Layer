@@ -150,6 +150,8 @@ internal static partial class AppsDiagnostics
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,
+		["ask"] = AskDiagnostics.Run,
+		["defender"] = DefendDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 

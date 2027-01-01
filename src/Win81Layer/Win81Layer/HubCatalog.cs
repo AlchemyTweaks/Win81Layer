@@ -244,6 +244,7 @@ internal static class HubCatalog
 			new HubPage("time", "Time & language", "Ώρα και γλώσσα", 5, '', "#1E7145", "clock date region format language|ρολόι ημερομηνία περιοχή μορφή γλώσσα"),
 			new HubPage("apps", "Apps", "Εφαρμογές", 5, '', "#A20025", "programs default apps startup uninstall|προγράμματα προεπιλεγμένες εκκίνηση απεγκατάσταση"),
 			new HubPage("privacy", "Privacy & security", "Απόρρητο και ασφάλεια", 5, '', "#2E3B4E", "permissions camera microphone location|απόρρητο ασφάλεια δικαιώματα κάμερα"),
+			new HubPage("privacy/defender", "Defender", "Defender", 0, '\uE83D', "#2E3B4E", "antivirus exclusions left out checks virus guard|εξαιρέσεις αντιικό ιοί", "privacy"),
 			new HubPage("about", "About this PC", "Πληροφορίες υπολογιστή", 5, '', "#4A5459", "system specs storage update recovery|σύστημα προδιαγραφές αποθήκευση ενημέρωση ανάκτηση"),
 			new HubPage("launcher", "Launcher", "Εκκινητής", 6, '', LauncherTile, "alchemy shell launcher startup profile|κέλυφος εκκίνηση προφίλ"),
 			new HubPage("launcher/experiments", "Experiments", "Πειράματα", 0, '', LauncherTile, "experimental allowlist|πειραματικά", "launcher"),
@@ -288,7 +289,7 @@ internal static class HubCatalog
 		return r.Id switch
 		{
 			// on their page only at times: the search leads to the row they come under
-			"modes.today" or "modes.work" or "modes.rest" or "modes.rounds" or "modes.longrest" or "modes.sound" or "modes.all" or "modes.from" or "modes.until" or "evening.off" or "evening.from" or "evening.to" => false,
+			"modes.today" or "modes.work" or "modes.rest" or "modes.rounds" or "modes.longrest" or "modes.sound" or "modes.all" or "modes.from" or "modes.until" or "evening.off" or "evening.from" or "evening.to" or "programs.askapp" or "defender.all" => false,
 			"home.wifi" or "network.wifitoggle" => caps?.HasWifi == true,
 			"network.wifi" => caps == null || caps.HasWifi,
 			"network.allwireless" => caps?.HasRadios == true,
@@ -364,6 +365,7 @@ internal static class HubCatalog
 			"experiments" => "launcher/experiments",
 			"diag" => "launcher/diagnostics",
 			"safety" => "launcher/safety",
+			"defender" => "privacy/defender",
 			"evening" => "displays/evening",
 			"access" => "accessibility",
 			_ => page
@@ -750,6 +752,8 @@ internal static class HubCatalog
 			R("programs.about", "For the PC", "About Windows", "Πληροφορίες για τα Windows", "winver version about build|έκδοση πληροφορίες", Tg),
 			R("programs.activity", "For the PC", "Activity, the task manager", "Δραστηριότητα, η διαχείριση εργασιών", "task manager services drivers serviwin processes|διαχείριση εργασιών υπηρεσίες οδηγοί", Bt),
 			R("programs.seek", "For the PC", "Find files", "Εύρεση αρχείων", "everything voidtools search all files folders name size date duplicates drives|αναζήτηση αρχείων φακέλων όνομα μέγεθος διπλά δίσκοι", Tg),
+			R("programs.ask", "Ask an assistant", "Ask about a file or picked words", "Ερώτηση για αρχείο ή επιλεγμένο κείμενο", "ask claude chatgpt gemini perplexity copilot ai assistant right click context menu|ερώτηση τεχνητή νοημοσύνη βοηθός δεξί κλικ", Ch),
+			R("programs.askapp", "Ask an assistant", "In its own program", "Στο δικό του πρόγραμμα", "claude app desktop browser assistant|εφαρμογή claude βοηθός περιηγητής", Tg),
 			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
 			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
 			R("programs.svc", "Advanced", "Services", "Υπηρεσίες", "services.msc windows services start stop automatic disabled replace|υπηρεσίες εκκίνηση διακοπή αντικατάσταση", Tg),
@@ -830,6 +834,7 @@ internal static class HubCatalog
 
 			// ---- Privacy
 			R("privacy.security", "Security", "Windows Security", "Ασφάλεια των Windows", "defender antivirus firewall|antivirus τείχος προστασίας", Ln, P("windowsdefender:")),
+			R("privacy.defender", "Security", "Defender", "Εξαιρέσεις του Defender", "defender exclusions left out checks antivirus false alarm|εξαιρέσεις defender αντιικό", Dr),
 
 			// ---- About
 			R("about.device", "Device", "Device specifications", "Προδιαγραφές συσκευής", "processor ram memory edition version build|επεξεργαστής μνήμη έκδοση", In, P("ms-settings:about", "msinfo32.exe")),
@@ -866,6 +871,9 @@ internal static class HubCatalog
 			R("launcher.autorecover", "Recovery", "Repair the taskbar automatically", "Αυτόματη επιδιόρθωση γραμμής εργασιών", "auto-recover the shell explorer restart|επανεκκίνηση explorer", Tg),
 			R("launcher.forcereboot", "Recovery", "Restart the PC if Windows cannot recover", "Επανεκκίνηση υπολογιστή αν δεν ανακάμψουν τα Windows", "force-reboot if explorer can't recover reboot last resort|επανεκκίνηση", Tg),
 			R("launcher.safety", "Recovery", "Safety", "Ασφάλεια και διάσωση", "rescue black screen recovery restore point|διάσωση μαύρη οθόνη ανάκτηση σημείο επαναφοράς", Dr),
+			R("defender.state", "Microsoft Defender", "Microsoft Defender", "Microsoft Defender", "antivirus defender state virus|αντιικό κατάσταση ιοί", In),
+			R("defender.launcher", "The launcher", "Leave the launcher's own folder out", "Εξαίρεση του φακέλου του εκκινητή", "defender exclusion launcher folder false alarm antivirus|εξαίρεση φάκελος εκκινητής αντιικό", Bt),
+			R("defender.all", "Left out of its checks", "The whole list", "Ολόκληρη η λίστα", "defender exclusions list left out|εξαιρέσεις λίστα αντιικό", Bt),
 			R("safety.rescue", "When the screen shows nothing useful", "Rescue page", "Σελίδα διάσωσης", "black screen blind recovery graphics driver restart safe resolution winre|μαύρη οθόνη διάσωση ανάκτηση οδηγός γραφικών επανεκκίνηση", Bt),
 			R("safety.watch", "When the screen shows nothing useful", "Watch for a black screen", "Έλεγχος για μαύρη οθόνη", "black screen detect automatic|μαύρη οθόνη ανίχνευση αυτόματα", Tg),
 			R("safety.voice", "When the screen shows nothing useful", "Say the choices aloud", "Οι επιλογές ακούγονται", "voice speak speech|φωνή ομιλία", Tg),

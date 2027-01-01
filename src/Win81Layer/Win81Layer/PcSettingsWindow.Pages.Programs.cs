@@ -36,6 +36,18 @@ public partial class PcSettingsWindow
 		}, secondary: "What winver shows, in the look of the launcher. Windows' own is one click away in it"));
 		pg.Add(ButtonRow("programs.activity", "Open", delegate { ActivityWindow.Show(); }, "Simple or advanced: what runs and what it takes, services, drivers, connections"));
 		pg.Add(ToolRow("programs.seek", "seek", "Everything", () => SeekWindow.Open(), "Every file of this PC by its name, while you type. Switched on, it also opens in place of Everything"));
+		pg.Header("Ask an assistant");
+		AskView.Service? who = AskWho.Of(s.AskWho);
+		pg.Add(ChoiceRow("programs.ask", AskWho.All.Select(a => a.Name).Prepend("Nobody").ToArray(), who == null ? 0 : Array.IndexOf(AskWho.All, who) + 1, delegate(int i)
+		{
+			HubSettings.Update(x => x.AskWho = i <= 0 ? "" : AskWho.All[i - 1].Id);
+			RebuildCurrentPage();
+		}, "One row in the menu of a file, a picture or picked words. You see what goes along and can type a question; then a new chat opens, or it waits on the clipboard for Ctrl+V. The launcher sends nothing by itself and needs no account or key.",
+			secondary: who == null ? "Adds one row to the right click" : "\"Ask " + who.Name + "\" on the right click"));
+		if (who != null && AskDesk.Here.HasApp(who))
+		{
+			pg.Add(ToggleRow("programs.askapp", s.AskInApp, delegate(bool v) { HubSettings.Update(x => x.AskInApp = v); }, secondary: "Otherwise the chat opens in your browser"));
+		}
 		pg.Header("Advanced");
 		pg.Add(ToolRow("programs.reg", "reg", "regedit", () => RegWindow.Open(), "Search in seconds, favourites, comparing with a file, and every change can be put back"));
 		pg.Add(ToolRow("programs.pol", "pol", "gpedit.msc", () => PolWindow.Open(), "All policies of Windows with a search, what each one writes, and a way back"));

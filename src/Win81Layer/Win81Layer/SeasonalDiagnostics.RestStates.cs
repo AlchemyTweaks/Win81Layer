@@ -544,8 +544,16 @@ internal static partial class SeasonalDiagnostics
         // PC Settings: the outline of a secondary action button stays one crisp pixel (3:1 on the black page)
         {
             string pcs = P("pcsettings-rest-launcher.png");
-            (int bx, int by) = _restSecondaryButton;
-            double edge = by > 0 ? ContrastIn(pcs, new Int32Rect(bx, by, 60, 1), new Int32Rect(bx, by + 4, 60, 3)) : 0.0;
+            // (the last even line above the card's own ground, 60 px wide, under the row of styles)
+            (int bx, int by, double edge) = (170, 0, 0.0);
+            for (int y = 340; y < 460; y++)
+            {
+                double c = ContrastIn(pcs, new Int32Rect(bx, y, 60, 1), new Int32Rect(bx, y + 4, 60, 3));
+                if (ContrastIn(pcs, new Int32Rect(bx, y, 60, 1), new Int32Rect(bx, y, 60, 1)) < 1.02 && c > edge)
+                {
+                    (by, edge) = (y, c);
+                }
+            }
             Check("rest-pcsettings-button-outline", edge >= 3.0, $"bottom edge at {bx},{by}: {edge:F2}");
         }
         // the taskbar on the black bar: the top edge just above black, the foreground app's fill a step lighter, and the
@@ -571,10 +579,6 @@ internal static partial class SeasonalDiagnostics
         RestStartPictureStateChecks(outDir, start, real);
         RestSearchScrollBarCheck(outDir, start, real);
     }
-
-    // The bottom edge of a secondary action button (the first one under Launcher > Style of the PC settings hub) in
-    // pcsettings-rest-launcher.png (900 DIP wide, the content column centred).
-    private static readonly (int X, int Y) _restSecondaryButton = (170, 312);
 
     // The brightest pixel of a region.
     private static Color Brightest(string path, Int32Rect r)

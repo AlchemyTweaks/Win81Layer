@@ -390,6 +390,18 @@ public sealed partial class Win7StartMenu
         cm.Items.Add(EditItem("Paste", ApplicationCommands.Paste));
         cm.Items.Add(W7Sep());
         cm.Items.Add(EditItem("Select all", ApplicationCommands.SelectAll));
+        if (_search.SelectionLength > 0 && AskWho.Now != null)
+        {
+            string picked = _search.SelectedText;
+            MenuItem ask = new MenuItem { Header = AskMenu.Word };
+            ask.Click += delegate
+            {
+                _childCommandRan = true;
+                Dispatcher.BeginInvoke((Action)(() => AskSend.Words(picked)));
+            };
+            cm.Items.Add(W7Sep());
+            cm.Items.Add(ask);
+        }
         return cm;
     }
 

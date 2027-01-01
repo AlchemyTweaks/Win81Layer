@@ -47,6 +47,11 @@ The app UI only. These are synthetic renders with sample data, not real content.
   scheduled tasks
 - Find files: every file of the PC by its name while you type, with size and date. Nothing
   runs while its window is closed. It is off until you choose it
+- Ask an assistant: one row in the menu of files, pictures and picked words, for the one you
+  choose in the settings (Claude, ChatGPT, Gemini, Perplexity or Copilot). You see what goes
+  along first. The launcher needs no account or key and sends nothing by itself
+- Microsoft Defender exclusions from the menu of a file or folder, only where Defender is the
+  antivirus that works, always after a question, and never for whole drives or Windows itself
 - Title bars of other programs in the look of the style, by Windows' own documented
   settings for windows. Nothing is put into other programs
 - A file window of its own with tabs, columns and previews, in the look you chose
@@ -135,6 +140,13 @@ with a newer folder to update; a version that does not come up well makes room f
 lets it put back what it changed (icons, sounds, pointers, colours, the free area of the screens),
 takes away its tasks and files, and compares Windows with what was written down. What still differs
 and is not the shell's is listed and left alone.
+
+Where Microsoft Defender is the antivirus, the installation asks one question: whether Defender
+should leave the launcher's own folder out of its checks. It says what that is for and what the
+risk is. The launcher works without it, a no is not asked again, and it can be taken back at any time
+in the settings (Privacy & security, Defender), in Windows Security, or by uninstalling. Without
+questions (`-Quiet`) it only happens with `-DefenderExclusion`. Other antivirus programs are never
+changed: the installation only names the folder to allow by hand, should one complain.
 
 A folder named `look` beside `Install.cmd`, with a `settings.json` and a `mods` folder, brings a
 look of your own along to a PC that has none yet. Without it a new user starts in the Windows 11 style.

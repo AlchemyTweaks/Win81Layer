@@ -1360,6 +1360,7 @@ public sealed partial class PcSettingsWindow : Window
 			"launcher/experiments" => ExperimentsPage(),
 			"launcher/diagnostics" => DiagnosticsPage(),
 			"launcher/safety" => SafetyPage(),
+			"privacy/defender" => DefenderPage(),
 			"appearance/pictures" => PicturesPage(),
 			"tools" => ToolsPage(),
 			_ when id.StartsWith("fix/", StringComparison.Ordinal) => FixPage(id),

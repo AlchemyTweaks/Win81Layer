@@ -309,12 +309,13 @@ public sealed partial class PcSettingsWindow
 				pg.Add(LinkRow("privacy." + uri.Substring(12), null, LinkSpec.Page(uri), title));
 			}
 		}
+		pg.Header("Security");
 		if (SecurityLinkAvailable())
 		{
-			pg.Header("Security");
 			pg.Add(LinkRow("privacy.security", "Virus protection, firewall and device security"));
 		}
-		pg.Footnote("The launcher never changes privacy or security settings; every row opens Windows.");
+		pg.Add(DrillRow("privacy.defender", null, delegate { Navigate("privacy/defender", null, push: true); }, "What is left out of its checks, and the launcher's own folder"));
+		pg.Footnote("The launcher never changes privacy or security settings by itself: every row opens Windows, and the page Defender changes only what you ask for there.");
 		PolicyFootnote(pg);
 		return pg.Done();
 	}
