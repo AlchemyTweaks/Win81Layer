@@ -12,7 +12,8 @@ using System.Windows.Media.Imaging;
 
 namespace Win81Layer;
 
-// --appstest <folder> tokens: only the macOS style gets the new design; every colour can be read on what it stands on, in every
+// --appstest <folder> tokens: only the macOS style gets the new design; the numbers are those of the specification, and the ones
+// before those the shell really draws with; every colour can be read on what it stands on, in every
 // colour theme and with accents of the user's own; "before" is what it was; the change works at once and back again; what it
 // costs to ask. One picture: the states of a row, the letters and colours of each set, and
 // the small picture beside the setting.
@@ -62,11 +63,93 @@ internal static class TokenDiagnostics
 			{
 				AppSettings s = Dress(p, dark);
 				bool mac = p == ShellProfileIds.MacOS && Look.Premium;
-				bool first = MacTokens.Now.New == mac && MacTokens.Cards.New == mac && ShellStyle.Fits("appearance.design", s) == mac;
+				bool first = MacTokens.Now.New == mac && MacTokens.Cards.New == mac && ShellStyle.Fits("appearance.design", s) == mac && HubCatalog.StartSearchable(HubCatalog.Row("appearance.design")!, null) == mac;
 				bool light = MacTokens.Now.Light == Daylight.On;
 				Dress(p, dark, before: true);
-				t.Check($"{p} {(dark ? "dark" : "light")}", first && light && !MacTokens.Now.New && !MacTokens.Cards.New, mac ? "new, and before when asked" : "always before, and no such row in the settings");
+				t.Check($"{p} {(dark ? "dark" : "light")}", first && light && !MacTokens.Now.New && !MacTokens.Cards.New, mac ? "new, and before when asked" : "always before, and no such row in the settings or their search");
 			}
+		}
+
+		// ----- the numbers
+		foreach ((bool light, string want) in new[]
+		{
+			(false, "1A1816 211F1C 2D2B28 3C3A36 4A4843 F0E9E0 BCB2A7 A69C91 86634B FFFFFF E0B793 CF9C74 FF8F85"),
+			(true, "E6E2DD F4F1ED FFFFFF FFFFFF FFFFFF 1F1A16 5F5750 6E655D 86634B FFFFFF 8A5A38 86634B B3261E")
+		})
+		{
+			MacSet m = MacSet.Of27(light, false, false, null, null);
+			string got = string.Join(" ", new[] { m.Ground, m.Window, m.Card, m.Control, m.Raised, m.Ink, m.Ink2, m.Ink3, m.AccentFill, m.OnAccent, m.AccentInk, m.AccentLine, m.Danger }.Select(b => b.Color.ToString().Substring(3)));
+			t.Check("colours of 2.1, " + (light ? "light" : "dark"), got == want, got == want ? "" : got + " instead of " + want);
+			string washes = m.Wash1.Color + " " + m.Wash2.Color + " " + m.Wash3.Color + " " + m.Line.Color, asked = light ? "#122A1C10 #1E2A1C10 #302A1C10 #1A2A1C10" : "#12FFF1E2 #1EFFF1E2 #30FFF1E2 #14FFF1E2";
+			t.Check("washes of 2.1, " + (light ? "light" : "dark"), washes == asked, washes == asked ? "" : washes);
+		}
+		static string N(FormattableString f) => FormattableString.Invariant(f);
+		static string Sizes(MacSet m) => N($"{m.PanelPadding} {m.LargePadding} {m.TitleBarHeight} {m.ToolButtonHeight} {m.ToolInset} {m.ToolGap} {m.SideRowHeight} {m.SideRowInset} {m.MenuRowHeight} {m.MenuRowTouchHeight} {m.MenuSeparatorHeight} {m.SettingsRowHeight} {m.SettingsRowTwoHeight} {m.FileRowHeight} {m.ProcessRowHeight} {m.ControlHeight} {m.GapToBar}");
+		static string Round(MacCorner c) => N($"{c.Outer}/{c.Gap}/{c.Inner}");
+		static string Glass(MacGlass g) => N($"{g.Shrink} {g.Radius} {g.Saturation} {g.Tint} {g.Veil} {g.Read} {g.BandWide} {g.BandDark} {g.LensWide} {g.LensBend} {g.LensMix} {g.Grain} {g.RimOuter} {g.RimTop} {g.RimFoot} {g.RimSide} {g.Under}");
+		void Same27(string what, string got, string want) => t.Check(what, got == want, got == want ? "" : got + " instead of " + want);
+		MacSet now27 = MacSet.Of27(false, false, false, null, null);
+		Same27("letters of 2.2", string.Join(", ", new[] { now27.TextLarge, now27.TextFigure, now27.TextTitle, now27.TextSubtitle, now27.TextBody, now27.TextBodyStrong, now27.TextNote, now27.TextSmall, now27.TextSmallStrong, now27.TextTiny }.Select(f => N($"{f.Size}/{f.Line} {f.Family.Source.Split(',')[0].Split(' ')[^1]} {f.Weight}"))),
+			"26/34 Display SemiBold, 22/29 Display SemiBold, 17/23 Text SemiBold, 15/20 Text SemiBold, 13/18 Text Normal, 13/18 Text SemiBold, 12/16 Text Normal, 11/15 Small Normal, 11/15 Small SemiBold, 10/14 Small SemiBold");
+		Same27("sizes of 2.3", Sizes(now27), "8 12 52 36 8 8 32 10 26 32 11 44 56 28 26 28 10");
+		if (Look.Premium)
+		{
+			Same27("corners of 2.4", string.Join(" ", new[] { now27.PopupCorner, now27.MenuCorner, now27.PanelCorner, now27.LargeCorner, now27.WindowCorner, now27.BarCorner(48.0), now27.BarCorner(54.0), now27.BarCorner(78.0) }.Select(Round)) + " " + now27.ControlCorner, "10/4/6 12/5/7 16/8/8 24/12/12 8/10/8 14/4/10 15/4/11 22/4/18 7");
+		}
+		Same27("glass of 2.5", Glass(now27.GlassRegular) + " | " + Glass(now27.GlassClear), "8 3 1.8 0.16 0.125 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0 | 4 3 1.45 0.08 0.09 4.5 6 0.06 10 8 0.5 1 0.18 0.55 0.45 0.19 0.35");
+		Same27("shadows of 2.6", N($"{now27.ShadowFloat.Sigma} {now27.ShadowFloat.Down} {now27.ShadowFloat.Strength} | {now27.ShadowPanel.Sigma} {now27.ShadowPanel.Down} {now27.ShadowPanel.Strength}"), "6 2 0.1 | 24 10 0.4");
+		MacSprings sp = now27.Springs;
+		Same27("springs of 2.7", string.Join(" ", new[] { sp.Panel, sp.GrowWide, sp.GrowHigh, sp.Control, sp.Move, sp.Settle, sp.Large, sp.Leave, sp.Press, sp.Release, sp.Scroll, sp.Refuse }.Select(x => N($"{x.Time}/{x.Bounce}"))) + N($" {sp.FadeIn} {sp.FadeOut} {sp.HoverOut} {sp.PressOut}"),
+			"0.24/0.1 0.22/0.15 0.17/0.15 0.21/0.21 0.28/0 0.3/0.15 0.32/0 0.2/0 0.15/0 0.28/0.25 0.17/0 0.15/0.76 0.12 0.1 0.18 0.3");
+
+		// "before" against the places that draw today
+		foreach (string p in new[] { ShellProfileIds.MacOS, ShellProfileIds.Windows11, ShellProfileIds.Windows81, ShellProfileIds.Windows7 })
+		{
+			AppSettings s = Dress(p, true, before: true);
+			MacSet m = MacTokens.Now;
+			FilesLook files = new FilesLook(ShellStyle.Now, false);
+			double close = FilesKept.Get("close") == "1" ? 4.0 : 0.0;
+			List<string> off = new List<string>();
+			void Is(string what, double got, double want)
+			{
+				if (Math.Abs(got - want) > 0.001)
+				{
+					off.Add(N($"{what} {got} instead of {want}"));
+				}
+			}
+			Is("settings row", m.SettingsRowHeight, PcSettingsWindow.RowH);
+			Is("settings row of two lines", m.SettingsRowTwoHeight, PcSettingsWindow.RowH2);
+			Is("file row", m.FileRowHeight, files.RowH + close);
+			Is("side row", m.SideRowHeight, files.SideRowH + close);
+			Is("process row", m.ProcessRowHeight, Sheet.RowHeight);
+			Is("menu corner", m.MenuCorner.Outer, Look.MenuRadius.TopLeft);
+			Is("menu row corner", m.MenuCorner.Inner, Look.MenuRowRadius.TopLeft);
+			Is("popup corner", m.PopupCorner.Outer, Look.PopupRadius.TopLeft);
+			Is("popup row corner", m.PopupCorner.Inner, Look.PopupRowRadius.TopLeft);
+			Is("panel corner", m.PanelCorner.Outer, Look.PanelRadius.TopLeft);
+			Is("large corner", m.LargeCorner.Outer, Look.PanelRadius.TopLeft);
+			Is("card in it", m.LargeCorner.Inner, Look.CardRadius.TopLeft);
+			Is("control corner", m.ControlCorner, Look.ControlRadius.TopLeft);
+			ContextMenu menu = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"] };
+			menu.Items.Add(TaskbarContextMenu.Leaf("One", delegate { }));
+			menu.Items.Add(TaskbarContextMenu.Sep());
+			TaskbarContextMenu.PrepareForInstantOpen(menu);
+			Is("menu row", m.MenuRowHeight, ((FrameworkElement)menu.Items[0]).ActualHeight);
+			Is("menu separator", m.MenuSeparatorHeight, ((FrameworkElement)menu.Items[1]).ActualHeight);
+			if (Look.Premium)
+			{
+				foreach (string size in new[] { "Small", "Medium", "Large" })
+				{
+					s.TaskbarSize = size;
+					TaskbarWindow b = new TaskbarWindow(p == ShellProfileIds.MacOS ? BarRole.One : BarRole.Whole) { Left = -4000.0, Top = -4000.0, Width = 1920.0, Height = 70.0 };
+					b.Show();
+					b.UpdateLayout();
+					(double tall, double round) = b.QaIsland();
+					Is("bar " + size, m.BarCorner(tall).Outer, round);
+					b.Close();
+				}
+			}
+			t.Check("before is today, " + p, off.Count == 0, string.Join("; ", off));
 		}
 
 		// ----- to be read
@@ -198,6 +281,9 @@ internal static class TokenDiagnostics
 
 public partial class TaskbarWindow
 {
+	// (as high as the shell makes it, whatever the height of a test's window)
+	internal (double High, double Round) QaIsland() => (TaskbarMetrics.BarHeight - 2.0 * AppIsland.Margin.Bottom, AppIsland.CornerRadius.TopLeft);
+
 	internal string QaTitles() => FormattableString.Invariant($"{NetTitle.FontSize} {NetTitle.FontWeight}, {NetConnectionStatus.FontSize} {NetConnectionStatus.FontWeight}, {ClockBig.FontSize} {ClockBig.FontWeight} line {ClockBig.LineHeight}, {ClockSeconds.FontSize} {ClockSeconds.FontWeight} line {ClockSeconds.LineHeight}");
 
 	// What the rows of a group of pins are, and whether the first one tells when it is pressed.

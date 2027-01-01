@@ -303,6 +303,7 @@ internal static class HubCatalog
 			"power.sleepbutton" => power && caps?.SleepButtonPresent == true,
 			"power.lid" => power && caps?.LidPresent == true,
 			"taskbar.body" or "taskbar.floats" or "appearance.glass" or "appearance.windowglass" or "appearance.colors" or "colors.ready" or "colors.tones" => Look.Premium,
+			"appearance.design" => Look.Premium && ShellStyle.Mac,
 			"colors.putback" => !string.IsNullOrEmpty(SettingsStore.FastSnapshot.LookBefore),
 			"colors.hue" or "colors.tint" or "colors.accenthue" or "colors.accent" => Look.Premium && ColorThemes.IdOf(SettingsStore.FastSnapshot.ColorTheme) is ColorThemes.OwnId or ColorThemes.PictureId,
 			_ => true

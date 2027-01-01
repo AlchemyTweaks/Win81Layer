@@ -21,14 +21,14 @@ namespace Win81Layer;
 // What it gets is right for the style that is on, for light and dark Windows, Dark rest, a season, the user's own colours and
 // high contrast: nothing of that has to be asked again. There are two sets. "27" is the new design of the macOS style, and no
 // other style can get it. "Before" is what the shell looked like until now; every other style has it always, and the macOS
-// style with "Design: before". t.New tells them apart where the way something is drawn differs and not a number. Where today's
-// places differ among themselves (sizes of letters, large corners), "Before" has the commonest number, and such a place keeps its
-// own in the old branch. The numbers of "27" are those of the design specification, part 2.
+// style with "Design: before". t.New tells them apart where the way something is drawn differs and not a number. The sizes of
+// "Before" are those of the style that is on. Its letters are not: today's places have about 25 sizes, so each keeps its own in
+// the old branch and asks for letters only when t.New. The numbers of "27" are those of the design specification, part 2.
 internal static class MacTokens
 {
 	internal const string NewId = "New", BeforeId = "Before";
 
-	private readonly record struct Key(bool New, StyleKind Kind, bool Light, bool Dark, bool Rest, bool Contrast, string? OwnAccent, Color Accent);
+	private readonly record struct Key(bool New, StyleKind Kind, bool Light, bool Dark, bool Rest, bool Contrast, Color Paper, Color Marked, string? OwnAccent, Color Accent);
 
 	private sealed class Made
 	{
@@ -72,7 +72,8 @@ internal static class MacTokens
 	{
 		AppSettings s = SettingsStore.Peek();
 		bool fresh = IsNew(s);
-		Key key = new Key(fresh, ShellStyle.Now, Daylight.On, ShellTheme.IsDark, DarkRest.Visuals, SystemParameters.HighContrast, s.StartAccentColor, fresh ? default : StartAccent.FastColor());
+		bool contrast = SystemParameters.HighContrast;   // (one contrast theme can follow another: then only its colours tell)
+		Key key = new Key(fresh, ShellStyle.Now, Daylight.On, ShellTheme.IsDark, DarkRest.Visuals, contrast, contrast ? SystemColors.WindowColor : default, contrast ? SystemColors.HighlightColor : default, s.StartAccentColor, fresh ? default : StartAccent.FastColor());
 		Made? m = _made;
 		if (m == null || m.For != key)
 		{
@@ -143,7 +144,7 @@ internal sealed class MacSet
 
 	private Brush? _body;
 
-	// ----- letters. Before, each place had its own sizes: this is the nearest of the same scale.
+	// ----- letters, for the new design only
 
 	private static readonly FontFamily Display = new FontFamily("Segoe UI Variable Display, Segoe UI"), Text = new FontFamily("Segoe UI Variable Text, Segoe UI"), Little = new FontFamily("Segoe UI Variable Small, Segoe UI");
 
@@ -163,6 +164,8 @@ internal sealed class MacSet
 
 	internal MacFont TextSmall { get; } = new MacFont(11.0, 15.0, Little, FontWeights.Normal);   // captions
 
+	internal MacFont TextSmallStrong { get; } = new MacFont(11.0, 15.0, Little, FontWeights.SemiBold);   // the heads of a side pane
+
 	internal MacFont TextTiny { get; } = new MacFont(10.0, 14.0, Little, FontWeights.SemiBold);   // only on a badge
 
 	// ----- gaps and sizes. Steps: 4, 8, 12, 16, 24.
@@ -171,25 +174,40 @@ internal sealed class MacSet
 
 	internal double LargePadding { get; } = 12.0;    // Start, the Action Center; also the gap between tiles
 
-	internal double TitleBarHeight { get; } = 52.0;
+	internal double TitleBarHeight => New ? 52.0 : Today(52.0, 48.0, 30.0, 30.0);
 
-	internal double ToolButtonHeight { get; } = 36.0;
+	internal double ToolButtonHeight => New ? 36.0 : 32.0;
 
-	internal double SideRowHeight { get; } = 32.0;
+	internal double ToolInset { get; } = 8.0;     // from the edge of the bar to its first button
 
-	internal double MenuRowHeight { get; } = 26.0;
+	internal double ToolGap { get; } = 8.0;
+
+	internal double SideRowHeight => New ? 32.0 : Today(30.0, 32.0, 24.0, 24.0);
+
+	internal double SideRowInset { get; } = 10.0;
+
+	internal double MenuRowHeight => New ? 26.0 : 32.0;
 
 	internal double MenuRowTouchHeight { get; } = 32.0;
 
-	internal double SettingsRowHeight { get; } = 44.0;
+	internal double MenuSeparatorHeight => New ? 11.0 : 1.0 + Look.MenuSeparatorMargin.Top + Look.MenuSeparatorMargin.Bottom;   // the line with the air round it
 
-	internal double SettingsRowTwoHeight { get; } = 56.0;
+	internal double SettingsRowHeight => New ? 44.0 : Today(40.0, 46.0, 44.0, 32.0);
 
-	internal double FileRowHeight { get; } = 28.0;
+	internal double SettingsRowTwoHeight => New ? 56.0 : Today(52.0, 56.0, 52.0, 46.0);
 
-	internal double ControlHeight { get; } = 28.0;
+	internal double FileRowHeight => New ? 28.0 : Today(28.0, 30.0, 22.0, 22.0);
+
+	internal double ProcessRowHeight { get; } = 26.0;
+
+	internal double ControlHeight { get; } = 28.0;   // (never under 20)
 
 	internal double GapToBar { get; } = 10.0;     // from a bar to a panel
+
+	// Today's number in the style that is on.
+	private double Today(double mac, double eleven, double metro, double seven) => _kind switch { StyleKind.Mac => mac, StyleKind.Windows11 => eleven, StyleKind.Windows81 => metro, _ => seven };
+
+	private readonly StyleKind _kind = ShellStyle.Now;
 
 	// ----- corners (square in the flat styles)
 
@@ -201,11 +219,20 @@ internal sealed class MacSet
 
 	internal MacCorner PanelCorner { get; } = new MacCorner(Corner(16.0), 8.0, 8.0);   // network, sound, calendar, level card
 
-	internal MacCorner LargeCorner { get; } = new MacCorner(Corner(24.0), 12.0, 8.0);   // Start, the Action Center, search, the switcher
+	internal MacCorner LargeCorner => New ? new MacCorner(Corner(24.0), 12.0, 8.0) : new MacCorner(Corner(16.0), 8.0, 10.0);   // Start, the Action Center, search, the switcher (search 29 and the switcher 24 before, too)
 
 	internal MacCorner WindowCorner { get; } = new MacCorner(Corner(8.0), 10.0, 8.0);
 
-	internal MacCorner BarCorner(double high) => New ? new MacCorner(high >= 48.0 && high < 50.0 ? 14.0 : Math.Round(0.28 * high), 4.0, 6.0) : new MacCorner(Corner(16.0), 4.0, 6.0);
+	// high: of the bar that is seen, without the air round it. Before, its corner had three steps.
+	internal MacCorner BarCorner(double high)
+	{
+		if (New)
+		{
+			return new MacCorner(high >= 48.0 && high < 50.0 ? 14.0 : Math.Round(0.28 * high), 4.0, 6.0);
+		}
+		double gap = high > 42.0 ? 4.0 : 3.0;
+		return new MacCorner(Corner((high > 42.0 ? 15.0 : high >= 38.0 ? 13.0 : 11.0) + (_kind == StyleKind.Mac ? 4.0 : 0.0)), gap, 6.0);
+	}
 
 	internal CornerRadius Capsule(double high) => new CornerRadius(Corner(high / 2.0));
 
@@ -217,9 +244,9 @@ internal sealed class MacSet
 
 	internal MacGlass GlassClear { get; private init; } = null!;
 
-	internal MacShadow ShadowFloat { get; } = new MacShadow(6.0, 2.0, 0.10);   // bars, tips, small cards
+	internal MacShadow ShadowFloat => New ? new MacShadow(6.0, 2.0, 0.10) : default;   // bars, tips, small cards
 
-	internal MacShadow ShadowPanel { get; } = new MacShadow(24.0, 10.0, 0.40);
+	internal MacShadow ShadowPanel => New ? new MacShadow(24.0, 10.0, 0.40) : new MacShadow(14.0, 12.0, 0.46);
 
 	// ----- movement
 
