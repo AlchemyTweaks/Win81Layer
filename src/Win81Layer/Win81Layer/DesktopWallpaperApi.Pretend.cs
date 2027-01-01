@@ -58,9 +58,22 @@ internal static partial class DesktopWallpaperApi
 
 		internal string Said => string.Join(" ", On.Select(p => p.Key + "=" + (p.Value.Length == 0 ? "-" : Path.GetFileName(p.Value))));
 
+		private string? _common;
+
+		// A screen is connected again: it shows the picture assigned to it alone, or the one last set for all.
+		internal void Back(string id)
+		{
+			Away.Remove(id);
+			if (!_alone.Contains(id))
+			{
+				On[id] = _common ?? On[id];
+			}
+		}
+
 		internal bool All(string path)
 		{
 			_alone.Clear();
+			_common = path;
 			foreach (string id in Here)
 			{
 				On[id] = path;

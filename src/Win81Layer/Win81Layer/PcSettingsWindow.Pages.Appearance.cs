@@ -693,17 +693,39 @@ public sealed partial class PcSettingsWindow
 		// While the seasonal wallpaper is on, the Win8.1 wallpaper snapshot would capture the seasonal picture.
 		bool seasonalOwnsWallpaper = SeasonalTheme.OwnsDesktopWallpaper;
 		string help = seasonalOwnsWallpaper ? "Unavailable while the picture of Dark rest is on: choose Light or Dark under Look first." : "Sets the desktop picture of Windows 8.1. It can be put back.";
-		FrameworkElement row = ToggleRow("appearance.wallpaper81", s.Win81Wallpaper, delegate(bool on)
+		FrameworkElement row = null!;
+		row = ToggleRow("appearance.wallpaper81", s.Win81Wallpaper, delegate(bool on)
 		{
 			if (SeasonalTheme.OwnsDesktopWallpaper)
 			{
 				Logger.Log("Win8.1 wallpaper unavailable while the seasonal wallpaper is on");
 				return;
 			}
-			if (on ? WallpaperModule.Apply() : WallpaperModule.Revert())
+			row.IsEnabled = false;
+			System.Threading.Tasks.Task.Run(delegate
 			{
-				SettingsStore.Update(delegate(AppSettings x) { x.Win81Wallpaper = on; });
-			}
+				bool done = false;
+				try
+				{
+					done = on ? WallpaperModule.Apply() : WallpaperModule.Revert();
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("Win8.1 wallpaper: " + ex.Message);
+				}
+				if (done)
+				{
+					SettingsStore.Update(delegate(AppSettings x) { x.Win81Wallpaper = on; });
+				}
+				Dispatcher.BeginInvoke((Action)delegate
+				{
+					row.IsEnabled = true;
+					if (!done && Descendants<ToggleButton>(row).FirstOrDefault() is { } box)
+					{
+						SetQuiet(box, !on);
+					}
+				});
+			});
 		}, secondary: seasonalOwnsWallpaper ? "Unavailable while Dark rest is on" : null, help: help);
 		if (seasonalOwnsWallpaper)
 		{

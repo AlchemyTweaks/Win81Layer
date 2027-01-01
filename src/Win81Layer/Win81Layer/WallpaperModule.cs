@@ -19,7 +19,7 @@ public static class WallpaperModule
 		return Told("applied", OwnArt.SetFile(OwnArt.EightPicture));
 	}
 
-	// (nothing noted: it was put back from another place already)
+	// (the user's own picture may be on a network drive that does not answer: not on the thread of a window)
 	public static bool Revert() => !OwnArt.CanPutBack || Told("taken back", OwnArt.PutBack());
 
 	private static bool Told(string what, string no)

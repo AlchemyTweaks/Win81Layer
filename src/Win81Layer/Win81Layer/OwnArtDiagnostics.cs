@@ -80,14 +80,67 @@ internal static class OwnArtDiagnostics
 			Try("the note of an older version", d => (d.On["A"], d.On["B"]) = (eight, Own(3)), _ => Older(Own(1)), d => Back(d, 1, 3) && !File.Exists(older));
 			Try("the note of an older version under one of ours", Nothing, d => { OwnArt.SetFile(ours[0]); Older(ours[0]); d.All(eight); }, d => Back(d, 1, 2) && !File.Exists(older));
 
+			Try("ours over the one of Windows 8.1, noted by the older version", d => { d.All(eight); OwnArt.SetFile(ours[0]); }, d => { NoteEight(); Older(Own(1)); }, d => Back(d, 1, 1) && !File.Exists(older));
+			Try("the same, and another of ours first", d => { d.All(eight); OwnArt.SetFile(ours[0]); }, d => { NoteEight(); Older(Own(1)); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 1) && !File.Exists(older));
+			void NoteEight() => File.WriteAllText(Path.Combine(OwnArt.Folder, "before.json"), System.Text.Json.JsonSerializer.Serialize(new DesktopWallpaperSnapshot { Monitors = { new MonitorWallpaper { MonitorId = "A", Path = eight }, new MonitorWallpaper { MonitorId = "B", Path = eight } }, Position = 4 }));
+			Try("a damaged older note does not stand in the way", Nothing, _ => { OwnArt.SetFile(ours[0]); File.WriteAllText(older, ""); }, d => Back(d, 1, 2) && !File.Exists(older));
+			Try("a damaged older note, and another of ours", Nothing, d => { OwnArt.SetFile(ours[0]); d.On["B"] = Own(3); File.WriteAllText(older, "[1]"); OwnArt.SetFile(ours[1]); }, d => Back(d, 1, 3) && !File.Exists(older));
+			Try("an older note nobody needs", Nothing, _ => Older(Own(3)), d => Back(d, 1, 2) && !File.Exists(older) && !OwnArt.CanPutBack);
+			Try("a picture chosen since is not pushed aside on a screen that is away", Nothing, d => { OwnArt.SetFile(ours[0]); d.All(Own(3)); d.Away.Add("B"); OwnArt.SetFile(ours[1]); }, d => { d.Back("B"); return Back(d, 3, 3); });
+			Try("a screen away at the click and at the way back", d => { d.All(Own(1)); d.Away.Add("B"); }, _ => OwnArt.SetFile(ours[0]), d => { d.Back("B"); return Back(d, 1, 1); });
+			Try("one colour on a screen that is away", d => { d.On["B"] = ""; d.Colour = 0x203040; }, d => { OwnArt.SetFile(ours[0]); d.Away.Add("B"); }, d => { d.Back("B"); return d.On["A"] == Own(1) && d.On["B"].EndsWith("colour-203040.png", StringComparison.Ordinal); });
+			string Passing(DesktopWallpaperApi.PretendDesk d)
+			{
+				string mine = Path.Combine(home, "passing.jpg");
+				File.Copy(Own(1), mine, overwrite: true);
+				d.Cached[mine] = Own(3);
+				return mine;
+			}
+			bool Spared(string file) => file.StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.Exists(file) && File.ReadAllBytes(file)[3] == 3;
+			Try("its file goes away and a screen came later", d => { d.All(Passing(d)); d.Away.Add("B"); }, d => { OwnArt.SetFile(ours[0]); File.Delete(Path.Combine(home, "passing.jpg")); d.Back("B"); d.On["B"] = ours[0]; }, d => Spared(d.On["A"]) && Spared(d.On["B"]));
+			Try("a good copy stays when no new one can be made", d => d.On["A"] = Passing(d), d => { OwnArt.SetFile(ours[0], second); d.Cached.Clear(); OwnArt.SetFile(ours[1], second); File.Delete(Path.Combine(home, "passing.jpg")); OwnArt.SetFile(ours[0]); }, d => Spared(d.On["A"]) && d.On["B"] == Own(2));
+			using (DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk))
+			{
+				File.Delete(Path.Combine(OwnArt.Folder, "before.json"));
+				(desk.On["A"], desk.On["B"]) = (Path.Combine(home, "gone.jpg"), Own(2));
+				string all = OwnArt.SetFile(ours[0]);
+				bool same = desk.On["A"].EndsWith("gone.jpg", StringComparison.Ordinal) && desk.On["B"] == Own(2);
+				string one = OwnArt.SetFile(ours[0], second);
+				t.Check("Your picture: one that cannot be kept is not covered", all.Length > 0 && same && one.Length == 0 && OwnArt.IsOurs(desk.On["B"]), all + " | " + one);
+			}
+			using (DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk))
+			{
+				(desk.On["A"], desk.On["B"]) = (Own(1), Own(2));
+				string note = Path.Combine(OwnArt.Folder, "before.json");
+				File.Delete(note);
+				OwnArt.SetFile(ours[0]);
+				desk.On["B"] = Own(3);
+				string said;
+				using (new FileStream(note, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+				{
+					said = OwnArt.SetFile(ours[1]);
+				}
+				bool untouched = said.Length > 0 && desk.On["B"] == Own(3);
+				string back = OwnArt.PutBack();
+				t.Check("Your picture: a note that is in use is not written over", untouched && back.Length == 0 && Back(desk, 1, 3), said + " | " + desk.Said);
+				OwnArt.SetFile(ours[0]);
+				File.WriteAllText(note, "{ damaged");
+				string first1 = OwnArt.PutBack();
+				t.Check("Your picture: a damaged note is said and makes room", first1.Length > 0 && !OwnArt.CanPutBack && OwnArt.SetFile(ours[1]).Length == 0 && OwnArt.PutBack().Length == 0, first1);
+			}
+
 			// a file that goes away while ours is shown: the copy Windows had made of it is put back
 			Try("its file goes away while ours is shown", d => { string mine = Path.Combine(home, "passing.jpg"); File.Copy(Own(1), mine, overwrite: true); d.On["A"] = mine; d.Cached[mine] = Own(3); }, _ => { OwnArt.SetFile(ours[0]); File.Delete(Path.Combine(home, "passing.jpg")); OwnArt.SetFile(ours[1]); }, d => d.On["A"].StartsWith(OwnArt.UserFolder, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(d.On["A"])[3] == 3 && d.On["B"] == Own(2));
 
 			// a picture whose file is gone: the other screen gets its own all the same, and the note stays
 			using (DesktopWallpaperApi.Pretend(out DesktopWallpaperApi.PretendDesk desk))
 			{
-				(desk.On["A"], desk.On["B"]) = (Path.Combine(home, "gone.jpg"), Own(2));
+				string gone = Path.Combine(home, "gone.jpg");
+				File.Delete(Path.Combine(OwnArt.Folder, "before.json"));
+				File.Copy(Own(1), gone, overwrite: true);
+				(desk.On["A"], desk.On["B"]) = (gone, Own(2));
 				OwnArt.SetFile(ours[0]);
+				File.Delete(gone);
 				string said = OwnArt.PutBack();
 				t.Check("Your picture: one that is gone does not keep the other back", desk.On["B"] == Own(2) && said.Length > 0 && OwnArt.CanPutBack, desk.Said + " | " + said);
 			}

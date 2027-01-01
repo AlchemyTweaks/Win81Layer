@@ -1702,9 +1702,14 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		return DesktopWallpaperApi.SetOn(monitorIds, path);
 	}
 
+	// Pictures of a screen that is not connected and did not take its own back: their copies are not cleared away.
+	private DesktopWallpaperSnapshot? _waiting;
+
 	public string RestoreWallpaper(DesktopWallpaperSnapshot snapshot)
 	{
-		return DesktopWallpaperApi.RestoreIfOurs(snapshot, SeasonalArt.IsSeasonalFile);
+		string how = DesktopWallpaperApi.RestoreIfOurs(snapshot, SeasonalArt.IsSeasonalFile, out bool waiting);
+		_waiting = waiting ? snapshot : null;
+		return how;
 	}
 
 	public bool IsSeasonalFile(string? path)
@@ -1751,8 +1756,11 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		}
 		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out _);
 		HashSet<string> inUse = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		List<string> noted = OwnArt.NotedFiles(out bool sure);   // (a note of an older version may name a copy of Dark rest)
 		foreach (string path in now.Monitors.Select(m => m.Path)
 			.Concat(keep?.Wallpaper?.Monitors.Select(m => m.Path) ?? Enumerable.Empty<string>())
+			.Concat(_waiting?.Monitors.Select(m => m.Path) ?? Enumerable.Empty<string>())
+			.Concat(noted)
 			.Append(keep?.Wallpaper?.AppliedPath ?? ""))
 		{
 			string full = FullPath(path);
@@ -1765,7 +1773,7 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		{
 			DeleteUnused(Directory.EnumerateFiles(SeasonalArt.SeasonalDir, "*.png"), inUse);
 		}
-		if (backups)
+		if (backups && sure)
 		{
 			// Copies of the user's own wallpaper made when a season started: kept while a display shows one or the
 			// restore point refers to it, removed afterwards.

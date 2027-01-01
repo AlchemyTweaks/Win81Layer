@@ -19,6 +19,13 @@ internal sealed class MonitorWallpaper
 	// A copy to fall back on, should that file be gone by then.
 	public string? Spare { get; set; }
 
+	// The name Windows gave for it then (the file above may be a copy of that one).
+	public string? From { get; set; }
+
+	// The screen was away when another picture of the user's own was chosen: this one may be out of date, so it is only used when the
+	// screen is here and shows ours.
+	public bool Older { get; set; }
+
 	internal string Usable => Spare != null && !File.Exists(Path) && File.Exists(Spare) ? Spare : Path;
 
 	internal MonitorWallpaper Copy() => (MonitorWallpaper)MemberwiseClone();
@@ -172,7 +179,8 @@ internal static partial class DesktopWallpaperApi
 	}
 
 	// The picture on the monitor with these bounds; null when Windows does not say.
-	internal static string? PathAt(System.Drawing.Rectangle monitor)
+	// "there": only a file that can be reached (the question waits long for a network drive that does not answer).
+	internal static string? PathAt(System.Drawing.Rectangle monitor, bool there = true)
 	{
 		IDesktopWallpaper? dw = null;
 		try
@@ -184,7 +192,7 @@ internal static partial class DesktopWallpaperApi
 				if (r.Right > r.Left && r.Left == monitor.Left && r.Top == monitor.Top)   // (one that is not connected has no place at all)
 				{
 					string? path = dw.GetWallpaper(id);
-					return System.IO.File.Exists(path) ? path : null;
+					return !there || System.IO.File.Exists(path) ? path : null;
 				}
 			}
 		}
@@ -571,15 +579,20 @@ internal static partial class DesktopWallpaperApi
 
 	// Puts back the snapshot, but only on monitors that still show a file isOurs recognises: a wallpaper the user
 	// picked outside the launcher in the meantime is kept. Returns restored | kept-user | partial | failed:reason.
-	public static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs)
+	public static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs) => RestoreIfOurs(snap, isOurs, out _);
+
+	// "waiting": Windows did not take the picture of a screen that is not connected.
+	internal static string RestoreIfOurs(DesktopWallpaperSnapshot snap, Func<string?, bool> isOurs, out bool waiting)
 	{
 		GuardWrites();
+		waiting = false;
 		int restored = 0;
 		int kept = 0;
 		bool others = false;          // another screen shows a picture of the user's own: nothing may go to every screen
 		string? failed = null;
 		bool allSolid = snap.Monitors.Count > 0 && snap.Monitors.All(m => string.IsNullOrEmpty(m.Path));
-		string firstPath = snap.Monitors.Select(m => m.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p)) ?? "";
+		List<string> files = snap.Monitors.Select(m => m.Usable).Where(p => !string.IsNullOrEmpty(p)).ToList();
+		string firstPath = files.FirstOrDefault(File.Exists) ?? files.FirstOrDefault() ?? "";
 		bool allSame = snap.Monitors.Count > 0 && snap.Monitors.All(m => string.Equals(m.Path, snap.Monitors[0].Path, StringComparison.OrdinalIgnoreCase));
 		try
 		{
@@ -592,11 +605,27 @@ internal static partial class DesktopWallpaperApi
 				{
 					dw = Create();
 					List<string> attached = AttachedMonitors(dw);
+					// With ours on every screen the first picture goes to all of them: a screen that is not here and has none of its own shows
+					// the common one when it comes back, and that would still be ours. Then each gets its own where that is another.
+					bool common = false;
+					if (!allSolid && File.Exists(firstPath) && attached.Count > 0 && attached.All(id => isOurs(SafeGet(dw, id))))
+					{
+						ours.AddRange(attached);
+						try
+						{
+							dw.SetWallpaper(null, firstPath);
+							common = true;
+						}
+						catch (Exception ex)
+						{
+							Logger.Log("Desktop picture: not for all screens at once: " + ex.Message);
+						}
+					}
 					foreach (string id in attached)
 					{
 						string now = SafeGet(dw, id);
 						MonitorWallpaper? saved = snap.Monitors.FirstOrDefault(m => string.Equals(m.MonitorId, id, StringComparison.OrdinalIgnoreCase));
-						if (!isOurs(now))
+						if (!isOurs(now) && !ours.Contains(id))
 						{
 							if (saved != null)
 							{
@@ -612,8 +641,12 @@ internal static partial class DesktopWallpaperApi
 							continue;
 						}
 						// A monitor connected after the snapshot gets the snapshot's first picture rather than keeping the seasonal one.
-						string target = saved == null ? firstPath : saved.Path;
-						if (saved != null || target.Length > 0)
+						string target = saved == null ? firstPath : saved.Usable;
+						if (common && string.Equals(target, firstPath, StringComparison.OrdinalIgnoreCase))
+						{
+							restored++;
+						}
+						else if (saved != null || target.Length > 0)
 						{
 							try
 							{
@@ -623,7 +656,7 @@ internal static partial class DesktopWallpaperApi
 								}
 								else
 								{
-									dw.SetWallpaper(id, saved?.Usable ?? target);
+									dw.SetWallpaper(id, target);
 								}
 								restored++;
 							}
@@ -634,15 +667,16 @@ internal static partial class DesktopWallpaperApi
 						}
 					}
 					// One that is not connected now: Windows keeps a picture for it too and shows it when it comes back.
-					foreach (MonitorWallpaper away in snap.Monitors.Where(m => anyOurs && !string.IsNullOrEmpty(m.Path) && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)))
+					foreach (MonitorWallpaper away in snap.Monitors.Where(m => anyOurs && !allSolid && !m.Older && !attached.Contains(m.MonitorId, StringComparer.OrdinalIgnoreCase)))
 					{
 						try
 						{
-							dw.SetWallpaper(away.MonitorId, away.Usable);
+							dw.SetWallpaper(away.MonitorId, string.IsNullOrEmpty(away.Path) ? OneColour(snap.BackgroundColor) : away.Usable);
 							Logger.Log("Desktop picture: a screen that is not connected has its own again");
 						}
 						catch (Exception ex)
 						{
+							waiting = true;
 							Logger.Log("Desktop picture: Windows takes none for a screen that is not connected: " + ex.Message);
 						}
 					}
@@ -722,6 +756,11 @@ internal static partial class DesktopWallpaperApi
 		catch
 		{
 		}
+		dw.SetWallpaper(id, OneColour(colour));
+	}
+
+	private static string OneColour(uint colour)
+	{
 		Directory.CreateDirectory(OwnArt.UserFolder);
 		string file = Path.Combine(OwnArt.UserFolder, $"colour-{colour & 0xFFFFFF:X6}.png");
 		if (!File.Exists(file))
@@ -736,7 +775,23 @@ internal static partial class DesktopWallpaperApi
 			using FileStream to = File.Create(file);
 			png.Save(to);
 		}
-		dw.SetWallpaper(id, file);
+		return file;
+	}
+
+	private static string Themes => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes");
+
+	// Whether this picture can be put back after another was set: its file stays, or there is a copy.
+	internal static bool WillLast(MonitorWallpaper m)
+	{
+		bool In(string place) => Path.GetFullPath(m.Path).StartsWith(place + "\\", StringComparison.OrdinalIgnoreCase);
+		try
+		{
+			return string.IsNullOrEmpty(m.Path) || File.Exists(m.Spare) || File.Exists(m.Path) && !In(Themes) && !In(OwnArt.SeasonalCopies);
+		}
+		catch
+		{
+			return false;
+		}
 	}
 
 	// The name of a file that will still hold this picture after another was set: its own, or a copy in "folder" when Windows
@@ -750,7 +805,7 @@ internal static partial class DesktopWallpaperApi
 		}
 		try
 		{
-			themes ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes");
+			themes ??= Themes;
 			bool there = File.Exists(path);
 			if (there && !In(themes) && !In(OwnArt.SeasonalCopies))
 			{
@@ -780,7 +835,7 @@ internal static partial class DesktopWallpaperApi
 		{
 			if (string.IsNullOrEmpty(path) || !File.Exists(path) || path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase)
 				|| path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
-				|| WindowsCopyOf(path, themes ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes")) is not string from)
+				|| WindowsCopyOf(path, themes ?? Themes) is not string from)
 			{
 				return null;
 			}

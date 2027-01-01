@@ -68,7 +68,7 @@ public partial class PcSettingsWindow
 		Pg pg = new Pg(this, "appearance/pictures");
 		WebPictures.Item[] all = WebPictures.All();
 		System.Drawing.Rectangle[] screens = SettingsStore.ReadOnlyDiagnostics ? Array.Empty<System.Drawing.Rectangle>() : System.Windows.Forms.Screen.AllScreens.OrderByDescending(s => s.Primary).Select(s => s.Bounds).ToArray();
-		string[] shown = screens.Select(r => DesktopWallpaperApi.PathAt(r) ?? "").ToArray();
+		string[] shown = screens.Select(r => DesktopWallpaperApi.PathAt(r, there: false) ?? "").ToArray();
 		TextBlock said = new TextBlock { FontFamily = SegoeUi, FontSize = 12.0, Foreground = _pal.Ink2, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
 		said.Text = "Nothing changes until you choose one, and your own picture can be put back." + (screens.Length > 1 ? " A right-click sets one screen only." : "");
 		AutomationProperties.SetLiveSetting(said, AutomationLiveSetting.Polite);
