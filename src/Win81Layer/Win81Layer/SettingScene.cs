@@ -62,6 +62,8 @@ internal sealed record Scene
 
 	internal bool OldSigns { get; init; }
 
+	internal bool FullSigns { get; init; }
+
 	internal bool HasWindow { get; init; } = true;
 
 	internal bool Max { get; init; }
@@ -156,7 +158,8 @@ internal sealed record Scene
 			QuickFirst = s.ActionCenterPosition == "Left",
 			Date = s.ClockShowDate,
 			Labels = !mac && s.TaskbarCombine == "Never",
-			OldSigns = TraySymbols.Style(s.TraySymbols) != TraySymbols.LineId,
+			OldSigns = TraySymbols.Style(s.TraySymbols) == TraySymbols.Win81Id,
+			FullSigns = TraySymbols.Style(s.TraySymbols) == TraySymbols.MacId,
 			ButtonsLeft = s.MacButtons == "Left",
 			ButtonSize = Math.Max(0, Array.IndexOf(new[] { "Small", "Medium", "Large" }, s.MacButtonSize)),
 			Glass = Win81Layer.Look.Premium && s.WindowGlassWhen != WindowGlass.OffId,
@@ -714,7 +717,7 @@ internal static class SceneArt
 				}
 				return;
 			}
-			Pen p = P(ink, q * 0.12);
+			Pen p = P(ink, s.FullSigns ? q * 0.19 : q * 0.12);
 			for (int i = 1; i <= 2; i++)
 			{
 				double r = q * 0.3 * i;
@@ -734,12 +737,12 @@ internal static class SceneArt
 		StreamGeometry horn = new StreamGeometry();
 		using (StreamGeometryContext g = horn.Open())
 		{
-			g.BeginFigure(new Point(x - q * 0.44, y - q * 0.14), s.OldSigns, true);
+			g.BeginFigure(new Point(x - q * 0.44, y - q * 0.14), s.OldSigns || s.FullSigns, true);
 			g.PolyLineTo(new[] { new Point(x - q * 0.24, y - q * 0.14), new Point(x + q * 0.02, y - q * 0.36), new Point(x + q * 0.02, y + q * 0.36), new Point(x - q * 0.24, y + q * 0.14), new Point(x - q * 0.44, y + q * 0.14) }, true, false);
 		}
 		horn.Freeze();
 		Pen line = P(ink, q * 0.1);
-		dc.DrawGeometry(s.OldSigns ? ink : null, line, horn);
+		dc.DrawGeometry(s.OldSigns || s.FullSigns ? ink : null, line, horn);
 		StreamGeometry wave = new StreamGeometry();
 		using (StreamGeometryContext g = wave.Open())
 		{

@@ -230,7 +230,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private System.Windows.Media.ImageSource? NotifySign(int px)
 	{
 		bool day = DayBar;
-		System.Windows.Media.ImageSource sign = _role == BarRole.Menu ? TraySymbols.Controls(px, day) : TraySymbols.Notifications(px, day);
+		System.Windows.Media.ImageSource sign = _role == BarRole.Menu || TraySymbols.Mac ? TraySymbols.Controls(px, day) : TraySymbols.Notifications(px, day);
 		if (sign == null && Win81AssetResolver.GetTrayAsset("Notifications.Flag", px) is System.Windows.Media.ImageSource flag)
 		{
 			// The authentic Win8.1 Action Center flag (ActionCenter.dll) at this bar's tray frame.
@@ -683,8 +683,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		TaskbarSizeChanged += ApplyTaskbarSize;
 		// Per-monitor DPI change without a bar rebuild (e.g. the first move onto a different-DPI monitor): re-pick the tray
 		// frames for the new physical pixel size. Lightweight on purpose: sets resources/images only, never PlaceOnScreen.
-		DpiChanged += delegate
+		DpiChanged += delegate(object _, System.Windows.DpiChangedEventArgs e)
 		{
+			if (!ReferenceEquals(e.OriginalSource, this))
+			{
+				return;   // (a picture that has just come into the bar says it too)
+			}
 			Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
 			{
 				ApplyTrayIconMetrics();
@@ -7410,6 +7414,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		UpdateMasterVolumeVisuals();
 	}
 
+	private bool _masterGlyphMac;
+
 	private void UpdateMasterVolumeVisuals()
 	{
 		int pct = _tray.VolumePct;
@@ -7417,9 +7423,9 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		VolumePercent.Text = muted ? "Muted" : pct.ToString(CultureInfo.CurrentCulture);
 		int waves = ActionCenter.VolumeWaves(pct, muted);
 		int key = muted ? 100 : waves;
-		if (key != _masterGlyphKey || MuteToggleGlyph.Child == null)
+		if (key != _masterGlyphKey || MuteToggleGlyph.Child == null || _masterGlyphMac != TraySymbols.Mac)
 		{
-			_masterGlyphKey = key;
+			(_masterGlyphKey, _masterGlyphMac) = (key, TraySymbols.Mac);
 			MuteToggleGlyph.Child = InkTinted(ActionCenter.CreateVolumeGlyph(waves, muted, 20.0));
 		}
 	}

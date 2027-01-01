@@ -113,8 +113,7 @@ public partial class TaskbarWindow
 		else if (_role == BarRole.One)
 		{
 			ShowDesktop.Visibility = Visibility.Collapsed;
-			ClockDate.FontFamily = ClockTime.FontFamily = MenuFont;
-			ClockTime.FontWeight = FontWeights.SemiBold;
+			ClockInLine(_orientedVertical != true);
 			LeftCluster.Children.Add(_split);
 			TrayRoot.Children.Insert(0, _splitTray);
 		}
@@ -130,17 +129,32 @@ public partial class TaskbarWindow
 			LeftCluster.Children.Remove(SearchBtn);
 			TrayRoot.Children.Insert(TrayRoot.Children.IndexOf(ClockPanel), SearchBtn);
 			SearchBtn.Width = 32.0;
-			// the clock as on a Mac: one line of the same writing, the day and the date, then the time, last on the bar
-			ClockText.Orientation = Orientation.Horizontal;
-			ClockText.Children.Remove(ClockDate);
-			ClockText.Children.Insert(0, ClockDate);
-			ClockDate.FontFamily = ClockTime.FontFamily = MenuFont;
-			ClockDate.FontWeight = ClockTime.FontWeight = FontWeights.SemiBold;
-			ClockDate.FontSize = ClockTime.FontSize = 12.5;
-			ClockDate.SetResourceReference(TextBlock.ForegroundProperty, "TB.Ink");
-			ClockDate.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
+			ClockInLine(true);
 			ClockHover.Margin = new Thickness(1.0, 3.0, 5.0, 3.0);   // (the corner of the screen belongs to the clock too)
 		}
+	}
+
+	// The clock as on a Mac: one line of the same writing, the day and the date, then the time. A bar at the side has the time
+	// with the date below it. (Asked at every layout of the tray: only a change touches the words, or one layout asks for the next.)
+	private bool? _clockLine;
+
+	private void ClockInLine(bool line)
+	{
+		if (_clockLine == line)
+		{
+			return;
+		}
+		_clockLine = line;
+		ClockText.Orientation = line ? Orientation.Horizontal : Orientation.Vertical;
+		ClockText.Children.Remove(ClockDate);
+		ClockText.Children.Insert(line ? 0 : 1, ClockDate);
+		ClockDate.FontFamily = ClockTime.FontFamily = MenuFont;
+		ClockTime.FontWeight = FontWeights.SemiBold;
+		ClockDate.FontWeight = line ? FontWeights.SemiBold : FontWeights.Normal;
+		ClockTime.FontSize = line && _role == BarRole.Menu ? 12.5 : 13.0;
+		ClockDate.FontSize = line ? ClockTime.FontSize : 11.0;
+		ClockDate.SetResourceReference(TextBlock.ForegroundProperty, line ? "TB.Ink" : "TB.WCC");
+		ClockDate.Margin = new Thickness(0.0, 0.0, line ? 8.0 : 0.0, 0.0);
 	}
 
 	// The hair lines on the one bar: between Start and the apps, and between these and the tray.
@@ -161,7 +175,7 @@ public partial class TaskbarWindow
 		(ClockTime.Text, ClockDate.Text) = (time, date);
 	}
 
-	private string ClockDateFormat => _orientedVertical == true ? "d/M" : _role == BarRole.Menu ? "ddd d MMM" : "ddd, d MMM";
+	private string ClockDateFormat => _orientedVertical == true ? "d/M" : _role is BarRole.Menu or BarRole.One ? "ddd d MMM" : "ddd, d MMM";
 
 	// The buttons that belong to another bar of the same screen.
 	private void ApplyRoleButtons()

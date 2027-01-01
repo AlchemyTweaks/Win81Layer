@@ -312,6 +312,10 @@ public partial class TaskbarWindow
 	{
 		bool date = SettingsStore.Current.ClockShowDate;
 		ClockDate.Visibility = date ? Visibility.Visible : Visibility.Collapsed;
+		if (_role == BarRole.One)
+		{
+			ClockInLine(_orientedVertical != true);
+		}
 		if (_orientedVertical == true)
 		{
 			return;
@@ -320,6 +324,12 @@ public partial class TaskbarWindow
 		{
 			ClockText.MinWidth = 0.0;
 			ClockText.Margin = new Thickness(9.0, 0.0, 13.0, 0.0);
+			return;
+		}
+		if (_role == BarRole.One)
+		{
+			ClockText.MinWidth = 0.0;
+			ClockText.Margin = new Thickness(9.0, 0.0, 13.0, 2.0);   // (on the line of the icons, which stand over their dots)
 			return;
 		}
 		ClockText.MinWidth = !Look.Premium ? (date ? 70.0 : 40.0) : date ? 60.0 : 36.0;

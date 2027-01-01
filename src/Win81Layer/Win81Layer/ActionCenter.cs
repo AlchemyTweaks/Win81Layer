@@ -155,6 +155,16 @@ public sealed partial class ActionCenter : Window
 		}
 	}
 
+	// The other kind of signs was chosen: the panel that waits is let go, the next one is made with them.
+	internal static void Renew()
+	{
+		if (_instance is ActionCenter ac && ac.CheckAccess() && !ac.IsVisible)
+		{
+			_instance = null;
+			ac.Close();
+		}
+	}
+
 	private ActionCenter()
 	{
 		base.WindowStyle = WindowStyle.None;

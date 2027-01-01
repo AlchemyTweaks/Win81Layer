@@ -631,9 +631,9 @@ public sealed partial class PcSettingsWindow
 			TaskbarWindow.RaiseTaskbarButtonsChanged();
 		}, width: 200.0));
 		pg.Header("Clock & icons");
-		pg.Add(ChoiceRow("taskbar.symbols", new[] { "Thin lines", "Windows 8.1 pictures" }, TraySymbols.Style(s.TraySymbols) == TraySymbols.LineId ? 0 : 1, delegate(int i)
+		pg.Add(ChoiceRow("taskbar.symbols", new[] { "Like a Mac", "Thin lines", "Windows 8.1 pictures" }, Array.IndexOf(TraySymbols.Styles, TraySymbols.Style(s.TraySymbols)), delegate(int i)
 		{
-			SettingsStore.Update(delegate(AppSettings x) { x.TraySymbols = i == 0 ? TraySymbols.LineId : TraySymbols.Win81Id; });
+			SettingsStore.Update(delegate(AppSettings x) { x.TraySymbols = TraySymbols.Styles[i]; });
 			TaskbarWindow.RaiseTrayChanged();
 		}, width: 200.0));
 		pg.Add(ToggleRow("taskbar.clockdate", s.ClockShowDate, delegate(bool on)

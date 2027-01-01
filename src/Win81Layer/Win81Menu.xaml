@@ -16,6 +16,7 @@
   <!-- A toggle's Off track, its outline and its outline on the keyboard row, and the shortcut text; normally the Off track
        uses M.Dis and the track has no outline (Dark rest gives them their own values). -->
   <SolidColorBrush x:Key="M.ToggleOff" Color="#767676" />
+  <SolidColorBrush x:Key="M.Knob" Color="#F2F2F2" />
   <SolidColorBrush x:Key="M.ToggleBorder" Color="Transparent" />
   <SolidColorBrush x:Key="M.KbToggleBorder" Color="Transparent" />
   <SolidColorBrush x:Key="M.Gesture" Color="#616161" />
@@ -52,7 +53,7 @@
         <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" Margin="4,0,0,0" />
         <Grid Name="Toggle" Grid.Column="2" Width="28" Height="14" Margin="16,0,10,0" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center">
           <local:RimBorder x:Name="Track" CornerRadius="{x:Static local:Look.SmallRadius}" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
-          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
+          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Knob}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
         </Grid>
         <TextBlock Name="Gesture" Grid.Column="2" Text="{Binding InputGestureText, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12" Foreground="{DynamicResource M.Gesture}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,10,0" />
       </Grid>
@@ -125,7 +126,7 @@
         <Path Name="Arrow" Grid.Column="2" Data="{x:Static local:MenuGlyphs.Chevron}" Width="6" Height="10" Stretch="None" Stroke="{DynamicResource M.Arrow}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" />
         <Grid Name="Toggle" Grid.Column="2" Width="28" Height="14" Margin="16,0,10,0" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center">
           <local:RimBorder x:Name="Track" CornerRadius="{x:Static local:Look.SmallRadius}" Background="{DynamicResource M.ToggleOff}" BorderBrush="{DynamicResource M.ToggleBorder}" BorderThickness="1" SnapsToDevicePixels="True" />
-          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Fg}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
+          <Border Name="Knob" CornerRadius="{x:Static local:Look.SmallThumbRadius}" Width="8" Margin="{x:Static local:Look.KnobMargin}" Background="{DynamicResource M.Knob}" HorizontalAlignment="Left" SnapsToDevicePixels="True" />
         </Grid>
         <TextBlock Name="Gesture" Grid.Column="2" Text="{Binding InputGestureText, RelativeSource={RelativeSource TemplatedParent}}" FontSize="12" Foreground="{DynamicResource M.Gesture}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,10,0" />
         <Popup Name="PART_Popup" AllowsTransparency="True" Placement="Right" HorizontalOffset="{DynamicResource M.SubOffsetX}" VerticalOffset="{DynamicResource M.SubOffsetY}" Focusable="False" PopupAnimation="None" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">

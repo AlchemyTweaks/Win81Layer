@@ -139,6 +139,8 @@ internal static partial class SeasonalDiagnostics
 					// ----- what opens at it
 					if (mode == "dark" && size == "Large")
 					{
+						(double each, string what) = QuietCount.During(600, 700);
+						Check(n + "-quiet", each < 60.0, $"{each:0} pieces of work a second at rest: {what}");
 						System.Drawing.Rectangle screen = new System.Drawing.Rectangle(0, 0, 1920, 1080);
 						System.Drawing.Rectangle px = edge switch
 						{
@@ -169,6 +171,30 @@ internal static partial class SeasonalDiagnostics
 					bar.Close();
 				}
 			}
+		}
+
+		// ----- the panels that open from it, with its signs
+		(s.TaskbarPosition, s.TaskbarSize) = ("Bottom", "Large");
+		foreach (bool dark in new[] { true, false })
+		{
+			ShellTheme.ForceForTest(dark);
+			ShellTheme.SyncRest();
+			DarkRest.Sync();
+			TaskbarContextMenu.InvalidateTheme();
+			TaskbarTheme.DiagnosticsWallpaperPath = P(dark ? "night" : "snow");
+			TaskbarTheme.Invalidate();
+			GlassBack.Reload();
+			TraySymbols.Reload();
+			string n = dark ? "dark" : "light";
+			ActionCenter.QaRenderMetro(P("panel-" + n), ActionCenterQaDevice.Laptop, currentTheme: true);
+			TaskbarWindow one = new TaskbarWindow(BarRole.One) { Left = -4000.0, Top = -4000.0 };
+			one.Show();
+			one.QaLookStrip(1920.0, exes, out _, out _);
+			one.QaRedraw(1920.0, out _);
+			one.QaRenderSoundFlyout(P("volume-" + n), probes: false);
+			one.QaRenderNetworkFlyout(P("network-" + n), QaNetState, QaLocalNet, "203.0.113.42", 376.0, 444.0);
+			one.Close();
+			Check("panel-signs-" + n, TraySymbols.Mac && File.Exists(P("panel-" + n)), "the signs of a Mac");
 		}
 
 		// ----- more than fits, on a small screen

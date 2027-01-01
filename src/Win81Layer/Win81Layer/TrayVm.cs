@@ -185,7 +185,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 			{
 				_batteryPct = value;
 				OnCh("BatteryPct");
-				OnCh("BatteryGlyph");
+				OnCh("BatterySign");
 				OnCh("BatteryTip");
 			}
 		}
@@ -203,7 +203,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 			{
 				_charging = value;
 				OnCh("Charging");
-				OnCh("BatteryGlyph");
+				OnCh("BatterySign");
 				OnCh("BatteryTip");
 			}
 		}
@@ -221,7 +221,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 			{
 				_saver = value;
 				OnCh("Saver");
-				OnCh("BatteryGlyph");
+				OnCh("BatterySign");
 				OnCh("BatteryTip");
 			}
 		}
@@ -244,6 +244,31 @@ public sealed class TrayVm : INotifyPropertyChanged
 			}
 		}
 	}
+
+	// What the button shows: a lying battery in the Mac's manner, or the sign of the icon font. The same element as long as
+	// there is one: a picture that enters a window tells of its scaling, the bar would measure its signs again and ask for the next.
+	public object BatterySign
+	{
+		get
+		{
+			if (TraySymbols.Battery(_batteryPct, _charging, _saver, _trayPx, _day) is not ImageSource image)
+			{
+				_batteryPicture = null;
+				return BatteryGlyph;
+			}
+			if (_batteryPicture == null)
+			{
+				_batteryPicture = new BatteryPicture(image);
+			}
+			else if (!ReferenceEquals(_batteryPicture.Source, image))
+			{
+				_batteryPicture.Source = image;
+			}
+			return _batteryPicture;
+		}
+	}
+
+	private BatteryPicture? _batteryPicture;
 
 	public string BatteryGlyph => G(BatteryCodepoint(_batteryPct, _charging, _saver));
 
@@ -432,7 +457,7 @@ public sealed class TrayVm : INotifyPropertyChanged
 		{
 			NetImage = Sign(NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, _trayPx));
 		}
-		OnCh("VolumeImage"); OnCh("VolumeImagePadded"); OnCh("VolumeImageVis"); OnCh("VolumeGlyphVis"); OnCh("TrayVolumeImage");
+		OnCh("VolumeImage"); OnCh("VolumeImagePadded"); OnCh("VolumeImageVis"); OnCh("VolumeGlyphVis"); OnCh("TrayVolumeImage"); OnCh("BatterySign");
 	}
 
 	public void SetNetwork(NetState81 state)

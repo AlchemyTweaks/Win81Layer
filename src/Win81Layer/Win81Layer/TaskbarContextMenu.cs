@@ -1101,6 +1101,7 @@ public static class TaskbarContextMenu
 				// toggles: a dark Off track, an outline on every track (3:1 on the menu and on the hover row) and a
 				// light one on the keyboard row, whose fill is the On colour; shortcut text 4.5:1 on the hover row
 				AddHex("M.ToggleOff", "#141414");
+				AddHex("M.Knob", "#E3DCD3");
 				AddHex("M.ToggleBorder", "#888888");
 				AddHex("M.KbToggleBorder", "#EEEEEE");
 				AddHex("M.Gesture", "#AAAAAA");
@@ -1120,6 +1121,7 @@ public static class TaskbarContextMenu
 				AddHex("M.KbFg", "#FFFFFF");
 				AddHex("M.KbGesture", "#D0D0D0");
 				AddHex("M.ToggleOff", "#8E8E8E");
+				AddHex("M.Knob", "#F0F0F0");
 				AddHex("M.ToggleBorder", "#00000000");
 				AddHex("M.KbToggleBorder", "#00000000");
 				AddHex("M.Gesture", "#8E8E8E");
@@ -1141,6 +1143,7 @@ public static class TaskbarContextMenu
 				AddHex("M.KbFg", "#FFFFFF");
 				AddHex("M.KbGesture", "#C8C8C8");
 				AddHex("M.ToggleOff", "#767676");
+				AddHex("M.Knob", Look.Premium ? "#FFFFFF" : "#000000");
 				AddHex("M.ToggleBorder", "#00000000");
 				AddHex("M.KbToggleBorder", "#00000000");
 				// the shortcut column (not an 8.1 key): 6.2:1 on the menu and 4.6:1 on the hover row
@@ -1163,6 +1166,7 @@ public static class TaskbarContextMenu
 				AddHex("M.KbFg", "#000000");
 				AddHex("M.KbGesture", "#3A3A3A");
 				AddHex("M.ToggleOff", "#8A8A8A");
+				AddHex("M.Knob", "#F2F2F2");
 				AddHex("M.ToggleBorder", "#00000000");
 				AddHex("M.KbToggleBorder", "#00000000");
 				// the shortcut column: 6.1:1 on the menu and 4.5:1 on the hover row

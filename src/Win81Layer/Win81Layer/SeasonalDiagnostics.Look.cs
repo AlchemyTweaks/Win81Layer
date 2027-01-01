@@ -200,20 +200,20 @@ internal static partial class SeasonalDiagnostics
 		DrawingVisual v = new DrawingVisual();
 		using (DrawingContext dc = v.RenderOpen())
 		{
-			dc.DrawRectangle(new SolidColorBrush(DarkRestPalette.PopupColor), null, new Rect(0.0, 0.0, 640.0, 140.0));
+			dc.DrawRectangle(new SolidColorBrush(DarkRestPalette.PopupColor), null, new Rect(0.0, 0.0, 800.0, 280.0));
 			double y = 8.0;
-			foreach (int px in sizes)
+			foreach ((int px, bool mac) in sizes.Select(z => (z, false)).Concat(sizes.Select(z => (z, true))))
 			{
 				double x = 8.0;
-				foreach (ImageSource image in TraySymbols.QaSheet(px))
+				foreach (ImageSource image in TraySymbols.QaSheet(px, mac))
 				{
 					dc.DrawImage(image, new Rect(x, y, px, px));
-					x += 40.0;
+					x += 34.0;
 				}
 				y += px + 10.0;
 			}
 		}
-		RenderTargetBitmap rtb = new RenderTargetBitmap(640, 140, 96.0, 96.0, PixelFormats.Pbgra32);
+		RenderTargetBitmap rtb = new RenderTargetBitmap(800, 280, 96.0, 96.0, PixelFormats.Pbgra32);
 		rtb.Render(v);
 		return rtb;
 	}
@@ -378,7 +378,7 @@ internal static partial class SeasonalDiagnostics
 			SnapDiagnostics.Try(tryDir, Path.Combine(outDir, "habits-try.txt"));
 		}
 		Rule("tray-habits", TaskbarWindow.TrayQuiet(new AppSettings()) == Look.Premium && !TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "All" }) && TaskbarWindow.TrayQuiet(new AppSettings { TrayAppIcons = "Hidden" })
-			&& TraySymbols.Style("") == (Look.Premium ? TraySymbols.LineId : TraySymbols.Win81Id) && TaskbarWindow.BarBody("nonsense") == GlassBack.GlassId && GlassBack.KindOf("nonsense") == (Look.Premium ? GlassBack.GlassId : GlassBack.SolidId), "");
+			&& TraySymbols.Style("") == (!Look.Premium ? TraySymbols.Win81Id : ShellStyle.Mac ? TraySymbols.MacId : TraySymbols.LineId) && TaskbarWindow.BarBody("nonsense") == GlassBack.GlassId && GlassBack.KindOf("nonsense") == (Look.Premium ? GlassBack.GlassId : GlassBack.SolidId), "");
 		if (Look.Premium)
 		{
 			(bool edgeOk, string edge) = LookEdge();

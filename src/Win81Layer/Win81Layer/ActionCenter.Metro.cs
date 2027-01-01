@@ -758,6 +758,10 @@ public sealed partial class ActionCenter
 	// Shared with the tray's volume flyout (its master and app rows), so the speaker is one vector everywhere.
 	internal static FrameworkElement CreateVolumeGlyph(int waves, bool muted, double size)
 	{
+		if (TraySymbols.Mac)
+		{
+			return MacSpeaker(waves, muted, size);
+		}
 		Canvas canvas = new Canvas { Width = 24.0, Height = 24.0, SnapsToDevicePixels = true };
 		canvas.Children.Add(CreateFillPath("M 2,9.2 L 6.2,9.2 L 11,4.8 L 11,19.2 L 6.2,14.8 L 2,14.8 Z"));
 		if (muted)
@@ -1272,6 +1276,12 @@ public sealed partial class ActionCenter
 	private System.Windows.Media.ImageSource WifiTileIcon()
 	{
 		System.Windows.Media.Color white = System.Windows.Media.Colors.White;
+		if (TraySymbols.Mac)
+		{
+			NetState81? link = _lastNet is { Kind: NetKind.Wifi } w ? w : null;
+			bool warn = _wifiOn && link?.EffectiveIconState is NetworkIconState.Limited or NetworkIconState.NoInternet or NetworkIconState.CaptivePortal;
+			return TraySymbols.Wifi(link != null && !warn ? Math.Max(1, link.Bars) : 3, off: !_wifiOn, warn, 32, day: WifiOnBright || _dayPalette && !_wifiOn);
+		}
 		if (_dayPalette && (!_wifiOn || _lastNet == null))
 		{
 			// (on, the sign lies on the accent and stays white)
@@ -2094,6 +2104,10 @@ public sealed partial class ActionCenter
 	// Also the volume flyout's device glyphs (the "project" monitor for a display output).
 	internal static FrameworkElement CreateMetroIcon(string id, double size)
 	{
+		if (MacSign(id, size) is FrameworkElement mac)
+		{
+			return mac;
+		}
 		Canvas canvas = new Canvas { Width = 24.0, Height = 24.0, SnapsToDevicePixels = true };
 		void stroke(string data, double thickness = 1.6) => canvas.Children.Add(CreateStrokePath(data, thickness));
 		void fill(string data) => canvas.Children.Add(CreateFillPath(data));
@@ -2108,7 +2122,7 @@ public sealed partial class ActionCenter
 					Height = 24.0,
 					Stretch = Stretch.Uniform,
 					SnapsToDevicePixels = true,
-					Source = NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, 32, System.Windows.Media.Colors.White, TileUnlitInk)
+					Source = TraySymbols.Mac ? TraySymbols.Wifi(3, off: false, warn: false, 32, day: false) : NetIcons81.Draw(NetworkIconKind.Wifi, NetworkIconState.Connected, 4, 32, System.Windows.Media.Colors.White, TileUnlitInk)
 				});
 				break;
 			case "bluetooth":

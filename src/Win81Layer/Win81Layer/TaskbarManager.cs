@@ -94,6 +94,7 @@ public sealed class TaskbarManager
 	// One bar or two (AppSettings.MenuBar, BarsJoined) was changed: the bars are made again when they are not what is asked for.
 	internal void SyncRoles()
 	{
+		TraySymbols.Reload();
 		if (_active && !_rebuilding && !_roles.SequenceEqual(TaskbarWindow.RolesFor(SettingsStore.Load())))
 		{
 			RebuildForDisplays("Bars: " + string.Join(" and ", TaskbarWindow.RolesFor(SettingsStore.Load())));

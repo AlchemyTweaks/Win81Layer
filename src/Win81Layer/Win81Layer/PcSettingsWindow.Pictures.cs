@@ -76,7 +76,7 @@ public partial class PcSettingsWindow
 		["taskbar.taskviewbtn"] = (s, i) => Near(Bare(s) with { Views = i == 1 }, 1.7),
 		["taskbar.acbtn"] = (s, i) => Clock(s with { Quick = i == 1 }),
 		["taskbar.acpos"] = (s, i) => Clock(s with { Quick = true, QuickFirst = i == 1 }),
-		["taskbar.symbols"] = (s, i) => Clock(s with { OldSigns = i == 1 }, 4.6),
+		["taskbar.symbols"] = (s, i) => Clock(s with { FullSigns = i == 0, OldSigns = i == 2 }, 4.6),
 		["taskbar.clockdate"] = (s, i) => Clock(s with { Date = i == 1 }, 4.0),
 		["taskbar.snap"] = (s, i) => i == 1 ? s with { HasWindow = false, Panel = "snap" } : s,
 		["taskbar.widgets"] = (s, i) => Bare(s) with { Widgets = i == 1 },
@@ -121,7 +121,7 @@ public partial class PcSettingsWindow
 	internal static int QaChoices(string id) => id switch
 	{
 		"taskbar.position" or "taskbar.body" => 4,
-		"taskbar.size" or "taskbar.minimize" or "taskbar.color" or "taskbar.searchbtn" or "appearance.glass" or "frames.buttonsize" => 3,
+		"taskbar.size" or "taskbar.symbols" or "taskbar.minimize" or "taskbar.color" or "taskbar.searchbtn" or "appearance.glass" or "frames.buttonsize" => 3,
 		"files.style" => 5,
 		"files.view" => 5,
 		"appearance.style" or "appearance.frameaccent" or "appearance.frames" => 1,
