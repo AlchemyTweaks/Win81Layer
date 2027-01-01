@@ -10,6 +10,18 @@ internal static class Program
 	[STAThread]
 	public static void Main(string[] args)
 	{
+		if (args.Length > 0 && args[0] == OwnNotepad.Switch)
+		{
+			ToolRun.Mark();
+			Environment.ExitCode = OwnNotepad.Run();   // Windows started it in the place of Notepad: it hands the file over and ends (first: behind it stands the line of another program)
+			return;
+		}
+		if (args.Length > 0 && args[0] == OwnNotepad.Setup)
+		{
+			ToolRun.Mark();
+			Environment.ExitCode = OwnNotepad.RunSetup(args);   // with administrator rights, on the user's own click, and ends
+			return;
+		}
 		if (Array.IndexOf(args, Inspector.Switch) >= 0)
 		{
 			ToolRun.Mark();

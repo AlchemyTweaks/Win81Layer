@@ -106,6 +106,7 @@ public partial class PcSettingsWindow
 		void Restyle()
 		{
 			GlassBack.Reload();
+			OtherFrames.Follow();
 			TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
 			HostApp?.ApplyLookPreset();
 			NeedRest();

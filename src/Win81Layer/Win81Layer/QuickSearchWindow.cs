@@ -27,6 +27,8 @@ internal sealed class QuickItem
 
 	internal string? Path;      // a file or a folder
 
+	internal string? Run;       // a command of Windows, started by its name as Run does (Path is then its file)
+
 	internal bool Folder;
 
 	internal AppEntry? App;
@@ -695,16 +697,17 @@ internal sealed class QuickSearchWindow : Window
 				(SearchScore.Name(a.Name, text.ToLowerInvariant()) >= SearchScore.WordStart || _kind == 1 ? before : after).Add(new QuickItem { Title = a.Name, Detail = "Application", App = a });
 			}
 		}
-		if (_kind is 0 or 1 or 4 && RunKnown.Command(text) is (string file, string name))
+		if (_kind is 0 or 1 or 4 && RunKnown.Command(text) is (string run, string file, string name))
 		{
-			// the command itself, before any file that happens to have its name
+			// the command itself, before any file that happens to have its name; only a program with exactly this name is before it
 			QuickItem? app = before.Concat(after).FirstOrDefault(i => i.App != null && i.Title.Equals(name, StringComparison.OrdinalIgnoreCase));
 			if (app != null)
 			{
 				before.Remove(app);
 				after.Remove(app);
 			}
-			before.Insert(0, app ?? new QuickItem { Title = name, Detail = System.IO.Path.GetFileName(file), Path = file });
+			int at = before.FindLastIndex(i => i.App != null && i.Title.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase)) + 1;
+			before.Insert(at, app ?? new QuickItem { Title = name, Detail = System.IO.Path.GetFileName(file), Path = file, Run = run });
 		}
 		if (_kind is 0 or 4)
 		{
@@ -936,6 +939,20 @@ internal sealed class QuickSearchWindow : Window
 			{
 				PcSettingsWindow.SetPendingLink(i.Setting.Target);
 				(Application.Current as App)?.OpenPcSettings(null);
+			}
+			else if (i.Run != null)
+			{
+				ShellLaunch.Run(delegate
+				{
+					if (RunKnown.Start(i.Run, asAdmin: false) is string why)
+					{
+						Logger.Log("Quick Search: " + why);
+					}
+				});
+			}
+			else if (i.Setting is { Group: SearchGroup.Programs, Args: null or "" } tool && !(tool.CanElevate && tool.Elevate) && OwnWindows.TryOwn(tool.Target, null, false))
+			{
+				// (ours, in the place of that tool)
 			}
 			else if (i.Setting != null)
 			{

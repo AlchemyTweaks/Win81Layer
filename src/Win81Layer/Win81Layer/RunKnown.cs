@@ -222,17 +222,31 @@ internal static class RunKnown
 		return new RunTarget(RunKind.Unknown, cut < 0 || t.Contains('\\') ? t : t[..cut], cut < 0 || t.Contains('\\') ? "" : t[(cut + 1)..].Trim(), "", "");
 	}
 
-	// A command of Windows typed whole ("winver", "msinfo32", "services"), for the searches: its file and its name. Those of the old
-	// Control Panel only with their ending, as "main" and "desk" are words too.
-	internal static (string File, string Name)? Command(string typed)
+	// A command of Windows typed whole ("winver", "msinfo32", "services"), for the searches: what to run, its file and its name. Those
+	// of the old Control Panel only with their ending, as "main" and "desk" are words too. Asked while somebody types, so it looks in
+	// the few places where these are, and not through all of PATH.
+	internal static (string Run, string File, string Name)? Command(string typed)
 	{
 		string t = typed.Trim();
 		if (t.Length is < 2 or > 24 || t.Contains(' '))
 		{
 			return null;
 		}
-		bool known = Named.ContainsKey(t) || t.Length > 3 && Named.ContainsKey(t + ".msc") || t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Named.ContainsKey(t[..^4]);
-		return known && Thing(t, "") is { Kind: RunKind.Program } x ? (x.Full, x.Title) : null;
+		string key = Named.ContainsKey(t) ? t : t.Length > 3 && Named.ContainsKey(t + ".msc") ? t + ".msc" : t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? t[..^4] : "";
+		if (!Named.TryGetValue(key, out string? name))
+		{
+			return null;
+		}
+		string system = Environment.SystemDirectory;
+		if (Also.Contains(Path.GetExtension(key), StringComparer.OrdinalIgnoreCase))
+		{
+			string tool = Path.Combine(system, key);
+			return System.IO.File.Exists(tool) ? (key, tool, name) : null;
+		}
+		string exe = key + ".exe";
+		string? file = new[] { Path.Combine(system, exe), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), exe) }.FirstOrDefault(System.IO.File.Exists) ?? Registered(exe)
+			?? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft\\WindowsApps", exe) }.FirstOrDefault(System.IO.File.Exists);
+		return file == null ? null : (key, file, name);
 	}
 
 	private static bool Protocol(string scheme)

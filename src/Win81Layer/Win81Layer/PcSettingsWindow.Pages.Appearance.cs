@@ -182,6 +182,7 @@ public sealed partial class PcSettingsWindow
 				string v = glassVals[i];
 				SettingsStore.Update(delegate(AppSettings x) { x.PanelGlass = v; });
 				GlassBack.Reload();
+				OtherFrames.Follow();
 				TaskbarWindow.RaiseTaskbarColorChanged(invalidateWallpaper: false);
 				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);   // (this window's own side)
 			}, "Glass is made once from what is behind a panel when it opens, so it costs nothing while the panel is up. Its light is held back so text stays readable over any window. The taskbar has its own choice under Desktop & taskbar.", width: 200.0));

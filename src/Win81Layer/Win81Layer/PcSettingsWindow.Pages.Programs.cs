@@ -20,7 +20,7 @@ public partial class PcSettingsWindow
 		pg.Add(UseRow("programs.notes", s.OwnNotes, (x, v) => x.OwnNotes = v, "text"));
 		pg.Add(UseRow("programs.photos", s.OwnPhotos, (x, v) => x.OwnPhotos = v, "picture"));
 		pg.Add(UseRow("programs.play", s.OwnPlayer, (x, v) => x.OwnPlayer = v, "music and film"));
-		pg.Add(ToggleRow("programs.calc", s.OwnCalc, delegate(bool v) { HubSettings.Update(x => x.OwnCalc = v); }, secondary: "Calculates while you type, with what you calculated before at the side"));
+		pg.Add(ToggleRow("programs.calc", s.OwnCalc, delegate(bool v) { HubSettings.Update(x => x.OwnCalc = v); OwnOutside.Follow(); }, secondary: "Calculates while you type, with what you calculated before at the side"));
 		pg.Header("For the PC");
 		pg.Add(ToggleRow("programs.run", s.OwnRun, delegate(bool v)
 		{
@@ -47,8 +47,25 @@ public partial class PcSettingsWindow
 			HubSettings.Update(x => x.OwnOutside = v);
 			OwnOutside.Follow();
 			choose.IsEnabled = v;
-		}, "Switched off, or when the launcher is closed, everything opens in Windows' own again. A program that starts notepad.exe by its name always gets Windows' own.",
+		}, "Switched off, or when the launcher is closed, texts open in Notepad again, pictures and films in another program of this PC.",
 			secondary: "\"Edit\" in the menus of Windows, and the calculator key"));
+		FrameworkElement? every = null;
+		every = ToggleRow("programs.notepad", s.OwnNotepad && OwnNotepad.IsSet, delegate(bool v)
+		{
+			every!.IsEnabled = false;
+			OwnNotepad.Set(v, good =>
+			{
+				OwnOutside.Follow();
+				RebuildCurrentPage();
+				if (!good && v && OwnNotepad.Stands() != null)
+				{
+					Logger.Log("In the place of Notepad stands another editor: " + OwnNotepad.Stands());
+				}
+			});
+		}, "One entry for the whole PC, written once; switched off, it is gone again. Without the launcher, Windows' own Notepad opens. Switch it off before the folder of the launcher is deleted by hand.",
+			secondary: OwnNotepad.Stands() is string line && !OwnNotepad.IsSet ? "Another editor stands there: " + System.IO.Path.GetFileName(line.Split('"') is { Length: > 1 } q ? q[1] : line) : "A program that starts notepad.exe gets Notes");
+		every.IsEnabled = s.OwnNotes != OwnUse.Off && (OwnNotepad.Stands() == null || OwnNotepad.IsSet);
+		pg.Add(every);
 		pg.Add(choose);
 		return pg.Done();
 	}
@@ -82,5 +99,5 @@ public partial class PcSettingsWindow
 
 	// (what somebody chose for a kind of file, a player or an editor, keeps it unless the last one is chosen)
 	private FrameworkElement UseRow(string id, OwnUse now, Action<AppSettings, OwnUse> set, string what) =>
-		ChoiceRow(id, Uses, (int)now, delegate(int i) { HubSettings.Update(x => set(x, (OwnUse)i)); }, "In place of Windows' own: a program you have chosen yourself for a kind of file keeps it. This counts for what you open from the desktop, the launcher's file windows, search and Start.", secondary: "Opens " + what + " files", width: 220.0);
+		ChoiceRow(id, Uses, (int)now, delegate(int i) { HubSettings.Update(x => set(x, (OwnUse)i)); OwnOutside.Follow(); }, "In place of Windows' own: a program you have chosen yourself for a kind of file keeps it. This counts for what you open from the desktop, the launcher's file windows, search and Start.", secondary: "Opens " + what + " files", width: 220.0);
 }

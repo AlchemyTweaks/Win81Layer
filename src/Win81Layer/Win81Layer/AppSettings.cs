@@ -434,7 +434,10 @@ public sealed class AppSettings
 	// Ours also for "Edit" in the menus of Windows and for the calculator key (OwnOutside).
 	public bool OwnOutside { get; set; }
 
-	// With it: in Windows' page of default programs too. Only after the user has asked for that page.
+	// Notes for a program that starts notepad.exe itself (OwnNotepad; one entry for the whole PC).
+	public bool OwnNotepad { get; set; }
+
+	// With OwnOutside: in Windows' page of default programs too. Only after the user has asked for that page.
 	public bool OwnKinds { get; set; }
 
 	// "Control Panel" opens the page of it in PC settings, at once; Windows' own is one click away there.

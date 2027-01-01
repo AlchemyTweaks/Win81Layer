@@ -260,6 +260,10 @@ internal static class QuickSearch
 		{
 			return false;
 		}
+		if (NamesFile.Old(h))
+		{
+			return true;
+		}
 		using Microsoft.Win32.SafeHandles.SafeFileHandle volume = Volume.Open(letter);
 		return !volume.IsInvalid && Volume.Journal(volume, out Volume.JournalFacts j) && (j.Id != h.Journal || j.Next - h.Next > j.Most / 2);
 	}

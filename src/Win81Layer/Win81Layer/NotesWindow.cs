@@ -185,6 +185,9 @@ internal sealed partial class NotesWindow : SmallApp
 		}
 	}
 
+	// A page with this file is there.
+	internal static bool Shows(string file) => Live?._tabs.Any(t => string.Equals(t.Path, file, StringComparison.OrdinalIgnoreCase)) == true;
+
 	internal static NotesWindow ForTest(StyleKind? kind = null, bool? glass = null, bool restore = true) => new NotesWindow(kind, glass, restore: restore);
 
 	// Made and laid out once without being shown, while nobody is at the PC, so that the first real opening is quick.
@@ -690,6 +693,7 @@ internal sealed partial class NotesWindow : SmallApp
 			}
 		}
 		_tabs.RemoveAt(i);
+		OwnNotepad.Look();
 		if (_tabs.Count == 0)
 		{
 			_tabs.Add(_tab = new NotesTab());
@@ -1323,5 +1327,6 @@ internal sealed partial class NotesWindow : SmallApp
 		}
 		_tabs.Clear();
 		_gone.Clear();
+		OwnNotepad.Look(all: true);
 	}
 }

@@ -217,7 +217,7 @@ internal static class FindDiagnostics
 		Rest(500);
 		// a command of Windows comes before files that have its name, and a word that is none brings no tool
 		QuickSearch.QaFind = q => new FileNames.Found(new List<FileNames.Hit> { new FileNames.Hit(@"C:\Old\Windows\WinSxS\x\" + q + ".exe", q + ".exe", false, 900) }, 1, 1.0);
-		foreach ((string typed, string name) in new[] { ("winver", "About Windows"), ("msinfo32", "System Information"), ("services", "Services"), ("regedit", "Registry Editor"), ("gpedit.msc", "Local Group Policy Editor"), ("WINVER.EXE", "About Windows"), ("main", ""), ("desk", ""), ("win", "") })
+		foreach ((string typed, string name) in new[] { ("winver", "About Windows"), ("msinfo32", "System Information"), ("services", "Services"), ("regedit", "Registry Editor"), ("gpedit.msc", "Local Group Policy Editor"), ("WINVER.EXE", "About Windows"), ("notepad", "Notepad"), ("mspaint", "Paint"), ("eventvwr", "Event Viewer"), ("main", ""), ("desk", ""), ("win", "") })
 		{
 			w.QaType(typed);
 			Rest(120);
@@ -225,7 +225,8 @@ internal static class FindDiagnostics
 			RunKnown.Command(typed);
 			double cost = System.Diagnostics.Stopwatch.GetElapsedTime(c0).TotalMilliseconds;
 			QuickItem top = w.QaItems[0];
-			bool tool = top.Path?.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase) == true;
+			bool tool = top.Run != null;
+			Check("quick: " + typed, cost < 2.0, $"{cost:0.00} ms");
 			Check("command: " + typed, name.Length == 0 ? !tool : tool && top.Title == name && w.QaItems.Any(i => i.Path?.Contains("WinSxS") == true), $"{top.Title} ({top.Detail}) {cost:0.00} ms");
 		}
 		Check("copies inside Windows are last", NamesFile.PlaceIn(NamesFile.Own, "WinSxS"u8, false) == NamesFile.Deep && NamesFile.PlaceIn(NamesFile.System, "servicing"u8, false) == NamesFile.Deep && NamesFile.PlaceIn(NamesFile.Own, "installer"u8, false) == NamesFile.Own, "");

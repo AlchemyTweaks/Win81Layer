@@ -375,7 +375,7 @@ internal static class FilesOnly
 				List<string> places = new List<string>();
 				uint count = 0;
 				_what?.GetCount(out count);
-				for (uint i = 0; i < Math.Min(count, 20u); i++)
+				for (uint i = 0; i < (_other == null ? Math.Min(count, 20u) : count); i++)   // (20: windows of folders)
 				{
 					_what!.GetItemAt(i, out IShellItem item);
 					places.Add(NameOf(item));

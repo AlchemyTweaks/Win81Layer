@@ -315,7 +315,7 @@ internal sealed partial class NotesWindow
 		return null;
 	}
 
-	private void WindowsNotepad(string path) => Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), path, "Windows' Notepad");
+	private void WindowsNotepad(string path) => Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe"), path, "Windows' Notepad");
 
 	private void Start(string program, string path, string name)
 	{

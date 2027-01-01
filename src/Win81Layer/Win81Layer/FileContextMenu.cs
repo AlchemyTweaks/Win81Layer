@@ -98,7 +98,8 @@ internal static class FileContextMenu
 			| (PinToStart != null ? 4 : 0)
 			| (PinToTaskbar != null ? 8 : 0)
 			| (isLnk ? 16 : 0)
-			| (isArchive ? 32 : 0);
+			| (isArchive ? 32 : 0)
+			| (FileVerbs.EditsInNotes ? 64 : 0);
 		Mods.Menus();
 		if (_modsVersion != Mods.Version || _cachedRest != DarkRest.Visuals)
 		{

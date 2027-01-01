@@ -15,9 +15,81 @@ internal static class OwnOutsideDiagnostics
 {
 	private const string Root = @"Software\AlchemyLauncherTest", Classes = Root + @"\Software\Classes";
 
+	// Notes in the place of Notepad: the entry, its way back, what a line of Notepad means, and handing a file over.
+	private static void Notepad(AppsDiagnostics.Test t)
+	{
+		const string place = Root + @"\Options", key = place + @"\notepad.exe", exe = @"C:\P\AlchemyLauncher.exe";
+		string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+		OwnNotepad.QaRoot = place;
+		try
+		{
+			void As11()
+			{
+				using RegistryKey k = Registry.CurrentUser.CreateSubKey(key);
+				k.SetValue("UseFilter", 1);
+				int n = 0;
+				foreach (string p in new[] { @"\System32\notepad.exe", @"\SysWOW64\notepad.exe", @"\notepad.exe" })
+				{
+					using RegistryKey f = k.CreateSubKey(n++.ToString());
+					f.SetValue("AppExecutionAliasRedirect", 1);
+					f.SetValue("AppExecutionAliasRedirectPackages", "*");
+					f.SetValue("FilterFullPath", windows + p);
+				}
+			}
+			As11();
+			string before = Dump(place);
+			t.Check("notepad: nobody at first", OwnNotepad.Stands() == null && !OwnNotepad.IsSet);
+			t.Check("notepad: written", OwnNotepad.Write(exe) && OwnNotepad.IsSet);
+			string on = Dump(place);
+			t.Note(on);
+			t.Check("notepad: both of the system folders, never the one in the Windows folder", (Value(key + @"\0", "Debugger") as string)?.StartsWith("\"" + exe + "\" ") == true && Value(key + @"\1", "Debugger") != null && Value(key + @"\2", "Debugger") == null && Value(key + @"\2", "AppExecutionAliasRedirect") is 1 && Value(key + @"\0", "AppExecutionAliasRedirect") is 0);
+			OwnNotepad.Write(exe);
+			t.Check("notepad: a second time changes nothing", Dump(place) == on);
+			OwnNotepad.Write(@"D:\Q\AlchemyLauncher.exe");
+			t.Check("notepad: from another folder", (Value(key + @"\0", "Debugger") as string)?.Contains(@"D:\Q\") == true);
+			OwnNotepad.Remove();
+			t.Check("notepad: as Windows 11 has it again", Dump(place) == before, Dump(place));
+			Registry.CurrentUser.DeleteSubKeyTree(key);
+			string none = Dump(place);
+			OwnNotepad.Write(exe);
+			t.Check("notepad: also where Windows has no entry", OwnNotepad.IsSet);
+			OwnNotepad.Remove();
+			t.Check("notepad: and none is left", Dump(place) == none, Dump(place));
+			using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key))
+			{
+				k.SetValue("Debugger", "\"C:\\Editor\\other.exe\" -z");
+			}
+			string other = Dump(place);
+			t.Check("notepad: another editor there stays", !OwnNotepad.Write(exe) && !OwnNotepad.IsSet && Dump(place) == other);
+			OwnNotepad.Remove();
+			t.Check("notepad: and is not taken away", Dump(place) == other);
+		}
+		finally
+		{
+			OwnNotepad.QaRoot = null;
+		}
+		string file = Path.Combine(t.Out, "a b.txt"), bare = Path.Combine(t.Out, "plain");
+		File.WriteAllText(file, "x");
+		File.WriteAllText(bare + ".txt", "x");
+		t.Check("line: what stands behind the program", OwnNotepad.Behind("\"C:\\Windows\\System32\\notepad.exe\"  \"a b.txt\" ") == "\"a b.txt\"" && OwnNotepad.Behind("notepad.exe a b.txt") == "a b.txt" && OwnNotepad.Behind("notepad.exe") == "" && OwnNotepad.Behind("\"C:\\x\\notepad.exe\"") == "");
+		t.Check("line: with quotes, without, beside, and without its ending", OwnNotepad.Read("\"" + file + "\"", @"C:\") == file && OwnNotepad.Read(file, @"C:\") == file && OwnNotepad.Read("a b.txt", t.Out) == file && OwnNotepad.Read("plain", t.Out) == bare + ".txt" && OwnNotepad.Read("", @"C:\") == "");
+		t.Check("line: printing, a new file and nonsense are for Windows' own", OwnNotepad.Read("/p \"" + file + "\"", @"C:\") == null && OwnNotepad.Read("nothing here.txt", t.Out) == null && OwnNotepad.Read("\"" + file + "\" more", @"C:\") == null && OwnNotepad.Read("a|b", t.Out) == null);
+		AppSettings s = new AppSettings { OwnNotes = OwnUse.Instead, OwnNotepad = true };
+		int asked = 0;
+		t.Check("wish: switched on, off, and a name that is no place", OwnNotepad.Wish(file, "1", s, _ => asked++) == 2 && OwnNotepad.Wish("", "1", s, _ => asked++) == 1 && OwnNotepad.Wish("a.txt", "1", s, _ => asked++) == 0 && OwnNotepad.Wish(file, "1", new AppSettings { OwnNotes = OwnUse.Off, OwnNotepad = true }, _ => asked++) == 0 && OwnNotepad.Wish(file, "1", new AppSettings { OwnNotes = OwnUse.Instead }, _ => asked++) == 0 && asked == 2);
+	}
+
 	internal static void Run(AppsDiagnostics.Test t)
 	{
 		Registry.CurrentUser.DeleteSubKeyTree(Root, throwOnMissingSubKey: false);
+		try
+		{
+			Notepad(t);
+		}
+		finally
+		{
+			Registry.CurrentUser.DeleteSubKeyTree(Root, throwOnMissingSubKey: false);
+		}
 		OwnOutside.QaRoot = Root;
 		try
 		{
@@ -55,6 +127,9 @@ internal static class OwnOutsideDiagnostics
 			bool again = OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe");
 			OwnOutside.Write(@"C:\P\AlchemyLauncher.exe");
 			t.Check("a second time changes nothing", !again && Dump(Root) == on);
+			AppSettings less = new AppSettings { OwnNotes = OwnUse.Instead, OwnPhotos = OwnUse.Instead, OwnPlayer = OwnUse.Off };
+			t.Check("the player is switched off: it is not offered any more", OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe", less) && !Dump(Root).Contains("AlchemyLauncher.play") && Dump(Root).Contains("AlchemyLauncher.photos") && !OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe", less));
+			t.Check("and on again: as before", OwnOutside.Tell(@"C:\P\AlchemyLauncher.exe") && Dump(Root) == on);
 			using (RegistryKey? kinds = Registry.CurrentUser.OpenSubKey(Root + @"\Software\AlchemyLauncher\Capabilities\FileAssociations"))
 			{
 				string Of(string kind) => kinds?.GetValue(kind) as string ?? "";
@@ -79,7 +154,7 @@ internal static class OwnOutsideDiagnostics
 
 		// which of ours opens what
 		AppSettings s = new AppSettings { OwnNotes = OwnUse.Instead, OwnPhotos = OwnUse.Instead, OwnPlayer = OwnUse.Off };
-		t.Check("a program that is switched off is not used", OwnOutside.Wish(@"C:\a.mp4", s) == null && OwnOutside.Wish(@"C:\a.JPG", s) != null && OwnOutside.Wish(@"C:\a.reg", s) != null);
+		t.Check("a program that is switched off is not used", OwnOutside.Wish(@"C:\a.mp4", s) == null && OwnOutside.Wish(@"C:\a.JPG", s) == "photos" && OwnOutside.Wish(@"C:\a.reg", s) == "notes");
 		s.OwnNotes = OwnUse.Off;
 		t.Check("texts in Windows' Notepad, if that was chosen", OwnOutside.Wish(@"C:\a.reg", s) == null && OwnOutside.Wish(@"C:\a.txt", s) == null);
 

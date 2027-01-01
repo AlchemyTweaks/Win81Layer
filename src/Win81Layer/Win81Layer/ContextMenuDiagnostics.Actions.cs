@@ -206,9 +206,9 @@ internal static partial class ContextMenuDiagnostics
 			// rows per kind of file
 			List<string> Rows(string name) => Visible(FileContextMenu.Build(Path.Combine(root, name), isDir: false));
 			List<string> text = Rows("a.txt"), picture = Rows("a.png"), script = Rows("a.ps1"), bat = Rows("a.bat"), disc = Rows("a.iso"), link = Rows("a.lnk"), app = Rows("a.exe");
-			Check("rows-text", text.Contains("Edit in Notepad") && text.Contains("Open with") && text.Contains("Print") == FileVerbs.PrintingWorks && !text.Contains("Set as wallpaper") && !text.Contains("Run as administrator"), string.Join(" | ", text));
+			Check("rows-text", text.Contains(FileVerbs.EditsInNotes ? "Edit in Notes" : "Edit in Notepad") && text.Contains("Open with") && text.Contains("Print") == FileVerbs.PrintingWorks && !text.Contains("Set as wallpaper") && !text.Contains("Run as administrator"), string.Join(" | ", text));
 			Check("rows-picture", picture.Contains("Set as wallpaper") && picture.Contains("Print") == FileVerbs.PrintingWorks && !picture.Contains("Edit in Notepad"), string.Join(" | ", picture));
-			Check("rows-scripts", script.Contains("Run with PowerShell") && script.Contains("Edit in Notepad") && bat.Contains("Run as administrator") && !bat.Contains("Run with PowerShell"));
+			Check("rows-scripts", script.Contains("Run with PowerShell") && script.Contains(FileVerbs.EditsInNotes ? "Edit in Notes" : "Edit in Notepad") && bat.Contains("Run as administrator") && !bat.Contains("Run with PowerShell"));
 			Check("rows-disc-image", disc.Contains("Mount as a drive") && !text.Contains("Mount as a drive"));
 			Check("rows-shortcut-and-program", link.Contains("Run as administrator") && app.Contains("Run as administrator") && !link.Contains("Compress") && !link.Contains("Full Windows menu"));
 			List<string> many = Visible(Many(five));

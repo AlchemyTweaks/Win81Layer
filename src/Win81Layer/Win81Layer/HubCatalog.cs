@@ -752,6 +752,7 @@ internal static class HubCatalog
 			R("programs.reg", "Advanced", "Registry", "Μητρώο", "regedit registry editor keys values export import undo replace|μητρώο κλειδιά τιμές αντικατάσταση", Tg),
 			R("programs.pol", "Advanced", "Policies", "Πολιτικές ομάδας", "gpedit group policy local policies admx replace|πολιτική ομάδας πολιτικές αντικατάσταση", Tg),
 			R("programs.outside", "Outside the launcher", "Ours there too", "Τα δικά μας και εκτός launcher", "edit with notepad default replace system wide calculator key|επεξεργασία με σημειωματάριο αντικατάσταση παντού", Tg),
+			R("programs.notepad", "Outside the launcher", "Every Notepad", "Κάθε Σημειωματάριο", "notepad.exe replace other programs editor system wide|αντικατάσταση notepad σε όλα τα προγράμματα", Tg),
 			R("programs.kinds", "Outside the launcher", "What opens a kind of file", "Τι ανοίγει κάθε είδος αρχείου", "default apps file types associations txt jpg mp4|προεπιλεγμένες εφαρμογές τύποι αρχείων", Bt),
 
 			// ---- Start & search

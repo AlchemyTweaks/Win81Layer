@@ -517,6 +517,7 @@ public partial class App : System.Windows.Application
 			_winHook.StandsBack = ShellProfileManager.StandsBack(s);
 		}
 		ApplySnapLayouts(s.SnapLayouts);
+		OtherFrames.Follow();
 	}
 
 	// The running shell itself, not a test or a maintenance command.
@@ -724,6 +725,7 @@ public partial class App : System.Windows.Application
 			_win7Start.Dismiss("bars", instant: true);
 		}
 		_taskbar?.SyncRoles();
+		OtherFrames.Follow();
 	}
 
 	// Repaints everything that follows the seasonal look right away. Other surfaces (Action Center, Charms,
@@ -5036,6 +5038,7 @@ public partial class App : System.Windows.Application
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
+		try { OtherFrames.Tick(); } catch (Exception ex) { ShellClock.LogFailure("title bars of other programs", ex); }
 		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
 		try { FirstOpenings.Tick(inputIdleMs, AnyShellSurfaceOpen, _startScreen); } catch (Exception ex) { ShellClock.LogFailure("first openings", ex); }
 		ShellClock.Mode mode = _shellClock?.CurrentMode ?? ShellClock.Mode.Active;
@@ -5542,6 +5545,7 @@ public partial class App : System.Windows.Application
 	{
 		try
 		{
+			OtherFrames.Follow();   // (the style goes by this too)
 			_startScreen?.SetWin7Mode(on);
 			if (on)
 			{
@@ -6064,7 +6068,7 @@ public partial class App : System.Windows.Application
 		if (!_sessionEnding)
 		{
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
-			try { if (!_restarting) { OtherFrames.PutBack(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
+			try { if (!_restarting) { OtherFrames.Stop(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }
 			try { if (!_restarting) { OwnOutside.Leave(); } } catch (Exception ex8) { Logger.Log("texts to Windows failed: " + ex8.Message); }

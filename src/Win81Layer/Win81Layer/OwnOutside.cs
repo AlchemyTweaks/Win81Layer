@@ -22,8 +22,7 @@ namespace Win81Layer;
 //     new name in the list Windows asks again, for each kind of file, what is to open it. What does is chosen there, by the user;
 //     that choice is protected and never written here. These names stay when the launcher ends, or a choice would be lost.
 //
-// A program that starts notepad.exe by its name gets Windows' own. To change that, a program must be put in the place of another
-// one for the whole PC, which is what harmful software does, and virus scanners are right to stop it.
+// A program that starts notepad.exe by its name is a matter of its own (OwnNotepad).
 internal static class OwnOutside
 {
 	private static readonly Guid Command = new Guid("2C7F0D5A-4E0B-4C0A-9B61-7D1E5A9C3F48");
@@ -61,14 +60,16 @@ internal static class OwnOutside
 
 	// ----- the switch
 
-	private static bool _begun;
+	private static (bool, bool, bool, bool, bool, bool, bool)? _followed;
 
-	// Upkeep of the shell: once, some seconds after the start. Until then Windows' own open.
+	// What the registry and the keys go by.
+	private static (bool, bool, bool, bool, bool, bool, bool) Now(AppSettings s) => (s.OwnOutside, s.OwnKinds, s.OwnCalc, s.OwnNotes != OwnUse.Off, s.OwnPhotos != OwnUse.Off, s.OwnPlayer != OwnUse.Off, s.OwnNotepad);
+
+	// Upkeep of the shell: some seconds after the start, and when one of the switches has changed. Until then Windows' own open.
 	internal static void Tick(bool safeMode)
 	{
-		if (!_begun && !safeMode)
+		if (!safeMode && Now(SettingsStore.FastSnapshot) != _followed)
 		{
-			_begun = true;
 			Follow();
 		}
 	}
@@ -81,8 +82,10 @@ internal static class OwnOutside
 			return;
 		}
 		AppSettings s = SettingsStore.FastSnapshot;
-		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off, kinds = on && s.OwnKinds;
-		Key(on && s.OwnCalc);
+		_followed = Now(s);
+		// (in Windows' list only where somebody has asked for it: not because a settings file of another PC says so)
+		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off, kinds = on && s.OwnKinds && (then != null || Told);
+		Ear(on && s.OwnCalc, OwnNotepad.Wanted(s));
 		if (kinds)
 		{
 			MakeSigns();
@@ -106,7 +109,7 @@ internal static class OwnOutside
 				{
 					Leave();
 				}
-				if (kinds && Tell(exe))
+				if (kinds && Tell(exe, s))
 				{
 					SHChangeNotify(0x08000000, 0, 0, 0);   // SHCNE_ASSOCCHANGED
 				}
@@ -272,10 +275,12 @@ internal static class OwnOutside
 		("play", "Film or music", () => PlayFacts.Films.Concat(PlayFacts.Songs))
 	};
 
-	// True: something was new.
-	internal static bool Tell(string exe)
+	private static bool Used(string app, AppSettings? s) => s == null || (app switch { "notes" => s.OwnNotes, "photos" => s.OwnPhotos, _ => s.OwnPlayer }) != OwnUse.Off;
+
+	// True: something was new. A program that is switched off is not offered.
+	internal static bool Tell(string exe, AppSettings? s = null)
 	{
-		string stamp = "3|" + exe;
+		string stamp = "4|" + string.Join(',', Files.Where(f => Used(f.App, s)).Select(f => f.App)) + "|" + exe;
 		using RegistryKey able = Registry.CurrentUser.CreateSubKey(At(Able));
 		if (able.GetValue("Said") as string == stamp)
 		{
@@ -285,10 +290,16 @@ internal static class OwnOutside
 		able.SetValue("ApplicationName", Brand.Name);
 		able.SetValue("ApplicationDescription", "Notes, Photos and Player of " + Brand.Name);
 		able.SetValue("ApplicationIcon", "\"" + exe + "\",0");
+		able.DeleteSubKeyTree("FileAssociations", throwOnMissingSubKey: false);
 		using (RegistryKey kinds = able.CreateSubKey("FileAssociations"))
 		{
 			foreach ((string app, string name, Func<IEnumerable<string>> all) in Files)
 			{
+				if (!Used(app, s))
+				{
+					Registry.CurrentUser.DeleteSubKeyTree(At("Software\\Classes\\" + Prog + app), throwOnMissingSubKey: false);
+					continue;
+				}
 				using (RegistryKey c = Registry.CurrentUser.CreateSubKey(At("Software\\Classes\\" + Prog + app)))
 				{
 					c.SetValue("", name);
@@ -413,19 +424,23 @@ internal static class OwnOutside
 		}
 	}
 
-	// Windows wants these files opened. On a thread of its own, and it waits for the end of this.
+	// Windows wants these files opened. On a thread of its own, and it waits for the end of this. Songs and films go to the player
+	// together, a picture brings those beside it along, and more texts at once than one can look through stay closed.
 	private static void Asked(List<string> files)
 	{
+		const int MostTexts = 40;
 		long t0 = Stopwatch.GetTimestamp();
+		AppSettings? s = FilesOnly.Native != null ? null : SettingsStore.FastSnapshot;
+		Dictionary<string, List<string>> ours = new Dictionary<string, List<string>>();
 		foreach (string file in files.Where(Path.IsPathFullyQualified))
 		{
-			if (FilesOnly.Native != null || Wish(file, SettingsStore.FastSnapshot) is not { } open)
+			if (s == null || Wish(file, s) is not string app)
 			{
 				OpenNative(file);
 			}
 			else
 			{
-				Application.Current.Dispatcher.BeginInvoke((Action)delegate { open(file); });
+				(ours.TryGetValue(app, out List<string>? list) ? list : ours[app] = new List<string>()).Add(file);
 			}
 		}
 		if (FilesOnly.Native != null)
@@ -433,64 +448,105 @@ internal static class OwnOutside
 			FilesOnly.Native.Set();
 			return;
 		}
-		Logger.Log($"Own programs: {files.Count} opened from outside, answered in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms");
+		foreach ((string app, List<string> list) in ours)
+		{
+			Application.Current.Dispatcher.BeginInvoke((Action)delegate
+			{
+				switch (app)
+				{
+				case "play":
+					PlayWindow.Open(list.ToArray());
+					break;
+				case "photos":
+					PhotosWindow.Open(list[0]);
+					break;
+				default:
+					foreach (string text in list.Take(MostTexts))
+					{
+						NotesWindow.Open(text);
+					}
+					break;
+				}
+			});
+		}
+		Logger.Log($"Own programs: {files.Count} opened from outside, answered in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms" + (ours.TryGetValue("notes", out List<string>? texts) && texts.Count > MostTexts ? $", {texts.Count - MostTexts} texts left closed" : ""));
 	}
 
 	// Which of ours opens it. Null: that one is switched off.
-	internal static Action<string>? Wish(string file, AppSettings s)
+	internal static string? Wish(string file, AppSettings s)
 	{
-		string kind = Path.GetExtension(file);
-		if (Files[1].Kinds().Contains(kind, StringComparer.OrdinalIgnoreCase))
-		{
-			return s.OwnPhotos == OwnUse.Off ? null : PhotosWindow.Open;
-		}
-		if (Files[2].Kinds().Contains(kind, StringComparer.OrdinalIgnoreCase))
-		{
-			return s.OwnPlayer == OwnUse.Off ? null : f => PlayWindow.Open(f);
-		}
-		return s.OwnNotes == OwnUse.Off ? null : f => NotesWindow.Open(f);
+		string app = Files.Skip(1).FirstOrDefault(f => f.Kinds().Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)).App ?? "notes";
+		return Used(app, s) ? app : null;
 	}
 
-	// A text in Windows' Notepad; for the others Windows asks with what.
+	// A text in Windows' Notepad, a picture or a film in the first program of the PC that is not ours. Without one Windows asks.
 	private static void OpenNative(string file)
 	{
 		bool text = !Files[1].Kinds().Concat(Files[2].Kinds()).Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase);
+		if (!text && OpenWithMenu.OpenWithAnother(file))
+		{
+			return;
+		}
 		ProcessStartInfo p = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, text ? "notepad.exe" : "OpenWith.exe")) { UseShellExecute = false };
 		p.ArgumentList.Add(file);
+		p.Environment["ALCHEMY_OPEN"] = "1";   // (this one is meant to be Windows' own)
 		Process.Start(p)?.Dispose();
 	}
 
-	// ----- the calculator key
+	// ----- a window that is never seen: the calculator key, and a file that was meant for Notepad
 
-	private static HwndSource? _key;
+	private static HwndSource? _ear;
 
-	private static void Key(bool on)
+	private static bool _key, _notepad;
+
+	private static void Ear(bool key, bool notepad)
 	{
-		if (on == (_key != null))
+		if (key == _key && notepad == _notepad)
 		{
 			return;
 		}
-		if (!on)
+		_ear?.Dispose();   // (the key is free again with its window)
+		_ear = null;
+		(_key, _notepad) = (key, notepad);
+		if (!key && !notepad)
 		{
-			_key!.Dispose();   // (the key is free again with its window)
-			_key = null;
 			return;
 		}
-		_key = new HwndSource(new HwndSourceParameters("AlchemyLauncher.Keys") { ParentWindow = new nint(-3), WindowStyle = 0 });   // HWND_MESSAGE
-		_key.AddHook(delegate(nint h, int message, nint w, nint l, ref bool handled)
+		_ear = new HwndSource(new HwndSourceParameters(notepad ? OwnNotepad.Title : "AlchemyLauncher.Keys") { ParentWindow = new nint(-3), WindowStyle = 0 });   // HWND_MESSAGE
+		_ear.AddHook(delegate(nint h, int message, nint w, nint l, ref bool handled)
 		{
 			if (message == 0x312)   // WM_HOTKEY
 			{
 				handled = true;
 				CalcWindow.Open();
 			}
+			else if (message == 0x4A && _notepad)   // WM_COPYDATA
+			{
+				handled = true;
+				try
+				{
+					return OwnNotepad.Heard(w, l);
+				}
+				catch (Exception ex)
+				{
+					Logger.Log("In the place of Notepad: " + ex.Message);
+				}
+			}
 			return 0;
 		});
-		if (!RegisterHotKey(_key.Handle, 1, 0x4000, 0xB7))   // MOD_NOREPEAT, VK_LAUNCH_APP2
+		if (key && !RegisterHotKey(_ear.Handle, 1, 0x4000, 0xB7))   // MOD_NOREPEAT, VK_LAUNCH_APP2
 		{
 			Logger.Log("The calculator key belongs to another program");
 		}
+		if (notepad)
+		{
+			ChangeWindowMessageFilterEx(_ear.Handle, 0x4A, 1, 0);   // (the launcher has administrator rights, who asks may have fewer)
+			ThreadPool.QueueUserWorkItem(delegate { try { OwnNotepad.Renew(); } catch (Exception ex) { Logger.Log("In the place of Notepad: " + ex.Message); } });
+		}
 	}
+
+	[DllImport("user32.dll")]
+	private static extern bool ChangeWindowMessageFilterEx(nint window, uint message, uint action, nint status);
 
 	[DllImport("user32.dll", SetLastError = true)]
 	private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);

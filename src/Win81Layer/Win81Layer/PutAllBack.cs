@@ -58,6 +58,7 @@ internal static class PutAllBack
 			string before = SettingsStore.Load().MemorySaversBefore;
 			return string.IsNullOrEmpty(before) ? "never changed" : MemorySavers.Run(new[] { MemorySavers.Switch, "off", before }) == 0 ? "as before" : throw new InvalidOperationException("administrator rights are needed");
 		});
+		Step("Notes in the place of Notepad", () => { bool had = OwnNotepad.IsSet; return OwnNotepad.PutBack() ? had ? "Windows' own" : "never changed" : throw new InvalidOperationException("administrator rights are needed"); });
 		Step("Notepad and calculator of other programs", () => { bool had = OwnOutside.IsSet; OwnOutside.Forget(); return had ? "Windows' own" : "never changed"; });
 		Step("start with Windows", () =>
 		{

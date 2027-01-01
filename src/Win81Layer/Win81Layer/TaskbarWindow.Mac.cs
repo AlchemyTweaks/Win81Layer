@@ -329,6 +329,10 @@ public partial class TaskbarWindow
 		}
 		string? exe = WindowList.GetExePath(window);
 		string file = string.IsNullOrEmpty(exe) ? "" : Path.GetFileNameWithoutExtension(exe);
+		if (file is "SearchHost" or "SearchApp" or "StartMenuExperienceHost" or "ShellExperienceHost" or "ShellHost" or "TextInputHost" or "LockApp")
+		{
+			return DesktopName;   // parts of Windows' own shell, and no program to anybody
+		}
 		bool ours = TrayReader.ProcessIdOf(window) == (uint)Environment.ProcessId;   // PC settings and the like
 		if (ours || file.Length == 0 || file.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || file.Equals("explorer", StringComparison.OrdinalIgnoreCase) || kind == "ConsoleWindowClass")
 		{

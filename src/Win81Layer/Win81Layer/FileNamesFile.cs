@@ -30,7 +30,7 @@ internal sealed unsafe class NamesFile : IDisposable
 		public long Next, NameBytes, WideBytes, Made, Left;
 	}
 
-	private const uint Magic = 0x534D414E, Version = 2;
+	private const uint Magic = 0x534D414E, Version = 2, Oldest = 1;   // (1: the same file, with other places for some folders; it is made new in a quiet minute)
 
 	internal readonly string Path;
 
@@ -83,7 +83,7 @@ internal sealed unsafe class NamesFile : IDisposable
 			byte* p = null;
 			view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
 			Header h = *(Header*)p;
-			if (h.Magic != Magic || h.Version != Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size)
+			if (h.Magic != Magic || h.Version is < Oldest or > Version || h.Count < 0 || h.Wide < 0 || h.NameBytes < 0 || h.WideBytes < 0 || SizeOf(h) != size)
 			{
 				view.SafeMemoryMappedViewHandle.ReleasePointer();
 				view.Dispose();
@@ -103,6 +103,8 @@ internal sealed unsafe class NamesFile : IDisposable
 		}
 	}
 
+	internal static bool Old(Header h) => h.Version < Version;
+
 	// Only its first lines, to see how old it is.
 	internal static Header? Peek(string path)
 	{
@@ -110,7 +112,7 @@ internal sealed unsafe class NamesFile : IDisposable
 		{
 			using FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1);
 			Header h;
-			return f.Read(new Span<byte>(&h, sizeof(Header))) == sizeof(Header) && h.Magic == Magic && h.Version == Version ? h : null;
+			return f.Read(new Span<byte>(&h, sizeof(Header))) == sizeof(Header) && h.Magic == Magic && h.Version is >= Oldest and <= Version ? h : null;
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{

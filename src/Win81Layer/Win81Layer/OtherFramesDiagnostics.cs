@@ -71,6 +71,29 @@ internal static class OtherFramesDiagnostics
 			t.Check("as it was before", OtherFrames.QaRead(h, 20) == wasDark && OtherFrames.QaRead(h, 38) == wasGlass, $"{wasDark} {wasGlass}");
 			plain.WindowState = WindowState.Normal;
 			t.Rest(60);
+			OtherFrames.Dress(h, mac);
+			OtherFrames.QaLeave(new[] { System.IO.Path.GetFileName(Environment.ProcessPath)! });
+			t.Check("put on the list of those left alone: as Windows has it", !OtherFrames.Dress(h, mac) && !OtherFrames.QaMarked(h));
+			OtherFrames.QaLeave(Array.Empty<string>());
+			if (CompositionCapabilities.SupportsSystemBackdrop)
+			{
+				OtherFrames.QaSet(h, 38, 2);
+				OtherFrames.QaSet(h, 33, 3);
+				OtherFrames.Dress(h, old);
+				OtherFrames.Dress(h, old);
+				t.Check("a window with a material of its own: only its corners, also at the second look", OtherFrames.QaRead(h, 38) == 2 && OtherFrames.QaRead(h, 33) == 1 && OtherFrames.QaRead(h, 20) == wasDark);
+				t.Check("and the Mac style leaves it alone", !OtherFrames.Dress(h, mac) && !OtherFrames.QaMarked(h) && OtherFrames.QaRead(h, 33) == 3 && OtherFrames.QaRead(h, 38) == 2);
+				OtherFrames.QaSet(h, 38, Math.Max(0, wasGlass));
+				OtherFrames.QaSet(h, 33, 0);
+			}
+			bool now = ShellTheme.IsDark;
+			OtherFrames.QaSet(h, 20, now ? 1 : 0);
+			OtherFrames.Dress(h, mac);
+			ShellTheme.ForceForTest(!now);
+			OtherFrames.Undress(h);
+			t.Check("light or dark has changed since: it goes with Windows of now", OtherFrames.QaRead(h, 20) == (now ? 0 : 1));
+			ShellTheme.ForceForTest(now);
+			OtherFrames.QaSet(h, 20, wasDark);
 			double[] first = Times(() => OtherFrames.Dress(h, mac), () => OtherFrames.Undress(h)), again = Times(() => OtherFrames.Dress(h, mac), null);
 			t.Check("a new window costs next to nothing", first[first.Length / 2] < 2.0, $"{first[first.Length / 2]:0.000} ms, most {first[^1]:0.000} ms");
 			t.Check("one seen before costs less", again[again.Length / 2] < 0.2, $"{again[again.Length / 2]:0.000} ms");

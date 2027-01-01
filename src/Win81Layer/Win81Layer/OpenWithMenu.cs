@@ -118,41 +118,51 @@ internal static class OpenWithMenu
 	{
 		ShellLaunch.Run(delegate
 		{
-			bool done = false;
-			try
-			{
-				Guid itemId = typeof(IShellItemForData).GUID;
-				SHCreateItemFromParsingName(path, IntPtr.Zero, ref itemId, out IShellItemForData item);
-				Guid handlerId = new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4");   // BHID_DataObject
-				Guid dataId = new Guid("0000010E-0000-0000-C000-000000000046");      // IDataObject
-				item.BindToHandler(IntPtr.Zero, ref handlerId, ref dataId, out IntPtr data);
-				try
-				{
-					Each(System.IO.Path.GetExtension(path), delegate(IAssocHandler handler)
-					{
-						handler.GetUIName(out string name);
-						if (!string.Equals(name, choice.Name, StringComparison.OrdinalIgnoreCase))
-						{
-							return false;
-						}
-						done = handler.Invoke(data) >= 0;
-						return true;
-					});
-				}
-				finally
-				{
-					Marshal.Release(data);
-				}
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("Open with " + choice.Name + ": " + ex.Message);
-			}
+			bool done = Invoke(path, (name, _) => string.Equals(name, choice.Name, StringComparison.OrdinalIgnoreCase));
 			if (!done)
 			{
 				FileShell.OpenWith(path);   // Windows' own chooser
 			}
 		});
+	}
+
+	// The first program of this PC for such a file that is not the launcher. False: there is none. Any thread.
+	internal static bool OpenWithAnother(string path) => Invoke(path, (name, exe) => !string.Equals(name, Brand.Name, StringComparison.OrdinalIgnoreCase) && !string.Equals(exe, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase));
+
+	private static bool Invoke(string path, Func<string, string, bool> fits)
+	{
+		bool done = false;
+		try
+		{
+			Guid itemId = typeof(IShellItemForData).GUID;
+			SHCreateItemFromParsingName(path, IntPtr.Zero, ref itemId, out IShellItemForData item);
+			Guid handlerId = new Guid("B8C0BD9F-ED24-455C-83E6-D5390C4FE8C4");   // BHID_DataObject
+			Guid dataId = new Guid("0000010E-0000-0000-C000-000000000046");      // IDataObject
+			item.BindToHandler(IntPtr.Zero, ref handlerId, ref dataId, out IntPtr data);
+			try
+			{
+				Each(System.IO.Path.GetExtension(path), delegate(IAssocHandler handler)
+				{
+					handler.GetUIName(out string name);
+					handler.GetName(out string exe);
+					if (!fits(name, exe))
+					{
+						return false;
+					}
+					done = handler.Invoke(data) >= 0;
+					return true;
+				});
+			}
+			finally
+			{
+				Marshal.Release(data);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Open with another program: " + ex.Message);
+		}
+		return done;
 	}
 
 	private static void Each(string ext, Func<IAssocHandler, bool> stop)

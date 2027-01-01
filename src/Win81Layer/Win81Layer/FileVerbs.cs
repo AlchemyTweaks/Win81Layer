@@ -71,7 +71,7 @@ internal static class FileVerbs
 			app.Dispatcher.BeginInvoke((Action)delegate { NotesWindow.Open(path); });
 			return;
 		}
-		Run("notepad.exe", "\"" + path + "\"", path);
+		Run(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe"), "\"" + path + "\"", path);
 	}
 
 	internal static void RunPowerShell(string path)

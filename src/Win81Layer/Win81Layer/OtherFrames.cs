@@ -30,7 +30,9 @@ internal static class OtherFrames
 		internal int Id => HashCode.Combine(Dark, Corner, Glass, Title, Word, Edge) & 0xFFFFFF | 1;
 	}
 
-	private static Paint? _now;
+	private static volatile Paint? _now;
+
+	private static bool _stopped, _begun;
 
 	private static nint _hook;
 
@@ -78,13 +80,14 @@ internal static class OtherFrames
 	// The setting, the style, its colours, light or dark, the glass: whatever changed, the open windows follow. UI thread.
 	internal static void Follow()
 	{
-		if (SettingsStore.ReadOnlyDiagnostics || Application.Current is not App { IsRunningShell: true })
+		if (_stopped || !_begun || SettingsStore.ReadOnlyDiagnostics || Application.Current is not App { IsRunningShell: true })
 		{
 			return;
 		}
 		AppSettings s = SettingsStore.FastSnapshot;
 		Paint? to = Wanted(s);
 		HashSet<string> not = Names(s.OtherFramesNot);
+		_clear = WindowGlass.On;
 		if (to == _now && not.SetEquals(_not))
 		{
 			return;
@@ -109,10 +112,46 @@ internal static class OtherFrames
 				lock (Gate)
 				{
 					Stopwatch t = Stopwatch.StartNew();
-					int n = to == null ? PutBack() : All(to);
-					Logger.Log($"Title bars of other programs: {(to == null ? "as Windows has them" : "in the style")}, {n} windows, {t.Elapsed.TotalMilliseconds:0.0} ms");
+					Paint? now = _now;   // (what is wanted by now: quick changes end in the right one)
+					int n = now == null ? PutBack() : All(now);
+					Logger.Log($"Title bars of other programs: {(now == null ? "as Windows has them" : "in the style")}, {n} windows, {t.Elapsed.TotalMilliseconds:0.0} ms");
 				}
 			});
+		}
+	}
+
+	private static bool _clear;
+
+	// From the shell's clock: the glass went or came without anybody changing a setting (battery, a game).
+	internal static void Tick()
+	{
+		if (_clear != WindowGlass.On && SettingsStore.FastSnapshot.OtherFrames == StyleId)
+		{
+			Follow();
+		}
+	}
+
+	// The shell ends: nothing is dressed any more, and what was goes back. UI thread.
+	internal static void Stop()
+	{
+		_stopped = true;
+		_now = null;
+		if (_hook != 0)
+		{
+			UnhookWinEvent(_hook);
+			(_hook, _proc) = (0, null);
+		}
+		bool mine = Monitor.TryEnter(Gate, 500);
+		try
+		{
+			PutBack();
+		}
+		finally
+		{
+			if (mine)
+			{
+				Monitor.Exit(Gate);
+			}
 		}
 	}
 
@@ -121,6 +160,17 @@ internal static class OtherFrames
 	// At the start: what an earlier shell left behind goes back when nothing is wanted any more.
 	internal static void Begin()
 	{
+		if (!_begun)
+		{
+			_begun = true;
+			SystemParameters.StaticPropertyChanged += delegate(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+			{
+				if (e.PropertyName == nameof(SystemParameters.HighContrast))
+				{
+					Application.Current?.Dispatcher.BeginInvoke(Follow);
+				}
+			};
+		}
 		if (Wanted(SettingsStore.FastSnapshot) == null)
 		{
 			Task.Run(delegate
@@ -162,7 +212,7 @@ internal static class OtherFrames
 		EnumWindows(delegate(nint h, nint _)
 		{
 			n += Dress(h, p) ? 1 : 0;
-			return true;
+			return _now == null || _now == p;
 		}, 0);
 		return n;
 	}
@@ -179,9 +229,9 @@ internal static class OtherFrames
 		return n;
 	}
 
-	// The mark: 1, the dark flag and the material the window had (each + 1, 0: could not be read), whether its title bar is Windows'
-	// own, and for which paint it was made.
-	private static nint Note(int dark, int glass, bool titled, int id) => (nint)(1L | (long)(dark + 1) << 1 | (long)(glass + 1) << 4 | (titled ? 1L << 8 : 0L) | (long)id << 16);
+	// The mark: 1, the dark flag, the material and the corners the window had (each + 1, 0: could not be read), whether its title bar is
+	// Windows' own, whether Windows was dark then, and for which paint it was made.
+	private static nint Note(int dark, int glass, bool titled, int corner, bool night, int id) => (nint)(1L | (long)(dark + 1) << 1 | (long)(glass + 1) << 4 | (titled ? 1L << 8 : 0L) | (long)(corner + 1) << 9 | (night ? 1L << 12 : 0L) | (long)id << 16);
 
 	internal static bool Dress(nint h, Paint p)
 	{
@@ -195,26 +245,29 @@ internal static class OtherFrames
 		{
 			return false;   // it draws its title bar itself, and the corners stay
 		}
-		if (had != 0L && had >> 16 == p.Id && (had >> 8 & 1L) == (titled ? 1L : 0L))
-		{
-			return true;
-		}
 		if (_not.Count > 0 && _not.Contains(ProgramOf(h)))
 		{
 			Undress(h);
 			return false;
 		}
-		int dark = had != 0L ? (int)(had >> 1 & 7L) - 1 : Read(h, 20), glass = had != 0L ? (int)(had >> 4 & 15L) - 1 : Read(h, 38);
-		if (had == 0L && glass > 1)
+		int glass = had != 0L ? (int)(had >> 4 & 15L) - 1 : Read(h, 38);
+		if (glass > 1)
 		{
 			titled = false;   // it has a material of its own under its title bar
 			if (p.Corner == 0)
 			{
+				Undress(h);
 				return false;
 			}
 		}
+		if (had != 0L && had >> 16 == p.Id && (had >> 8 & 1L) == (titled ? 1L : 0L))
+		{
+			return true;
+		}
+		bool night = had != 0L ? (had >> 12 & 1L) != 0L : ShellTheme.IsDark;
+		int dark = had != 0L ? (int)(had >> 1 & 7L) - 1 : Read(h, 20), corner = had != 0L ? (int)(had >> 9 & 7L) - 1 : Read(h, 33);
 		// (a window of a program with more rights takes neither the mark nor anything else)
-		if (!SetPropW(h, Mark, Note(dark, glass, titled, p.Id)))
+		if (!SetPropW(h, Mark, Note(dark, glass, titled, corner, night, p.Id)))
 		{
 			return false;
 		}
@@ -240,18 +293,20 @@ internal static class OtherFrames
 		{
 			return false;
 		}
-		Set(h, 33, 0);
+		Set(h, 33, Math.Max(0, (int)(had >> 9 & 7L) - 1));
 		if ((had >> 8 & 1L) != 0L)
 		{
 			foreach (int colour in new[] { 34, 35, 36 })
 			{
 				Set(h, colour, -1);
 			}
-			if (CompositionCapabilities.SupportsSystemBackdrop)
+			if (CompositionCapabilities.SupportsSystemBackdrop && Read(h, 38) is 3 or 0 or -1)   // (another one: the program has chosen since)
 			{
 				Set(h, 38, Math.Max(0, (int)(had >> 4 & 15L) - 1));
 			}
-			Set(h, 20, Math.Max(0, (int)(had >> 1 & 7L) - 1));
+			// (a program that went with Windows then goes with it now as well)
+			bool dark = ((had >> 1 & 7L) - 1L) == 1L, night = (had >> 12 & 1L) != 0L;
+			Set(h, 20, (dark == night ? ShellTheme.IsDark : dark) ? 1 : 0);
 		}
 		RemovePropW(h, Mark);
 		return true;
@@ -267,7 +322,7 @@ internal static class OtherFrames
 			return false;
 		}
 		GetWindowThreadProcessId(h, out uint pid);
-		if (pid == (uint)Environment.ProcessId && !QaOwn || Read(h, 14) > 0)
+		if (pid == (uint)Environment.ProcessId && !QaOwn || Read(h, 14) is not (-1 or 0 or 2))   // (2: on another virtual desktop)
 		{
 			return false;
 		}
@@ -335,6 +390,10 @@ internal static class OtherFrames
 	internal static bool QaMarked(nint h) => GetPropW(h, Mark) != 0;
 
 	internal static int QaRead(nint h, int what) => Read(h, what);
+
+	internal static void QaSet(nint h, int what, int value) => Set(h, what, value);
+
+	internal static void QaLeave(IEnumerable<string> programs) => _not = new HashSet<string>(programs, StringComparer.OrdinalIgnoreCase);
 
 	// ----- Windows
 
