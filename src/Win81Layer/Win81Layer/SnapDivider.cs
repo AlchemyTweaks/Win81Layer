@@ -166,6 +166,11 @@ internal sealed class SnapDivider : Window
 			base.Opacity = 0.0;
 			Show();
 			base.Topmost = true;
+			if (MacTokens.NewNow)
+			{
+				Springs.Fade(this, 1.0);
+				return;
+			}
 			BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, Motion.Dur(Motion.Cat.Micro))
 			{
 				EasingFunction = Motion.Ease(Motion.Cat.Micro)

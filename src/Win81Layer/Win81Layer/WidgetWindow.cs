@@ -619,7 +619,10 @@ internal sealed class WidgetWindow : Window
 		IsHitTestVisible = false;
 		if (MacTokens.NewNow)
 		{
-			Springs.Size(Middle(), 0.90, MacSprings.Of27.Leave);
+			if (!Motion.Still)   // (with less motion it only fades)
+			{
+				Springs.Size(Middle(), 0.90, MacSprings.Of27.Leave);
+			}
 			Springs.Fade(Card, 0.0, Close);
 			return;
 		}

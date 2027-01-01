@@ -425,6 +425,18 @@ internal static class SpringDiagnostics
 		Frames.QaTurn(0.05);
 		double half = w.Card.Opacity;
 		Finish();
+		Motion.QaWindows = false;
+		WidgetWindow calm = new WidgetWindow(new WidgetItem { Kind = "calendar", Size = "M", Screen = "none" }, WidgetTone.Of(StyleKind.Mac, true));
+		calm.Put(home);
+		calm.Appear(true);
+		double whole = calm.Card.RenderTransform?.Value.M11 ?? 1.0;
+		Finish();
+		calm.Leave(true);
+		Frames.QaTurn(0.05);
+		(double stays, double fades) = (calm.Card.RenderTransform?.Value.M11 ?? 1.0, calm.Card.Opacity);
+		Finish();
+		Plain();
+		t.Check("a widget, less motion", whole == 1.0 && stays == 1.0 && fades is > 0.3 and < 0.7 && !calm.IsVisible, $"comes in its size {whole:0.00}, goes in its size {stays:0.00}, half way {fades:0.00} of its light");
 		SnapStrip strip = new SnapStrip(SnapPlaces.For(new System.Drawing.Rectangle(0, 0, 1920, 1080), 1.0));
 		bool comes = SnapBar.Comes(strip, new Point(0.0, 0.5));
 		ScaleTransform grows = (ScaleTransform)strip.RenderTransform;
