@@ -28,6 +28,8 @@ internal static class OwnApps
 		new App("play", s => s.OwnPlayer, Array.Empty<string>(), Array.Empty<string>(), null, PlayFacts.Known, p => PlayWindow.Open(p), new[] { "Microsoft.ZuneMusic_", "Microsoft.ZuneVideo_", "wmplayer.exe" }),
 		new App("reg", s => Tool(s, "reg"), new[] { "regedit" }, Array.Empty<string>(), () => RegWindow.Open()),
 		new App("pol", s => Tool(s, "pol"), new[] { "gpedit.msc" }, Array.Empty<string>(), () => PolWindow.Open()),
+		new App("svc", s => Tool(s, "svc"), new[] { "services.msc" }, Array.Empty<string>(), () => SvcWindow.Open()),
+		new App("tsk", s => Tool(s, "tsk"), new[] { "taskschd.msc" }, Array.Empty<string>(), () => TskWindow.Open()),
 	};
 
 	internal static readonly string[] Tools = { "reg", "pol", "svc", "tsk" };

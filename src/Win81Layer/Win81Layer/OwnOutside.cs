@@ -25,7 +25,7 @@ namespace Win81Layer;
 // A program that starts notepad.exe by its name is a matter of its own (OwnNotepad).
 internal static class OwnOutside
 {
-	private static readonly Guid Command = new Guid("2C7F0D5A-4E0B-4C0A-9B61-7D1E5A9C3F48");
+	internal static readonly Guid Command = new Guid("2C7F0D5A-4E0B-4C0A-9B61-7D1E5A9C3F48");
 
 	private const string Notes = "Software\\Win81Layer\\OwnOutside", Able = "Software\\AlchemyLauncher\\Capabilities", Prog = "AlchemyLauncher.";
 
@@ -60,10 +60,10 @@ internal static class OwnOutside
 
 	// ----- the switch
 
-	private static (bool, bool, bool, bool, bool, bool, bool)? _followed;
+	private static (bool, bool, bool, bool, bool, bool, bool, bool)? _followed;
 
 	// What the registry and the keys go by.
-	private static (bool, bool, bool, bool, bool, bool, bool) Now(AppSettings s) => (s.OwnOutside, s.OwnKinds, s.OwnCalc, s.OwnNotes != OwnUse.Off, s.OwnPhotos != OwnUse.Off, s.OwnPlayer != OwnUse.Off, s.OwnNotepad);
+	private static (bool, bool, bool, bool, bool, bool, bool, bool) Now(AppSettings s) => (ElevatedToo.Ready, s.OwnOutside, s.OwnKinds, s.OwnCalc, s.OwnNotes != OwnUse.Off, s.OwnPhotos != OwnUse.Off, s.OwnPlayer != OwnUse.Off, s.OwnNotepad);
 
 	// Upkeep of the shell: some seconds after the start, and when one of the switches has changed. Until then Windows' own open.
 	internal static void Tick(bool safeMode)
@@ -84,7 +84,7 @@ internal static class OwnOutside
 		AppSettings s = SettingsStore.FastSnapshot;
 		_followed = Now(s);
 		// (in Windows' list only where somebody has asked for it: not because a settings file of another PC says so)
-		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off, kinds = on && s.OwnKinds && (then != null || Told);
+		bool on = s.OwnOutside, texts = on && s.OwnNotes != OwnUse.Off && ElevatedToo.Ready, kinds = on && s.OwnKinds && (then != null || Told);
 		Ear(on && s.OwnCalc, OwnNotepad.Wanted(s));
 		if (kinds)
 		{

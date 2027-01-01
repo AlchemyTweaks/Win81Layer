@@ -199,7 +199,9 @@ internal static class RegText
 	{
 		if (v == null)
 		{
-			return "reg add " + Arg(RegKeys.Short(path)) + " /f";
+			// ("reg add" alone also writes an empty default value, over the one that may be there: so only when the key is missing, and without it afterwards)
+			string k = Arg(RegKeys.Short(path));
+			return "reg query " + k + " >nul 2>nul || (reg add " + k + " /f && reg delete " + k + " /ve /f)";
 		}
 		string text = IsText(v.Type) ? Chars(v.Data) : "";
 		string name = v.Name.Length == 0 ? "/ve" : "/v " + Arg(v.Name);

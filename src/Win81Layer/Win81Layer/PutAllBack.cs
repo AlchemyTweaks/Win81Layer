@@ -60,6 +60,7 @@ internal static class PutAllBack
 		});
 		Step("Notes in the place of Notepad", () => { bool had = OwnNotepad.IsSet; return OwnNotepad.PutBack() ? had ? "Windows' own" : "never changed" : throw new InvalidOperationException("administrator rights are needed"); });
 		Step("Notepad and calculator of other programs", () => { bool had = OwnOutside.IsSet; OwnOutside.Forget(); return had ? "Windows' own" : "never changed"; });
+		Step("for programs of the administrator", ElevatedToo.Remove);
 		Step("start with Windows", () =>
 		{
 			Autostart.SetEnabled(false);

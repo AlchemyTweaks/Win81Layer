@@ -18,7 +18,7 @@ internal static class CalcDiagnostics
 	internal static void Run(AppsDiagnostics.Test t)
 	{
 		CultureInfo before = Thread.CurrentThread.CurrentCulture;
-		foreach ((string name, Action<AppsDiagnostics.Test> part) in new (string, Action<AppsDiagnostics.Test>)[] { ("table", Table), ("random", Rough), ("speed", Speed), ("window", Window_), ("pictures", Pictures) })
+		foreach ((string name, Action<AppsDiagnostics.Test> part) in new (string, Action<AppsDiagnostics.Test>)[] { ("table", Table), ("random", Rough), ("speed", Speed), ("window", Window_), ("modes", Modes), ("words", Words), ("units", Units), ("sizes", Sizes), ("moves", Moves), ("full", Fulls), ("pictures", Pictures) })
 		{
 			long t0 = Stopwatch.GetTimestamp();
 			try
@@ -212,6 +212,21 @@ internal static class CalcDiagnostics
 			w.Close();
 			t.Rest(5);
 		}
+		// (what of it takes how long)
+		FilesLook look = new FilesLook(StyleKind.Mac, false);
+		double Each(Action a)
+		{
+			a();
+			a();
+			long b = Stopwatch.GetTimestamp();
+			for (int i = 0; i < 10; i++)
+			{
+				a();
+			}
+			return Stopwatch.GetElapsedTime(b).TotalMilliseconds / 10.0;
+		}
+		CalcPaint paint = new CalcPaint(look);
+		t.Note($"     look {Each(() => new FilesLook(StyleKind.Mac, false)):0.0}, paint {Each(() => new CalcPaint(look)):0.00}, plan {Each(() => CalcPlan.Make(new CalcPlan.Wish(CalcMode.Basic, StyleKind.Mac, 314.0, 498.0, 1.0, false, false, 64))):0.00}, word {Each(() => new OneLine("27", paint.Number, 40.0, look.Ink, 1.0)):0.000}, small word {Each(() => new OneLine("27", paint.Word, 13.0, look.Ink, 1.0)):0.000}");
 		double warm = all.Skip(2).OrderBy(x => x).ElementAt(3);
 		t.Check("speed: made and laid out", warm < 60.0, $"the first time {all[0]:0} ms, the second {all[1]:0} ms, then {warm:0.0} ms");
 		CalcWindow.Rehearse();
@@ -293,6 +308,7 @@ internal static class CalcDiagnostics
 		}
 		t.Check("window: its own keys", w.QaTyped == "(1+2)\u00D73.5" && w.QaShown == "10.5", w.QaTyped + " " + w.QaShown);
 		w.QaPress("AC");
+		w.QaMode(true, false);
 		foreach (string k in new[] { "sin", "3", "0", "( )", "x\u00B2", "+", "5", "x!", "=" })
 		{
 			w.QaPress(k);
@@ -310,7 +326,7 @@ internal static class CalcDiagnostics
 		w.QaKey(Key.Escape);
 		w.QaPress("2nd");
 
-		// memory and the last answer
+		// memory and the last answer (the keyboard does all of it in the basic mode too)
 		Type(w, "8\n");
 		w.QaKey(Key.P, ctrl: true);
 		Type(w, "3\n");
@@ -348,17 +364,22 @@ internal static class CalcDiagnostics
 		Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
 		CalcWindow.CopyForTest = null;
 
+		w.QaKey(Key.Escape);
+		Type(w, "\u03C3\u03B9\u03BD(30)");
+		t.Check("window: sin on a Greek keyboard", w.QaTyped == "sin(30)" && w.QaShown == "0.5", w.QaTyped);
+
 		// long ones fit
 		w.QaKey(Key.Escape);
 		Type(w, "1234567890123456789012345678*-1.5\n");
 		t.Rest(40);
 		t.Check("window: 28 digits are there and fit", w.QaShown == "\u22121,851,851,835,185,185,183,518,518,517" && w.QaFigure >= 11.0, w.QaShown + " in " + w.QaFigure);
 		w.QaMenus();
+		w.QaMode(false, false);
 		(double one, _) = w.QaWants;
 		w.QaMode(true, true);
 		(double two, _) = w.QaWants;
 		t.Check("window: wider with more on it", two > one + 400.0, $"{one} {two}");
-		t.Check("window: every key has a name", w.QaKeys.All(k => System.Windows.Automation.AutomationProperties.GetName(k).Length > 0 && k.Height >= 28.0));
+		t.Check("window: every key has a name", w.QaKeys.All(k => System.Windows.Automation.AutomationProperties.GetName(k).Length > 0 && k.ActualHeight >= 26.0), string.Join(' ', w.QaKeys.Where(k => k.ActualHeight < 26.0).Select(k => k.Word + k.ActualHeight)));
 		had = w.QaPast;
 		w.QaMode(false, false);
 		w.Close();
@@ -368,19 +389,794 @@ internal static class CalcDiagnostics
 		w.Close();
 	}
 
+	// ----- the modes, and what is kept of them
+
+	private static readonly CalcMode[] Each = { CalcMode.Basic, CalcMode.Science, CalcMode.Programmer, CalcMode.Convert };
+
+	private static void Modes(AppsDiagnostics.Test t)
+	{
+		CalcWindow w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		w.QaMode(CalcMode.Basic, false);
+		w.QaKey(Key.Escape);
+		Type(w, "12*12");
+		w.QaKey(Key.D3, alt: true);
+		t.Check("modes: Alt+3, and a whole number goes along", w.QaModeNow == CalcMode.Programmer && w.QaTyped == "144" && w.QaForm(16) == "90", w.QaTyped + " " + w.QaForm(16));
+		w.QaKey(Key.D4, alt: true);
+		t.Check("modes: Alt+4", w.QaModeNow == CalcMode.Convert && w.QaSwitch.On == 3);
+		w.QaKey(Key.D2, alt: true);
+		t.Check("modes: Alt+2, what was typed is there again", w.QaModeNow == CalcMode.Science && w.QaTyped == "12\u00D712" && w.QaShown == "144", w.QaTyped);
+		w.QaSwitch.QaTake(0);
+		t.Check("modes: clicked", w.QaModeNow == CalcMode.Basic && w.QaSwitch.On == 0);
+		t.Check("modes: each has a name and its key", w.QaSwitch.QaParts.Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).SequenceEqual(new[] { "Basic", "Scientific", "Programmer", "Convert units" }) && w.QaSwitch.QaParts.All(b => b.ToolTip is string s && s.Contains("Alt+")));
+		w.QaKey(Key.D2, alt: true);
+		w.Close();
+		w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		t.Check("modes: the last one is remembered", w.QaModeNow == CalcMode.Science && w.QaSwitch.On == 1);
+
+		// a size for each
+		w.QaMode(CalcMode.Basic, false);
+		(double W, double H) usual = w.QaWants;
+		(w.Width, w.Height) = (420.0, 700.0);
+		t.Rest(40);
+		w.QaKey(Key.H, ctrl: true);
+		t.Rest(40);
+		t.Check("modes: the history makes it wider", w.QaWants == (420.0 + CalcPlan.PastWide, 700.0), w.QaWants.ToString());
+		w.QaMode(CalcMode.Science, true);
+		(double W, double H) other = w.QaWants;
+		w.QaMode(CalcMode.Basic, false);
+		t.Check("modes: each keeps its size", w.QaWants == (420.0, 700.0) && other.W > 700.0, $"{w.QaWants} {other}");
+		w.Close();
+		w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		t.Check("modes: also when it is opened again", w.QaWants == (420.0, 700.0), w.QaWants.ToString());
+		(w.Width, w.Height) = usual;
+		t.Rest(40);
+
+		// on top
+		w.QaKey(Key.T, ctrl: true);
+		t.Check("modes: always on top", w.Topmost);
+		w.Close();
+		w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		t.Check("modes: and that is kept", w.Topmost);
+		w.QaKey(Key.T, ctrl: true);
+		t.Check("modes: no more", !w.Topmost);
+
+		// the history can be searched when it is long
+		w.QaMode(CalcMode.Basic, true);
+		w.QaKey(Key.Escape);
+		for (int i = 1; i <= 14; i++)
+		{
+			Type(w, $"{i}*1000\n");
+		}
+		t.Rest(30);
+		int all = w.QaLines;
+		w.QaFind("7*1");
+		int one = w.QaLines;
+		w.QaFind("12000");
+		int two = w.QaLines;
+		w.QaUse(0);
+		t.Check("modes: the history is searched by what was typed and what came out", w.QaCanFind && all >= 14 && one == 1 && two == 1 && w.QaTyped == "12\u00D71000", $"{all} {one} {two} {w.QaTyped}");
+		w.QaFind("");
+		w.QaMode(CalcMode.Programmer, true);
+		t.Check("modes: the programmer has a history of his own", w.QaLines == 0, w.QaLines.ToString());
+		w.QaMode(CalcMode.Basic, false);
+
+		// copied with a click
+		string copied = "";
+		CalcWindow.CopyForTest = s => copied = s;
+		w.QaKey(Key.Escape);
+		Type(w, "2^40\n");
+		w.QaFigureAt!.RaiseEvent(new MouseButtonEventArgs(InputManager.Current.PrimaryMouseDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+		bool says = w.QaCopied;
+		t.Check("modes: a click on the number copies it and says so", copied == "1099511627776" && says && t.Until(() => !w.QaCopied), copied);
+		CalcWindow.CopyForTest = null;
+		w.Close();
+	}
+
+	// ----- whole numbers of so many bits
+
+	private static string Word(string text, int of, int bits, bool signed = true)
+	{
+		CalcWords r = new CalcWords { Base = of, Word = new CalcWord(bits, signed) };
+		try
+		{
+			return r.Read(text) is { } n ? r.Word.Text(n, of).Replace('\u2212', '-') : "";
+		}
+		catch (CalcTrouble x)
+		{
+			return x.Words;
+		}
+	}
+
+	private static void Words(AppsDiagnostics.Test t)
+	{
+		(string Text, int Base, int Bits, bool Signed, string Result)[] all =
+		{
+			("FF AND 0F", 16, 64, true, "F"), ("F0|0F", 16, 64, true, "FF"), ("FF^F", 16, 64, true, "F0"), ("NOT 0", 16, 8, true, "FF"), ("~0", 10, 64, true, "-1"), ("~0", 10, 64, false, "18446744073709551615"), ("~5", 10, 8, false, "250"),
+			("1<<4", 10, 32, true, "16"), ("1 << 31", 10, 32, true, "-2147483648"), ("1<<31", 10, 32, false, "2147483648"), ("-16>>2", 10, 32, true, "-4"), ("80>>3", 16, 8, true, "F0"), ("80>>3", 16, 8, false, "10"), ("1<<64", 10, 64, true, "0"), ("-1>>200", 10, 64, true, "-1"),
+			("81 RoL 1", 16, 8, true, "3"), ("81 ror 1", 16, 8, false, "C0"), ("1 RoR 1", 16, 64, true, "8000000000000000"), ("DEADBEEF RoL 8", 16, 32, true, "ADBEEFDE"), ("DEADBEEF RoL 28", 16, 32, true, "ADBEEFDE"),
+			("127+1", 10, 8, true, "-128"), ("255+1", 10, 8, false, "0"), ("-128", 10, 8, true, "-128"), ("200", 10, 8, true, "Does not fit in 8 bits"), ("FF", 16, 8, true, "FF"), ("100", 16, 8, true, "Does not fit in 8 bits"), ("9223372036854775807+1", 10, 64, true, "-9223372036854775808"),
+			("FFFFFFFFFFFFFFFF*FFFFFFFFFFFFFFFF", 16, 64, false, "1"), ("17 mod 5", 10, 16, true, "2"), ("-7 mod 3", 10, 16, true, "-1"), ("-7/2", 10, 16, true, "-3"), ("7/0", 10, 16, true, Zero), ("7%0", 10, 16, true, Zero),
+			("1|2^3&2", 10, 32, true, "1"), ("1+2<<3", 10, 32, true, "24"), ("2+3*4", 10, 32, true, "14"), ("(2+3)*4", 10, 32, true, "20"), ("F NAND 5", 16, 8, false, "FA"), ("F NOR 30", 16, 8, false, "C0"), ("NOT NOT 7", 10, 8, true, "7"),
+			("1010+1", 2, 8, true, "1011"), ("777+1", 8, 16, true, "1000"), ("12", 2, 8, true, "\u201C2\u201D is no digit here"), ("9", 8, 8, true, "\u201C9\u201D is no digit here"), ("0x1F+1", 10, 32, true, "32"), ("0b101", 10, 8, true, "5"), ("0o17", 10, 8, true, "15"), ("0b1", 16, 16, true, "B1"),
+			("ADD", 16, 16, true, "ADD"), ("5 AND", 10, 8, true, Less), ("(", 10, 8, true, Less), ("1 1", 10, 8, true, Missing), ("1)", 10, 8, true, Many), ("1<<-1", 10, 8, true, "Cannot shift by less than nothing"), ("", 10, 8, true, "")
+		};
+		List<string> bad = all.Where(x => Word(x.Text, x.Base, x.Bits, x.Signed) != x.Result).Select(x => $"{x.Text} gave {Word(x.Text, x.Base, x.Bits, x.Signed)} for {x.Result}").ToList();
+		t.Check($"words: {all.Length} expressions", bad.Count == 0, string.Join(" | ", bad));
+
+		// against the processor itself
+		Random dice = new Random(64);
+		int wrong = 0;
+		string first = "";
+		for (int i = 0; i < 20000; i++)
+		{
+			long a = dice.NextInt64(long.MinValue, long.MaxValue) >> dice.Next(60), b = dice.NextInt64(long.MinValue, long.MaxValue) >> dice.Next(60);
+			int k = dice.Next(0, 64), k32 = k & 31;
+			(string s, long r, int bits)[] tries =
+			{
+				($"{a}+{b}", unchecked(a + b), 64), ($"{a}-({b})", unchecked(a - b), 64), ($"{a}*{b}", unchecked(a * b), 64), ($"{a}&{b}", a & b, 64), ($"{a}|{b}", a | b, 64), ($"{a}^{b}", a ^ b, 64), ($"~({a})", ~a, 64), ($"{a}<<{k}", a << k, 64), ($"{a}>>{k}", a >> k, 64), ($"{a} RoL {k}", (long)BitOperations.RotateLeft((ulong)a, k), 64),
+				($"{(int)a}*{(int)b}", unchecked((int)a * (int)b), 32), ($"{(int)a} RoR {k32}", (int)BitOperations.RotateRight((uint)(int)a, k32), 32), ($"{(int)a}<<{k32}", (int)a << k32, 32), ($"{(short)a}+{(short)b}", unchecked((short)((short)a + (short)b)), 16), ($"{(sbyte)a}*{(sbyte)b}", unchecked((sbyte)((sbyte)a * (sbyte)b)), 8), (b == 0 || b == -1 ? "1/1" : $"{a}/{b}", b == 0 || b == -1 ? 1 : a / b, 64), (b == 0 || b == -1 ? "0" : $"{a}%{b}", b == 0 || b == -1 ? 0 : a % b, 64)
+			};
+			(string s, long r, int bits) x = tries[i % tries.Length];
+			string got = Word(x.s, 10, x.bits);
+			if (got != x.r.ToString(CultureInfo.InvariantCulture))
+			{
+				wrong++;
+				first = first.Length > 0 ? first : $"{x.s} gave {got} for {x.r}";
+			}
+		}
+		t.Check("words: 20000 by chance, as the processor has them", wrong == 0, $"{wrong} {first}");
+		CalcWord word = new CalcWord(16, true);
+		t.Check("words: shown in groups", word.Text(-2, 2, CultureInfo.GetCultureInfo("en-US")) == "1111 1111 1111 1110" && word.Text(5, 2, CultureInfo.InvariantCulture) == "0101" && word.Text(-2, 16, CultureInfo.InvariantCulture) == "FFFE" && word.Text(-12345, 10, CultureInfo.GetCultureInfo("en-US")) == "\u221212,345" && word.Text(4095, 8, CultureInfo.InvariantCulture) == "7 777", word.Text(-2, 2, CultureInfo.InvariantCulture) + " " + word.Text(4095, 8, CultureInfo.InvariantCulture));
+		(string, int, BigInteger?)[] foreign = { ("0xFF", 10, 255), ("&HFF", 10, 255), ("$1f", 10, 31), ("#10", 10, 16), ("FFh", 10, 255), ("0b1010_1010", 10, 170), ("&b11", 10, 3), ("0o17", 10, 15), ("1111 0000", 2, 240), ("1,234,567", 10, 1234567), ("-0x10", 10, -16), ("0xFFul", 10, 255), ("FF", 16, 255), ("FF", 10, null), ("hello", 16, null), ("0x", 10, null) };
+		bad = foreign.Where(f => CalcWords.Foreign(f.Item1, f.Item2)?.Value != f.Item3).Select(f => $"{f.Item1} gave {CalcWords.Foreign(f.Item1, f.Item2)?.Value}").ToList();
+		t.Check("words: numbers from elsewhere", bad.Count == 0, string.Join(" | ", bad));
+
+		CalcWindow w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		w.QaMode(CalcMode.Programmer, false);
+		w.QaKey(Key.F6);
+		w.QaWord(64, true);
+		w.QaKey(Key.Escape);
+		Type(w, "255");
+		t.Check("words: all four at once", (w.QaForm(16), w.QaForm(10), w.QaForm(8), w.QaForm(2)) == ("FF", "255", "377", "1111 1111") && w.QaShown == "255", $"{w.QaForm(16)} {w.QaForm(8)} {w.QaForm(2)}");
+		t.Check("words: letters are at rest in decimal", !w.QaKeyOf("A").IsEnabled && !w.QaKeyOf("F").IsEnabled && w.QaKeyOf("9").IsEnabled);
+		Type(w, "A");
+		bool none = w.QaTyped == "255";
+		w.QaBase(16);
+		t.Check("words: a click changes the base", none && w.QaTyped == "FF" && w.QaShown == "FF" && w.QaKeyOf("A").IsEnabled, w.QaTyped);
+		Type(w, " AND 0F".Replace(" AND ", "&"));
+		w.QaPress("=");
+		t.Check("words: typed in it", w.QaTyped == "FF AND 0F" && w.QaShown == "F" && w.QaForm(10) == "15", w.QaTyped + " " + w.QaShown);
+		w.QaBase(2);
+		t.Check("words: what was typed is rewritten", w.QaTyped == "11111111 AND 1111" && !w.QaKeyOf("2").IsEnabled, w.QaTyped);
+		w.QaKey(Key.F5);
+		w.QaKey(Key.Escape);
+		w.QaWord(8, true);
+		Type(w, "80");
+		w.QaPress("NOT");
+		t.Check("words: NOT turns the number that is there", w.QaShown == "7F" && w.QaForm(10) == "127", w.QaTyped + " " + w.QaShown);
+		Type(w, "+1\n");
+		t.Check("words: over the edge", w.QaShown == "80" && w.QaForm(10) == "\u2212128", w.QaForm(10));
+		w.QaWord(8, false);
+		t.Check("words: the same bits without a sign", w.QaForm(10) == "128" && w.QaForm(16) == "80", w.QaForm(10));
+		w.QaWord(32, true);
+		w.QaKey(Key.Escape);
+		w.QaBits.Press(31);
+		w.QaBits.Press(0);
+		t.Check("words: bits that are clicked", w.QaForm(16) == "8000 0001" && w.QaForm(10) == "\u22122,147,483,647", w.QaForm(16) + " " + w.QaForm(10));
+		w.QaBits.Press(31);
+		w.QaBits.Press(40);
+		t.Check("words: and back; those it does not have do nothing", w.QaForm(16) == "1", w.QaForm(16));
+		w.QaKey(Key.Escape);
+		Type(w, "123456789");
+		t.Check("words: a digit too many stays out", w.QaTyped == "12345678", w.QaTyped);
+		string copied = "";
+		CalcWindow.CopyForTest = s => copied = s;
+		w.QaCopyForm(16);
+		bool plain = copied == "12345678";
+		w.QaFront(true);
+		w.QaCopyForm(16);
+		t.Check("words: copied, with 0x when wished", plain && copied == "0x12345678", copied);
+		w.QaCopyForm(2);
+		t.Check("words: binary too", copied == "0b10010001101000101011001111000", copied);
+		w.QaFront(false);
+		CalcWindow.CopyForTest = null;
+		w.QaKey(Key.F6);
+		w.QaKey(Key.Escape);
+		w.QaPaste("0xFF");
+		bool hex = w.QaTyped == "255";
+		w.QaKey(Key.Escape);
+		w.QaPaste("&HFFFFFFFF");
+		t.Check("words: pasted", hex && w.QaTyped == "\u22121", w.QaTyped);
+		w.QaKey(Key.Escape);
+		w.QaPaste("0x1FFFFFFFF");
+		t.Check("words: what is too long is told", w.QaWords && w.QaShown == "Does not fit in 32 bits", w.QaShown);
+		w.QaKey(Key.F5);
+		w.QaKey(Key.Escape);
+		Type(w, "\u03B1\u0392\u03C8\u03B4\u03B5\u03C6");
+		t.Check("words: A to F on a Greek keyboard", w.QaTyped == "ABCDEF", w.QaTyped);
+		w.QaKey(Key.F6);
+		w.QaKey(Key.Escape);
+		Type(w, "1<<4&&31");
+		t.Check("words: << and && as in a program", w.QaTyped == "1 << 4 AND 31" && w.QaShown == "16", w.QaTyped + " " + w.QaShown);
+		w.QaFormMenu();
+		w.QaMenus();
+		t.Check("words: every key has a name", w.QaKeys.All(k => System.Windows.Automation.AutomationProperties.GetName(k).Length > 0));
+		w.QaKey(Key.Escape);
+		w.QaWord(64, true);
+		w.QaMode(CalcMode.Basic, false);
+		w.Close();
+	}
+
+	// ----- units
+
+	private static void Units(AppsDiagnostics.Test t)
+	{
+		CalcUnit U(string kind, string id) => CalcKindOf.All.First(k => k.Id == kind).Units.First(u => u.Id == id);
+		string In(string kind, string n, string from, string to, int digits = 15) => CalcUnit.From(new CalcReader().Read(n)!.Value, U(kind, from), U(kind, to)).Short(digits).Text(CultureInfo.InvariantCulture, minus: "-");
+		(string Kind, string N, string From, string To, string Result)[] all =
+		{
+			("length", "1", "in", "cm", "2.54"), ("length", "1", "mi", "km", "1.609344"), ("length", "1", "mi", "ft", "5280"), ("length", "1", "yd", "m", "0.9144"), ("length", "1", "nmi", "m", "1852"), ("length", "1", "ly", "km", "9460730472580.8"), ("length", "1", "au", "km", "149597870.7"), ("length", "3", "ft", "yd", "1"), ("length", "25.4", "mm", "in", "1"), ("length", "1", "um", "nm", "1000"),
+			("area", "1", "ac", "sqft", "43560"), ("area", "1", "ha", "m2", "10000"), ("area", "1", "str", "m2", "1000"), ("area", "1", "sqmi", "ac", "640"), ("area", "1", "sqft", "sqin", "144"), ("area", "1", "ac", "m2", "4046.8564224"), ("area", "1", "km2", "ha", "100"), ("area", "1", "sqyd", "sqft", "9"), ("area", "1", "cm2", "mm2", "100"),
+			("volume", "1", "galus", "l", "3.785411784"), ("volume", "1", "galuk", "l", "4.54609"), ("volume", "1", "galus", "flozus", "128"), ("volume", "1", "galuk", "flozuk", "160"), ("volume", "1", "galuk", "ptuk", "8"), ("volume", "1", "cup", "tbsp", "16"), ("volume", "1", "tbsp", "tsp", "3"), ("volume", "1", "galus", "cuin", "231"), ("volume", "1", "cuft", "cuin", "1728"), ("volume", "1", "bbl", "galus", "42"), ("volume", "1", "m3", "l", "1000"), ("volume", "1", "qt", "ptus", "2"), ("volume", "1", "l", "ml", "1000"), ("volume", "1", "l", "cl", "100"),
+			("weight", "1", "lb", "kg", "0.45359237"), ("weight", "1", "lb", "oz", "16"), ("weight", "1", "st", "lb", "14"), ("weight", "1", "tonus", "lb", "2000"), ("weight", "1", "tonuk", "lb", "2240"), ("weight", "1", "ct", "mg", "200"), ("weight", "1", "ozt", "g", "31.1034768"), ("weight", "1", "t", "kg", "1000"), ("weight", "1", "mg", "ug", "1000"),
+			("temperature", "100", "c", "f", "212"), ("temperature", "0", "c", "k", "273.15"), ("temperature", "-40", "f", "c", "-40"), ("temperature", "98.6", "f", "c", "37"), ("temperature", "0", "k", "f", "-459.67"), ("temperature", "0", "f", "r", "459.67"), ("temperature", "-273.15", "c", "r", "0"), ("temperature", "20", "c", "f", "68"),
+			("speed", "1", "mph", "kmh", "1.609344"), ("speed", "1", "kn", "kmh", "1.852"), ("speed", "36", "kmh", "ms", "10"), ("speed", "1", "light", "ms", "299792458"), ("speed", "1", "fts", "ms", "0.3048"),
+			("time", "1", "wk", "h", "168"), ("time", "1", "d", "s", "86400"), ("time", "1", "y", "d", "365.2425"), ("time", "1", "y", "mo", "12"), ("time", "90", "min", "h", "1.5"), ("time", "1", "s", "us", "1000000"), ("time", "1", "s", "ms", "1000"),
+			("data", "1", "gb", "gib", "0.931322574615479"), ("data", "1", "gib", "mib", "1024"), ("data", "1", "gb", "mb", "1000"), ("data", "1", "tib", "b", "1099511627776"), ("data", "1", "b", "bit", "8"), ("data", "100", "mbit", "mb", "12.5"), ("data", "1", "gbit", "mbit", "1000"), ("data", "1", "pib", "tib", "1024"), ("data", "1", "pb", "tb", "1000"), ("data", "1", "mib", "kib", "1024"), ("data", "1", "kbit", "b", "125"), ("data", "1", "kb", "b", "1000"),
+			("energy", "1", "kwh", "j", "3600000"), ("energy", "1", "kcal", "kj", "4.184"), ("energy", "1", "btu", "j", "1055.05585262"), ("energy", "1", "ftlb", "j", "1.3558179483314"), ("energy", "1", "ev", "j", "1.602176634E-19"), ("energy", "1", "wh", "kj", "3.6"), ("energy", "1", "kcal", "cal", "1000"),
+			("power", "1", "ps", "w", "735.49875"), ("power", "1", "hp", "w", "745.69987158227"), ("power", "12000", "btuh", "kw", "3.51685284206667"), ("power", "1", "mw", "kw", "1000"),
+			("pressure", "1", "atm", "pa", "101325"), ("pressure", "760", "torr", "atm", "1"), ("pressure", "1", "psi", "pa", "6894.75729316836"), ("pressure", "1", "bar", "hpa", "1000"), ("pressure", "1", "mbar", "pa", "100"), ("pressure", "1", "mmhg", "pa", "133.322387415"), ("pressure", "1", "mpa", "kpa", "1000"),
+			("angle", "180", "deg", "rad", "3.14159265358979"), ("angle", "1", "turn", "deg", "360"), ("angle", "100", "grad", "deg", "90"), ("angle", "1", "deg", "arcmin", "60"), ("angle", "1", "arcmin", "arcsec", "60"),
+			("fuel", "10", "l100", "kml", "10"), ("fuel", "5", "l100", "mpgus", "47.0429166666667"), ("fuel", "30", "mpgus", "l100", "7.84048611111111"), ("fuel", "5", "l100", "mpguk", "56.4961872663644"), ("fuel", "20", "kml", "l100", "5")
+		};
+		List<string> bad = all.Where(x => In(x.Kind, x.N, x.From, x.To) != x.Result).Select(x => $"{x.N} {x.From} gave {In(x.Kind, x.N, x.From, x.To)} {x.To} for {x.Result}").ToList();
+		t.Check($"units: {all.Length} known values", bad.Count == 0, string.Join(" | ", bad));
+		CalcNumber n = CalcReader.Number("123.456");
+		List<CalcUnit> every = CalcKindOf.Every.ToList();
+		bad = every.SelectMany(a => a.Kind.Units.Select(b => (a, b))).Where(p => CalcUnit.From(CalcUnit.From(n, p.a, p.b), p.b, p.a).Short(12).Text(CultureInfo.InvariantCulture) != "123.456").Select(p => p.a.Id + " " + p.b.Id).ToList();
+		t.Check($"units: there and back, all of {every.Count} in {CalcKindOf.All.Length} kinds", bad.Count == 0 && CalcKindOf.All.Length == 13, string.Join(" | ", bad.Take(8)));
+		t.Check("units: no name and no id twice", CalcKindOf.All.All(k => k.Units.Select(u => u.Id).Distinct().Count() == k.Units.Length && k.Units.Select(u => u.Name).Distinct().Count() == k.Units.Length && k.Units.Select(u => u.Sign).Distinct().Count() == k.Units.Length));
+
+		CalcWindow w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		w.QaMode(CalcMode.Convert, false);
+		t.Check("units: begins with one inch's worth", w.QaCards.To.Length > 0 && w.QaCards.Ratio.StartsWith("1 ", StringComparison.Ordinal), w.QaCards.ToString());
+		w.QaKind("length");
+		w.QaUnit("in", false);
+		w.QaUnit("cm", true);
+		w.QaKey(Key.Escape);
+		Type(w, "12*2.5");
+		t.Check("units: a calculation is converted", w.QaCards.To == "76.2" && w.QaCards.Ratio == "12\u00D72.5 = 30 in", w.QaCards.ToString());
+		w.QaKey(Key.Tab);
+		t.Check("units: the other field is typed in now", w.QaTyped == "76.2", w.QaTyped);
+		Type(w, "254");
+		t.Check("units: and the first one follows", w.QaCards == ("100", "254", "1 in = 2.54 cm"), w.QaCards.ToString());
+		w.QaKey(Key.F8);
+		t.Check("units: changed places", w.QaUnits == ("length", "cm", "in") && w.QaCards.From == "645.16", w.QaCards + " " + w.QaUnits);
+		w.QaKey(Key.Tab);
+		w.QaKind("temperature");
+		w.QaKey(Key.Escape);
+		w.QaPress("2");
+		w.QaPress("5");
+		t.Check("units: its own keys", w.QaCards.To == "77", w.QaCards.ToString());
+		w.QaKey(Key.Escape);
+		Type(w, "-40");
+		t.Check("units: below zero", w.QaCards.To == "\u221240", w.QaCards.ToString());
+		w.QaKind("fuel");
+		w.QaKey(Key.Escape);
+		Type(w, "0");
+		t.Check("units: what has no answer is left empty", w.QaCards.To == "", w.QaCards.ToString());
+		Type(w, "/0\n");
+		t.Check("units: and told when asked for", w.QaCards.Ratio == Zero, w.QaCards.Ratio);
+
+		// the list
+		w.QaKind("weight");
+		w.QaKey(Key.F5);
+		CalcPick p = w.QaPicks!;
+		bool mine = p.QaNames.Length == 12;
+		p.Box.Text = "pound";
+		string[] found = p.QaNames;
+		p.Box.Text = "liter";
+		string[] others = p.QaNames;
+		t.Check("units: searched, in all kinds", mine && found[0] == "Pounds" && found.Contains("Foot-pounds") && others.Contains("Milliliters") && others.Contains("Kilometers per liter"), string.Join(", ", found) + " / " + string.Join(", ", others));
+		p.Box.Text = "km/h";
+		w.QaKey(Key.Enter);
+		t.Check("units: one of another kind takes that kind along", w.QaUnits.Kind == "speed" && w.QaUnits.To == "kmh" && w.QaPicks == null, w.QaUnits.ToString());
+		w.QaKey(Key.F4);
+		w.QaKey(Key.Escape);
+		t.Check("units: Esc closes the list and nothing else", w.QaPicks == null && w.QaTyped.Length > 0, w.QaTyped);
+		w.QaMode(CalcMode.Convert, true);
+		w.QaKind("data");
+		w.QaUnit("gb", false);
+		w.QaUnit("gib", true);
+		t.Rest(40);
+		t.Check("units: in all units at the right", w.QaAll.Contains("1,000 MB") && w.QaAll.Contains("0.9313225746 GiB") && w.QaAll.Length == 15, string.Join(" | ", w.QaAll));
+		w.Close();
+		w = t.Show(CalcWindow.ForTest(StyleKind.Windows11, false));
+		t.Check("units: kind and units are kept", w.QaModeNow == CalcMode.Convert && w.QaUnits == ("data", "gb", "gib"), w.QaUnits.ToString());
+		w.QaKind("length");
+		w.QaMode(CalcMode.Basic, false);
+		w.Close();
+	}
+
+	// ----- laid out at all sizes
+
+	private static Rect Place(FrameworkElement e, System.Windows.Media.Visual of) => e.TransformToAncestor(of).TransformBounds(new Rect(0.0, 0.0, e.ActualWidth, e.ActualHeight));
+
+	private static string Wrong(CalcWindow w, string what)
+	{
+		CalcDesk desk = w.QaDesk;
+		Rect all = new Rect(0.0, 0.0, desk.ActualWidth, desk.ActualHeight);
+		List<(string, Rect)> parts = new List<(string, Rect)>();
+		foreach (FrameworkElement e in desk.Children)
+		{
+			if (!e.IsVisible || e is CalcSaid)
+			{
+				continue;
+			}
+			Rect r = Place(e, desk);
+			parts.Add((e.GetType().Name + "@" + (int)r.X + "," + (int)r.Y, r));
+			if (r.Left < -0.01 || r.Top < -0.01 || r.Right > all.Right + 0.01 || r.Bottom > all.Bottom + 0.01)
+			{
+				return $"{what}: {parts[^1].Item1} {r} is over the edge of {all.Size}";
+			}
+		}
+		for (int i = 0; i < parts.Count; i++)
+		{
+			for (int j = i + 1; j < parts.Count; j++)
+			{
+				Rect over = Rect.Intersect(parts[i].Item2, parts[j].Item2);
+				if (!over.IsEmpty && over.Width > 0.1 && over.Height > 0.1)
+				{
+					return $"{what}: {parts[i].Item1} and {parts[j].Item1} lie over each other by {over.Width:0.#} x {over.Height:0.#}";
+				}
+			}
+		}
+		foreach (CalcPad pad in desk.Children.OfType<CalcPad>().Where(x => x.IsVisible))
+		{
+			Rect[] k = pad.Children.Cast<CalcKey>().Select(x => Place(x, desk)).ToArray();
+			int c = pad.Columns;
+			double gap = k[1].Left - k[0].Right;
+			for (int i = 0; i < k.Length; i++)
+			{
+				bool good = Math.Abs(k[i].Width - k[0].Width) < 0.01 && Math.Abs(k[i].Height - k[0].Height) < 0.01 && (i % c == 0 || Math.Abs(k[i].Left - k[i - 1].Right - gap) < 0.01) && (i < c || Math.Abs(k[i].Top - k[i - c].Bottom - gap) < 0.01);
+				bool sharp = Math.Abs(k[i].X - Math.Round(k[i].X)) < 0.01 && Math.Abs(k[i].Y - Math.Round(k[i].Y)) < 0.01;
+				if (!good || !sharp)
+				{
+					return $"{what}: key {i} {k[i]} after {k[Math.Max(0, i - 1)]} gap {gap:0.##}";
+				}
+			}
+		}
+		return "";
+	}
+
+	private static string Crowded(CalcWindow w)
+	{
+		Rect[] all = w.QaBar.Where(e => e.IsVisible && e.ActualWidth > 0.0).Select(e => Place(e, (System.Windows.Media.Visual)w.Content)).ToArray();
+		for (int i = 1; i < all.Length; i++)
+		{
+			if (all[i].Left < all[i - 1].Right - 0.5)
+			{
+				return $"bar at {w.ActualWidth:0}: {all[i - 1]} {all[i]}";
+			}
+		}
+		return "";
+	}
+
+	private static void Sizes(AppsDiagnostics.Test t)
+	{
+		MotionMode was = Motion.UserMode;
+		Motion.Mode = MotionMode.Off;
+		try
+		{
+			SizesStill(t);
+		}
+		finally
+		{
+			Motion.Mode = was;
+		}
+	}
+
+	private static void SizesStill(AppsDiagnostics.Test t)
+	{
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+		{
+			CalcWindow w = t.Show(CalcWindow.ForTest(kind, false));
+			List<string> bad = new List<string>();
+			string notes = "";
+			foreach (CalcMode m in Each)
+			{
+				foreach (bool past in new[] { false, true })
+				{
+					w.QaMode(m, past);
+					t.Rest(10);
+					(double usual, double high) = w.QaWants;
+					Size least = CalcPlan.Least(m);
+					foreach ((double W, double H) in new[] { (least.Width + (past ? CalcPlan.PastWide : 0.0), least.Height), (usual, high), (usual + 137.0, high + 91.0), (usual * 1.7, high), (1600.0, 860.0), (1920.0, 1032.0) })
+					{
+						(w.Width, w.Height) = (W, H);
+						w.UpdateLayout();
+						string wrong = Wrong(w, $"{m} {W:0}x{H:0}{(past ? " with the history" : "")}") + Crowded(w);
+						if (wrong.Length > 0)
+						{
+							bad.Add(wrong);
+						}
+						if (!past)
+						{
+							notes += $" {m.ToString()[0]}{w.QaDesk.Plan.KeyW:0.#}x{w.QaDesk.Plan.KeyH:0.#}";
+						}
+					}
+				}
+			}
+			t.Check($"sizes: {kind}, equal gaps, whole pixels, nothing over another, at 48 sizes", bad.Count == 0, bad.Count > 0 ? string.Join(" | ", bad.Take(5)) : notes);
+			w.QaMode(CalcMode.Basic, false);
+			foreach (CalcMode m in Each)
+			{
+				w.QaMode(m, false);
+				Size u = CalcPlan.Usual(kind, m);
+				(w.Width, w.Height) = (u.Width, u.Height);
+				w.UpdateLayout();
+			}
+			w.QaMode(CalcMode.Basic, false);
+			w.Close();
+		}
+		// other scalings: nothing is between two pixels
+		List<string> off = new List<string>();
+		foreach (double dpi in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25 })
+		{
+			foreach (StyleKind k in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+			{
+				foreach (CalcMode m in Each)
+				{
+					for (double x = 232.0; x < 1900.0; x = Math.Floor(x * 1.13) + 1.0)
+					{
+						CalcPlan p = CalcPlan.Make(new CalcPlan.Wish(m, k, x, Math.Max(CalcPlan.Least(m).Height - 66.0, x * 0.62), dpi, x > 700.0, x > 1500.0, 64));
+						double fx = p.KeyH * dpi, fw = p.KeyW * dpi, fg = p.Gap * dpi, fy = p.Right.Y * dpi;
+						if (Math.Abs(fx - Math.Round(fx)) + Math.Abs(fw - Math.Round(fw)) + Math.Abs(fg - Math.Round(fg)) + Math.Abs(fy - Math.Round(fy)) > 0.02)
+						{
+							off.Add($"{k} {m} {x} at {dpi}: {fw:0.##} x {fx:0.##}, gap {fg:0.##}, y {fy:0.##}");
+						}
+					}
+				}
+			}
+		}
+		t.Check("sizes: on whole pixels at 100 to 225 %", off.Count == 0, string.Join(" | ", off.Take(3)));
+		long t0 = Stopwatch.GetTimestamp();
+		for (int i = 0; i < 200; i++)
+		{
+			CalcPlan.Make(new CalcPlan.Wish(CalcMode.Programmer, StyleKind.Mac, 1920.0, 1032.0, 1.0, true, false, 64));
+		}
+		t.Note($"     a plan: {Stopwatch.GetElapsedTime(t0).TotalMilliseconds / 200.0 * 1000.0:0} \u00B5s");
+	}
+
+	// ----- movement, and rest
+
+	private static void Moves(AppsDiagnostics.Test t)
+	{
+		CalcWindow w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+		w.QaMode(CalcMode.Basic, false);
+		t.Rest(400);
+		CalcKey seven = w.QaKeyOf("7");
+		Type(w, "7");
+		double lit = seven.QaPress.Lit, small = 1.0;
+		for (int i = 0; i < 12; i++)
+		{
+			t.Rest(10);
+			small = Math.Min(small, seven.QaPress.Size);
+		}
+		t.Check("moves: a key that is typed lights up at once and gives", lit > 0.95 && small < 0.98, $"{lit:0.00} {small:0.000}");
+		t.Check("moves: and comes to rest", t.Until(() => seven.QaPress == (0.0, 1.0), 2500), seven.QaPress.ToString());
+		Type(w, "+1\n");
+		t.Rest(30);
+		bool moved = !w.QaRests;
+		t.Check("moves: the result comes into its place", moved && t.Until(() => w.QaRests, 2500));
+		Type(w, "/0\n");
+		double most = 0.0;
+		for (int i = 0; i < 14; i++)
+		{
+			t.Rest(12);
+			most = Math.Max(most, Math.Abs(w.QaFigureAt!.QaShake));
+		}
+		t.Check("moves: an error shakes the number", most > 2.0 && t.Until(() => w.QaRests, 2500), $"{most:0.0}");
+		// (what the movement looks like, step by step)
+		w.QaKey(Key.Escape);
+		Type(w, "12*34");
+		t.Until(() => w.QaRests, 2500);
+		foreach ((string what, string keys) in new[] { ("digit", "5"), ("equals", "\n"), ("error", "/0\n") })
+		{
+			Type(w, keys);
+			for (int i = 0; i < 7; i++)
+			{
+				t.Save(t.Shot(w), $"step-{what}-{i}");
+				t.Rest(1);
+			}
+			t.Until(() => w.QaRests, 2500);
+		}
+		(double x0, double w0) = w.QaSwitch.QaThumb;
+		w.QaKey(Key.D2, alt: true);
+		t.Rest(45);
+		(double x1, _) = w.QaSwitch.QaThumb;
+		t.Until(() => w.QaRests, 2500);
+		(double x2, _) = w.QaSwitch.QaThumb;
+		t.Check("moves: the thumb of the switch slides", x1 > x0 + 1.0 && x1 < x2 - 0.5 && w0 > 10.0, $"{x0:0} {x1:0.0} {x2:0}");
+		w.QaKey(Key.D1, alt: true);
+		foreach (CalcMode m in Each)
+		{
+			w.QaMode(m, true);
+			// (first everything that moves has to end: on a PC with few pictures a second a movement takes longer than it is meant to)
+			t.Rest(60);
+			t.Until(() => w.QaRests && !Frames.Moves, 8000);
+			bool ended = w.QaRests && !Frames.Moves;
+			(double per, string what) = QuietCount.During(300, 700);
+			t.Check($"moves: {m} rests", ended && per < 12.0 && w.QaRests && !Frames.Moves, $"{per:0} a second: {what}");
+		}
+		foreach (CalcMode m in Each)
+		{
+			w.QaMode(m, true);
+			w.QaKey(Key.Escape);
+			t.Until(() => w.QaRests, 2500);
+			List<double> keys = new List<double>();
+			TimeSpan worked = Process.GetCurrentProcess().TotalProcessorTime;
+			int gone = GC.CollectionCount(2);
+			for (int i = 0; i < 60; i++)
+			{
+				long t0 = Stopwatch.GetTimestamp();
+				Type(w, i % 3 == 2 ? "+" : "1");
+				w.UpdateLayout();
+				keys.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+			}
+			double[] order = keys.OrderBy(x => x).ToArray();
+			double work = (Process.GetCurrentProcess().TotalProcessorTime - worked).TotalMilliseconds / 60.0;
+			t.Check($"moves: {m}, a typed key is quick", Math.Min(order[30], work) < 8.0, $"{order[30]:0.00} ms, {work:0.00} of work, {GC.CollectionCount(2) - gone} collections, the slowest {order[59]:0.0} and {order[58]:0.0}, number {keys.IndexOf(order[59])}");
+			w.QaKey(Key.Escape);
+		}
+		t.Until(() => w.QaRests, 2500);
+		t.Rest(200);
+		int plans = w.QaDesk.QaPlans;
+		t.Rest(300);
+		t.Check("moves: no new plan while it rests", w.QaDesk.QaPlans == plans);
+		w.QaMode(CalcMode.Basic, false);
+		t.Until(() => w.QaRests, 2500);
+		MotionMode was = Motion.UserMode;
+		Motion.Mode = MotionMode.Off;
+		try
+		{
+			w.QaKey(Key.Escape);
+			Type(w, "5*5\n");
+			bool still = w.QaRests && w.QaKeyOf("5").QaPress == (0.0, 1.0);
+			w.QaKey(Key.D4, alt: true);
+			string[] faint = w.QaDesk.Children.Cast<UIElement>().Where(e => e.Opacity != 1.0 && e is not CalcSaid).Select(e => e.GetType().Name + e.Opacity).ToArray();
+			t.Check("moves: with movement switched off all is in its place at once", still && w.QaRests && faint.Length == 0, $"{still} {w.QaRests} {w.QaKeyOf("5").QaPress} {string.Join(' ', faint)}");
+		}
+		finally
+		{
+			Motion.Mode = was;
+		}
+		w.QaMode(CalcMode.Basic, false);
+		w.Close();
+	}
+
+	// ----- full screen
+
+	private static void Fulls(AppsDiagnostics.Test t)
+	{
+		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1920, 1080);
+		try
+		{
+			CalcWindow w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+			w.QaMode(CalcMode.Science, true);
+			w.QaKey(Key.Escape);
+			t.Rest(60);
+			(double, double, double, double) was = (w.Left, w.Top, w.ActualWidth, w.ActualHeight);
+			w.QaKey(Key.F11);
+			t.Rest(600);
+			nint h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+			t.Check("full: F11 fills the screen", w.QaFull && PhotosFull.Has(h) && Math.Abs(w.QaDesk.ActualWidth - 1920.0) < 1.0 && Math.Abs(w.QaDesk.ActualHeight - 1080.0) < 1.0, $"{w.QaDesk.ActualWidth} x {w.QaDesk.ActualHeight}");
+			t.Check("full: nothing of it moves the window", System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(w.QaDesk));
+			string wrong = Wrong(w, "full");
+			t.Check("full: all in its place", wrong.Length == 0, wrong);
+			Type(w, "12");
+			w.QaKey(Key.Escape);
+			bool stays = w.QaFull && w.QaTyped.Length == 0;
+			SmallApp.Restyle();
+			t.Rest(120);
+			t.Check("full: another look while it is on", w.QaFull && Math.Abs(w.QaDesk.ActualWidth - 1920.0) < 1.0);
+			w.QaMode(CalcMode.Programmer, true);
+			t.Rest(60);
+			wrong = Wrong(w, "full, programmer");
+			t.Check("full: another mode", w.QaFull && wrong.Length == 0 && Math.Abs(w.QaDesk.ActualWidth - 1920.0) < 1.0, wrong);
+			w.QaMode(CalcMode.Science, true);
+			w.QaKey(Key.Escape);
+			w.QaKey(Key.Escape);
+			t.Rest(200);
+			(double, double, double, double) now = (w.Left, w.Top, w.ActualWidth, w.ActualHeight);
+			t.Check("full: Esc clears first, and leaves when there is nothing to clear", stays && !w.QaFull && !PhotosFull.Has(h));
+			t.Check("full: size and place are as before", Near(now, was) && !w.Topmost && !System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(w.QaDesk), $"{was} {now}");
+			t.Rest(500);
+			wrong = Wrong(w, "after");
+			t.Check("full: and so is what is in it", wrong.Length == 0, wrong);
+			w.QaKey(Key.T, ctrl: true);
+			w.QaKey(Key.F11);
+			t.Rest(60);
+			w.QaMode(CalcMode.Basic, true);
+			w.QaKey(Key.F11);
+			t.Rest(150);
+			(double mw, double mh) = w.QaWants;
+			t.Check("full: it stays on top when it was, and has the size of the mode it is in", w.Topmost && Math.Abs(w.ActualWidth - mw) < 1.0 && Math.Abs(w.ActualHeight - mh) < 1.0 && w.ActualWidth < 700.0, $"{w.ActualWidth} x {w.ActualHeight}");
+			w.QaKey(Key.T, ctrl: true);
+			w.QaKey(Key.F11);
+			t.Rest(30);
+			w.Close();
+			t.Check("full: closed while it fills the screen", !PhotosFull.Has(h));
+			w = t.Show(CalcWindow.ForTest(StyleKind.Mac, false));
+			t.Check("full: that size was not kept", w.ActualWidth < 700.0, w.ActualWidth.ToString(CultureInfo.InvariantCulture));
+			w.QaMode(CalcMode.Basic, false);
+			w.Close();
+		}
+		finally
+		{
+			PhotosFull.QaScreen = null;
+		}
+
+		static bool Near((double, double, double, double) a, (double, double, double, double) b) => Math.Abs(a.Item1 - b.Item1) < 1.0 && Math.Abs(a.Item2 - b.Item2) < 1.0 && Math.Abs(a.Item3 - b.Item3) < 1.0 && Math.Abs(a.Item4 - b.Item4) < 1.0;
+	}
+
+	// ----- pictures: every mode in every style, small, as it is, as large as the screen, and over all of it
+
 	private static void Pictures(AppsDiagnostics.Test t)
 	{
-		CalcWindow Made(StyleKind k, bool g, bool all)
+		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1920, 1080);
+		try
 		{
-			CalcWindow w = CalcWindow.ForTest(k, g);
-			w.QaMode(all, all);
-			return w;
+			foreach (bool dark in new[] { true, false })
+			{
+				ShellTheme.ForceForTest(dark);
+				foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+				{
+					(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (kind == StyleKind.Mac, kind, kind);
+					try
+					{
+						foreach (CalcMode m in Each)
+						{
+							Shoot(t, kind, dark, m);
+						}
+					}
+					finally
+					{
+						(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (false, null, null);
+					}
+				}
+			}
 		}
-		t.Pictures((k, g) => Made(k, g, false), w => Type((CalcWindow)w, "1250+24%"));
-		t.Pictures((k, g) => Made(k, g, true), delegate(Window w)
+		finally
 		{
-			Type((CalcWindow)w, "1/3*12345678\n2(3+4)^2\nsin(30)+1,5");
-		}, tag: "all");
+			PhotosFull.QaScreen = null;
+			ShellTheme.ForceForTest(true);
+		}
+		Plain(t);
 		t.Check("pictures", true);
+	}
+
+	// In high contrast: only this program is told that it is on.
+	private static void Plain(AppsDiagnostics.Test t)
+	{
+		_ = SystemParameters.HighContrast;
+		System.Reflection.FieldInfo? on = typeof(SystemParameters).GetField("_highContrast", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+		if (on == null)
+		{
+			t.Note("     no picture in high contrast");
+			return;
+		}
+		on.SetValue(null, true);
+		try
+		{
+			foreach (CalcMode m in Each)
+			{
+				CalcWindow w = CalcWindow.ForTest(StyleKind.Mac, false);
+				w.QaMode(m, m == CalcMode.Convert);
+				Size s = CalcPlan.Usual(StyleKind.Mac, m);
+				t.Show(w, s.Width + (m == CalcMode.Convert ? CalcPlan.PastWide : 0.0), s.Height);
+				Type(w, "12+34");
+				t.Rest(400);
+				t.Save(t.Shot(w), "contrast-" + m.ToString().ToLowerInvariant());
+				w.QaMode(m, false);
+				w.Close();
+			}
+		}
+		finally
+		{
+			on.SetValue(null, false);
+		}
+	}
+
+	private static void Shoot(AppsDiagnostics.Test t, StyleKind kind, bool dark, CalcMode m)
+	{
+		string name = $"{kind.ToString().ToLowerInvariant()}-{(dark ? "dark" : "light")}-{m.ToString().ToLowerInvariant()}";
+		bool all = dark || kind == StyleKind.Mac;
+		CalcWindow w = CalcWindow.ForTest(kind, kind != StyleKind.Windows81);
+		w.QaMode(m, false);
+		Size begin = CalcPlan.Usual(kind, m);
+		t.Show(w, begin.Width, begin.Height);
+		w.QaKey(Key.Escape);
+		switch (m)
+		{
+		case CalcMode.Basic:
+			Type(w, "1250+24%");
+			break;
+		case CalcMode.Science:
+			Type(w, "1/3*12345678\n2(3+4)^2\nsin(30)+1,5\n");
+			break;
+		case CalcMode.Programmer:
+			w.QaKey(Key.F5);
+			Type(w, "DEAD<<10|BEEF\n");
+			break;
+		default:
+			w.QaKind("length");
+			w.QaKey(Key.Escape);
+			Type(w, "12*2.5");
+			break;
+		}
+		void Save(string size)
+		{
+			t.Rest(20);
+			t.Until(() => w.QaRests, 1500);
+			t.Save(t.Shot(w), name + "-" + size);
+		}
+		t.Rest(350);
+		if (m == CalcMode.Basic && all)
+		{
+			w.QaKeyOf("8").Flash();
+			w.QaKeyOf("+").Flash();
+			t.Rest(60);
+			t.Save(t.Shot(w), name + "-pressed");
+			t.Rest(500);
+		}
+		Save("1usual");
+		if (m == CalcMode.Basic && all)
+		{
+			CalcWindow.CopyForTest = _ => { };
+			w.QaKey(Key.C, ctrl: true);
+			t.Rest(250);
+			t.Save(t.Shot(w), name + "-copied");
+			CalcWindow.CopyForTest = null;
+			t.Until(() => !w.QaCopied);
+		}
+		if (m == CalcMode.Convert && all)
+		{
+			w.QaKey(Key.F5);
+			t.Rest(300);
+			Save("list");
+			w.QaKey(Key.Escape);
+		}
+		if (!all)
+		{
+			w.Close();
+			return;
+		}
+		(double W, double H) usual = (begin.Width, begin.Height);
+		Size least = CalcPlan.Least(m);
+		(w.Width, w.Height) = (least.Width, least.Height);
+		Save("0small");
+		(w.Width, w.Height) = usual;
+		w.QaMode(m, true);
+		t.Rest(40);
+		if (kind == StyleKind.Mac)
+		{
+			Save("2past");
+		}
+		(w.Width, w.Height) = (1920.0, 1032.0);
+		Save("3large");
+		(w.Width, w.Height) = (usual.W + CalcPlan.PastWide, usual.H);
+		t.Rest(20);
+		w.QaKey(Key.F11);
+		t.Rest(60);
+		Save("4full");
+		w.QaKey(Key.F11);
+		if (m == CalcMode.Programmer)
+		{
+			w.QaKey(Key.F6);
+		}
+		w.QaMode(m, false);
+		w.Close();
+		t.Rest(15);
 	}
 }

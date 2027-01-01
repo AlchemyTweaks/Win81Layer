@@ -165,6 +165,13 @@ internal sealed partial class RegWindow
 			title.Text = "What is different";
 			ComparePage(body);
 			break;
+		case "rights":
+			title.Text = "Who may do what here";
+			FilesButton rest = Word("Windows' own editor", RightsElsewhere);
+			rest.Named("Open this key in Windows' own registry editor. There: Edit, Permissions");
+			tools.Children.Add(rest);
+			RightsPage(body);
+			break;
 		case "other":
 			title.Text = "Compare with another key";
 			body.Margin = new Thickness(edge, 2.0, edge, 0.0);
@@ -185,6 +192,53 @@ internal sealed partial class RegWindow
 		FilesButton b = null!;
 		b = new FilesButton(L, 0, RegText.TypeName(_draft!.Now.Type), "The type of the value", delegate { Below(TypeMenu(), b); }, menu: true) { Height = 28.0, VerticalAlignment = VerticalAlignment.Center };
 		return b;
+	}
+
+	// ----- who may do what
+
+	private enum R { Who, May, Where, From }
+
+	private readonly ListSource<RegRights.Entry> _rights = new ListSource<RegRights.Entry>((e, c) => (R)c switch { R.Who => e.Who, R.May => e.May, R.Where => e.Where, _ => e.From }, e => e.Id) { Tones = (e, c) => e.No ? SheetTone.Bad : (R)c == R.Who || (R)c == R.May && e.Change ? SheetTone.Ink : SheetTone.Quiet };
+
+	internal ListSource<RegRights.Entry> QaRights => _rights;
+
+	private void RightsPage(DockPanel body)
+	{
+		RegSheet list = new RegSheet(L, _rights, new[] { new SheetColumn(R.Who, "Who", 260.0, stretch: true), new SheetColumn(R.May, "May", 190.0), new SheetColumn(R.Where, "Where", 130.0), new SheetColumn(R.From, "Given by", 130.0) }, "Who may do what") { InOrder = true };
+		list.Copied = () => CopyText(list.Lines());
+		body.Children.Add(list);
+		_rights.Set(new List<RegRights.Entry>());
+		string path = _path;
+		TextBlock told = _told;
+		Off(() => RegRights.Of(path), n =>
+		{
+			if (path != _path || _page != "rights")
+			{
+				return;
+			}
+			told.Text = (n.Change ? "You can read and change it" : n.Read ? "You can read it, not change it" : "You cannot even read it") + (n.Owner.Length > 0 ? "  ·  Owner: " + n.Owner : "") + (n.Alone ? "  ·  Takes nothing from the key above" : "");
+			told.ToolTip = told.Text;
+			list.Nothing = n.Error != null ? "This cannot be read: " + n.Error + "." : "Nobody is named: everyone may do everything.";
+			_rights.Set(n.All);
+			list.Refresh();
+		});
+	}
+
+	// Giving rights and taking a key over is left to Windows' own editor: it opens with this key.
+	private void RightsElsewhere()
+	{
+		string path = _path;
+		if (AppsKept.Qa)
+		{
+			QaCopied = "regedit " + path;
+			return;
+		}
+		Off(() =>
+		{
+			using Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit");
+			k.SetValue("LastKey", "Computer\\" + path);
+			return true;
+		}, _ => TaskbarContextMenu.LaunchWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe"), "-m"));
 	}
 
 	// ----- search
@@ -720,6 +774,17 @@ internal sealed partial class RegWindow
 	internal RegSheet QaList => _list;
 
 	internal RegTree QaTree => _tree;
+
+	internal List<string> QaFavourites => Enumerable.Range(0, _places.Count).Select(i => _places.Text(i, (int)F.Name)).ToList();
+
+	internal void QaFavourite(string path, string name)
+	{
+		if (!_places.Rows.Contains(path))
+		{
+			Favourite(path);
+		}
+		Call(path, name);
+	}
 
 	internal string QaPath => _path;
 

@@ -14,7 +14,7 @@ internal static class AppArt
 {
 	private static readonly Dictionary<(string, int, StyleKind), ImageSource> Made = new Dictionary<(string, int, StyleKind), ImageSource>();
 
-	internal static readonly string[] All = { "notes", "photos", "calc", "play", "run", "reg", "pol", "svc", "about", "app" };
+	internal static readonly string[] All = { "notes", "photos", "calc", "play", "run", "reg", "pol", "svc", "tsk", "about", "app" };
 
 	internal static ImageSource Of(string id, int size, StyleKind? kind = null)
 	{
@@ -51,6 +51,7 @@ internal static class AppArt
 			"run" => (0x4C525C, 0x23262B),
 			"reg" => (0x3D7FD6, 0x1B4A94),
 			"pol" => (0x6E7B8C, 0x39434F),
+			"tsk" => (0xD98A3D, 0x96510F),
 			"app" => (0xF7F8FA, 0xD9DDE3),
 			"about" => (0x59A7F5, 0x2467C4),
 			_ => (0x8A8F98, 0x4A4E56)
@@ -72,6 +73,7 @@ internal static class AppArt
 		case "run": Run(dc); break;
 		case "reg": Reg(dc); break;
 		case "pol": Pol(dc); break;
+		case "tsk": Clock(dc); break;
 		case "app": App(dc); break;
 		case "about": About(dc); break;
 		default: Gears(dc); break;
@@ -218,6 +220,24 @@ internal static class AppArt
 		}
 	}
 
+	// a clock: what starts by itself
+	private static void Clock(DrawingContext dc)
+	{
+		Point m = new Point(32.0, 32.0);
+		dc.DrawEllipse(Solid(0x000000, 0x28), null, new Point(32.0, 33.5), 18.0, 18.0);
+		dc.DrawEllipse(Fall(0xFFFFFF, 0xE9E4DC), null, m, 18.0, 18.0);
+		for (int i = 0; i < 12; i++)
+		{
+			double a = i * Math.PI / 6.0;
+			dc.DrawEllipse(Solid(0x8A8378), null, new Point(m.X + Math.Sin(a) * 14.4, m.Y - Math.Cos(a) * 14.4), i % 3 == 0 ? 1.5 : 0.8, i % 3 == 0 ? 1.5 : 0.8);
+		}
+		Pen hand = new Pen(Solid(0x3A3632), 2.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+		dc.DrawLine(hand, m, new Point(32.0, 21.5));
+		dc.DrawLine(hand, m, new Point(39.5, 36.2));
+		dc.DrawEllipse(Solid(0xC2410C), null, m, 2.2, 2.2);
+	}
+
+	// two wheels that turn together
 	private static void Gears(DrawingContext dc)
 	{
 		Gear(dc, new Point(26.0, 27.0), 12.5, 9, 0xF4F5F7, 0xC9CDD4, 0.0);

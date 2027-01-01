@@ -38,6 +38,8 @@ public partial class PcSettingsWindow
 		pg.Header("Advanced");
 		pg.Add(ToolRow("programs.reg", "reg", "regedit", () => RegWindow.Open(), "Search in seconds, favourites, comparing with a file, and every change can be put back"));
 		pg.Add(ToolRow("programs.pol", "pol", "gpedit.msc", () => PolWindow.Open(), "All policies of Windows with a search, what each one writes, and a way back"));
+		pg.Add(ToolRow("programs.svc", "svc", "services.msc", () => SvcWindow.Open(), "What each service does, what needs it, and how it starts, with a way back"));
+		pg.Add(ToolRow("programs.tsk", "tsk", "taskschd.msc", () => TskWindow.Open(), "What Windows and programs start by themselves, when and why, in one list"));
 		pg.Footnote("Switched on, they open in place of Windows' own from Run, search, Start and the desktop. Nothing of them runs while they are closed.");
 		pg.Header("Outside the launcher");
 		FrameworkElement choose = ButtonRow("programs.kinds", "Choose...", OwnOutside.ChooseInWindows, "Puts Notes, Photos and Player in Windows' list and opens it", "You choose there, for each kind of file. With a new name in its list, Windows also asks once when a file of such a kind is opened the next time.");

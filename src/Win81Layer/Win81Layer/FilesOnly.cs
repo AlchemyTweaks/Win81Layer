@@ -23,7 +23,7 @@ namespace Win81Layer;
 // in Windows' File Explorer, takes the names out of the registry and ends. It never starts a shell.
 internal static class FilesOnly
 {
-	private static readonly Guid Command = new Guid("6B1C1E0B-9A55-4C0E-8C55-3F5A3B8D7E21");
+	internal static readonly Guid Command = new Guid("6B1C1E0B-9A55-4C0E-8C55-3F5A3B8D7E21");
 
 	internal const string Verb = "AlchemyFiles";
 
@@ -60,7 +60,7 @@ internal static class FilesOnly
 		{
 			try
 			{
-				if (Wanted(SettingsStore.FastSnapshot))
+				if (Wanted(SettingsStore.FastSnapshot) && ElevatedToo.Ready)
 				{
 					Serve();
 					Write(OwnExe());
@@ -82,7 +82,7 @@ internal static class FilesOnly
 	// Upkeep of the shell: the first time some seconds after the start, then only when the answer has changed.
 	internal static void Tick(bool safeMode)
 	{
-		bool want = !safeMode && Wanted(SettingsStore.FastSnapshot);
+		bool want = !safeMode && Wanted(SettingsStore.FastSnapshot) && ElevatedToo.Ready;
 		if (_followed != want)
 		{
 			_followed = want;

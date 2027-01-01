@@ -148,7 +148,7 @@ public partial class PcSettingsWindow
 
 	private static readonly Dictionary<string, string> RowPrograms = new Dictionary<string, string>(StringComparer.Ordinal)
 	{
-		["programs.notes"] = "notes", ["programs.photos"] = "photos", ["programs.play"] = "play", ["programs.calc"] = "calc", ["programs.run"] = "run", ["programs.about"] = "about", ["programs.reg"] = "reg", ["programs.pol"] = "pol"
+		["programs.notes"] = "notes", ["programs.photos"] = "photos", ["programs.play"] = "play", ["programs.calc"] = "calc", ["programs.run"] = "run", ["programs.about"] = "about", ["programs.reg"] = "reg", ["programs.pol"] = "pol", ["programs.svc"] = "svc", ["programs.tsk"] = "tsk"
 	};
 
 	// Called for every row a page adds.

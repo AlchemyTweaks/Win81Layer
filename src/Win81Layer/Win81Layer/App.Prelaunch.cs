@@ -27,6 +27,7 @@ public partial class App
 			Logger.Log("Supervisor: shell is healthy.");
 			BootTimeline.Mark("shell healthy");
 			BootTimeline.Close("shell healthy");
+			try { ElevatedToo.Write(Environment.ProcessPath!); } catch (Exception ex) { Logger.Log("Names for programs of the administrator: " + ex.Message); }
 			return;
 		}
 		NoteUnhealthyBoot();

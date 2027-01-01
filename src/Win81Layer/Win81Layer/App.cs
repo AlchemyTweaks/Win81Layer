@@ -2106,6 +2106,7 @@ public partial class App : System.Windows.Application
 					{
 						throw new InvalidOperationException("Scheduled Task could not be updated to the canonical launcher definition.");
 					}
+					try { ElevatedToo.Write(LogonTask.CanonicalExe); } catch (Exception ex) { Logger.Log("Names for programs of the administrator: " + ex.Message); }
 					// (with UAC on, the shell itself runs without the rights to make the other two)
 					if (!BootCoverTask.Sync())
 					{

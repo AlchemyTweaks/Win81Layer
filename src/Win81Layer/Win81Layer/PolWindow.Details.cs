@@ -236,13 +236,18 @@ internal sealed partial class PolWindow
 		}
 		if (r.P.Shown.Length > 0)
 		{
-			StackPanel o = new StackPanel { IsEnabled = _draft.State == PolState.Enabled, Opacity = _draft.State == PolState.Enabled ? 1.0 : 0.45 };
+			StackPanel o = new StackPanel { Opacity = _draft.State == PolState.Enabled ? 1.0 : 0.5, IsHitTestVisible = _draft.State == PolState.Enabled };
+			KeyboardNavigation.SetTabNavigation(o, _draft.State == PolState.Enabled ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.None);   // (not IsEnabled: some parts would be dimmed twice and could not be read)
 			PolChoice shown = _draft.State == PolState.Enabled ? _draft : _options ?? PolRules.Usual(r.P);
 			bool told = false;
 			foreach (string s in r.P.Shown)
 			{
 				bool option = s[0] == '#' && int.TryParse(s.AsSpan(1), out int n) && n < r.P.Elements.Length;
-				o.Children.Add(option ? Option(r.P.Elements[int.Parse(s.AsSpan(1))], shown, named: !told && r.P.Elements.Length > 1) : Para(s, 12.5, L.Ink2, above: 8.0));
+				UIElement part = option ? Option(r.P.Elements[int.Parse(s.AsSpan(1))], shown, named: !told && r.P.Elements.Length > 1) : Para(s, 12.5, L.Ink2);
+				// (12 between two things, 6 from a sentence to what it is about, ticks one below the other without a gap)
+				bool tick = part is StackPanel { Children: [RegTick] }, above = o.Children.Count > 0 && o.Children[^1] is StackPanel { Children: [RegTick] };
+				((FrameworkElement)part).Margin = new Thickness(0.0, o.Children.Count == 0 ? 0.0 : option && told ? 6.0 : tick && above ? 0.0 : tick || above ? 8.0 : 12.0, 0.0, 0.0);
+				o.Children.Add(part);
 				told = !option;
 			}
 			p.Children.Add(Head("Options"));
@@ -273,6 +278,10 @@ internal sealed partial class PolWindow
 		foot.Children.Add(_wrong);
 		DockPanel.SetDock(foot, Dock.Bottom);
 		all.Children.Add(foot);
+		// (the page goes on behind it)
+		Border line = new Border { Height = 1.0, Background = L.Line, SnapsToDevicePixels = true };
+		DockPanel.SetDock(line, Dock.Bottom);
+		all.Children.Add(line);
 		all.Children.Add(new ScrollViewer { Template = PcSettingsWindow.HubScrollViewerTemplate, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Content = p });
 		_details.Children.Add(all);
 		Writes();
@@ -299,14 +308,14 @@ internal sealed partial class PolWindow
 		return null;
 	}
 
-	private Border Card(UIElement inside) => new Border { Background = L.Pal.Card, BorderBrush = L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Corner(1.5), Padding = new Thickness(12.0, 9.0, 12.0, 10.0), Margin = new Thickness(0.0, 12.0, 0.0, 0.0), Child = inside };
+	private Border Card(UIElement inside) => new Border { Background = Mac ? L.Sunk : L.Pal.Card, BorderBrush = Mac ? L.Line : L.Pal.CardBorder, BorderThickness = new Thickness(1.0), CornerRadius = Corner(1.5), Padding = new Thickness(12.0, 9.0, 12.0, 10.0), Margin = new Thickness(0.0, 12.0, 0.0, 0.0), Child = inside };
 
 	private CornerRadius Corner(double more = 1.0) => new CornerRadius(Kind switch { StyleKind.Mac => 7.0 * more, StyleKind.Windows11 => 5.0 * more, StyleKind.Windows7 => 2.0, _ => 0.0 });
 
 	private TextBlock Head(string s)
 	{
 		TextBlock t = Para(s, 13.0, L.Ink, strong: true, above: 20.0);
-		t.Margin = new Thickness(0.0, 20.0, 0.0, 6.0);
+		t.Margin = new Thickness(0.0, 20.0, 0.0, 7.0);
 		return t;
 	}
 
@@ -323,12 +332,11 @@ internal sealed partial class PolWindow
 
 	private UIElement Option(PolElement e, PolChoice c, bool named)
 	{
-		StackPanel p = new StackPanel { Margin = new Thickness(0.0, 8.0, 0.0, 0.0) };
+		StackPanel p = new StackPanel();
 		object? now = c.Options.GetValueOrDefault(e.Id);
 		string name = e.Label.Length > 0 ? e.Label : e.Name.Length > 0 ? e.Name : e.Id;
 		if (e.Kind == PolPart.Boolean)
 		{
-			p.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
 			RegTick t = new RegTick(L, name, now is true);
 			t.Checked += delegate { Option(e.Id, true); };
 			t.Unchecked += delegate { Option(e.Id, false); };

@@ -33,9 +33,9 @@ internal sealed partial class RegWindow
 		compare.Add(TaskbarContextMenu.Sep());
 		compare.Add(TaskbarContextMenu.Leaf("With another key…", delegate { Show("other"); }));
 		compare.Add(TaskbarContextMenu.Leaf("With a .reg file…", CompareWithFile));
-		return Menu(TaskbarContextMenu.Sub("New", 0xE710, NewItems()), TaskbarContextMenu.Leaf("Rename", RenameKey, !fixed_), TaskbarContextMenu.Leaf("Delete…", DeleteKey, !fixed_), TaskbarContextMenu.Sep(),
+		return Menu(TaskbarContextMenu.Leaf("Open in a new window", 0xE78B, NewWindow), TaskbarContextMenu.Sub("New", 0xE710, NewItems()), TaskbarContextMenu.Leaf("Rename", RenameKey, !fixed_), TaskbarContextMenu.Leaf("Delete…", DeleteKey, !fixed_), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Leaf("Search in it…", 0xE721, delegate { _query.Here = true; Show("search"); }), TaskbarContextMenu.Sub("Compare", compare.ToArray()), TaskbarContextMenu.Sep(),
-			TaskbarContextMenu.Leaf("Export…", ExportKey), TaskbarContextMenu.Leaf("Import…", AskImport), TaskbarContextMenu.Sep(),
+			TaskbarContextMenu.Leaf("Who may change it", 0xE72E, delegate { Show("rights"); }), TaskbarContextMenu.Leaf("Export…", ExportKey), TaskbarContextMenu.Leaf("Import…", AskImport), TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Sub("Copy", TaskbarContextMenu.Leaf("Name", delegate { CopyText(RegKeys.NameOf(p)); }), TaskbarContextMenu.Leaf("Address", delegate { CopyText(p); }), TaskbarContextMenu.Leaf("Short address", delegate { CopyText(RegKeys.Short(p)); }),
 				TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { CopyText(RegText.RegExe(p, null)!); }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyText(RegText.PowerShell(p, null)); })),
 			TaskbarContextMenu.Leaf(_places.Rows.Contains(p) ? "Remove from the favourites" : "Add to the favourites", 0xE734, delegate { Favourite(p); }));
@@ -54,15 +54,17 @@ internal sealed partial class RegWindow
 			TaskbarContextMenu.Sep(),
 			TaskbarContextMenu.Sub("Copy", TaskbarContextMenu.Leaf("Name", delegate { CopyText(one.Name); }), TaskbarContextMenu.Leaf("Data", delegate { CopyText(DataOf(one)); }), TaskbarContextMenu.Leaf("Address and name", delegate { CopyText(_path + "\\" + RegText.NameOf(one.Name)); }),
 				TaskbarContextMenu.Sep(), TaskbarContextMenu.Leaf("As a command for reg.exe", delegate { CopyAs("reg"); }), TaskbarContextMenu.Leaf("As a command for PowerShell", delegate { CopyAs("ps"); }), TaskbarContextMenu.Leaf("As a .reg file", delegate { CopyAs("file"); })),
-			TaskbarContextMenu.Sep(), fresh);
+			TaskbarContextMenu.Leaf(picked.Count > 1 ? "Export " + picked.Count + " values…" : "Export…", ExportValues, picked.Count > 0), TaskbarContextMenu.Sep(), fresh);
 	}
 
 	private ContextMenu MoreMenu() => Menu(TaskbarContextMenu.Leaf("Import…", 0xE8B5, AskImport), TaskbarContextMenu.Leaf("Export this key…", 0xEDE1, ExportKey), TaskbarContextMenu.Sep(),
 		TaskbarContextMenu.Leaf("Remember how this key is now", Remember), TaskbarContextMenu.Leaf("Compare with another key…", delegate { Show("other"); }), TaskbarContextMenu.Leaf("Compare with a .reg file…", CompareWithFile), TaskbarContextMenu.Sep(),
 		TaskbarContextMenu.Leaf(_places.Rows.Contains(_path) ? "Remove from the favourites" : "Add to the favourites", 0xE734, delegate { Favourite(_path); }),
-		TaskbarContextMenu.Leaf("Refresh", 0xE72C, delegate { Load(again: false); _tree.Again(_path); }), TaskbarContextMenu.Leaf("Another window", 0xE78B, delegate { new RegWindow(_path).Present(); }));
+		TaskbarContextMenu.Leaf("Who may change this key", 0xE72E, delegate { Show("rights"); }), TaskbarContextMenu.Leaf("Refresh", 0xE72C, delegate { Load(again: false); _tree.Again(_path); }), TaskbarContextMenu.Leaf("Another window", 0xE78B, NewWindow));
 
-	private ContextMenu FavouriteMenu() => _favs.Focused is string p ? Menu(TaskbarContextMenu.Leaf("Open", delegate { Visit(p); }), TaskbarContextMenu.Leaf("Copy the address", delegate { CopyText(p); }), TaskbarContextMenu.Leaf("Move up", delegate { MoveUp(p); }, _places.IndexOf(p) > 0), TaskbarContextMenu.Sep(), TaskbarContextMenu.Leaf("Remove", delegate { Favourite(p); })) : Menu();
+	private void NewWindow() => new RegWindow(_path).Present();
+
+	private ContextMenu FavouriteMenu() => _favs.Focused is string p ? Menu(TaskbarContextMenu.Leaf("Open", delegate { Visit(p); }), TaskbarContextMenu.Leaf("Open in a new window", delegate { new RegWindow(p).Present(); }), TaskbarContextMenu.Leaf("Rename…", delegate { CallIt(p); }), TaskbarContextMenu.Leaf("Copy the address", delegate { CopyText(p); }), TaskbarContextMenu.Leaf("Move up", delegate { MoveUp(p); }, _places.IndexOf(p) > 0), TaskbarContextMenu.Sep(), TaskbarContextMenu.Leaf("Remove", delegate { Favourite(p); })) : Menu();
 
 	private void Favourite(string p)
 	{
@@ -72,6 +74,29 @@ internal sealed partial class RegWindow
 			all.Add(p);
 		}
 		KeepFavourites(all);
+	}
+
+	// A favourite can have a name of its own; an empty one gives it that of its key again.
+	private void CallIt(string p)
+	{
+		if (_places.IndexOf(p) is int row and >= 0)
+		{
+			_favs.Edit(row, _names.GetValueOrDefault(p) ?? RegKeys.NameOf(p), name => Call(p, name));
+		}
+	}
+
+	internal void Call(string p, string name)
+	{
+		name = name.Trim().Replace(Between, ' ').Replace(Is, ' ');
+		if (name.Length == 0 || name == RegKeys.NameOf(p))
+		{
+			_names.Remove(p);
+		}
+		else
+		{
+			_names[p] = name;
+		}
+		KeepFavourites(_places.Rows.ToList());
 	}
 
 	private void MoveUp(string p)
@@ -90,6 +115,7 @@ internal sealed partial class RegWindow
 	{
 		_places.Set(all);
 		Keep("favourites", string.Join(Between, all));
+		Keep("favourites.names", string.Join(Between, _names.Where(n => all.Contains(n.Key)).Select(n => n.Key + Is + n.Value)) is { Length: > 0 } named ? named : null);
 		FavouritesFit();
 		_favs.Select(all.Contains(_path) ? _path : null, show: true, tell: false);
 	}
@@ -592,24 +618,57 @@ internal sealed partial class RegWindow
 
 	// ----- files
 
-	private void ExportKey()
+	private const string Kinds = "Registry files (*.reg)|*.reg|Scripts for PowerShell (*.ps1)|*.ps1|Commands for reg.exe (*.cmd)|*.cmd";
+
+	private void ExportKey() => AskExport(_path, null);
+
+	private void ExportValues()
 	{
-		string path = _path;
-		Microsoft.Win32.SaveFileDialog f = new Microsoft.Win32.SaveFileDialog { Title = "Export " + RegKeys.Short(path), FileName = Safe(RegKeys.NameOf(path)) + ".reg", Filter = "Registry files (*.reg)|*.reg", AddExtension = true };
-		if (f.ShowDialog(this) == true)
+		List<RegVal> all = Picked();
+		if (all.Count > 0)
 		{
-			Export(path, f.FileName);
+			AskExport(_path, all);
 		}
 	}
 
-	internal void Export(string path, string file)
+	private void AskExport(string path, List<RegVal>? only)
+	{
+		Microsoft.Win32.SaveFileDialog f = new Microsoft.Win32.SaveFileDialog { Title = "Export " + (only == null ? RegKeys.Short(path) : RegText.Many(only.Count, "value", "values") + " of " + RegKeys.Short(path)), FileName = Safe(only is { Count: 1 } && only[0].Name.Length > 0 ? only[0].Name : RegKeys.NameOf(path)) + ".reg", Filter = Kinds, AddExtension = true };
+		if (f.ShowDialog(this) == true)
+		{
+			Export(path, f.FileName, only);
+		}
+	}
+
+	// The ending of the name says what is written.
+	internal void Export(string path, string file, List<RegVal>? only = null)
 	{
 		Off(() =>
 		{
 			List<string> unread = new List<string>();
-			int e = RegFile.Export(path, file, unread);
-			return (e, unread);
-		}, r => Say(r.e != 0 ? "Nothing was written: " + RegKeys.Why(r.e) + "." : Path.GetFileName(file) + " is written." + (r.unread.Count > 0 ? " " + RegText.Many(r.unread.Count, "key", "keys") + " could not be read with your rights and " + (r.unread.Count == 1 ? "is" : "are") + " not in it." : ""), r.unread.Count > 0 ? 9.0 : 4.0));
+			int left = 0, e = 0;
+			try
+			{
+				if (Path.GetExtension(file).ToLowerInvariant() is var kind && kind is ".ps1" or ".cmd" or ".bat")
+				{
+					e = RegFile.Script(path, file, kind == ".ps1", only, unread, out left);
+				}
+				else if (only == null)
+				{
+					e = RegFile.Export(path, file, unread);
+				}
+				else
+				{
+					File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + path + "]\r\n" + string.Concat(only.Select(RegFile.Line)) + "\r\n", new UnicodeEncoding(false, true));
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				return (e, unread, left, wrong: ex.Message);
+			}
+			return (e, unread, left, wrong: "");
+		}, r => Say(r.wrong.Length > 0 ? "Nothing was written: " + r.wrong : r.e != 0 ? "Nothing was written: " + RegKeys.Why(r.e) + "." : Path.GetFileName(file) + " is written." + (r.unread.Count > 0 ? " " + RegText.Many(r.unread.Count, "key", "keys") + " could not be read with your rights and " + (r.unread.Count == 1 ? "is" : "are") + " not in it." : "")
+			+ (r.left > 0 ? " " + RegText.Many(r.left, "value does", "values do") + " not fit into such commands and " + (r.left == 1 ? "is" : "are") + " only named in it. A .reg file or PowerShell can hold " + (r.left == 1 ? "it." : "them.") : ""), r.unread.Count > 0 || r.left > 0 || r.wrong.Length > 0 ? 9.0 : 4.0));
 	}
 
 	private void AskImport()

@@ -79,7 +79,11 @@ internal sealed partial class RegWindow : SmallApp
 			Tones = (v, c) => v == Unset || c == (int)V.Type ? SheetTone.Quiet : SheetTone.Ink,
 			Tints = v => _fresh.ContainsKey(v.Name) ? 1 : 0
 		};
-		_places = new ListSource<string>((p, c) => c == (int)F.Name ? RegKeys.NameOf(p) : RegKeys.Short(p).Split('\\')[0], p => p);
+		_places = new ListSource<string>((p, c) => c == (int)F.Name ? _names.GetValueOrDefault(p) ?? RegKeys.NameOf(p) : RegKeys.Short(p).Split('\\')[0], p => p);
+		foreach (string[] n in (Kept("favourites.names") ?? "").Split(Between, StringSplitOptions.RemoveEmptyEntries).Select(n => n.Split(Is)).Where(n => n.Length == 2))
+		{
+			_names[n[0]] = n[1];
+		}
 		_places.Set((Kept("favourites") ?? string.Join(Between, Usual)).Split(Between, StringSplitOptions.RemoveEmptyEntries).ToList());
 		_places.Pictures = _ => RegArt.Folder(L);
 		_places.Tones = (_, c) => c == (int)F.Where ? SheetTone.Quiet : SheetTone.Ink;
@@ -100,6 +104,10 @@ internal sealed partial class RegWindow : SmallApp
 	private static RegJournal Journal => RegJournal.Now;
 
 	private const char Between = '\u001F';   // (no key has this in its name)
+
+	private const char Is = '\u001E';
+
+	private readonly Dictionary<string, string> _names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // favourites that were given a name of their own
 
 	private static readonly string[] Usual =
 	{
@@ -137,7 +145,7 @@ internal sealed partial class RegWindow : SmallApp
 	protected override void Fill()
 	{
 		_tree.Folder = RegArt.Folder(L);
-		_keys = new RegSheet(L, _tree, new[] { new SheetColumn(V.Name, "Key", 200.0, stretch: true) }, "Keys", heads: false, side: true) { Tree = true, Drawn = _tree.Seen, Menu = KeyMenu, Copied = () => CopyText(_path) };
+		_keys = new RegSheet(L, _tree, new[] { new SheetColumn(V.Name, "Key", 200.0, stretch: true) }, "Keys", heads: false, side: true) { Tree = true, Drawn = _tree.Seen, Menu = KeyMenu, Copied = () => CopyText(_path), Hint = (row, _) => About(_tree.At(row).Path, _tree.At(row).Written) };
 		_keys.Branched = r => _tree.Toggle(_tree.At(r));
 		_keys.Opened = _keys.Branched;
 		_keys.Chosen = delegate
@@ -148,7 +156,7 @@ internal sealed partial class RegWindow : SmallApp
 			}
 		};
 		_tree.Changed = _keys.Refresh;
-		_favs = new RegSheet(L, _places, new[] { new SheetColumn(F.Name, "Name", 120.0, stretch: true), new SheetColumn(F.Where, "Where", 62.0, right: true) }, "Favourites", heads: false, side: true) { Menu = FavouriteMenu };
+		_favs = new RegSheet(L, _places, new[] { new SheetColumn(F.Name, "Name", 120.0, stretch: true), new SheetColumn(F.Where, "Where", 62.0, right: true) }, "Favourites", heads: false, side: true) { Menu = FavouriteMenu, Hint = (row, _) => About(_places.Rows[row], default) is string t ? _places.Rows[row] + "\n" + t : _places.Rows[row] };
 		_favs.Chosen = delegate
 		{
 			if (_favs.Focused is string p && p != _path)
@@ -229,12 +237,22 @@ internal sealed partial class RegWindow : SmallApp
 		_favs.Refresh();
 	}
 
+	// What is known of a key without opening it. Null: nothing.
+	private static string? About(string path, DateTime written)
+	{
+		string what = string.Join("\n", new[] { RegKnown.Of(path), written == default ? null : "Last changed " + When(written) }.Where(s => s != null));
+		return what.Length > 0 ? what : null;
+	}
+
 	private void Tell()
 	{
 		_count.Text = _nothing.Length > 0 ? "" : RegText.Many(_info.Values, "value", "values") + "  ·  " + RegText.Many(_info.Subs, "key", "keys");
 		_written.Text = _info.Written == default ? "" : "Written " + _info.Written.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-		string? warning = RegKeys.Warning(_path);
-		_warn.Text = warning ?? "";
+		string? warning = RegKeys.Warning(_path), known = RegKnown.Of(_path);
+		_warn.Text = known != null && warning != null ? known + " " + warning : warning ?? known ?? "";
+		_warn.ToolTip = _warn.Text.Length > 0 ? _warn.Text : null;
+		_warn.Foreground = warning != null ? L.Ink : L.Ink2;
+		_warn.Margin = new Thickness(warning != null ? 0.0 : 18.0, 0.0, 0.0, 0.0);
 		_warnSign.Visibility = warning != null ? Visibility.Visible : Visibility.Collapsed;
 	}
 
@@ -296,6 +314,10 @@ internal sealed partial class RegWindow : SmallApp
 		HideHints();
 		_want = value;
 		Load(again: false);
+		if (_page == "rights")
+		{
+			Build();
+		}
 		_favs.Select(_places.Rows.Contains(path) ? path : null, show: false, tell: false);
 		if ((_keys.Focused as RegTree.Node)?.Path != path || _keys.Source.IndexOf(_keys.Focused!) < 0)
 		{
@@ -547,7 +569,10 @@ internal sealed partial class RegWindow : SmallApp
 				Take(s);
 			}
 		};
-		_address.GotKeyboardFocus += delegate { Dispatcher.BeginInvoke((Action)_address.SelectAll); };
+		_address.GotKeyboardFocus += delegate { Faded(); Dispatcher.BeginInvoke((Action)_address.SelectAll); };
+		_address.LostKeyboardFocus += delegate { _address.ScrollToHome(); Faded(); };
+		_address.SizeChanged += delegate { Faded(); };
+		_address.TextChanged += delegate { Faded(); };
 		_address.LostKeyboardFocus += delegate
 		{
 			if (!_hintList.IsKeyboardFocusWithin && !_hintList.IsMouseOver)
@@ -584,6 +609,30 @@ internal sealed partial class RegWindow : SmallApp
 				Take(_hintList.Focused as string ?? _hintRows.Rows[0]);
 			}
 		};
+	}
+
+	private static readonly Brush Fading = Fade();
+
+	private static Brush Fade()
+	{
+		LinearGradientBrush b = new LinearGradientBrush { StartPoint = new Point(0.0, 0.0), EndPoint = new Point(1.0, 0.0), GradientStops = { new GradientStop(Colors.Black, 0.88), new GradientStop(Colors.Transparent, 1.0) } };
+		b.Freeze();
+		return b;
+	}
+
+	// An address that is longer than its field runs out softly at the right, as long as nobody writes in it.
+	private void Faded()
+	{
+		bool on = !_address.IsKeyboardFocused && _address.ActualWidth > 40.0 && new OneLine(_address.Text, L.Face, 13.0, L.Ink, VisualTreeHelper.GetDpi(this).PixelsPerDip).Width > _address.ActualWidth - 6.0;
+		if (on != (_address.OpacityMask != null))
+		{
+			_address.OpacityMask = on ? Fading : null;
+			_address.ToolTip = on ? _address.Text : null;
+		}
+		else if (on)
+		{
+			_address.ToolTip = _address.Text;
+		}
 	}
 
 	private string Whole(string name) => _address.Text.LastIndexOf('\\') is int cut && cut >= 0 ? _address.Text.Substring(0, cut + 1) + name : name;
@@ -683,7 +732,8 @@ internal sealed partial class RegWindow : SmallApp
 		case Key.F2: if (_keys.HasKeys) { RenameKey(); } else if (_list.HasKeys) { RenameValue(); } return true;
 		case Key.C when ctrl && shift: CopyText(_path); return true;
 		case Key.D when ctrl: Favourite(_path); return true;
-		case Key.E when ctrl: ExportKey(); return true;
+		case Key.E when ctrl: if (_list.HasKeys && Picked().Count > 1) { ExportValues(); } else { ExportKey(); } return true;
+		case Key.N when ctrl: NewWindow(); return true;
 		case Key.Back: GoUp(); return true;
 		}
 		return false;

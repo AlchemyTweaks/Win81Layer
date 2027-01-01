@@ -633,17 +633,35 @@ internal static class RegKeys
 	}
 
 	// Owner and rights of a key, when they are its own: closed to what the key above hands down, or with an entry that did not come from there.
-	private static byte[]? GuardOf(nint key)
+	// Who owns a key and who may do what with it, as Windows keeps it.
+	internal static byte[]? Guarded(string path, out int error)
 	{
-		int size = 1024;
-		byte[] d = new byte[size];
+		error = Open(path, 0x20000, out nint key);
+		if (error != 0)
+		{
+			return null;
+		}
+		error = Guarded(key, out byte[] d, out int size);
+		RegCloseKey(key);
+		return error == 0 ? d.AsSpan(0, size).ToArray() : null;
+	}
+
+	private static int Guarded(nint key, out byte[] d, out int size)
+	{
+		size = 1024;
+		d = new byte[size];
 		int e = RegGetKeySecurity(key, 7, d, ref size);
 		if (e == 122)
 		{
 			d = new byte[size];
 			e = RegGetKeySecurity(key, 7, d, ref size);
 		}
-		if (e != 0 || size < 20 || (d[2] & 4) == 0)
+		return e;
+	}
+
+	private static byte[]? GuardOf(nint key)
+	{
+		if (Guarded(key, out byte[] d, out int size) != 0 || size < 20 || (d[2] & 4) == 0)
 		{
 			return null;
 		}

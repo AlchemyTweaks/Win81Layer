@@ -281,6 +281,20 @@ internal readonly struct CalcNumber
 		return t.Length == 0 ? "0" : t;
 	}
 
+	// The same number with no more than so many digits.
+	internal CalcNumber Short(int most)
+	{
+		(string d, int ten) = Digits();
+		if (d.Length <= most)
+		{
+			return this;
+		}
+		BigInteger n = BigInteger.Parse(d.AsSpan(0, most), NumberStyles.None, CultureInfo.InvariantCulture) + (d[most] >= '5' ? 1 : 0);
+		ten -= most - 1;
+		n = Sign < 0 ? -n : n;
+		return ten >= 0 ? Of(n * BigInteger.Pow(10, ten)) : Of(n, BigInteger.Pow(10, -ten));
+	}
+
 	// groups: with the thousands apart, as it is shown. Without them it is a number that can be typed and pasted.
 	internal string Text(CultureInfo c, bool groups = false, string minus = "\u2212")
 	{

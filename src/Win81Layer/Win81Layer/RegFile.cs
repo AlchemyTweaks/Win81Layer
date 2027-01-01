@@ -36,6 +36,78 @@ internal static class RegFile
 		return 0;
 	}
 
+	// The same as commands: a script for PowerShell, or lines for reg.exe in a batch file. What a line of a batch file cannot hold is told.
+	internal static int Script(string path, string to, bool powerShell, List<RegVal>? only, List<string> unread, out int left, CancellationToken stop = default)
+	{
+		StringBuilder b = new StringBuilder(powerShell ? "# " + path + "\r\n" : "@echo off\r\nchcp 65001 >nul\r\n");
+		int missed = 0;
+		void Put(string at, List<RegVal> values)
+		{
+			if (powerShell)
+			{
+				string head = RegText.PowerShell(at, null);
+				b.Append("\r\n").Append(head).Append("\r\n");
+				foreach (RegVal v in values)
+				{
+					string one = RegText.PowerShell(at, v);
+					b.Append(one.StartsWith(head, StringComparison.Ordinal) ? one.Substring(head.Length).TrimStart('\r', '\n') : one).Append("\r\n");
+				}
+				return;
+			}
+			// (in a batch file % is written twice, at the prompt it has to stand alone)
+			if (values.Count == 0)
+			{
+				b.Append(RegText.RegExe(at, null)!.Replace("\"^%\"", "%%")).Append(" >nul\r\n");   // (the others are made with their first value)
+			}
+			foreach (RegVal v in values)
+			{
+				if (RegText.RegExe(at, v) is string line)
+				{
+					b.Append(line.Replace("\"^%\"", "%%")).Append(" >nul\r\n");
+				}
+				else
+				{
+					missed++;
+					b.Append("rem ").Append(string.Concat(RegText.NameOf(v.Name).Select(c => c is '\r' or '\n' or '%' ? ' ' : c))).Append(": this data does not fit into a command\r\n");
+				}
+			}
+		}
+		int Walk(string at, int depth)
+		{
+			List<RegVal> values = RegKeys.Values(at, out int error, stop);
+			if (error != 0)
+			{
+				unread.Add(at);
+				return error;
+			}
+			Put(at, values);
+			foreach (string name in depth < 512 ? RegKeys.Names(at, out _, stop, sorted: false) : new List<string>())
+			{
+				if (!stop.IsCancellationRequested)
+				{
+					Walk(at + "\\" + name, depth + 1);
+				}
+			}
+			return 0;
+		}
+		int e = 0;
+		if (only != null)
+		{
+			Put(path, only);
+		}
+		else
+		{
+			e = Walk(path, 0);
+		}
+		left = missed;
+		if (e == 0 && !stop.IsCancellationRequested)
+		{
+			File.WriteAllText(to + ".part", b.ToString(), new UTF8Encoding(powerShell));
+			File.Move(to + ".part", to, overwrite: true);
+		}
+		return e;
+	}
+
 	private static int Key(TextWriter w, string path, List<string> unread, CancellationToken stop, int depth)
 	{
 		List<RegVal> values = RegKeys.Values(path, out int error, stop);

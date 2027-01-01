@@ -144,6 +144,8 @@ internal static partial class AppsDiagnostics
 		["run"] = RunDiagnostics.Run,
 		["reg"] = RegDiagnostics.Run,
 		["pol"] = PolDiagnostics.Run,
+		["svc"] = SvcDiagnostics.Run,
+		["tsk"] = TskDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,

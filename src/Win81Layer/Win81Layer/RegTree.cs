@@ -25,6 +25,8 @@ internal sealed class RegTree : SheetSource
 
 		internal bool? Subs;
 
+		internal DateTime Written;   // when somebody last changed something in it, as far as it was asked for
+
 		internal List<Node>? Kids;
 	}
 
@@ -233,6 +235,8 @@ internal sealed class RegTree : SheetSource
 			return;
 		}
 		List<Node> had = n.Kids;
+		n.Asked = false;
+		n.Written = default;
 		Read(n, delegate
 		{
 			n.Open &= n.Subs == true;
@@ -248,7 +252,7 @@ internal sealed class RegTree : SheetSource
 	internal void Seen(int row)
 	{
 		Node n = _rows[row];
-		if (n.Subs != null || n.Asked)
+		if (n.Subs != null && n.Written != default || n.Asked)
 		{
 			return;
 		}
@@ -262,11 +266,12 @@ internal sealed class RegTree : SheetSource
 		{
 			Node[] all = _ask.ToArray();
 			_ask.Clear();
-			Task.Run(() => Array.ConvertAll(all, a => RegKeys.HasSubs(a.Path))).ContinueWith(t => _here.BeginInvoke((Action)delegate
+			Task.Run(() => Array.ConvertAll(all, a => (Subs: RegKeys.HasSubs(a.Path), RegKeys.Info(a.Path).Written))).ContinueWith(t => _here.BeginInvoke((Action)delegate
 			{
 				for (int i = 0; i < all.Length; i++)
 				{
-					all[i].Subs ??= t.Result[i];
+					all[i].Subs ??= t.Result[i].Subs;
+					all[i].Written = t.Result[i].Written;
 				}
 				Changed?.Invoke();
 			}), TaskScheduler.Default);

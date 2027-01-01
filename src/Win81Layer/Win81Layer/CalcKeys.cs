@@ -9,41 +9,55 @@ using System.Windows.Media;
 
 namespace Win81Layer;
 
-internal enum CalcPart { Digit, Act, Sign, Equal, Science, Quiet }
+// The signs that are drawn and not written: they stand in the exact middle of their key, whatever the font does.
+internal enum CalcMark { None, Plus, Minus, Times, Over, Equals }
 
-// A key of the calculator, drawn by itself: round on a Mac, otherwise as the style has it.
+// A key of the calculator, drawn by itself: round on a Mac (a capsule when it is much wider than high), otherwise as the style has it.
+// It is as large as the pad it lies on makes it, and its word grows with it in whole steps.
 internal sealed class CalcKey : Button
 {
-	private readonly FilesLook _look;
+	private readonly CalcPaint _paint;
 
 	private readonly CalcPart _part;
 
-	private string _word;
+	private readonly CalcMark _mark;
 
 	private readonly bool _sign;   // a picture of the sign font
 
+	private string _word;
+
 	private OneLine? _drawn;
 
-	private bool _on, _drawnActive = true;
+	private double _drawnW, _drawnH;
+
+	private bool _on;
 
 	private Spring? _give, _lit;
 
+	private ScaleTransform? _scale;
+
+	private double _hold;   // how much longer a key that was pressed on the keyboard stays down
+
+	private double _seen;   // the light it was last drawn with
+
 	internal string Gives = "";   // what it writes
 
-	internal CalcKey(FilesLook look, CalcPart part, string word, string name, Action act, bool sign = false)
+	internal CalcKey(CalcPaint paint, CalcPart part, string word, string name, Action act, CalcMark mark = CalcMark.None, bool sign = false)
 	{
-		(_look, _part, _word, _sign) = (look, part, word, sign);
+		(_paint, _part, _word, _mark, _sign) = (paint, part, word, mark, sign);
 		OverridesDefaultStyle = true;
 		Style = null;
 		Focusable = false;
 		SnapsToDevicePixels = true;
-		AutomationProperties.SetName(this, name);
-		if (name != word)
-		{
-			ToolTip = name;
-			ToolTipService.SetInitialShowDelay(this, 700);
-		}
+		Named(name);
 		Click += delegate { act(); };
+	}
+
+	internal void Named(string name)
+	{
+		AutomationProperties.SetName(this, name);
+		ToolTip = name == _word ? null : name;
+		ToolTipService.SetInitialShowDelay(this, 900);
 	}
 
 	internal bool On
@@ -53,8 +67,7 @@ internal sealed class CalcKey : Button
 		{
 			if (_on != value)
 			{
-				_on = value;
-				_drawn = null;
+				(_on, _drawn) = (value, null);
 				InvalidateVisual();
 			}
 		}
@@ -73,32 +86,86 @@ internal sealed class CalcKey : Button
 		}
 	}
 
-	// Pressed on the keyboard: seen here too.
+	internal CalcPart Part => _part;
+
+	// ----- pressed: bright at once, and it gives; let go: both come back softly
+
+	// Pressed on the keyboard: seen here too, as if the finger had been on it.
 	internal void Flash()
 	{
-		if (!Motion.Enabled || !IsVisible)
+		if (!Motion.Enabled || !IsVisible || IsPressed)
 		{
 			return;
 		}
-		_lit ??= new Spring(0.0, 0.30, 1.0, 0.01);
-		_lit.Jump(1.0);
-		_lit.Target = 0.0;
-		Frames.Run(Fades);
-		InvalidateVisual();
+		_hold = 0.075;
+		Press(true);
 	}
 
-	private bool Fades(double dt)
+	protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
 	{
-		bool more = _lit!.Step(dt) && IsVisible;
-		if (!more)
+		base.OnIsPressedChanged(e);
+		_hold = 0.0;
+		Press(IsPressed);
+	}
+
+	private void Press(bool down)
+	{
+		_lit ??= new Spring(0.0, 0.42, 1.0, 0.01);
+		if (down || !Motion.Enabled)
+		{
+			_lit.Jump(down ? 1.0 : 0.0);
+		}
+		_lit.Target = down ? 1.0 : 0.0;
+		InvalidateVisual();
+		if (!Motion.Enabled)
+		{
+			return;
+		}
+		if (_part != CalcPart.Quiet && Motion.AllowPress && _paint.Kind is not StyleKind.Windows11)
+		{
+			if (_scale == null)
+			{
+				RenderTransformOrigin = new Point(0.5, 0.5);
+				RenderTransform = _scale = new ScaleTransform();
+			}
+			// (a Mac's key springs back a little past its size, the flat tile of Windows 8.1 and the button of Windows 7 only sink)
+			_give ??= _paint.Mac ? new Spring(1.0, 0.26, 0.50, 0.001) : new Spring(1.0, 0.16, 1.0, 0.001);
+			_give.Target = !down ? 1.0 : _paint.Mac ? 0.92 : 0.975;
+		}
+		Frames.Run(Moves);
+	}
+
+	private bool Moves(double dt)
+	{
+		if (_hold > 0.0 && (_hold -= dt) <= 0.0 && !IsPressed)
+		{
+			_hold = 0.0;
+			Press(false);
+		}
+		bool lights = _lit!.Step(dt), gives = _give?.Step(dt) ?? false;
+		if (!IsVisible)
 		{
 			_lit.Jump(0.0);
+			_give?.Jump(1.0);
+			lights = gives = false;
+			_hold = 0.0;
 		}
-		InvalidateVisual();
-		return more;
+		if (_lit.Value != _seen)
+		{
+			InvalidateVisual();
+		}
+		if (_scale != null && _give != null && _scale.ScaleX != _give.Value)
+		{
+			_scale.ScaleX = _scale.ScaleY = _give.Value;
+		}
+		return lights || gives || _hold > 0.0;
 	}
 
-	protected override Size MeasureOverride(Size available) => new Size(double.IsNaN(Width) ? 40.0 : Width, double.IsNaN(Height) ? 40.0 : Height);
+	internal (double Lit, double Size) QaPress => (_lit?.Value ?? 0.0, _scale?.ScaleX ?? 1.0);
+
+	// ----- size
+
+	protected override Size MeasureOverride(Size room) => new Size(double.IsInfinity(room.Width) ? 40.0 : room.Width, double.IsInfinity(room.Height) ? 40.0 : room.Height);
 
 	protected override Size ArrangeOverride(Size size) => size;
 
@@ -123,239 +190,157 @@ internal sealed class CalcKey : Button
 		}
 	}
 
-	protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
+	// ----- the picture
+
+	private bool Strong => _part == CalcPart.Equal || (_paint.Mac && _part == CalcPart.Sign) || (_part != CalcPart.Quiet && _on);
+
+	private double WordSize(double h)
 	{
-		base.OnIsPressedChanged(e);
-		InvalidateVisual();
-		if (_look.Mac && _part != CalcPart.Quiet && Motion.AllowPress)
+		bool mac = _paint.Mac;
+		if (_sign)
 		{
-			_give ??= new Spring(1.0, 0.24, 0.52, 0.002);
-			_give.Target = IsPressed ? 0.93 : 1.0;
-			RenderTransformOrigin = new Point(0.5, 0.5);
-			Frames.Run(Moves);
+			return Math.Round(Math.Clamp(h * 0.29, 14.0, 34.0));
 		}
-	}
-
-	private bool Moves(double dt)
-	{
-		bool more = _give!.Step(dt) && IsVisible;
-		RenderTransform = _give.Value == 1.0 || (!more && !IsPressed) ? null : new ScaleTransform(_give.Value, _give.Value);
-		return more;
-	}
-
-	private Color Ink => ((SolidColorBrush)_look.Ink).Color;
-
-	private Brush Wash(double a) => new SolidColorBrush(Color.FromArgb((byte)(a * 255.0), Ink.R, Ink.G, Ink.B));
-
-	// White or black, whichever is read better on the accent.
-	private Brush OnAccent
-	{
-		get
+		(double share, double least, double most) = _part switch
 		{
-			Color a = ((SolidColorBrush)_look.Accent).Color;
-			return FlyoutPalette.Contrast(Colors.White, a) >= 3.0 || FlyoutPalette.Contrast(Colors.White, a) > FlyoutPalette.Contrast(Colors.Black, a) ? Brushes.White : Brushes.Black;
-		}
-	}
-
-	private bool Strong => _part == CalcPart.Equal || (_look.Mac && _part == CalcPart.Sign) || (_part != CalcPart.Quiet && _on);
-
-	private (Brush? Body, Pen? Edge) Body()
-	{
-		if (Strong)
-		{
-			return _look.Kind == StyleKind.Windows7 ? (_look.Accent, _look.PickedEdge) : (_look.Accent, null);
-		}
-		if (_part == CalcPart.Quiet)
-		{
-			return (null, null);
-		}
-		bool dark = _look.Dark;
-		switch (_look.Kind)
-		{
-		case StyleKind.Mac:
-			return _part switch
-			{
-				CalcPart.Digit => (_look.Lifted, dark ? null : new Pen(_look.Rim, 1.0)),
-				CalcPart.Act => (Wash(dark ? 0.32 : 0.16), null),
-				_ => (Wash(dark ? 0.085 : 0.065), null)
-			};
-		case StyleKind.Windows11:
-			return _part == CalcPart.Digit ? (dark ? Wash(0.10) : _look.Field, new Pen(_look.FieldEdge, 1.0)) : (dark ? Wash(0.055) : Wash(0.03), new Pen(_look.FieldEdge, 1.0));
-		case StyleKind.Windows81:
-			return (Wash(_part == CalcPart.Digit ? dark ? 0.14 : 0.10 : dark ? 0.07 : 0.05), null);
-		default:
-			return (_part == CalcPart.Digit ? _look.PickedFar : _look.Bar, _look.FarEdge);
-		}
+			CalcPart.Digit => mac ? (h < 50.0 ? 0.43 : 0.40, 15.0, 52.0) : (0.36, 14.0, 34.0),
+			CalcPart.Act => mac ? (0.33, 13.0, 40.0) : (0.31, 13.0, 26.0),
+			CalcPart.Quiet => (0.43, 11.0, 15.0),
+			_ => mac ? (0.25, 11.0, 26.0) : (0.29, 11.0, 22.0)
+		};
+		return Math.Round(Math.Clamp(h * share, least, most));
 	}
 
 	protected override void OnRender(DrawingContext dc)
 	{
 		double w = ActualWidth, h = ActualHeight, dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-		double r = _look.Kind switch { StyleKind.Mac => Math.Min(w, h) / 2.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 3.0, _ => 0.0 };
-		Rect all = new Rect(0.0, 0.0, w, h);
-		dc.DrawRectangle(Brushes.Transparent, null, all);
-		(Brush? body, Pen? edge) = Body();
-		if (edge != null)
-		{
-			all = new Rect(0.5, 0.5, w - 1.0, h - 1.0);
-		}
-		if (body != null)
-		{
-			dc.DrawRoundedRectangle(body, edge, all, r, r);
-		}
-		double lit = Math.Max(IsPressed ? 1.0 : 0.0, _lit?.Value ?? 0.0), over = IsEnabled ? Math.Max(IsMouseOver ? 0.45 : 0.0, lit) : 0.0;
-		if (over > 0.0)
-		{
-			Color c = Strong ? _look.Dark ? Colors.White : Colors.Black : Ink;
-			dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(over * (Strong ? 0x38 : 0x26)), c.R, c.G, c.B)), null, all, r, r);
-		}
-		if (_drawnActive != IsEnabled)
-		{
-			(_drawnActive, _drawn) = (IsEnabled, null);
-		}
-		if (_drawn == null)
-		{
-			double size = _sign ? 18.0 : _part switch { CalcPart.Digit => _look.Mac ? 25.0 : 18.0, CalcPart.Act => _look.Mac ? 21.0 : 16.0, CalcPart.Sign or CalcPart.Equal => _look.Mac ? 28.0 : 21.0, CalcPart.Science => _look.Mac ? 16.0 : 15.0, _ => 12.0 };
-			Brush ink = Strong ? OnAccent : _part == CalcPart.Quiet ? _look.Ink2 : _look.Ink;
-			_drawn = new OneLine(_word, _sign ? _look.Signs : _part is CalcPart.Digit && !_look.Mac ? _look.Strong : _look.Face, size, ink, dpi, w - 4.0);
-		}
-		if (!IsEnabled)
-		{
-			dc.PushOpacity(0.36);
-		}
-		_drawn.Draw(dc, Math.Round((w - _drawn.Width) / 2.0), Math.Round((h - _drawn.Height) / 2.0) - (_part is CalcPart.Sign or CalcPart.Equal && !_sign ? 1.0 : 0.0));
-		if (!IsEnabled)
-		{
-			dc.Pop();
-		}
-	}
-}
-
-// The large number: as large as it fits, and words when there is none.
-internal sealed class CalcFigure : FrameworkElement
-{
-	private readonly FilesLook _look;
-
-	private string _text = "0";
-
-	private bool _words, _done = true;
-
-	internal CalcFigure(FilesLook look)
-	{
-		_look = look;
-		SnapsToDevicePixels = true;
-	}
-
-	internal string Text => _text;
-
-	internal bool Words => _words;
-
-	internal double QaSize { get; private set; }
-
-	internal void Show(string text, bool words, bool done)
-	{
-		if ((text, words, done) != (_text, _words, _done))
-		{
-			(_text, _words, _done) = (text, words, done);
-			AutomationProperties.SetName(this, text);
-			InvalidateVisual();
-		}
-	}
-
-	protected override Size MeasureOverride(Size available) => new Size(0.0, 56.0);
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double w = ActualWidth, h = ActualHeight, dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-		dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, h));
-		if (w < 10.0)
+		if (w < 4.0 || h < 4.0)
 		{
 			return;
 		}
-		Typeface face = new Typeface(new FontFamily(_look.Mac ? "Segoe UI Light" : "Segoe UI Semibold"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-		double size = _words ? 18.0 : _look.Mac ? 48.0 : 40.0;
-		Brush ink = _words ? _look.Ink2 : _look.Ink;
-		OneLine line = new OneLine(_text, _words ? _look.Face : face, size, ink, dpi);
-		while (line.Width > w && size > 11.0)
+		bool strong = Strong, on = IsEnabled;
+		_seen = _lit?.Value ?? 0.0;
+		dc.DrawRectangle(Brushes.Transparent, null, new Rect(0.0, 0.0, w, h));
+		if (!on)
 		{
-			size = Math.Max(11.0, Math.Min(size - 1.0, Math.Floor(size * w / line.Width)));
-			line = new OneLine(_text, _words || size < 18.0 ? _look.Face : face, size, ink, dpi);
+			dc.PushOpacity(_part == CalcPart.Quiet ? 0.36 : 0.42);
 		}
-		if (line.Width > w)
+		_paint.Key(dc, _part, strong, w, h, on && IsMouseOver ? 1.0 : 0.0, on ? _lit?.Value ?? 0.0 : 0.0);
+		Brush ink = strong ? _paint.OnAccent : _part == CalcPart.Quiet ? _paint.L.Ink2 : _paint.L.Ink;
+		if (_mark != CalcMark.None)
 		{
-			line = new OneLine(_text, _look.Face, size, ink, dpi, w);
+			Mark(dc, w, h, dpi, ink);
 		}
-		QaSize = size;
-		if (!_done && !_words)
+		else
 		{
-			dc.PushOpacity(0.72);   // (still being typed)
+			if (_drawn == null || _drawnW != w || _drawnH != h)
+			{
+				_drawn = CalcPaint.Fit(_word, _sign ? _paint.L.Signs : _part == CalcPart.Digit ? _paint.Digit : _paint.Word, WordSize(h), ink, dpi, w - (_paint.Mac ? Math.Min(12.0, w * 0.22) : 6.0));
+				(_drawnW, _drawnH) = (w, h);
+			}
+			_drawn.Draw(dc, Math.Round((w - _drawn.Width) / 2.0 * dpi) / dpi, Math.Round((h - _drawn.Height) / 2.0 * dpi) / dpi);
 		}
-		line.Draw(dc, Math.Max(0.0, Math.Round(w - line.Width)), Math.Round((h - line.Height) / 2.0));
-		if (!_done && !_words)
+		if (!on)
 		{
 			dc.Pop();
 		}
 	}
+
+	private void Mark(DrawingContext dc, double w, double h, double dpi, Brush ink)
+	{
+		bool mac = _paint.Mac, soft = mac || _paint.Kind == StyleKind.Windows11;
+		double size = Math.Min(h, w * 1.1), arm = Math.Round(size * (mac ? 0.135 : 0.115) * dpi) / dpi, thick = Math.Max(mac ? 1.6 : 1.3, size * (mac ? 0.036 : 0.024));
+		thick = thick > 1.75 ? Math.Round(thick * dpi) / dpi : thick;
+		double x = w / 2.0, y = h / 2.0, r = soft ? thick / 2.0 : 0.0;
+		// (the middle on a pixel or between two, so that the lines are sharp)
+		double odd = Math.Round(thick * dpi) % 2.0 == 1.0 ? 0.5 / dpi : 0.0;
+		(x, y) = (Math.Floor(x * dpi) / dpi + odd, Math.Floor(y * dpi) / dpi + odd);
+		void Across(double at, double half) => dc.DrawRoundedRectangle(ink, null, new Rect(x - half, at - thick / 2.0, 2.0 * half, thick), r, r);
+		void Upright(double half) => dc.DrawRoundedRectangle(ink, null, new Rect(x - thick / 2.0, y - half, thick, 2.0 * half), r, r);
+		switch (_mark)
+		{
+		case CalcMark.Plus:
+			Across(y, arm);
+			dc.DrawRoundedRectangle(ink, null, new Rect(x - thick / 2.0, y - arm, thick, arm - thick / 2.0), r, r);
+			dc.DrawRoundedRectangle(ink, null, new Rect(x - thick / 2.0, y + thick / 2.0, thick, arm - thick / 2.0), r, r);
+			dc.DrawRectangle(ink, null, new Rect(x - thick / 2.0, y - thick, thick, 2.0 * thick));
+			break;
+		case CalcMark.Minus:
+			Across(y, arm);
+			break;
+		case CalcMark.Times:
+			dc.PushTransform(new RotateTransform(45.0, x, y));
+			Across(y, arm * 1.08);
+			Upright(arm * 1.08);
+			dc.Pop();
+			break;
+		case CalcMark.Over:
+			double dot = Math.Max(1.1, thick * 0.78), off = Math.Round(arm * 0.78 * dpi) / dpi;
+			Across(y, arm);
+			if (soft)
+			{
+				dc.DrawEllipse(ink, null, new Point(x, y - off), dot, dot);
+				dc.DrawEllipse(ink, null, new Point(x, y + off), dot, dot);
+			}
+			else
+			{
+				dc.DrawRectangle(ink, null, new Rect(x - dot, y - off - dot, 2.0 * dot, 2.0 * dot));
+				dc.DrawRectangle(ink, null, new Rect(x - dot, y + off - dot, 2.0 * dot, 2.0 * dot));
+			}
+			break;
+		default:
+			double apart = Math.Round(Math.Max(thick * 1.35, arm * 0.44) * dpi) / dpi;
+			Across(y - apart, arm);
+			Across(y + apart, arm);
+			break;
+		}
+	}
 }
 
-// One line of the history: what was typed, and what came out.
-internal sealed class CalcLine : Button
+// Keys in rows, all of one size, with the same gap between them in both directions.
+internal sealed class CalcPad : Panel
 {
-	private readonly FilesLook _look;
+	internal readonly int Columns;
 
-	private readonly string _typed, _result;
+	private double _w = 40.0, _h = 40.0, _gap = 4.0;
 
-	private OneLine? _a, _b;
-
-	private double _made;
-
-	internal CalcLine(FilesLook look, string typed, string result, Action act)
+	internal CalcPad(int columns, params CalcKey[] keys)
 	{
-		(_look, _typed, _result) = (look, typed, result);
-		OverridesDefaultStyle = true;
-		Style = null;
-		Focusable = false;
-		Height = 50.0;
-		AutomationProperties.SetName(this, typed + " = " + result);
-		ToolTip = typed + " =\n" + result;
-		ToolTipService.SetInitialShowDelay(this, 900);
-		Click += delegate { act(); };
-	}
-
-	protected override Size MeasureOverride(Size available) => new Size(0.0, 50.0);
-
-	protected override Size ArrangeOverride(Size size) => size;
-
-	protected override void OnMouseEnter(MouseEventArgs e)
-	{
-		base.OnMouseEnter(e);
-		InvalidateVisual();
-	}
-
-	protected override void OnMouseLeave(MouseEventArgs e)
-	{
-		base.OnMouseLeave(e);
-		InvalidateVisual();
-	}
-
-	protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
-	{
-		base.OnIsPressedChanged(e);
-		InvalidateVisual();
-	}
-
-	protected override void OnRender(DrawingContext dc)
-	{
-		double w = ActualWidth, r = _look.Kind switch { StyleKind.Mac => 8.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 3.0, _ => 0.0 }, dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-		Rect all = new Rect(0.0, 1.0, w, 48.0);
-		dc.DrawRoundedRectangle(IsPressed ? _look.SidePicked : IsMouseOver ? _look.SideHover : Brushes.Transparent, null, all, r, r);
-		if (_a == null || _made != w)
+		Columns = columns;
+		foreach (CalcKey k in keys)
 		{
-			_a = new OneLine(_typed, _look.Face, 12.0, _look.Ink2, dpi, w - 20.0);
-			_b = new OneLine(_result, _look.Strong, 15.0, _look.Ink, dpi, w - 20.0);
-			_made = w;
+			Children.Add(k);
 		}
-		_a.Draw(dc, Math.Round(w - 10.0 - _a.Width), 7.0);
-		_b!.Draw(dc, Math.Round(w - 10.0 - _b.Width), 23.0);
+	}
+
+	internal void Cells(double w, double h, double gap)
+	{
+		if ((w, h, gap) != (_w, _h, _gap))
+		{
+			(_w, _h, _gap) = (w, h, gap);
+			InvalidateMeasure();
+			InvalidateArrange();
+		}
+	}
+
+	internal int Rows => (Children.Count + Columns - 1) / Columns;
+
+	protected override Size MeasureOverride(Size room)
+	{
+		Size one = new Size(_w, _h);
+		foreach (UIElement k in Children)
+		{
+			k.Measure(one);
+		}
+		return new Size(Columns * (_w + _gap) - _gap, Rows * (_h + _gap) - _gap);
+	}
+
+	protected override Size ArrangeOverride(Size size)
+	{
+		for (int i = 0; i < Children.Count; i++)
+		{
+			Children[i].Arrange(new Rect(i % Columns * (_w + _gap), i / Columns * (_h + _gap), _w, _h));
+		}
+		return size;
 	}
 }

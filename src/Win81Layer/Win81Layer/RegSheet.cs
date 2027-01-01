@@ -44,6 +44,8 @@ internal sealed class RegSheet : Grid
 
 	internal Func<ContextMenu?>? Menu;
 
+	internal Func<int, int, string?>? Hint;   // what there is to say about a row and a column of it when the mouse rests there
+
 	private readonly FilesLook _look;
 
 	private readonly bool _side, _heads;
@@ -72,6 +74,23 @@ internal sealed class RegSheet : Grid
 
 	private readonly Brush _good, _came, _went;
 
+	private Brush? _linkInk;
+
+	// A word that can be pressed has the colour of the theme, as strong as it has to be to be read.
+	private Brush LinkInk
+	{
+		get
+		{
+			if (_linkInk == null)
+			{
+				SolidColorBrush b = new SolidColorBrush(HubPalette.UntilContrast((_look.Accent as SolidColorBrush)?.Color ?? Colors.Gray, _look.Dark ? Color.FromRgb(0x2A, 0x2A, 0x2A) : Color.FromRgb(0xEC, 0xEC, 0xEC), 5.5, darker: !_look.Dark));
+				b.Freeze();
+				_linkInk = b;
+			}
+			return _linkInk;
+		}
+	}
+
 	internal RegSheet(FilesLook look, SheetSource source, IEnumerable<SheetColumn> columns, string name, bool heads = true, bool side = false)
 	{
 		(_look, Source, Columns, _name, _heads, _side) = (look, source, columns.ToList(), name, heads, side);
@@ -87,6 +106,7 @@ internal sealed class RegSheet : Grid
 		_hover = new Border { Height = RowH - 1.0, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Background = side ? look.SideHover : look.Row, BorderBrush = look.RowEdge?.Brush, BorderThickness = new Thickness(look.RowEdge != null ? 1.0 : 0.0), CornerRadius = new CornerRadius(Round), IsHitTestVisible = false, Visibility = Visibility.Hidden, RenderTransform = new TranslateTransform() };
 		_down = Sheet.Bar(true);
 		_down.SmallChange = RowH;
+		_down.Resources[SystemParameters.VerticalScrollBarButtonHeightKey] = 56.0;   // (the thumb is never shorter than half of it: in a long list it would be a dot)
 		SetRow(_body, 1);
 		SetRow(_hover, 1);
 		SetRow(_down, 1);
@@ -286,6 +306,7 @@ internal sealed class RegSheet : Grid
 		if (_slide.Value > most || !Frames.Moves)
 		{
 			_slide.Jump(_slide.Target);
+			_body.InvalidateVisual();   // (when the list has just grown it was drawn with the old place already)
 		}
 		(_down.Maximum, _down.ViewportSize, _down.LargeChange, _down.Value) = (most, h, Math.Max(RowH, h - RowH), _slide.Value);
 		_down.Visibility = most > 0.0 ? Visibility.Visible : Visibility.Collapsed;
@@ -478,7 +499,7 @@ internal sealed class RegSheet : Grid
 					if (text.Length > 0 && room > 6.0)
 					{
 						SheetTone tone = src.Tone(i, col.Kind);
-						Brush b = white ? tone == SheetTone.Quiet ? quiet : ink : col.Group == Link ? look.Sign : tone switch { SheetTone.Quiet => quiet, SheetTone.Bad => look.Pal.Error, SheetTone.Good => _s._good, _ => ink };
+						Brush b = white ? tone == SheetTone.Quiet ? quiet : ink : col.Group == Link ? _s.LinkInk : tone switch { SheetTone.Quiet => quiet, SheetTone.Bad => look.Pal.Error, SheetTone.Good => _s._good, _ => ink };
 						text = col.Group == Ways ? _s.Fitting(text, room) : text;
 						OneLine l = _s.Line(text, room, (col.Group == Link ? 16 : (int)tone) + (on ? white ? 8 : 4 : 0), b, _s._side || c == 0 ? 13.0 : 12.5);
 						l.Draw(dc, Math.Round(col.Right ? from + room - Math.Min(room, l.Width) : from), Math.Round(y + (RowH - l.Height) / 2.0));
@@ -737,9 +758,12 @@ internal sealed class RegSheet : Grid
 				{
 					string text = _s.Source.Text(row, _s.Columns[c].Kind);
 					double room = Math.Min(wide, ActualWidth - (_s.Long ? BarRoom : _s.In) - x) - 2.0 * Pad - (c == 0 ? Inward(_s.Source.Depth(row)) + (_s.Tree ? Arrow : 0.0) + (_s.Source.Icons ? Pic : 0.0) : 0.0);
-					if (text.Length > 0 && new OneLine(text.Length > 600 ? text.Substring(0, 600) : text, _s._look.Face, 13.0, _s._look.Ink, _s._dpi).Width > room)
+					bool cut = text.Length > 0 && new OneLine(text.Length > 600 ? text.Substring(0, 600) : text, _s._look.Face, 13.0, _s._look.Ink, _s._dpi).Width > room;
+					string? hint = _s.Hint?.Invoke(row, _s.Columns[c].Kind);
+					if (cut || hint != null)
 					{
-						ToolTip = new TextBlock { Text = text.Length > 1200 ? text.Substring(0, 1200) + "…" : text, TextWrapping = TextWrapping.Wrap, MaxWidth = 560.0 };
+						text = cut ? text.Length > 1200 ? text.Substring(0, 1200) + "…" : text : "";
+						ToolTip = new TextBlock { Text = hint == null ? text : cut ? text + "\n" + hint : hint, TextWrapping = TextWrapping.Wrap, MaxWidth = 560.0 };
 						return;
 					}
 				}

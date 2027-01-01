@@ -13,56 +13,40 @@ using System.Windows.Media;
 
 namespace Win81Layer;
 
-// The calculator: what is typed stands in a small line, its result live below it.
-internal sealed class CalcWindow : SmallApp
+// The calculator: what is typed stands in a small line, its result live below it. This part: the window, its modes and sizes, typing
+// and the result. What it is made of is in CalcWindow.Parts.cs, the programmer's side in CalcWindow.Words.cs, the units in
+// CalcWindow.Units.cs, the history in CalcWindow.Past.cs.
+internal sealed partial class CalcWindow : SmallApp
 {
-	private sealed record Entry(string Typed, string Result);
-
 	private readonly CalcReader _reader = new CalcReader();
 
 	private static readonly Dictionary<string, CalcNumber> Written = new Dictionary<string, CalcNumber>();
 
 	private static CalcNumber? _memory;
 
-	private readonly List<Entry> _past = new List<Entry>();
+	private TextBox _box = null!;      // the one that is typed in
 
-	private TextBox _box = null!;
+	private CalcFigure? _figure;       // (the converter has none)
 
-	private CalcFigure _figure = null!;
-
-	private StackPanel _list = null!;
-
-	private TextBlock _nothing = null!;
-
-	private FilesButton _clears = null!;
-
-	private FrameworkElement _history = null!;
-
-	private FrameworkElement _science = null!;
-
-	private readonly Dictionary<string, CalcKey> _keys = new Dictionary<string, CalcKey>();
-
-	private readonly List<CalcKey> _needMemory = new List<CalcKey>();
-
-	private CalcNumber? _now;      // the result that is shown
+	private CalcNumber? _now;          // the result that is shown
 
 	private bool _done, _second, _own;
 
 	private int _recall = -1;
 
-	private CalcWindow(StyleKind? kind = null, bool? glass = null, long began = 0) : base("calc", "Calculator", "calc.exe", 320.0, 480.0, 200.0, 200.0, canEnlarge: false, kind: kind, glass: glass, began: began)
+	private CalcMode _mode;
+
+	private CalcWindow(StyleKind? kind = null, bool? glass = null, long began = 0) : base("calc", "Calculator", "calc.exe", 320.0, 480.0, 200.0, 200.0, canEnlarge: true, kind: kind, glass: glass, began: began)
 	{
+		_full = new PhotosFull(this);
 		_reader.Degrees = Kept("angle") != "rad";
 		_reader.Known = word => word.Length > 14 && Written.TryGetValue(word, out CalcNumber n) ? n : null;
-		foreach (string line in (Kept("history") ?? "").Split('\u001E', StringSplitOptions.RemoveEmptyEntries))
-		{
-			string[] parts = line.Split('\u001F');
-			if (parts.Length == 2)
-			{
-				_past.Add(new Entry(parts[0], parts[1]));
-			}
-		}
+		_mode = Kept("mode") switch { "basic" => CalcMode.Basic, "science" => CalcMode.Science, "programmer" => CalcMode.Programmer, "convert" => CalcMode.Convert, _ => Kept("science") == "1" ? CalcMode.Science : CalcMode.Basic };
+		ReadPast();
+		ReadWord();
 		Dress();
+		Fits();
+		Topmost = OnTop;
 	}
 
 	internal static void Open()
@@ -96,251 +80,227 @@ internal sealed class CalcWindow : SmallApp
 
 	private static string Point => CalcNumber.Point(Culture);
 
-	// ----- how it is made
-
-	private double Wide => Kind == StyleKind.Mac ? 64.0 : 72.0;
-
-	private double High => Kind switch { StyleKind.Mac => 64.0, StyleKind.Windows11 => 50.0, _ => 46.0 };
-
-	private double Gap => Kind switch { StyleKind.Mac => 10.0, StyleKind.Windows7 => 5.0, _ => 4.0 };
-
-	private double Edge => Kind switch { StyleKind.Mac => 14.0, StyleKind.Windows11 => 8.0, _ => 10.0 };
-
-	private const double Past = 236.0;
-
-	private bool Scientific => Kept("science") == "1";
-
 	private bool Remembers => Kept("past") == "1";
 
-	protected override void Fill()
+	private bool OnTop => Kept("top") == "1";
+
+	// ----- size: one for each mode, and the history beside it has its own width
+
+	private Size _given;   // what the window was given last; another size is one the user chose
+
+	private double Beside => Remembers ? CalcPlan.PastWide : 0.0;
+
+	private static string NameOf(CalcMode m) => m switch { CalcMode.Science => "science", CalcMode.Programmer => "programmer", CalcMode.Convert => "convert", _ => "basic" };
+
+	private void KeepSize()
 	{
-		string had = _box?.Text ?? "";
-		_keys.Clear();
-		_needMemory.Clear();
-		FilesButton fx = Act(0, Mac || Kind == StyleKind.Windows11 ? "fx" : "Scientific", "Scientific keys (Alt+2)", () => Science(!Scientific), on: () => Scientific);
-		FilesButton past = Act(0xE81C, "", "History (Ctrl+H)", () => ShowPast(!Remembers), on: () => Remembers);
-		if (Mac || Kind == StyleKind.Windows11)
+		if (!IsVisible || _full.On || ActualWidth <= 0.0)
 		{
-			Tools.Children.Add(Group(fx, past));
+			return;
 		}
-		else
+		// (enlarged: the size it goes back to)
+		Size now = WindowState == WindowState.Normal ? new Size(ActualWidth, ActualHeight) : RestoreBounds is { IsEmpty: false } r ? r.Size : _given;
+		if (Math.Abs(now.Width - _given.Width) > 1.5 || Math.Abs(now.Height - _given.Height) > 1.5)
 		{
-			Lead.Children.Add(Act(0, "Basic", "Basic keys (Alt+1)", () => Science(false), on: () => !Scientific));
-			Lead.Children.Add(fx);
-			Tools.Children.Add(past);
+			Keep("size." + NameOf(_mode), (now.Width - Beside).ToString("0", CultureInfo.InvariantCulture) + "x" + now.Height.ToString("0", CultureInfo.InvariantCulture));
 		}
-
-		// what is typed
-		_box = new TextBox
-		{
-			Text = had,
-			Background = Brushes.Transparent,
-			BorderThickness = default,
-			Foreground = L.Ink2,
-			CaretBrush = L.Ink,
-			SelectionBrush = L.Accent,
-			FontSize = 16.0,
-			MinHeight = 0.0,
-			Padding = default,
-			TextAlignment = TextAlignment.Right,
-			VerticalContentAlignment = VerticalAlignment.Center,
-			Height = 28.0,
-			ContextMenu = null,
-			MaxLength = 2000,
-			IsUndoEnabled = true
-		};
-		AutomationProperties.SetName(_box, "What to work out");
-		_box.PreviewTextInput += delegate(object _, TextCompositionEventArgs e)
-		{
-			e.Handled = true;
-			foreach (char c in e.Text)
-			{
-				Typed(c);
-			}
-		};
-		_box.TextChanged += delegate { Changed(); };
-		_box.ContextMenuOpening += delegate(object _, ContextMenuEventArgs e) { e.Handled = true; };
-		DataObject.AddPastingHandler(_box, delegate(object _, DataObjectPastingEventArgs e)
-		{
-			e.CancelCommand();
-			Paste(e.SourceDataObject.GetData(DataFormats.UnicodeText) as string);
-		});
-		_figure = new CalcFigure(L);
-		StackPanel display = new StackPanel { Margin = new Thickness(Edge + 2.0, Kind is StyleKind.Mac ? 2.0 : 8.0, Edge + 4.0, 4.0), Background = Brushes.Transparent, Children = { _box, _figure } };
-		display.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs e)
-		{
-			e.Handled = true;
-			DisplayMenu().IsOpen = true;
-		};
-		display.MouseLeftButtonUp += delegate { BackToWork(); };
-
-		// the keys
-		FrameworkElement basic = Keys(4, 5, new[]
-		{
-			Key(CalcPart.Act, "AC", "Clear (Esc)", Clear), Key(CalcPart.Act, "( )", "Brackets", Brackets), Write(CalcPart.Act, "%", "Percent"), Write(CalcPart.Sign, "\u00F7", "Divided by"),
-			Write(CalcPart.Digit, "7"), Write(CalcPart.Digit, "8"), Write(CalcPart.Digit, "9"), Write(CalcPart.Sign, "\u00D7", "Times"),
-			Write(CalcPart.Digit, "4"), Write(CalcPart.Digit, "5"), Write(CalcPart.Digit, "6"), Write(CalcPart.Sign, "\u2212", "Minus"),
-			Write(CalcPart.Digit, "1"), Write(CalcPart.Digit, "2"), Write(CalcPart.Digit, "3"), Write(CalcPart.Sign, "+", "Plus"),
-			Write(CalcPart.Digit, "0"), Write(CalcPart.Digit, Point, "Decimal sign"), Key(CalcPart.Digit, "\uE750", "Delete the last one (Backspace)", Back, sign: true), Key(CalcPart.Equal, "=", "Result (Enter)", () => Equal())
-		});
-		_science = Keys(4, 5, new[]
-		{
-			Key(CalcPart.Science, "2nd", "The other functions of these keys", Second), Key(CalcPart.Science, _reader.Degrees ? "Deg" : "Rad", "Degrees or radians", Angle), Write(CalcPart.Science, "\u03C0", "Pi"), Write(CalcPart.Science, "e", "Euler's number"),
-			Function("sin", "sin"), Function("cos", "cos"), Function("tan", "tan"), Write(CalcPart.Science, "x!", "Factorial", "!"),
-			Function("ln", "ln"), Function("log", "log"), Function("log\u2082", "log\u2082"), Write(CalcPart.Science, "Ans", "The last answer", "ans"),
-			Write(CalcPart.Science, "x\u00B2", "Squared", "\u00B2"), Write(CalcPart.Science, "x\u02B8", "To the power of", "^"), Write(CalcPart.Science, "\u221A", "Square root"), Write(CalcPart.Science, "\u221B", "Cube root"),
-			Write(CalcPart.Science, "1/x", "One divided by it", "\u207B\u00B9"), Write(CalcPart.Science, "10\u02E3", "Ten to the power of", "10^"), Write(CalcPart.Science, "e\u02E3", "e to the power of", "e^"), Write(CalcPart.Science, "mod", "Rest of a division", " mod ")
-		});
-		_science.Margin = new Thickness(0.0, 0.0, Gap, 0.0);
-		List<CalcKey> memory = new List<CalcKey>();
-		foreach ((string word, string name, Action act) in new (string, string, Action)[] { ("MC", "Clear the memory (Ctrl+L)", () => Memory(null)), ("MR", "Put the memory in (Ctrl+R)", Recall), ("M+", "Add to the memory (Ctrl+P)", () => Memory(1)), ("M\u2212", "Take from the memory (Ctrl+Q)", () => Memory(-1)) })
-		{
-			CalcKey k = Key(CalcPart.Quiet, word, name, act);
-			k.Height = 28.0;
-			memory.Add(k);
-			if (word is "MC" or "MR")
-			{
-				_needMemory.Add(k);
-			}
-		}
-		StackPanel keys = Row(_science, basic);
-		keys.HorizontalAlignment = HorizontalAlignment.Left;
-		FrameworkElement words = Keys(4, 1, memory.ToArray(), 28.0);   // (each above a column of the digits)
-		words.HorizontalAlignment = HorizontalAlignment.Right;
-		words.Margin = new Thickness(Edge, 0.0, Edge, Mac ? 6.0 : 4.0);
-		StackPanel left = new StackPanel { Children = { display, words, keys } };
-		keys.Margin = new Thickness(Edge, 0.0, Edge, Edge);
-		left.HorizontalAlignment = HorizontalAlignment.Stretch;
-
-		Host.ColumnDefinitions.Add(new ColumnDefinition());
-		Host.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Host.Children.Add(left);
-		_history = MakePast();
-		Grid.SetColumn(_history, 1);
-		Host.Children.Add(_history);
-
-		_second = false;
-		Fits();
-		Fewer();
-		ListPast();
-		Changed();
 	}
 
-	private CalcKey Key(CalcPart part, string word, string name, Action act, bool sign = false)
-	{
-		CalcKey k = new CalcKey(L, part, word, name, delegate
-		{
-			act();
-			BackToWork();
-		}, sign) { Width = Wide, Height = High };
-		_keys[word] = k;
-		return k;
-	}
-
-	private CalcKey Write(CalcPart part, string word, string? name = null, string? gives = null)
-	{
-		CalcKey k = null!;
-		k = Key(part, word, name ?? word, () => Insert(k.Gives));
-		k.Gives = gives ?? word;
-		return k;
-	}
-
-	private CalcKey Function(string word, string name) => Write(CalcPart.Science, word, name, name + "(");
-
-	private FrameworkElement Keys(int columns, int rows, CalcKey[] keys, double high = 0.0)
-	{
-		high = high > 0.0 ? high : High;
-		Grid g = new Grid();
-		for (int i = 0; i < columns; i++)
-		{
-			g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Wide + (i < columns - 1 ? Gap : 0.0)) });
-		}
-		for (int i = 0; i < rows; i++)
-		{
-			g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(high + (i < rows - 1 ? Gap : 0.0)) });
-		}
-		for (int i = 0; i < keys.Length; i++)
-		{
-			(keys[i].HorizontalAlignment, keys[i].VerticalAlignment) = (HorizontalAlignment.Left, VerticalAlignment.Top);
-			Grid.SetColumn(keys[i], i % columns);
-			Grid.SetRow(keys[i], i / columns);
-			g.Children.Add(keys[i]);
-		}
-		return g;
-	}
-
-	private FrameworkElement MakePast()
-	{
-		_list = new StackPanel { Margin = new Thickness(0.0, 0.0, 2.0, 0.0) };
-		ScrollViewer scroll = new ScrollViewer { Content = _list, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, OverridesDefaultStyle = true, Template = NotesEditor.View };
-		_nothing = Text("What you work out is kept here.", 12.0, L.Ink2);
-		(_nothing.TextWrapping, _nothing.TextAlignment, _nothing.Margin, _nothing.VerticalAlignment, _nothing.HorizontalAlignment) = (TextWrapping.Wrap, TextAlignment.Center, new Thickness(16.0), VerticalAlignment.Center, HorizontalAlignment.Center);
-		TextBlock head = Text("History", 13.0, L.Ink, strong: true);
-		head.Margin = new Thickness(10.0, 0.0, 0.0, 0.0);
-		_clears = Act(0xE74D, "", "Clear the history", ClearPast);
-		_clears.SignSize = 14.0;
-		DockPanel top = new DockPanel { Height = 34.0, LastChildFill = true };
-		DockPanel.SetDock(_clears, Dock.Right);
-		top.Children.Add(_clears);
-		top.Children.Add(head);
-		Grid all = new Grid { Margin = new Thickness(6.0, 4.0, 6.0, 6.0) };
-		all.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-		all.RowDefinitions.Add(new RowDefinition());
-		all.Children.Add(top);
-		Grid.SetRow(scroll, 1);
-		Grid.SetRow(_nothing, 1);
-		all.Children.Add(scroll);
-		all.Children.Add(_nothing);
-		Border pane = Mac ? Pane(all, new Thickness(0.0, 0.0, Edge, Edge)) : new Border { Child = all, BorderBrush = L.Line, BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0), Background = Kind == StyleKind.Windows11 ? L.Bar : Brushes.Transparent };
-		pane.Width = Mac ? Past - Edge : Past;
-		return pane;
-	}
-
-	// The window is as large as what it shows.
 	private void Fits()
 	{
-		double keys = 4.0 * Wide + 3.0 * Gap;
-		_science.Visibility = Scientific ? Visibility.Visible : Visibility.Collapsed;
-		_history.Visibility = Remembers ? Visibility.Visible : Visibility.Collapsed;
-		double bars = Kind switch { StyleKind.Mac => 52.0, StyleKind.Windows11 => 48.0, StyleKind.Windows81 => 66.0, _ => 64.0 };
-		double wide = 2.0 * Edge + keys + (Scientific ? keys + Gap : 0.0) + (Remembers ? Past : 0.0), high = bars + (Mac ? 2.0 : 8.0) + 28.0 + 56.0 + 4.0 + 28.0 + (Mac ? 6.0 : 4.0) + 5.0 * High + 4.0 * Gap + Edge;
-		MinWidth = MinHeight = 0.0;
-		(Width, Height) = (wide, high);
-		if (IsVisible && !AppsKept.Qa && PresentationSource.FromVisual(this) is { CompositionTarget: { } target })
+		Size least = CalcPlan.Least(_mode), size = CalcPlan.Usual(Kind, _mode);
+		string[] kept = (Kept("size." + NameOf(_mode)) ?? "").Split('x');
+		if (kept.Length == 2 && double.TryParse(kept[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double a) && double.TryParse(kept[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double b))
 		{
-			// not over the edge of the screen it is on
+			size = new Size(Math.Clamp(a, least.Width, 4000.0), Math.Clamp(b, least.Height, 4000.0));
+		}
+		if (_full.On)
+		{
+			return;   // (when it ends)
+		}
+		MinWidth = MinHeight = 0.0;
+		_given = new Size(size.Width + Beside, size.Height);
+		if (IsVisible && !AppsKept.Qa && WindowState == WindowState.Normal && PresentationSource.FromVisual(this) is { CompositionTarget: { } target })
+		{
+			// not over the edges of the screen it is on
 			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
-			double k = target.TransformToDevice.M11, most = s.Right / k - 8.0;
-			if (Left + wide > most)
+			double k = target.TransformToDevice.M11;
+			_given = new Size(Math.Min(_given.Width, s.Width / k - 16.0), Math.Min(_given.Height, s.Height / k - 16.0));
+			(double right, double foot) = (s.Right / k - 8.0, s.Bottom / k - 8.0);
+			if (Left + _given.Width > right)
 			{
-				Left = Math.Max(s.Left / k, most - wide);
+				Left = Math.Max(s.Left / k, right - _given.Width);
+			}
+			if (Top + _given.Height > foot)
+			{
+				Top = Math.Max(s.Top / k, foot - _given.Height);
 			}
 		}
+		(Width, Height) = (_given.Width, _given.Height);
+		(MinWidth, MinHeight) = (Math.Min(least.Width + Beside, _given.Width), Math.Min(least.Height, _given.Height));
 	}
 
-	private void Science(bool on)
+	// ----- the modes
+
+	private (string Text, bool Done) _calcWas = ("", false), _wordWas = ("", false);
+
+	private void Go(CalcMode to)
 	{
-		Keep("science", on ? "1" : null);
+		if (to == _mode)
+		{
+			BackToWork();
+			return;
+		}
+		KeepSize();
+		EndPick();
+		int way = to > _mode ? 1 : -1;
+		bool words = _mode == CalcMode.Programmer;
+		if (words)
+		{
+			_wordWas = (_box.Text, _done);
+			if (to != CalcMode.Convert && _box.Text.Length > 0 && _value is { } v)
+			{
+				_calcWas = (Plain(CalcNumber.Of(v)), false);   // (the number goes along into the other mode)
+			}
+		}
+		else if (_mode != CalcMode.Convert)
+		{
+			_calcWas = (_box.Text, _done);
+			if (to == CalcMode.Programmer && _box.Text.Length > 0 && _now is { Whole: true } n && n.Up >= Word.Least && n.Up <= Word.Most)
+			{
+				_wordWas = (Word.Text(n.Up, _base), false);
+			}
+		}
+		_mode = to;
+		Keep("mode", NameOf(to));
+		Keep("science", null);
+		Parts();
 		Fits();
-		Marks();
+		_switch.On = (int)to;
+		_desk.Again();
+		Come(way);
 		BackToWork();
 	}
 
 	private void ShowPast(bool on)
 	{
+		KeepSize();
 		Keep("past", on ? "1" : null);
+		PutPast();
 		Fits();
-		ListPast();
 		Marks();
+		_desk.Again();
 		BackToWork();
 	}
 
-	protected override void BackToWork() => _box.Focus();
+	private void StayOnTop(bool on)
+	{
+		Keep("top", on ? "1" : null);
+		Topmost = on || _full.On;
+	}
+
+	protected override void BackToWork()
+	{
+		if (_pick != null)
+		{
+			_pick.Box.Focus();
+		}
+		else
+		{
+			_box.Focus();
+		}
+	}
+
+	// ----- full screen: the whole screen with the bars of the shell on it
+
+	private readonly PhotosFull _full;
+
+	private (CalcMode Mode, bool Past) _fullFrom;
+
+	internal void Full()
+	{
+		EndPick();
+		if (_full.On)
+		{
+			_full.End();
+			Topmost = OnTop;
+			PutBar();
+			if (_fullFrom != (_mode, Remembers))
+			{
+				Fits();
+			}
+			else
+			{
+				(MinWidth, MinHeight) = (Math.Min(CalcPlan.Least(_mode).Width + Beside, _given.Width), Math.Min(CalcPlan.Least(_mode).Height, _given.Height));
+			}
+		}
+		else
+		{
+			KeepSize();
+			_fullFrom = (_mode, Remembers);
+			MinWidth = MinHeight = 0.0;
+			_full.Begin(null, Host);
+			if (!_full.On)
+			{
+				return;
+			}
+			Ground();
+			PutBar();
+		}
+		_desk.Again();
+		BackToWork();
+	}
+
+	// Behind it lies the window's own page and not black: glass where the window has glass.
+	private void Ground()
+	{
+		if (_full.On && Content is Grid { Children: { Count: > 0 } all } && all[0] is Border { Child: null } cover)
+		{
+			cover.Background = Kind == StyleKind.Windows11 ? L.Bar : L.Page;
+		}
+	}
+
+	protected override void OnContentChanged(object oldContent, object newContent)
+	{
+		base.OnContentChanged(oldContent, newContent);
+		if (newContent is Grid && _full is { On: true })
+		{
+			_full.Cover(null, Host);   // (another style was chosen while it fills the screen)
+			Ground();
+		}
+	}
+
+	// Another scaling (the window came to another screen): all lines are drawn for it anew.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, (Action)delegate
+		{
+			if (!IsOver)
+			{
+				Dress();
+			}
+		});
+	}
 
 	// ----- typing
 
+	// The letter on the same key of a Greek keyboard: FF and sin are typed without changing the language.
+	private static char Latin(char c)
+	{
+		const string greek = "\u03B1\u03B2\u03C8\u03B4\u03B5\u03C6\u03B3\u03B7\u03B9\u03BE\u03BA\u03BB\u03BC\u03BD\u03BF\u03C1\u03C3\u03C4\u03B8\u03C9\u03C2\u03C7\u03C5\u03B6", latin = "abcdefghijklmnorstuvwxyz";
+		int at = greek.IndexOf(char.ToLowerInvariant(c));
+		return at < 0 ? c : latin[at];
+	}
+
 	private void Typed(char c)
 	{
+		c = Latin(c);
+		if (_mode == CalcMode.Programmer)
+		{
+			TypedWord(c);
+			return;
+		}
 		switch (c)
 		{
 		case '=' or '\r' or '\n':
@@ -364,7 +324,12 @@ internal sealed class CalcWindow : SmallApp
 			return;
 		}
 		Insert(c.ToString());
-		if (_keys.TryGetValue(c == '^' ? "x\u02B8" : c == '!' ? "x!" : c is '(' or ')' ? "( )" : c.ToString(), out CalcKey? k))
+		Flash(c == '^' ? "x\u02B8" : c == '!' ? "x!" : c is '(' or ')' ? "( )" : c.ToString());
+	}
+
+	private void Flash(string key)
+	{
+		if (_keys.TryGetValue(key, out CalcKey? k))
 		{
 			k.Flash();
 		}
@@ -375,13 +340,29 @@ internal sealed class CalcWindow : SmallApp
 	private void Insert(string s, bool number = false)
 	{
 		_recall = -1;
+		// (as one change: the field waits for the screen after each, and it is one step for Ctrl+Z)
+		using (_box.DeclareChangeBlock())
+		{
+			Put(s, number);
+		}
+	}
+
+	private void Put(string s, bool number)
+	{
 		if (_done)
 		{
-			bool on = !number && _now != null && s.Trim() is { Length: > 0 } t && (t[0] is '+' or '\u2212' or '\u00D7' or '\u00F7' or '^' or '%' or '!' or '\u00B2' or '\u00B3' or '\u207B' || t == "mod");
-			string begins = on ? Plain(_now!.Value) : "";
-			if (on && begins[0] == '\u2212' && s.Trim()[0] is ('^' or '!' or '\u00B2' or '\u00B3' or '\u207B'))
+			string begins = "";
+			if (_mode == CalcMode.Programmer)
 			{
-				begins = "(" + begins + ")";   // (without it the sign would stay outside the power)
+				begins = !number && _value is { } v && GoesOn(s.Trim()) ? Word.Text(v, _base) : "";
+			}
+			else if (!number && _now != null && s.Trim() is { Length: > 0 } t && (t[0] is '+' or '\u2212' or '\u00D7' or '\u00F7' or '^' or '%' or '!' or '\u00B2' or '\u00B3' or '\u207B' || t == "mod"))
+			{
+				begins = Plain(_now!.Value);
+				if (begins[0] == '\u2212' && t[0] is '^' or '!' or '\u00B2' or '\u00B3' or '\u207B')
+				{
+					begins = "(" + begins + ")";   // (without it the sign would stay outside the power)
+				}
 			}
 			_done = false;
 			_own = true;
@@ -394,6 +375,8 @@ internal sealed class CalcWindow : SmallApp
 		_box.SelectionLength = 0;
 		_box.CaretIndex = at + s.Length;
 	}
+
+	private static readonly string[] Whole = CalcReader.Functions.Select(f => f + "(").Concat(new[] { "log\u2082(", "sin\u207B\u00B9(", "cos\u207B\u00B9(", "tan\u207B\u00B9(", " mod ", "ans", "\u207B\u00B9", " AND ", " OR ", " XOR ", " RoL ", " RoR ", " << ", " >> ", "NOT " }).ToArray();
 
 	private void Back()
 	{
@@ -410,20 +393,27 @@ internal sealed class CalcWindow : SmallApp
 		}
 		// a word goes as a whole: sin(, mod, ans
 		string before = _box.Text.Substring(0, at);
-		foreach (string word in CalcReader.Functions.Select(f => f + "(").Concat(new[] { "log\u2082(", "sin\u207B\u00B9(", "cos\u207B\u00B9(", "tan\u207B\u00B9(", " mod ", "ans", "\u207B\u00B9" }))
+		foreach (string word in Whole)
 		{
 			if (before.EndsWith(word, StringComparison.Ordinal) && word.Length > n)
 			{
 				n = word.Length;
 			}
 		}
-		_box.Select(at - n, n);
-		_box.SelectedText = "";
+		using (_box.DeclareChangeBlock())
+		{
+			_box.Select(at - n, n);
+			_box.SelectedText = "";
+		}
 	}
 
 	private void Clear()
 	{
 		(_done, _recall) = (false, -1);
+		if (_box.Text.Length == 0)
+		{
+			Changed();   // (words about what could not be worked out go too)
+		}
 		_box.Text = "";
 	}
 
@@ -433,12 +423,18 @@ internal sealed class CalcWindow : SmallApp
 		string before = _done ? "" : _box.Text.Substring(0, _box.SelectionStart);
 		int open = before.Count(c => c == '(') - before.Count(c => c == ')');
 		char last = before.TrimEnd().LastOrDefault();
-		Insert(open > 0 && (char.IsAsciiLetterOrDigit(last) || last is ')' or '%' or '!' or '\u03C0' or '\u00B2' or '\u00B3' or '\u00B9' or '.' or ',') ? ")" : "(");
+		bool name = _mode == CalcMode.Programmer && !before.EndsWith("ans", StringComparison.Ordinal) && (before.EndsWith(' ') || before.EndsWith("NOT", StringComparison.Ordinal));
+		Insert(open > 0 && !name && (char.IsAsciiLetterOrDigit(last) || last is ')' or '%' or '!' or '\u03C0' or '\u00B2' or '\u00B3' or '\u00B9' or '.' or ',') ? ")" : "(");
 	}
 
 	private void Second()
 	{
 		_second = !_second;
+		SecondNow();
+	}
+
+	private void SecondNow()
+	{
 		_keys["2nd"].On = _second;
 		foreach ((string key, string gave, string other, string gives) in new[]
 		{
@@ -448,9 +444,7 @@ internal sealed class CalcWindow : SmallApp
 		{
 			CalcKey k = _keys[key];
 			(k.Word, k.Gives) = _second ? (other, gives) : (key, gave);
-			string name = k.Word switch { "Ans" => "The last answer", "|x|" => "Without its sign", "x\u00B2" => "Squared", "x\u00B3" => "Cubed", string word => word };
-			AutomationProperties.SetName(k, name);
-			k.ToolTip = name == k.Word ? null : name;
+			k.Named(k.Word switch { "Ans" => "The last answer", "|x|" => "Without its sign", "x\u00B2" => "Squared", "x\u00B3" => "Cubed", string word => word });
 		}
 	}
 
@@ -458,7 +452,10 @@ internal sealed class CalcWindow : SmallApp
 	{
 		_reader.Degrees = !_reader.Degrees;
 		Keep("angle", _reader.Degrees ? null : "rad");
-		_keys.First(k => k.Key is "Deg" or "Rad").Value.Word = _reader.Degrees ? "Deg" : "Rad";
+		if (_keys.TryGetValue("angle", out CalcKey? k))
+		{
+			k.Word = _reader.Degrees ? "Deg" : "Rad";
+		}
 		Changed();
 	}
 
@@ -471,59 +468,80 @@ internal sealed class CalcWindow : SmallApp
 			return;
 		}
 		_done = false;
+		if (_mode == CalcMode.Programmer)
+		{
+			ChangedWord();
+			return;
+		}
+		if (_mode == CalcMode.Convert)
+		{
+			Across();
+			return;
+		}
 		string text = _box.Text;
 		try
 		{
 			_now = _reader.Read(text, unfinished: true);
-			_figure.Show(_now is { } n ? n.Text(Culture, groups: true) : "0", words: false, done: text.Length == 0);
+			_figure!.Show(_now is { } n ? n.Text(Culture, groups: true) : "0", words: false, done: text.Length == 0);
 		}
 		catch (CalcTrouble)
 		{
 			// (told when it is asked for; until then the last number that made sense stays)
 			_now = null;
-			_figure.Show(_figure.Words ? "0" : _figure.Text, words: false, done: false);
+			_figure!.Show(_figure.Words ? "0" : _figure.Text, words: false, done: false);
 		}
 		Fewer();
 	}
 
 	private bool Equal()
 	{
+		Flash("=");
 		string text = _box.Text.Trim();
-		_keys["="].Flash();
 		if (text.Length == 0 || _done)
 		{
 			return false;
 		}
 		try
 		{
+			switch (_mode)
+			{
+			case CalcMode.Programmer:
+				return EqualWord(text);
+			case CalcMode.Convert:
+				return EqualUnit(text);
+			}
 			if (_reader.Read(text) is not { } n)
 			{
 				return false;
 			}
 			(_now, _reader.Last, _done, _recall) = (n, n, true, -1);
 			string shown = n.Text(Culture, groups: true);
-			_figure.Show(shown, words: false, done: true);
-			Entry e = new Entry(text, shown);
-			if (_past.Count == 0 || _past[^1] != e)
-			{
-				_past.Add(e);
-				if (_past.Count > 100)
-				{
-					_past.RemoveAt(0);
-				}
-				KeepPast();
-				ListPast();
-			}
+			_figure!.Show(shown, words: false, done: true);
+			Rise();
+			Add(new Entry(text, shown));
 			_box.CaretIndex = _box.Text.Length;
 			Fewer();
 			return true;
 		}
 		catch (CalcTrouble trouble)
 		{
-			_now = null;
-			_figure.Show(trouble.Words, words: true, done: true);
+			(_now, _value) = (null, null);
+			Tell(trouble.Words);
 			Fewer();
 			return false;
+		}
+	}
+
+	private void Tell(string words)
+	{
+		if (_figure != null)
+		{
+			_figure.Show(words, words: true, done: true);
+			_figure.Shake();
+		}
+		else
+		{
+			SayRatio(words, trouble: true);
 		}
 	}
 
@@ -554,6 +572,10 @@ internal sealed class CalcWindow : SmallApp
 	// null: cleared; 1: added; −1: taken away
 	private void Memory(int? sign)
 	{
+		if (_mode is CalcMode.Programmer or CalcMode.Convert)
+		{
+			return;
+		}
 		if (sign == null)
 		{
 			_memory = null;
@@ -566,7 +588,7 @@ internal sealed class CalcWindow : SmallApp
 			}
 			catch (CalcTrouble trouble)
 			{
-				_figure.Show(trouble.Words, words: true, done: true);
+				Tell(trouble.Words);
 			}
 			_done = _box.Text.Length > 0;   // (the next number begins anew)
 		}
@@ -576,126 +598,42 @@ internal sealed class CalcWindow : SmallApp
 
 	private void Recall()
 	{
-		if (_memory is { } m)
+		if (_memory is { } m && _mode is CalcMode.Basic or CalcMode.Science)
 		{
-			Number(m);
+			Insert(Plain(m), number: true);
 		}
-	}
-
-	private void Number(CalcNumber n)
-	{
-		string s = Plain(n);
-		Insert(s, number: true);
-	}
-
-	// ----- the history
-
-	private void KeepPast() => Keep("history", _past.Count == 0 ? null : string.Join('\u001E', _past.TakeLast(50).Select(e => e.Typed + '\u001F' + e.Result)));
-
-	private void ListPast()
-	{
-		if (!Remembers)
-		{
-			return;
-		}
-		_list.Children.Clear();
-		for (int i = _past.Count - 1; i >= 0; i--)
-		{
-			Entry e = _past[i];
-			CalcLine line = new CalcLine(L, e.Typed, e.Result, delegate
-			{
-				Put(e.Typed);
-				BackToWork();
-			});
-			line.ContextMenuOpening += delegate(object _, ContextMenuEventArgs a)
-			{
-				a.Handled = true;
-				ContextMenu m = EntryMenu(e);
-				m.PlacementTarget = line;
-				m.IsOpen = true;
-			};
-			line.ContextMenu = new ContextMenu();   // (without one the event above does not come)
-			_list.Children.Add(line);
-		}
-		_nothing.Visibility = _past.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-		_clears.IsEnabled = _past.Count > 0;
-	}
-
-	private ContextMenu EntryMenu(Entry e) => Menu(
-		TaskbarContextMenu.Leaf("Work it out again", () => Put(e.Typed)),
-		TaskbarContextMenu.Leaf("Use the result", delegate
-		{
-			Insert(Bare(e.Result), number: true);
-			BackToWork();
-		}),
-		TaskbarContextMenu.Sep(),
-		TaskbarContextMenu.Leaf("Copy the result", () => Copy(Bare(e.Result).Replace('\u2212', '-'))),
-		TaskbarContextMenu.Leaf("Remove", delegate
-		{
-			_past.Remove(e);
-			KeepPast();
-			ListPast();
-		}));
-
-	// Without the signs between the thousands.
-	private static string Bare(string shown)
-	{
-		string group = Culture.NumberFormat.NumberGroupSeparator;
-		return group.Length > 0 && group != Point ? shown.Replace(group, "") : shown;
-	}
-
-	private void Put(string typed)
-	{
-		_done = false;
-		_box.Text = typed;
-		_box.CaretIndex = typed.Length;
-	}
-
-	private void ClearPast()
-	{
-		_past.Clear();
-		KeepPast();
-		ListPast();
-	}
-
-	private void Recall(int way)
-	{
-		if (_past.Count == 0)
-		{
-			return;
-		}
-		int at = _recall < 0 ? _past.Count : _recall;
-		at = Math.Clamp(at + way, 0, _past.Count);
-		Put(at == _past.Count ? "" : _past[at].Typed);
-		_recall = at == _past.Count ? -1 : at;
 	}
 
 	// ----- copying
 
 	internal static Action<string>? CopyForTest;
 
-	private void Copy(string s)
+	private bool Copy(string s)
 	{
 		if (CopyForTest != null)
 		{
 			CopyForTest(s);
-			return;
+			return true;
 		}
 		try
 		{
 			Clipboard.SetDataObject(s, copy: true);
+			return true;
 		}
 		catch (System.Runtime.InteropServices.ExternalException)
 		{
 			Say("The clipboard is held by another program.");
+			return false;
 		}
 	}
 
+	private string? Result => _mode == CalcMode.Programmer ? _value is { } v ? WordCopied(v, _base) : null : _mode == CalcMode.Convert ? Converted?.Short(12).Text(Culture, minus: "-") : _now?.Text(Culture, minus: "-");
+
 	private void CopyResult()
 	{
-		if (_now is { } n)
+		if (Result is { } s && Copy(s))
 		{
-			Copy(n.Text(Culture, minus: "-"));
+			_copied?.Say();
 		}
 	}
 
@@ -719,6 +657,11 @@ internal sealed class CalcWindow : SmallApp
 		{
 			return;
 		}
+		if (_mode == CalcMode.Programmer)
+		{
+			PasteWord(s);
+			return;
+		}
 		string plain = s.Trim().TrimEnd('=').Trim();
 		string group = Culture.NumberFormat.NumberGroupSeparator, point = Culture.NumberFormat.NumberDecimalSeparator;
 		string one = plain.Replace('\u2212', '-').Replace('\u00A0', ' ').Replace('\u202F', ' ');
@@ -731,17 +674,6 @@ internal sealed class CalcWindow : SmallApp
 		Insert(string.Concat(plain.Select(c => c switch { '-' => '\u2212', '*' => '\u00D7', '/' => '\u00F7', '\r' or '\n' or '\t' => ' ', _ => c })), number);
 	}
 
-	private ContextMenu DisplayMenu()
-	{
-		MenuItem Keyed(string word, string keys, Action act, bool can)
-		{
-			MenuItem i = TaskbarContextMenu.Leaf(word, act);
-			(i.InputGestureText, i.IsEnabled) = (keys, can);
-			return i;
-		}
-		return Menu(Keyed("Copy the result", "Ctrl+C", CopyResult, _now != null), Keyed("Copy what was typed", "", () => Copy(_box.Text), _box.Text.Length > 0), Keyed("Paste", "Ctrl+V", PasteNow, true), TaskbarContextMenu.Sep(), Keyed("Clear", "Esc", Clear, _box.Text.Length > 0));
-	}
-
 	// ----- keys
 
 	protected override bool Pressed(Key key, bool ctrl, bool shift, bool alt)
@@ -750,39 +682,95 @@ internal sealed class CalcWindow : SmallApp
 		{
 			return false;
 		}
+		if (_pick != null)
+		{
+			switch (key)
+			{
+			case System.Windows.Input.Key.Escape: EndPick(); return true;
+			case System.Windows.Input.Key.Enter: _pick.Take(); return true;
+			case System.Windows.Input.Key.Up: _pick.Aim(-1); return true;
+			case System.Windows.Input.Key.Down: _pick.Aim(1); return true;
+			case System.Windows.Input.Key.PageUp: _pick.Aim(-6); return true;
+			case System.Windows.Input.Key.PageDown: _pick.Aim(6); return true;
+			case System.Windows.Input.Key.F11: Full(); return true;
+			case System.Windows.Input.Key.W when ctrl: Close(); return true;
+			case System.Windows.Input.Key.D1 or System.Windows.Input.Key.D2 or System.Windows.Input.Key.D3 or System.Windows.Input.Key.D4 when alt: break;
+			default: return false;
+			}
+		}
+		if (_find is { IsKeyboardFocused: true })
+		{
+			switch (key)
+			{
+			case System.Windows.Input.Key.Escape: _find.Text = ""; BackToWork(); return true;
+			case System.Windows.Input.Key.F11: Full(); return true;
+			default: if (!alt && !(ctrl && key is System.Windows.Input.Key.H or System.Windows.Input.Key.W)) { return false; } break;
+			}
+		}
+		if (_mode == CalcMode.Programmer && PressedWord(key, ctrl, alt) || _mode == CalcMode.Convert && PressedUnit(key, ctrl, shift, alt))
+		{
+			return true;
+		}
 		switch (key)
 		{
 		case System.Windows.Input.Key.Enter: Equal(); return true;
-		case System.Windows.Input.Key.Escape: _keys["AC"].Flash(); Clear(); return true;
-		case System.Windows.Input.Key.Back when !ctrl: Back(); return true;
+		case System.Windows.Input.Key.Escape:
+			if (_full.On && _box.Text.Length == 0 && _figure is not { Words: true })
+			{
+				Full();   // (nothing to clear: out of the full screen)
+				return true;
+			}
+			Flash("AC");
+			Clear();
+			return true;
+		case System.Windows.Input.Key.F11: Full(); return true;
+		case System.Windows.Input.Key.Back when !ctrl: Flash("\uE750"); Back(); return true;
 		case System.Windows.Input.Key.Up: Recall(-1); return true;
 		case System.Windows.Input.Key.Down: Recall(1); return true;
-		case System.Windows.Input.Key.D1 when alt: Science(false); return true;
-		case System.Windows.Input.Key.D2 when alt: Science(true); return true;
+		case System.Windows.Input.Key.D1 or System.Windows.Input.Key.NumPad1 when alt: Go(CalcMode.Basic); return true;
+		case System.Windows.Input.Key.D2 or System.Windows.Input.Key.NumPad2 when alt: Go(CalcMode.Science); return true;
+		case System.Windows.Input.Key.D3 or System.Windows.Input.Key.NumPad3 when alt: Go(CalcMode.Programmer); return true;
+		case System.Windows.Input.Key.D4 or System.Windows.Input.Key.NumPad4 when alt: Go(CalcMode.Convert); return true;
 		case System.Windows.Input.Key.H when ctrl: ShowPast(!Remembers); return true;
-		case System.Windows.Input.Key.L when ctrl: Memory(null); return true;
-		case System.Windows.Input.Key.R when ctrl: Recall(); return true;
-		case System.Windows.Input.Key.P when ctrl: Memory(1); return true;
-		case System.Windows.Input.Key.Q when ctrl: Memory(-1); return true;
+		case System.Windows.Input.Key.T when ctrl: StayOnTop(!OnTop); return true;
+		case System.Windows.Input.Key.L when ctrl: Flash("MC"); Memory(null); return true;
+		case System.Windows.Input.Key.R when ctrl: Flash("MR"); Recall(); return true;
+		case System.Windows.Input.Key.P when ctrl: Flash("M+"); Memory(1); return true;
+		case System.Windows.Input.Key.Q when ctrl: Flash("M\u2212"); Memory(-1); return true;
 		case System.Windows.Input.Key.W when ctrl: Close(); return true;
 		case System.Windows.Input.Key.C when ctrl && _box.SelectionLength == 0: CopyResult(); return true;
 		case System.Windows.Input.Key.V when ctrl: PasteNow(); return true;
+		case System.Windows.Input.Key.F10 when shift: DisplayMenu().IsOpen = true; return true;
+		case System.Windows.Input.Key.Apps: DisplayMenu().IsOpen = true; return true;
 		case System.Windows.Input.Key.Left or System.Windows.Input.Key.Right or System.Windows.Input.Key.Home or System.Windows.Input.Key.End or System.Windows.Input.Key.Delete: _done = false; return false;
 		}
 		return false;
 	}
 
-	protected override void Over() => KeepPast();
+	protected override bool MayClose()
+	{
+		KeepSize();
+		return true;
+	}
+
+	protected override void Over()
+	{
+		_full.Forget();
+		_copied?.Stop();
+		KeepPast();
+	}
 
 	// ----- for the tests
 
 	internal string QaTyped => _box.Text;
 
-	internal string QaShown => _figure.Text;
+	internal string QaShown => _figure?.Text ?? "";
 
-	internal bool QaWords => _figure.Words;
+	internal bool QaWords => _figure is { Words: true };
 
-	internal double QaFigure => _figure.QaSize;
+	internal CalcFigure? QaFigureAt => _figure;
+
+	internal double QaFigure => _figure?.QaSize ?? 0.0;
 
 	internal int QaPast => _past.Count;
 
@@ -798,15 +786,42 @@ internal sealed class CalcWindow : SmallApp
 
 	internal IEnumerable<CalcKey> QaKeys => _keys.Values;
 
+	internal CalcKey QaKeyOf(string word) => _keys[word];
+
+	internal CalcDesk QaDesk => _desk;
+
+	internal CalcSwitch QaSwitch => _switch;
+
+	internal FrameworkElement[] QaBar => new[] { _switch, (FrameworkElement)_tools };
+
+	internal CalcMode QaModeNow => _mode;
+
+	internal bool QaFull => _full.On;
+
+	internal bool QaCopied => _copied is { Says: true };
+
 	internal void QaMode(bool science, bool past)
 	{
-		Science(science);
-		ShowPast(past);
+		Go(science ? CalcMode.Science : CalcMode.Basic);
+		if (Remembers != past)
+		{
+			ShowPast(past);
+		}
+	}
+
+	internal void QaMode(CalcMode mode, bool past)
+	{
+		Go(mode);
+		if (Remembers != past)
+		{
+			ShowPast(past);
+		}
 	}
 
 	internal void QaMenus()
 	{
 		DisplayMenu();
+		More();
 		EntryMenu(new Entry("1+1", "2"));
 	}
 
