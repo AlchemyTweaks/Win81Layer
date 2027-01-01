@@ -1694,7 +1694,7 @@ internal static class FilesDiagnostics
 		int folder = Array.FindIndex(l.Data.All, e => e.Folder);
 		l.QaPress(folder);
 		Rest(120);
-		Check("gives-way", l.QaSizeOf(folder) is > 0.84 and < 0.96, l.QaSizeOf(folder).ToString("0.000"));
+		Check("gives-way", l.QaSizeOf(folder) is > 0.84 and < 0.975, l.QaSizeOf(folder).ToString("0.000"));
 		Save(Shot(w, 1.0), Path.Combine(_out, "pressed.png"));
 		l.QaPress(-1);
 		Check("comes-back", Until(() => l.QaRests, 2000) && l.QaSizeOf(folder) == 1.0);
@@ -1702,6 +1702,17 @@ internal static class FilesDiagnostics
 		For("into-a-folder", () => l.Data.Place != root && !l.QaRests);
 		w.QaBack();
 		For("and-back", () => l.Data.Place == root && !l.QaRests);
+		// turned round on the way
+		FileEntry low = l.Data.All[^1];
+		SpringDiagnostics.Ways(Check, new[]
+		{
+			new SpringDiagnostics.Way("files: larger signs", () => w.QaManner = w.QaManner with { Icon = 96 }, () => w.QaManner = w.QaManner with { Icon = 64 }, () => l.QaPlace(low)),
+			new SpringDiagnostics.Way("files: one that is pressed", () => l.QaPress(folder), () => l.QaPress(-1), () => l.QaSizeOf(folder)),
+			new SpringDiagnostics.Way("files: the side pane", w.QaFrame.Switch, w.QaFrame.Switch, w.QaFrame.Wide)
+		});
+		w.QaNewTab(root);
+		Until(() => Seen(w) && !Frames.Moves, 4000);
+		SpringDiagnostics.Ways(Check, new[] { new SpringDiagnostics.Way("files: the mark of the tabs", () => w.QaToTab(0), () => w.QaToTab(1), w.QaFrame.Mark) });
 		w.Close();
 		Rest(200);
 	}

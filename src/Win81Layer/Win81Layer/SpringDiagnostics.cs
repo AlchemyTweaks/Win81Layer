@@ -54,8 +54,8 @@ internal static class SpringDiagnostics
 						}
 						try
 						{
-							Turns(t, w);
-							Less(t, w);
+							Turns((n, good, said) => t.Check(n, good, said), w);
+							Less((n, good, said) => t.Check(n, good, said), w);
 						}
 						catch (Exception ex)
 						{
@@ -72,6 +72,7 @@ internal static class SpringDiagnostics
 				Plain();
 			}
 			Moving(t);
+			Scrolling(t);
 			Menus(t);
 			Shadow(t);
 			Others(t);
@@ -82,6 +83,34 @@ internal static class SpringDiagnostics
 			Frames.QaHeld = false;
 			Motion.QaWindows = null;
 			GlassBack.QaScreen = null;
+		}
+	}
+
+	// For the tests of files and of the calculator, which have windows of their own: these ways turned round, and with less motion.
+	internal static void Ways(Action<string, bool, string> check, IEnumerable<Way> ways)
+	{
+		if (!MacTokens.NewNow)
+		{
+			return;   // (only the new design has the named springs)
+		}
+		MotionMode was = Motion.UserMode;
+		bool? windows = Motion.QaWindows;
+		Plain();
+		Frames.QaHeld = true;
+		try
+		{
+			foreach (Way w in ways)
+			{
+				Turns(check, w);
+				Less(check, w);
+				Plain();
+				w.Shut?.Invoke();
+			}
+		}
+		finally
+		{
+			Frames.QaHeld = false;
+			(Motion.Mode, Motion.QaWindows) = (was, windows);
 		}
 	}
 
@@ -104,7 +133,7 @@ internal static class SpringDiagnostics
 		return way;
 	}
 
-	private static void Turns(AppsDiagnostics.Test t, Way w)
+	private static void Turns(Action<string, bool, string> check, Way w)
 	{
 		w.Ready?.Invoke();
 		w.There();
@@ -115,7 +144,7 @@ internal static class SpringDiagnostics
 		double shut = w.Place();
 		if (Frames.QaMoving > 0)
 		{
-			t.Check(w.Name + ": comes to rest", false, $"{Frames.QaMoving} still move");
+			check(w.Name + ": comes to rest", false, $"{Frames.QaMoving} still move");
 			return;
 		}
 		// (the last one may be the rest after it, as of a panel that is gone)
@@ -126,7 +155,7 @@ internal static class SpringDiagnostics
 		bool gone = (w.Light?.Invoke() ?? 1.0) == 0.0;
 		if (there.Count < 10 || back.Count < 10)
 		{
-			t.Check(w.Name + ": moves", false, $"{there.Count} and {back.Count} steps");
+			check(w.Name + ": moves", false, $"{there.Count} and {back.Count} steps");
 			return;
 		}
 		bool ok = true;
@@ -187,12 +216,12 @@ internal static class SpringDiagnostics
 			double end = way[^1].Place, range = Math.Abs(end - way[0].Place);
 			return (way.FindLastIndex(p => Math.Abs(p.Place - end) > 0.02 * range) + 1) * Tick * 1000.0;
 		}
-		t.Check($"{w.Name,-34}", ok, $"{there[0].Place,8:0.###} ->{there[^1].Place,7:0.###}{Ms(there),5:0} ms{Ms(back),5:0} ms  {said}");
+		check($"{w.Name,-34}", ok, $"{there[0].Place,8:0.###} ->{there[^1].Place,7:0.###}{Ms(there),5:0} ms{Ms(back),5:0} ms  {said}");
 	}
 
 	// ----- with less motion
 
-	private static void Less(AppsDiagnostics.Test t, Way w)
+	private static void Less(Action<string, bool, string> check, Way w)
 	{
 		string said = "";
 		bool ok = true;
@@ -242,7 +271,7 @@ internal static class SpringDiagnostics
 				Follow(w);
 			}
 		}
-		t.Check($"{w.Name,-34}", ok, "less motion, ms of its fades:" + said);
+		check($"{w.Name,-34}", ok, "less motion, ms of its fades:" + said);
 	}
 
 	// ----- what moves
@@ -452,6 +481,52 @@ internal static class SpringDiagnostics
 			said += $" {ms:0} ms: at {b:0.0} -> {c:0.0}, {before:0} -> {after:0} a second, ends at {end:0};";
 		}
 		t.Check("a button that gets another place on its way", ok, said);
+		w.Close();
+	}
+
+	// The wheel over a page: even from notch to notch, to the dot where it should be, and at once with less motion. In real time.
+	private static void Scrolling(AppsDiagnostics.Test t)
+	{
+		Border tall = new Border { Width = 200.0, Height = 4000.0, Background = Brushes.Gray };
+		ScrollViewer page = new ScrollViewer { Content = tall, Width = 220.0, Height = 400.0, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+		SmoothScroll.Wheel(page);
+		Window w = PaceDiagnostics.Stage(page, System.Windows.Forms.Screen.PrimaryScreen!.Bounds, 300.0, 500.0);
+		w.Show();
+		t.Rest(120);
+		List<(double At, double Place)> way = new List<(double, double)>();
+		long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+		EventHandler look = (_, _) => way.Add((System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, page.VerticalOffset));
+		void Wheel(int by) => tall.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, by) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+		CompositionTarget.Rendering += look;
+		double notch = SystemParameters.WheelScrollLines * 16.0;
+		for (int i = 0; i < 6; i++)
+		{
+			Wheel(-120);
+			t.Rest(45);
+		}
+		t.Until(() => page.VerticalOffset == 6.0 * notch, 1500);
+		t.Rest(40);
+		double back = 0.0, most = 0.0;
+		for (int i = 1; i < way.Count; i++)
+		{
+			back = Math.Max(back, way[i - 1].Place - way[i].Place);
+			most = Math.Max(most, (way[i].Place - way[i - 1].Place) / Math.Max(6.9, way[i].At - way[i - 1].At));
+		}
+		double down = page.VerticalOffset;
+		Wheel(120);
+		t.Rest(25);
+		page.ScrollToVerticalOffset(200.0);   // (the bar was taken by hand meanwhile)
+		t.Rest(300);
+		double hand = page.VerticalOffset;
+		SmoothScroll.ToVertical(page, 0.0);
+		t.Until(() => page.VerticalOffset == 0.0, 1500);
+		Motion.QaWindows = false;
+		SmoothScroll.ByVertical(page, 90.0);
+		t.Until(() => page.VerticalOffset > 0.0, 400);
+		double first = page.VerticalOffset;
+		Plain();
+		CompositionTarget.Rendering -= look;
+		t.Check("the wheel over a page", down == 6.0 * notch && back <= 0.01 && way.Count > 20 && Math.Abs(hand - (down - notch)) < 1.0 && first == 90.0, $"{way.Count} pictures to {down:0}, back at most {back:0.0}, {most * 1000.0:0} a second at most; taken by hand on the way: {hand:0}; less motion: {first:0} at once");
 		w.Close();
 	}
 
