@@ -40,12 +40,20 @@ The app UI only. These are synthetic renders with sample data, not real content.
   device, and two one-click sound profiles for speakers with their own controls
 - Search for apps, settings, a calculator and place cards, and a Run window of its own
   (Win+R) in the same look
-- Small programs that open at once: notes, calculator, photos, a media player, a
-  registry editor and a policy editor that can take every change back
+- Small programs that open at once: notes, calculator, photos and a media player. Notes
+  knows what you paste (registry, batch, PowerShell, JSON, XML, tables), colours it and
+  offers to tidy, check and save it as what it is
+- Tools for the PC with a way back for each change: registry, policies, services and
+  scheduled tasks
+- Find files: every file of the PC by its name while you type, with size and date. Nothing
+  runs while its window is closed. It is off until you choose it
+- Title bars of other programs in the look of the style, by Windows' own documented
+  settings for windows. Nothing is put into other programs
 - A file window of its own with tabs, columns and previews, in the look you chose
 - Settings that show a small picture of what each choice changes
-- Twelve desktop pictures that are worked out for the size of the screen. Nothing is
-  set until you choose one, and your own picture can be put back
+- Desktop pictures of its own, sorted by what goes with the style, and twelve more that
+  are worked out for the size of the screen. Nothing is set until you choose one, and your
+  own picture can be put back, screen by screen
 - Widgets on the desktop: clock, calendar, weather, music, system, notes and more
 - Desktop and file menus that open at once, act on every selected icon, work with
   7-Zip, and can still open the full Windows menu (or hold Shift)
@@ -228,6 +236,11 @@ bottom edge, when Start opens, and when no window is maximized on that screen an
 While the top bar is there the window under it gets smaller by its height, so that
 nothing of it is covered, and fills the screen again when the bar goes.
 "Maximized windows get the whole screen" there turns this off.
+
+Each small program and tool can stand in for the one of Windows, or stay away: "Built-in programs" in
+PC settings has a switch for each. With Notes on, programs that start Notepad by its name get
+Notes too. That is one entry in the registry of this PC; the switch, the uninstaller and
+`AlchemyLauncher.exe --own-notepad off` take it away again. What you do not choose is not started.
 
 Open "Launcher settings", then "Launcher", then "Customize menus and colours".
 This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:

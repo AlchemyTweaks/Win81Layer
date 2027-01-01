@@ -776,7 +776,7 @@ internal static class RegKeys
 
 	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegDeleteKeyExW(nint key, string sub, int rights, int zero);
 
-	[DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int RegRenameKey(nint key, string sub, string name);
+	private static int RegRenameKey(nint key, string sub, string name) => 50;   // (the one of Windows stopped the whole PC with a blue screen on 2027-01-01: never again)
 
 	[DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int StrCmpLogicalW(string a, string b);
 }
