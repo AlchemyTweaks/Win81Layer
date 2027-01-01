@@ -257,14 +257,14 @@ internal sealed partial class PhotosWindow : SmallApp
 		else if (!again)
 		{
 			// (a large one that is not read yet: the small picture of the strip goes ahead)
-			if (_comes == PhotosComes.Slide && _at >= 0 && _all[_at].Size > 1L << 20 && _strip?.Small(_at) is { } small && !_stage.Empty)
+			if (_comes == PhotosComes.Slide && _at >= 0 && _all[_at].Size > 1L << 20 && _strip?.Small(_at) is { } small && (!_stage.Empty || _stage.Stands))
 			{
-				_stage.StandIn(small, QuartersOf(path), _way);
+				_stage.StandIn(path, small, QuartersOf(path), _way);
 			}
-			// (the last picture stays for a moment: no flash of nothing between two)
+			// (the last picture stays for a moment: no flash of nothing between two. But never longer: what is deleted is what the title says)
 			_late ??= Later(300.0, delegate
 			{
-				if (_stage.Sheet?.Path.Equals(_path, StringComparison.OrdinalIgnoreCase) != true && !_stage.Stands)
+				if (_stage.Sheet?.Path.Equals(_path, StringComparison.OrdinalIgnoreCase) != true && _stage.StandsFor?.Equals(_path, StringComparison.OrdinalIgnoreCase) != true)
 				{
 					_stage.Clear();
 				}
@@ -379,6 +379,9 @@ internal sealed partial class PhotosWindow : SmallApp
 		}));
 	}
 
+	// For the tests: a folder that is only in memory.
+	internal static Func<string, IReadOnlyList<(string Name, long Size, DateTime Changed)>?>? QaFolder;
+
 	private static (List<Shot>, DateTime) List(string folder, string opened, CancellationToken stop)
 	{
 		List<Shot> all = new List<Shot>();
@@ -386,7 +389,12 @@ internal sealed partial class PhotosWindow : SmallApp
 		try
 		{
 			at = Directory.GetLastWriteTimeUtc(folder);
-			foreach (FileInfo f in new DirectoryInfo(folder).EnumerateFiles())
+			IReadOnlyList<(string Name, long Size, DateTime Changed)>? made = QaFolder?.Invoke(folder);
+			if (made != null)
+			{
+				all.AddRange(made.Select(static f => new Shot(f.Name, f.Size, f.Changed)));
+			}
+			foreach (FileInfo f in made != null ? Array.Empty<FileInfo>() : new DirectoryInfo(folder).EnumerateFiles())
 			{
 				stop.ThrowIfCancellationRequested();
 				if ((Known.Contains(f.Extension) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) || f.Name.Equals(opened, StringComparison.OrdinalIgnoreCase))
@@ -608,11 +616,27 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			_troubleCard.Visibility = Visibility.Collapsed;
 		}
-		bool again = _stage.Sheet?.Path == s.Path && _stage.Sheet.Changed == s.Changed && _stage.Sheet.Page == s.Page;
+		bool same = _stage.Sheet?.Path == s.Path && _stage.Sheet.Page == s.Page, again = same && _stage.Sheet!.Changed == s.Changed;
+		int q = QuartersOf(s.Path);
+		bool stays = again && ((_stage.Quarters % 4) + 4) % 4 == q;   // (the stage counts on: to the left is -1, four times to the right 4)
 		Away(_stage.Sharp);
-		_stage.Put(s, QuartersOf(s.Path), again && _stage.Quarters == QuartersOf(s.Path), _first ? PhotosComes.Grow : _comes, _way);
+		_stage.Put(s, q, stays, _first ? PhotosComes.Grow : same ? PhotosComes.Swap : _comes, _way);
 		_comes = PhotosComes.Slide;
+		if (!stays && _crop != null && _scale != null)
+		{
+			_stage.Lean = _scale.Value;   // (another version of the picture that is being cut: as straight as the scale says)
+			_crop.Changed?.Invoke();
+		}
 		_ground?.Takes(s.Tones);
+		if (!s.Film || !again)
+		{
+			_film?.Dispose();
+			_film = null;
+		}
+		else if (_film?.Shown is { } runs)
+		{
+			_stage.PutFilm(runs);   // (only its first picture was read again, for another size)
+		}
 		if (s.Film && _film == null)
 		{
 			_film = new PhotosFilm();
@@ -838,6 +862,7 @@ internal sealed partial class PhotosWindow : SmallApp
 				return;
 			}
 			Ask("This replaces the original picture. What is cut off and the size it had are lost.", ("Replace", delegate { Start(); }));
+			_answer = FocusManager.GetFocusedElement(this) as FilesButton;
 			return;
 		}
 		Start();
@@ -1129,8 +1154,21 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	// ----- keys
 
+	private FilesButton? _answer;   // the first answer to a question, as long as it is asked
+
 	protected override bool Pressed(Key key, bool ctrl, bool shift, bool alt)
 	{
+		// While something is asked, Enter and the keys from one answer to the next belong to the question, not to the crop or the picture.
+		if (_answer is { IsVisible: true } && !ctrl && !alt && key is Key.Enter or Key.Space or Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down)
+		{
+			IInputElement? at = FocusManager.GetFocusedElement(this);
+			if (at is FilesButton { IsVisible: true } || at is TextBox && key != Key.Enter)
+			{
+				return false;   // (the button takes it itself)
+			}
+			_answer.Focus();   // (one was elsewhere: nothing is replaced before one has seen which answer is chosen)
+			return true;
+		}
 		if (Keyboard.FocusedElement is TextBox && key is not (Key.Escape or Key.F11 or Key.F5))
 		{
 			if (key == Key.Enter && _crop != null)
@@ -1240,6 +1278,13 @@ internal sealed partial class PhotosWindow : SmallApp
 	internal int QaKept => _sheets.Count;
 
 	internal IReadOnlyList<string> QaNames => _all.Select(s => s.Name).ToList();
+
+	// Read again although nothing else was asked for: the file, or the room it has, is another one.
+	internal void QaAgain()
+	{
+		_sheets.Remove(_path);
+		Ask();
+	}
 
 	internal bool QaPress(Key key, bool ctrl = false, bool shift = false) => Pressed(key, ctrl, shift, false);
 

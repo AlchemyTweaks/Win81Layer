@@ -664,7 +664,14 @@ internal sealed partial class PhotosWindow
 			TakeOut(ref _stripAt);
 			_strip?.Close();
 			PutStrip();
-			_stripRise!.Go(true);
+			if (_crop != null)
+			{
+				_stripAt!.Visibility = Visibility.Collapsed;   // (the bar for cutting stands there; it comes when that is over)
+			}
+			else
+			{
+				_stripRise!.Go(true);
+			}
 		}
 		else if (_stripAt != null)
 		{
@@ -718,7 +725,14 @@ internal sealed partial class PhotosWindow
 		{
 			TakeOut(ref _detailsAt);
 			PutDetails();
-			_detailsRise!.Go(true);
+			if (_crop != null)
+			{
+				_detailsAt!.Visibility = Visibility.Collapsed;
+			}
+			else
+			{
+				_detailsRise!.Go(true);
+			}
 		}
 		else if (_detailsAt != null)
 		{

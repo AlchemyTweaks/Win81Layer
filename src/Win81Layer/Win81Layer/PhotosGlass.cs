@@ -17,7 +17,7 @@ internal sealed class PhotosGlass
 {
 	internal readonly StyleKind Kind;
 
-	internal readonly bool Dark;
+	internal readonly bool Dark, Plain;      // plain: the colours of high contrast
 
 	internal readonly Brush Body, Ink, Ink2, Hover, Down, Track, Accent;
 
@@ -35,7 +35,8 @@ internal sealed class PhotosGlass
 		(Kind, Dark) = (look.Kind, dark ?? look.Dark);
 		(Face, Strong, Signs, Accent) = (look.Face, look.Strong, look.Signs, look.Accent);
 		Round = Kind switch { StyleKind.Mac => 18.0, StyleKind.Windows11 => 8.0, StyleKind.Windows7 => 5.0, _ => 0.0 };
-		if (look.Pal.HighContrast)
+		Plain = look.Pal.HighContrast;
+		if (Plain)
 		{
 			(Body, Ink, Ink2, Hover, Down, Track) = (SystemColors.WindowBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush, look.Row, look.Row, SystemColors.GrayTextBrush);
 			Edge = Of(SystemColors.WindowTextBrush);
@@ -225,6 +226,15 @@ internal sealed class PhotosKey : Button
 	protected override Size MeasureOverride(Size available) => new Size(double.IsNaN(Width) ? Math.Ceiling(Drawn.Width) + 24.0 : Width, Height);
 
 	protected override Size ArrangeOverride(Size size) => size;
+
+	// Another scaling (it came to another screen): letters are fitted to the dots of one.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		_drawn = _gone = null;
+		InvalidateMeasure();
+		InvalidateVisual();
+	}
 
 	protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); InvalidateVisual(); }
 

@@ -83,13 +83,27 @@ internal sealed unsafe class PhotosWic : IDisposable
 
 	internal int H => Way >= 5 ? _w : _h;
 
+	// For the tests: files that are only in memory. (Hundreds of pictures written and deleted within seconds are what ransomware does.)
+	internal static Func<string, (byte[] Bytes, DateTime Changed)?>? QaFiles;
+
 	internal PhotosWic(string path, CancellationToken stop, int page = -1)
 	{
 		Path = path;
 		try
 		{
-			using (Microsoft.Win32.SafeHandles.SafeFileHandle f = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.SequentialScan))
+			if (QaFiles?.Invoke(path) is { } made_)
 			{
+				(Size, Changed) = (made_.Bytes.Length, made_.Changed);
+				if (Size == 0L)
+				{
+					throw new PhotosTrouble("The file is empty.");
+				}
+				_bytes = (byte*)NativeMemory.Alloc((nuint)Size);
+				made_.Bytes.CopyTo(new Span<byte>(_bytes, (int)Size));
+			}
+			else
+			{
+				using Microsoft.Win32.SafeHandles.SafeFileHandle f = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.SequentialScan);
 				Size = RandomAccess.GetLength(f);
 				Changed = File.GetLastWriteTimeUtc(f);
 				if (Size == 0L)

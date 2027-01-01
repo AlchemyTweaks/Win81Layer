@@ -88,7 +88,17 @@ internal sealed partial class PlayWindow : SmallApp
 		_click = Later(220.0, PlayPause);
 		_size = Later(140.0, () => Fits());
 		Drops(this);
-		StateChanged += delegate { Ticks(); Words(); NoteOff(); _list?.Rows.Woken(); };
+		StateChanged += delegate
+		{
+			Ticks();
+			Words();
+			NoteOff();
+			_list?.Rows.Woken();
+			if (WindowState != WindowState.Minimized)
+			{
+				Wake();   // (what lay over the film comes back with the window, and has to go again)
+			}
+		};
 		LocationChanged += delegate { Lie(); };
 		SizeChanged += delegate { Lie(); };
 		if (engine)
@@ -130,6 +140,19 @@ internal sealed partial class PlayWindow : SmallApp
 				}
 			}
 		};
+	}
+
+	// Another scaling (the window came to another screen): all lines are drawn for it anew.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate
+		{
+			if (!IsOver)
+			{
+				Dress();
+			}
+		});
 	}
 
 	private DispatcherTimer Later(double ms, Action act, bool again = false)
@@ -190,6 +213,8 @@ internal sealed partial class PlayWindow : SmallApp
 				Start(_shuffle ? _order[0] : 0, play: true);
 			}
 			ListTakes();
+			Fitted(moves: false);   // (with others in the list there is something to go on to, even from one that cannot be played)
+			Bars();
 			Marks();
 		}));
 	}
@@ -339,6 +364,7 @@ internal sealed partial class PlayWindow : SmallApp
 		e.Rate = _rate;
 		_trouble = "";
 		Shows();
+		Music();   // (what is known of it can have come before it was clear that it is music)
 		Embedded();
 		Told();
 		Tick();

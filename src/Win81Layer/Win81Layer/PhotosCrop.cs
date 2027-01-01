@@ -399,6 +399,15 @@ internal sealed class PhotosChoice : FrameworkElement
 		return new Size(x, Height);
 	}
 
+	// Another scaling (it came to another screen): letters are fitted to the dots of one.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		Array.Clear(_drawn);
+		InvalidateMeasure();
+		InvalidateVisual();
+	}
+
 	private void Goes(bool atOnce)
 	{
 		if (_now < 0 || _at[^1] == 0.0)
@@ -432,7 +441,7 @@ internal sealed class PhotosChoice : FrameworkElement
 		dc.DrawRoundedRectangle(_g.Hover, null, new Rect(0.0, 0.0, ActualWidth, h), r, r);
 		if (_now >= 0)
 		{
-			dc.DrawRoundedRectangle(_g.Down, _g.Kind == StyleKind.Mac ? null : _g.Edge, new Rect(_x.Value + 2.0, 2.0, Math.Max(0.0, _w.Value - 4.0), h - 4.0), Math.Max(0.0, r - 2.0), Math.Max(0.0, r - 2.0));
+			dc.DrawRoundedRectangle(_g.Down, _g.Kind == StyleKind.Mac && !_g.Plain ? null : _g.Edge, new Rect(_x.Value + 2.0, 2.0, Math.Max(0.0, _w.Value - 4.0), h - 4.0), Math.Max(0.0, r - 2.0), Math.Max(0.0, r - 2.0));
 		}
 		if (_over >= 0 && _over != _now)
 		{
@@ -521,6 +530,14 @@ internal sealed class PhotosScale : FrameworkElement
 		AutomationProperties.SetName(this, "Straighten");
 		ToolTip = "Straighten (comma and full stop)\nDouble click: back to 0";
 		System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(this, true);
+	}
+
+	// Another scaling (it came to another screen): letters are fitted to the dots of one.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		_drawn = null;
+		InvalidateVisual();
 	}
 
 	internal double Value

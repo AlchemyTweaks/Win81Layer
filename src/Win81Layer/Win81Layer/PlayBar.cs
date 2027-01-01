@@ -67,7 +67,8 @@ internal sealed class PlaySlider : FrameworkElement
 		set
 		{
 			value = Math.Clamp(double.IsFinite(value) ? value : 0.0, 0.0, 1.0);
-			if (!_drags && Math.Abs(value - _at) * Math.Max(1.0, ActualWidth) >= 0.25 | value is 0.0 or 1.0 && value != _at)
+			// (less than a quarter of a dot is not worth drawing; while it has no width yet everything counts)
+			if (!_drags && value != _at && (ActualWidth <= 0.0 || Math.Abs(value - _at) * ActualWidth >= 0.25 || value is 0.0 or 1.0))
 			{
 				_at = value;
 				InvalidateVisual();

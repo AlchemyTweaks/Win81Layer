@@ -18,10 +18,13 @@ using Windows.Media.Editing;
 using Windows.Media.MediaProperties;
 using Windows.Media.Transcoding;
 using Windows.Storage;
+using IRandomAccessStream = Windows.Storage.Streams.IRandomAccessStream;
+using InMemoryRandomAccessStream = Windows.Storage.Streams.InMemoryRandomAccessStream;
 
 namespace Win81Layer;
 
-// --appstest <folder> play: films and sounds made here (the sounds are silence), played without any sound. PLAY_ONLY=text,film,... does a part.
+// --appstest <folder> play [all]: films and sounds made here (the sounds are silence), played without any sound. PLAY_ONLY=text,film,... does a part.
+// It makes a dozen files and no more (see PhotosDiagnostics); with "all", for a virtual machine, the long list is made of files too.
 internal static class PlayDiagnostics
 {
 	private static AppsDiagnostics.Test T = null!;
@@ -63,6 +66,7 @@ internal static class PlayDiagnostics
 				T.Note($"     ({name}: {sw.Elapsed.TotalSeconds:0.0} s)");
 			}
 		}
+		PhotosDiagnostics.Sheet(T);
 		try
 		{
 			Directory.Delete(Here, recursive: true);
@@ -139,6 +143,7 @@ internal static class PlayDiagnostics
 	{
 		_wav = Path.Combine(Here, "Silence.wav");
 		File.WriteAllBytes(_wav, Wav(8.0));
+		byte[] quiet = Array.Empty<byte>();
 		string music = Path.Combine(Here, "music"), films = Path.Combine(Here, "films");
 		Directory.CreateDirectory(music);
 		Directory.CreateDirectory(films);
@@ -160,20 +165,46 @@ internal static class PlayDiagnostics
 			{
 				throw new InvalidOperationException("the film: " + why);
 			}
-			StorageFolder m = await StorageFolder.GetFolderFromPathAsync(music);
-			PrepareTranscodeResult r = await new MediaTranscoder().PrepareFileTranscodeAsync(await StorageFile.GetFileFromPathAsync(_wav), await m.CreateFileAsync("01 Quiet.mp3", CreationCollisionOption.ReplaceExisting), MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium));
+			using IRandomAccessStream from = await (await StorageFile.GetFileFromPathAsync(_wav)).OpenReadAsync();
+			using InMemoryRandomAccessStream m = new InMemoryRandomAccessStream();
+			PrepareTranscodeResult r = await new MediaTranscoder().PrepareStreamTranscodeAsync(from, m, MediaEncodingProfile.CreateMp3(AudioEncodingQuality.Medium));
 			if (!r.CanTranscode)
 			{
 				throw new InvalidOperationException("the music: " + r.FailureReason);
 			}
 			await r.TranscodeAsync();
+			quiet = new byte[m.Size];
+			await m.GetInputStreamAt(0).AsStreamForRead().ReadExactlyAsync(quiet);
 		});
 		T.Until(() => made.IsCompleted, 30000);
-		T.Check("a film and a piece of music were made", made.IsCompletedSuccessfully, made.Exception?.InnerException?.Message ?? $"{new FileInfo(_film).Length / 1024} KB, {new FileInfo(_mp3).Length / 1024} KB");
 		if (made.IsCompletedSuccessfully)
 		{
-			File.WriteAllBytes(_mp3, Tagged(File.ReadAllBytes(_mp3)));
+			File.WriteAllBytes(_mp3, Tagged(quiet));
+			File.WriteAllText(Path.ChangeExtension(_film, ".el.srt"), "1\n00:00:02,000 --> 00:00:03,000\nThird second\n\n2\n00:00:05,000 --> 00:00:06,000\nSixth\n");
 		}
+		T.Check("a film and a piece of music were made", made.IsCompletedSuccessfully, made.Exception?.InnerException?.Message ?? $"{new FileInfo(_film).Length / 1024} KB, {new FileInfo(_mp3).Length / 1024} KB");
+	}
+
+	// The beginning of a film, and something that is none.
+	private static string Half()
+	{
+		string at = Path.Combine(Here, "list", "Track 3.mkv");
+		if (!File.Exists(at))
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(at)!);
+			File.WriteAllBytes(at, File.ReadAllBytes(_film).Take(3000).ToArray());
+		}
+		return at;
+	}
+
+	private static string Noise()
+	{
+		string at = Path.Combine(Here, "Holiday.mp4");
+		if (!File.Exists(at))
+		{
+			File.WriteAllBytes(at, Enumerable.Range(0, 60000).Select(i => (byte)(i * 31 + i / 7)).ToArray());
+		}
+		return at;
 	}
 
 	// Title, artist, album and a picture in front of the music (ID3 2.3).
@@ -295,13 +326,44 @@ internal static class PlayDiagnostics
 		}
 	}
 
-	private static double Cpu(int ms)
+	// What this thread and the whole program use while "what" goes on, in ms of one processor, and which threads it is.
+	private static (double Mine, double All, string Who) Cpu(Action what)
 	{
-		Process me = Process.GetCurrentProcess();
-		TimeSpan t0 = me.TotalProcessorTime;
-		T.Rest(ms);
-		me.Refresh();
-		return (me.TotalProcessorTime - t0).TotalMilliseconds;
+		static Dictionary<int, double> Each()
+		{
+			Dictionary<int, double> all = new Dictionary<int, double>();
+			using Process me = Process.GetCurrentProcess();
+			foreach (ProcessThread t in me.Threads)
+			{
+				try
+				{
+					all[t.Id] = t.TotalProcessorTime.TotalMilliseconds;
+				}
+				catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+				{
+					// (it has ended meanwhile)
+				}
+			}
+			return all;
+		}
+		static string Named(int id)
+		{
+			nint t = OpenThread(0x1000, false, id);
+			if (t == 0)
+			{
+				return "ended";
+			}
+			string name = GetThreadDescription(t, out nint at) >= 0 && at != 0 ? Marshal.PtrToStringUni(at) ?? "" : "";
+			LocalFree(at);
+			CloseHandle(t);
+			return name.Length > 0 ? name : "no name";
+		}
+		Dictionary<int, double> before = Each();
+		QueryThreadCycleTime(-2, out ulong c0);
+		what();
+		QueryThreadCycleTime(-2, out ulong c1);
+		List<(int Id, double Ms)> used = Each().Select(t => (t.Key, t.Value - before.GetValueOrDefault(t.Key))).Where(static t => t.Item2 > 0.0).OrderByDescending(static t => t.Item2).ToList();
+		return ((c1 - c0) / (Mhz * 1000.0), used.Sum(static t => t.Ms), string.Join(", ", used.Take(4).Select(t => $"{t.Ms:0} ms {(t.Id == GetCurrentThreadId() ? "the window" : Named(t.Id))}")));
 	}
 
 	// The same much finer: in hundredths of one core, by what the processor itself counted.
@@ -369,7 +431,6 @@ internal static class PlayDiagnostics
 
 	private static void Film()
 	{
-		File.WriteAllText(Path.ChangeExtension(_film, ".el.srt"), "1\n00:00:02,000 --> 00:00:03,000\nThird second\n\n2\n00:00:05,000 --> 00:00:06,000\nSixth\n");
 		PlayWindow w = Opened(new[] { _film });
 		PlayEngine e = w.QaEngine!;
 		T.Check("a film", e.Video && (e.W, e.H) == (640, 360) && Math.Abs(e.Duration.TotalSeconds - 8.0) < 0.15, $"{e.W} x {e.H}, {e.Duration.TotalSeconds:0.00} s; {w.QaTrouble}");
@@ -398,8 +459,11 @@ internal static class PlayDiagnostics
 		double fits = Math.Min(area.Width / 640.0, area.Height / 360.0), up = area.Y + (area.Height - 360.0 * fits) / 2.0;
 		uint Dot(double y) => At(whole, 0.5, y / whole!.PixelHeight) & 0xFFFFFF;
 		T.Check("from edge to edge below the bar, in proportion", area.X == 0.0 && area.Width == w.ActualWidth && area.Bottom == w.ActualHeight && (At(whole, 0.002, 0.45) & 0xFFFFFF) != 0u && (At(whole, 0.997, 0.45) & 0xFFFFFF) != 0u && Dot(up - 4.0) == 0u && Dot(up + 4.0) != 0u && Dot(up + 360.0 * fits - 4.0) != 0u && Dot(up + 360.0 * fits + 4.0) == 0u, $"{area}, the film from {up:0.#} to {up + 360.0 * fits:0.#}");
-		double idle = Cpu(1500);
-		T.Check("nothing is done while it stands still", idle < 60.0 && !w.QaTicks, $"{idle:0} ms of a processor in 1.5 s");
+		// (not by what the whole program uses: the runtime makes its code faster and clears its memory on threads of its own, just when nothing
+		// else is going on, and on a busy PC that falls into these 1.5 s)
+		(double Pieces, string What) asks = default;
+		(double mine, double whole_, string who) = Cpu(() => asks = QuietCount.During(100, 1400));
+		T.Check("nothing is done while it stands still", asks.Pieces < 20.0 && mine < 40.0 && !w.QaTicks, $"{asks.Pieces:0} pieces of work a second ({asks.What}), {mine:0.0} ms of a processor in 1.5 s; the whole program {whole_:0} ms: {who}");
 
 		// subtitles beside it
 		e.Seek(TimeSpan.FromSeconds(2.4));
@@ -413,10 +477,37 @@ internal static class PlayDiagnostics
 			w.Left += 40.0;
 			T.Rest(50);
 			T.Check("and go with the window", Math.Abs(words.Left - before - 40.0) < 1.0);
+			T.Check("they lie where the film is, dot for dot", Lies(words, w), $"{At(words)} in {w.QaFilmAt}");
+		}
+
+		// the controls over it: how loud it is, also while the small pane is shut; and a click in them means the player
+		T.Until(() => w.QaOver is { IsVisible: true });
+		w.SetVolume(0.8);
+		for (int i = 0; i < 3; i++)
+		{
+			w.QaPress(Key.Down);
+		}
+		double low = w.QaBar!.Volume.At;
+		w.QaBar.Loud.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = Mouse.MouseWheelEvent });
+		T.Check("its volume is shown in steps as well", Math.Abs(low - 0.65) < 0.001 && Math.Abs(w.QaBar.Volume.At - w.QaVolume) < 0.001 && w.QaVolume > 0.66, $"{low:0.00}, then {w.QaBar.Volume.At:0.00} of {w.QaVolume:0.00}");
+		PlaySlider slider = new PlaySlider(new PhotosGlass(w.L), "Volume", static (_, _) => { }) { At = 0.8 };
+		slider.At = 0.79;
+		T.Check("a slider nobody has seen yet takes every value", slider.At == 0.79);
+		if (w.QaOver is { } bars && !w.IsActive)
+		{
+			int front = 0;
+			PlayOver.QaFront = () => front++;
+			static void Press(PlayOver o) => ((UIElement)o.Content).RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+			Press(bars);
+			int once = front;
+			if (w.QaWords != null) { Press(w.QaWords); }
+			PlayOver.QaFront = null;
+			T.Check("a click in the controls brings the player to the front, the words do not", once == 1 && front == 1, $"{once} {front}");
+			T.Check("the controls lie where the film is, dot for dot", Lies(bars, w), $"{At(bars)} in {w.QaFilmAt}");
 		}
 		if (Real(w) is BitmapSource real)
 		{
-			T.Save(real, "real");
+			PhotosDiagnostics.Shot(T, real, "real");
 		}
 		e.Seek(TimeSpan.FromSeconds(3.5));
 		T.Until(() => w.QaSaid.Length == 0, 2000);
@@ -427,6 +518,27 @@ internal static class PlayDiagnostics
 		SmallApp.Restyle();
 		T.Rest(300);
 		T.Check("another look in the middle of a film", e.Plays && Second(w) >= 0, Second(w).ToString());
+		e.Pause();
+		e.Seek(TimeSpan.FromSeconds(0.8));
+		T.Until(() => e is { Plays: false, Seeking: false });
+		SmallApp.Restyle();
+		T.Rest(300);
+		T.Until(() => w.QaOver is { IsVisible: true });
+		T.Check("new controls know where a film stands", Math.Abs(w.QaBar!.Time.At - 0.1) < 0.01, w.QaBar.Time.At.ToString("0.000"));
+
+		// a screen with another scaling (as far as one screen can show it: the window is told so, what lies over it is not)
+		PlayBar old = w.QaBar;
+		DpiScale was = VisualTreeHelper.GetDpi(w);
+		VisualTreeHelper.SetRootDpi(w, new DpiScale(was.DpiScaleX * 1.5, was.DpiScaleY * 1.5));
+		T.Rest(300);
+		T.Until(() => w.QaOver is { IsVisible: true });
+		w.QaOver?.Lie();
+		bool there = w.QaOver is { } o2 && Lies(o2, w);
+		T.Check("on a screen with another scaling: drawn anew, and the controls are where the film is", w.QaBar != old && there, $"{w.QaBar != old}, {(w.QaOver is { } o3 ? At(o3) : default)} in {w.QaFilmAt}");
+		VisualTreeHelper.SetRootDpi(w, was);
+		T.Rest(300);
+		e.Play();
+		T.Until(() => e.Plays);
 
 		// to the end
 		w.QaRepeat("");
@@ -451,7 +563,19 @@ internal static class PlayDiagnostics
 		double close = Ms(w.Close);
 		T.Until(() => Free(_film), 3000);
 		T.Check("closed: the film is free", Free(_film), $"closing took {close:0} ms");
-		File.Delete(Path.ChangeExtension(_film, ".el.srt"));
+	}
+
+	private static Rect At(Window w)
+	{
+		GetWindowRect(new WindowInteropHelper(w).Handle, out Box b);
+		return new Rect(b.Left, b.Top, b.Right - b.Left, b.Bottom - b.Top);
+	}
+
+	// As wide as the film and at its foot, in real pixels.
+	private static bool Lies(PlayOver o, PlayWindow w)
+	{
+		(Rect at, Rect film) = (At(o), w.QaFilmAt);
+		return Math.Abs(at.Left - film.Left) < 1.0 && Math.Abs(at.Right - film.Right) < 1.0 && Math.Abs(at.Bottom - film.Bottom) < 1.0 && at.Top > film.Top - 1.0 && at.Height > 20.0 && Math.Abs(o.ActualHeight * VisualTreeHelper.GetDpi(o).DpiScaleY - at.Height) < 1.5;
 	}
 
 	private static double Ms(Action act)
@@ -469,7 +593,7 @@ internal static class PlayDiagnostics
 		{
 			File.WriteAllBytes(Path.Combine(dir, n), Wav(1.2, 8000, 1));
 		}
-		File.Copy(_film, Path.Combine(dir, "Track 3.mp4"));
+		Half();
 		File.WriteAllText(Path.Combine(dir, "notes.txt"), "x");
 		PlayWindow w = Opened(new[] { Path.Combine(dir, "Track 2.wav") });
 		T.Until(() => w.QaAll.Count > 1);
@@ -487,9 +611,10 @@ internal static class PlayDiagnostics
 		T.Until(() => w.QaPath.EndsWith("track 1.wav"), 6000);
 		T.Check("the whole list over and over", w.QaPath.EndsWith("track 1.wav"), w.QaPath);
 		w.QaRepeat("");
+		w.QaEngine?.Pause();
 		w.Take(new[] { dir });
 		T.Until(() => w.QaAll.Count == 4, 4000);
-		T.Check("a folder that is dropped", string.Join("|", w.QaAll.Select(Path.GetFileName)) == "track 1.wav|Track 2.wav|Track 3.mp4|Track 10.wav", string.Join("|", w.QaAll.Select(Path.GetFileName)));
+		T.Check("a folder that is dropped", string.Join("|", w.QaAll.Select(Path.GetFileName)) == "track 1.wav|Track 2.wav|Track 3.mkv|Track 10.wav", string.Join("|", w.QaAll.Select(Path.GetFileName)));
 		w.SetShuffle(true);
 		T.Check("shuffled: each of them once, this one first", w.QaOrder.OrderBy(i => i).SequenceEqual(Enumerable.Range(0, 4)) && w.QaAll[w.QaOrder[0]] == w.QaPath, string.Join(",", w.QaOrder));
 		w.SetShuffle(false);
@@ -503,14 +628,21 @@ internal static class PlayDiagnostics
 		w.Close();
 		T.Until(() => w.QaEngine == null);
 		string many = Path.Combine(Here, "many");
-		Directory.CreateDirectory(many);
-		byte[] one = Wav(0.5, 8000, 1);
-		for (int i = 1; i <= 800; i++)
-		{
-			File.WriteAllBytes(Path.Combine(many, $"Song {i}.wav"), one);
-		}
 		AppsKept.Set("play.list", "1");
-		w = Opened(new[] { Path.Combine(many, "Song 400.wav") });
+		if (T.More.Contains("all"))
+		{
+			Directory.CreateDirectory(many);
+			byte[] one = Wav(0.5, 8000, 1);
+			for (int i = 1; i <= 800; i++)
+			{
+				File.WriteAllBytes(Path.Combine(many, $"Song {i}.wav"), one);
+			}
+			w = Opened(new[] { Path.Combine(many, "Song 400.wav") });
+		}
+		else
+		{
+			w = Opened(Enumerable.Range(1, 800).Select(i => i == 1 ? _wav : Path.Combine(many, $"Song {i}.wav")).ToArray());   // (the first one is there, and it is the one that plays)
+		}
 		w.QaEngine?.Pause();
 		T.Until(() => w.QaAll.Count == 800);
 		w.Rested();
@@ -527,15 +659,19 @@ internal static class PlayDiagnostics
 
 	private static void Bad()
 	{
-		string empty = Path.Combine(Here, "empty.mp4"), noise = Path.Combine(Here, "noise.mp4"), half = Path.Combine(Here, "half.mkv");
+		string empty = Path.Combine(Here, "empty.mp4"), noise = Noise(), half = Half();
 		File.WriteAllBytes(empty, Array.Empty<byte>());
-		File.WriteAllBytes(noise, Enumerable.Range(0, 60000).Select(i => (byte)(i * 31 + i / 7)).ToArray());
-		File.WriteAllBytes(half, File.ReadAllBytes(_film).Take(3000).ToArray());
 		List<string> said = new List<string>();
 		foreach (string p in new[] { empty, noise, half, Path.Combine(Here, "not there.mp3") })
 		{
 			PlayWindow w = Opened(new[] { p }, 700.0, 480.0);
 			said.Add(w.QaTrouble);
+			if (p == empty)
+			{
+				T.Until(() => w.QaAll.Count == 2);
+				T.Rest(60);
+				T.Check("from one that cannot be played one can go on to the next", w.QaAll.Count == 2 && w.QaTrouble.Length > 0 && w.QaBarAt is { IsVisible: true } && w.QaBar!.On.IsEnabled, $"{w.QaAll.Count} {w.QaTrouble} {w.QaBarAt?.IsVisible} {w.QaBar?.On.IsEnabled}");
+			}
 			if (p == noise)
 			{
 				w.Take(new[] { _mp3 });
@@ -570,7 +706,7 @@ internal static class PlayDiagnostics
 		T.Until(() => w.QaEngine!.Position.TotalSeconds > 290.0 && w.QaNoted != null, 3000);
 		if (w.QaNoted != null)
 		{
-			T.Save(T.Shot(w.QaNoted), "note");
+			PhotosDiagnostics.Shot(T, T.Shot(w.QaNoted), "note");
 		}
 		T.Check("and it goes on there", w.QaEngine!.Position.TotalSeconds is > 299.0 and < 306.0, w.QaEngine.Position + (w.QaNoted != null ? ", and says so" : ", and says nothing"));
 		w.QaEngine.Seek(TimeSpan.FromSeconds(770.0));
@@ -584,7 +720,6 @@ internal static class PlayDiagnostics
 		PhotosFull.QaScreen = new System.Drawing.Rectangle(-9000, -7000, 1600, 900);
 		try
 		{
-			File.WriteAllText(Path.ChangeExtension(_film, ".srt"), "1\n00:00:02,000 --> 00:00:03,000\nA line that is said in full screen\n");
 			PlayWindow w = Opened(new[] { _film });
 			PlayEngine e = w.QaEngine!;
 			w.QaPress(Key.Space);
@@ -600,15 +735,15 @@ internal static class PlayDiagnostics
 			T.Check("with its bar above it", w.QaOver is { IsVisible: true, Topmost: true, IsActive: false });
 			if (b != null)
 			{
-				T.Save(b, "full");
+				PhotosDiagnostics.Shot(T, b, "full");
 			}
 			if (w.QaOver != null)
 			{
-				T.Save(T.Shot(w.QaOver), "full-bar");
+				PhotosDiagnostics.Shot(T, T.Shot(w.QaOver), "full-bar");
 			}
 			if (w.QaWords != null)
 			{
-				T.Save(T.Shot(w.QaWords), "full-words");
+				PhotosDiagnostics.Shot(T, T.Shot(w.QaWords), "full-words");
 			}
 			T.Until(() => w.QaOver is { IsVisible: false }, 4000);
 			T.Check("the bar goes after a while", w.QaOver is { IsVisible: false });
@@ -623,7 +758,7 @@ internal static class PlayDiagnostics
 			T.Check("a small window on top", w.Topmost && Math.Abs(w.ActualWidth - 400.0) < 1.0 && Second(w) == 2, $"{w.ActualWidth:0} x {w.ActualHeight:0}");
 			if (Real(w) is BitmapSource s)
 			{
-				T.Save(s, "small");
+				PhotosDiagnostics.Shot(T, s, "small");
 			}
 			w.QaPress(Key.Escape);
 			T.Rest(100);
@@ -635,7 +770,6 @@ internal static class PlayDiagnostics
 		finally
 		{
 			PhotosFull.QaScreen = null;
-			File.Delete(Path.ChangeExtension(_film, ".srt"));
 		}
 	}
 
@@ -772,6 +906,12 @@ internal static class PlayDiagnostics
 		bool came = w.QaOver is { IsVisible: true, IsActive: false } && e.Plays;
 		T.Until(() => w.QaOver is { IsVisible: false }, 4500);
 		bool went = w.QaOver is { IsVisible: false };
+		// (Windows brings back all that belongs to a window together with it, what was hidden too)
+		w.QaOver!.Show();
+		w.QaState();
+		bool waits = w.QaRest && e.Plays;
+		T.Until(() => w.QaOver is { IsVisible: false }, 3000);
+		T.Check("after the window was small on the taskbar the controls go again", waits && w.QaOver is { IsVisible: false }, $"{waits}");
 		w.QaPress(Key.Space);
 		T.Until(() => !e.Plays);
 		T.Rest(60);
@@ -823,6 +963,11 @@ internal static class PlayDiagnostics
 		// (what it costs is measured with the player standing still: its own work is larger than that and not always the same)
 		double sign = Sign(w.QaRows!, 900);
 		T.Check("the moving sign costs next to nothing", sign < 0.5, $"{sign:0.00} % of one core");
+		// what is known of it came before the player had opened it
+		w.QaGround!.Takes(null);
+		bool grey = w.QaGround.Tones == null;
+		e.Opened!();
+		T.Check("its colours come when it is opened last", grey && w.QaGround is { Tones: not null });
 		w.Close();
 	}
 
@@ -903,11 +1048,8 @@ internal static class PlayDiagnostics
 
 	private static void Shots()
 	{
-		string dir = Path.GetDirectoryName(_mp3)!;
-		foreach (string n in new[] { "02 A longer name that does not fit into the list at all.mp3", "03 Rain.mp3", "04 Late.mp3" })
-		{
-			File.Copy(_mp3, Path.Combine(dir, n), overwrite: true);
-		}
+		// (only the first one is there; the others are names for the list)
+		string[] songs = new[] { _mp3 }.Concat(new[] { "02 A longer name that does not fit into the list at all.mp3", "03 Rain.mp3", "04 Late.mp3" }.Select(static n => Path.Combine(Path.GetDirectoryName(_mp3)!, n))).ToArray();
 		void Still(Window w)
 		{
 			PlayWindow p = (PlayWindow)w;
@@ -915,7 +1057,7 @@ internal static class PlayDiagnostics
 			p.QaEngine?.Pause();
 			if (p.QaEngine is { Ready: true })
 			{
-				p.Drag(0.4, still: false);
+				p.Drag(0.3, still: false);
 			}
 			T.Until(() => p.QaEngine is null or { Plays: false, Seeking: false });
 			T.Rest(60);
@@ -949,13 +1091,13 @@ internal static class PlayDiagnostics
 			}
 			RenderTargetBitmap all = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96.0, 96.0, PixelFormats.Pbgra32);
 			all.Render(v);
-			T.Save(all, "seen-" + Kind_(w) + "-" + tag);
+			PhotosDiagnostics.Shot(T, all, "seen-" + Kind_(w) + "-" + tag);
 		}
-		void Also(Window w, string tag) => T.Save(T.Shot(w), Kind_(w) + "-" + tag);
+		void Also(Window w, string tag) => PhotosDiagnostics.Shot(T, T.Shot(w), Kind_(w) + "-" + tag);
 		PhotosDiagnostics.Pictures(T, (kind, glass) =>
 		{
 			AppsKept.Set("play.list", null);
-			return new PlayWindow(new[] { _mp3 }, kind, glass);
+			return new PlayWindow(songs, kind, glass);
 		}, w =>
 		{
 			PlayWindow p = (PlayWindow)w;
@@ -980,7 +1122,6 @@ internal static class PlayDiagnostics
 			T.Rest(20);
 		}, 940.0, 620.0, "music");
 		AppsKept.Set("play.list", null);
-		File.WriteAllText(Path.ChangeExtension(_film, ".srt"), "1\n00:00:02,000 --> 00:00:04,000\nA line that is said\n");
 		PhotosDiagnostics.Pictures(T, (kind, glass) => new PlayWindow(new[] { _film }, kind, glass), w =>
 		{
 			Still(w);
@@ -1006,9 +1147,7 @@ internal static class PlayDiagnostics
 			T.Rest(330);
 			Seen(w, "film-small");
 		}, 940.0, 620.0, "film");
-		File.Delete(Path.ChangeExtension(_film, ".srt"));
-		string bad = Path.Combine(Here, "Holiday.mp4");
-		File.WriteAllText(bad, "no film at all");
+		string bad = Noise();
 		PhotosDiagnostics.Pictures(T, (kind, glass) => new PlayWindow(Array.Empty<string>(), kind, glass), w =>
 		{
 			Also(w, "empty");
@@ -1035,7 +1174,7 @@ internal static class PlayDiagnostics
 			dc.DrawRectangle(new VisualBrush(e) { Stretch = Stretch.None }, null, new Rect(8.0, 8.0, e.ActualWidth, e.ActualHeight));
 		}
 		b.Render(v);
-		T.Save(b, name);
+		PhotosDiagnostics.Shot(T, b, name);
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -1043,6 +1182,27 @@ internal static class PlayDiagnostics
 
 	[DllImport("kernel32.dll")]
 	private static extern bool QueryProcessCycleTime(nint process, out ulong cycles);
+
+	[DllImport("kernel32.dll")]
+	private static extern bool QueryThreadCycleTime(nint thread, out ulong cycles);
+
+	[DllImport("kernel32.dll")]
+	private static extern int GetCurrentThreadId();
+
+	[DllImport("kernel32.dll")]
+	private static extern nint OpenThread(uint access, bool inherit, int id);
+
+	[DllImport("kernel32.dll")]
+	private static extern int GetThreadDescription(nint thread, out nint name);
+
+	[DllImport("kernel32.dll")]
+	private static extern nint LocalFree(nint what);
+
+	[DllImport("kernel32.dll")]
+	private static extern bool CloseHandle(nint what);
+
+	[DllImport("user32.dll")]
+	private static extern bool GetWindowRect(nint window, out Box at);
 
 	[DllImport("user32.dll")]
 	private static extern bool GetClientRect(nint window, out Box at);

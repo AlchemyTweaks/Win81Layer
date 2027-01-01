@@ -393,15 +393,16 @@ internal static class PhotosFacts
 		List<(string, string)> all = new List<(string, string)>();
 		CultureInfo c = CultureInfo.CurrentCulture;
 		FileInfo info = new FileInfo(path);
+		(byte[] Bytes, DateTime Changed)? made = PhotosWic.QaFiles?.Invoke(path);
 		all.Add(("Name", info.Name));
-		all.Add(("Size", QuickLookFile.Size(info.Length)));
+		all.Add(("Size", QuickLookFile.Size(made?.Bytes.Length ?? info.Length)));
 		if (w > 0)
 		{
 			double mega = (double)w * h / 1e6;
 			all.Add(("Dimensions", $"{w} \u00d7 {h}" + (mega >= 1.0 ? " (" + mega.ToString(mega < 10.0 ? "0.0" : "0", c) + " MP)" : "")));
 		}
 		BitmapMetadata? m = null;
-		using FileStream s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536);
+		using Stream s = made is { } m0 ? new MemoryStream(m0.Bytes) : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536);
 		try
 		{
 			m = BitmapDecoder.Create(s, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0].Metadata as BitmapMetadata;
@@ -425,7 +426,7 @@ internal static class PhotosFacts
 		{
 			all.Add(("Taken", taken.ToString("d MMM yyyy, HH:mm", c)));
 		}
-		all.Add(("Changed", info.LastWriteTime.ToString("d MMM yyyy, HH:mm", c)));
+		all.Add(("Changed", (made?.Changed.ToLocalTime() ?? info.LastWriteTime).ToString("d MMM yyyy, HH:mm", c)));
 		string maker = (Ask("System.Photo.CameraManufacturer") as string ?? "").Trim('\0', ' '), model = (Ask("System.Photo.CameraModel") as string ?? "").Trim('\0', ' ');
 		if (model.Length + maker.Length > 0)
 		{

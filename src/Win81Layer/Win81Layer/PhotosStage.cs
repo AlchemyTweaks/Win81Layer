@@ -131,6 +131,8 @@ internal sealed class PhotosStage : FrameworkElement
 
 	internal bool Stands => _standIn != null;
 
+	internal string? StandsFor => _standIn?.Path;
+
 	internal int Quarters => _quarters;
 
 	internal Size Room => new Size(Math.Max(1.0, ActualWidth - Edge.Left - Edge.Right), Math.Max(1.0, ActualHeight - Edge.Top - Edge.Bottom));
@@ -148,7 +150,7 @@ internal sealed class PhotosStage : FrameworkElement
 	internal void Put(PhotosSheet s, int quarters, bool again, PhotosComes how = PhotosComes.Swap, int way = 1)
 	{
 		_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-		if (!again && Sheet == null && _standIn != null)
+		if (!again && Sheet == null && s.Path.Equals(StandsFor, StringComparison.OrdinalIgnoreCase))
 		{
 			_standIn = null;   // (its place was kept: it is on its way already, or has arrived)
 		}
@@ -187,14 +189,14 @@ internal sealed class PhotosStage : FrameworkElement
 	}
 
 	// The real one is not read yet: its small picture goes ahead.
-	internal void StandIn(BitmapSource small, int quarters, int way)
+	internal void StandIn(string path, BitmapSource small, int quarters, int way)
 	{
 		_dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 		Leave(PhotosComes.Slide, way);
 		Sheet = null;
 		_film = null;
 		DropSharp();
-		_standIn = new PhotosSheet { Picture = small, W = small.PixelWidth * 64, H = small.PixelHeight * 64 };
+		_standIn = new PhotosSheet { Path = path, Picture = small, W = small.PixelWidth * 64, H = small.PixelHeight * 64 };
 		Begin(_standIn, quarters, again: false);
 	}
 
@@ -710,6 +712,8 @@ internal sealed class PhotosStage : FrameworkElement
 
 	internal double QaSlide => _slide.Value;
 
+	internal ImageSource? QaFilm => _film;
+
 	internal int QaOthers => _others.Count;
 
 	internal double QaOpacity => _page.Opacity;
@@ -1127,7 +1131,8 @@ internal sealed class PhotosStage : FrameworkElement
 			Pan(new Vector(-delta * 0.8, 0.0));
 			return;
 		}
-		if (Math.Abs(delta) >= 120)
+		// (a wheel tips in whole steps; a quick flick can bring as much in one message, and is still one gesture)
+		if (delta != 0 && delta % 120 == 0 && _swipe == null && !_swiped && _swipes is not { IsEnabled: true })
 		{
 			Go?.Invoke(delta > 0 ? 1 : -1);
 			return;

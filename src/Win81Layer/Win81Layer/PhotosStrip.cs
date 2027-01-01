@@ -91,6 +91,15 @@ internal sealed class PhotosFlip : Button
 
 	internal bool QaSeen => _seen;
 
+	// Another scaling (it came to another screen): letters are fitted to the dots of one.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		_drawn = null;
+		InvalidateMeasure();
+		InvalidateVisual();
+	}
+
 	protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); InvalidateVisual(); }
 
 	protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); InvalidateVisual(); }
@@ -155,6 +164,16 @@ internal sealed class PhotosStrip : FrameworkElement
 		_pictures.Close();
 	}
 
+	private static int Px(double dpi) => dpi > 1.3 ? 128 : 96;
+
+	internal static Func<string, BitmapSource?>? QaSmall;   // for the tests: small pictures of files that are only in memory
+
+	internal void QaOver(int i)
+	{
+		_over = i;
+		InvalidateVisual();
+	}
+
 	internal int QaWaiting => _pictures.Waiting;
 
 	internal bool QaRests => _at.Resting && _grown.TrueForAll(g => g.By.Resting);
@@ -178,6 +197,10 @@ internal sealed class PhotosStrip : FrameworkElement
 		_all = all.Select(f =>
 		{
 			FileEntry made = new FileEntry { In = dir, Name = f.Name, Shown = f.Name, Size = f.Size, Changed = f.Changed };
+			if (QaSmall?.Invoke(made.Path) is { } small)
+			{
+				(made.Picture, made.PictureFor, made.Thumb) = (small, Px(VisualTreeHelper.GetDpi(this).PixelsPerDip), true);
+			}
 			return had.TryGetValue(made.Path, out FileEntry? old) && old.Size == f.Size && old.Changed == f.Changed ? old : made;
 		}).ToArray();
 		_now = -1;
@@ -310,7 +333,7 @@ internal sealed class PhotosStrip : FrameworkElement
 		}
 		double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip, start = Start;
 		int first = Math.Max(0, (int)Math.Floor((-start - 2.0 * (More + 2.0 * Apart)) / Each)), last = Math.Min(_all.Length - 1, (int)Math.Floor((ActualWidth - start) / Each));
-		int px = dpi > 1.3 ? 128 : 96;
+		int px = Px(dpi);
 		double round = _look.Kind switch { StyleKind.Mac => 10.0, StyleKind.Windows11 => 4.0, StyleKind.Windows7 => 2.0, _ => 0.0 };
 		bool rests = QaRests;
 		_pictures.Begin();
@@ -346,7 +369,8 @@ internal sealed class PhotosStrip : FrameworkElement
 			}
 			if (i == _over && i != _now)
 			{
-				dc.DrawRoundedRectangle(_look.SidePicked, null, at, r, r);
+				// (the colours of high contrast are solid: the picture would be gone under them)
+				dc.DrawRoundedRectangle(_look.Pal.HighContrast ? null : _look.SidePicked, _look.Pal.HighContrast ? new Pen(_look.Accent, 2.0) : null, at, r, r);
 			}
 			if (g > 0.01)
 			{

@@ -2,6 +2,7 @@
 
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -9,18 +10,35 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Win81Layer;
 
-// --appstest <folder> photos: pictures made here and looked at off the screen. PHOTOS_ONLY=read,turn,window,... does a part of it.
+// --appstest <folder> photos [all]: pictures made here and looked at off the screen. PHOTOS_ONLY=read,turn,window,... does a part of it.
+// The pictures are only in memory, but for about ten small ones: a program that makes and deletes hundreds of pictures within seconds is taken
+// for ransomware, and rightly so. With "all" every one of them is a file; that is for a virtual machine.
 internal static class PhotosDiagnostics
 {
 	private static AppsDiagnostics.Test T = null!;
 
 	private static string Here = "";
+
+	private static bool Disk;   // "all"
+
+	private static readonly ConcurrentDictionary<string, (byte[] Bytes, DateTime Changed)> Kept = new ConcurrentDictionary<string, (byte[], DateTime)>(StringComparer.OrdinalIgnoreCase);
+
+	private static readonly Dictionary<string, BitmapSource> Small = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
+
+	private static volatile Action<string>? _reads;   // called before a picture is read, on the thread that reads it
+
+	private static IReadOnlyList<(string, long, DateTime)>? FolderOf(string dir)
+	{
+		List<(string, long, DateTime)> all = Kept.Where(f => dir.Equals(Path.GetDirectoryName(f.Key), StringComparison.OrdinalIgnoreCase)).Select(static f => (Path.GetFileName(f.Key), (long)f.Value.Bytes.Length, f.Value.Changed)).ToList();
+		return all.Count > 0 ? all : null;
+	}
 
 	internal static void Run(AppsDiagnostics.Test t)
 	{
@@ -32,8 +50,16 @@ internal static class PhotosDiagnostics
 		}
 		Directory.CreateDirectory(Here);
 		FileShell.QaQuiet = true;
+		Disk = t.More.Contains("all");
+		PhotosWic.QaFiles = static path =>
+		{
+			_reads?.Invoke(path);
+			return Kept.TryGetValue(path, out (byte[], DateTime) f) ? f : null;
+		};
+		PhotosWindow.QaFolder = FolderOf;
+		PhotosStrip.QaSmall = static path => Small.GetValueOrDefault(path);
 		string only = Environment.GetEnvironmentVariable("PHOTOS_ONLY") ?? "";
-		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("pictures", Shots) })
+		foreach ((string name, Action what) in new (string, Action)[] { ("read", Reads), ("turn", Turns), ("bad", Bad), ("film", Films), ("window", Windows_), ("speed", Speed), ("many", Many), ("edit", Edits), ("found", Found), ("full", Fulls), ("layout", Layouts), ("move", Moves), ("pictures", Shots) })
 		{
 			if (only.Length == 0 || only.Split(',').Contains(name))
 			{
@@ -49,6 +75,7 @@ internal static class PhotosDiagnostics
 				T.Note($"     ({name}: {sw.Elapsed.TotalSeconds:0.0} s)");
 			}
 		}
+		Sheet(T);
 		try
 		{
 			Directory.Delete(Here, recursive: true);
@@ -67,10 +94,10 @@ internal static class PhotosDiagnostics
 		return l && t ? 0xFFE01010u : r && t ? 0xFF10C010u : l && b ? 0xFF1010E0u : r && b ? 0xFFFFFFFFu : 0xFF707070u;
 	}
 
-	private static byte[] Jpeg(BitmapSource b, int quality = 92, BitmapMetadata? notes = null, ColorContext? colours = null)
+	private static byte[] Jpeg(BitmapSource b, int quality = 92, BitmapMetadata? notes = null)
 	{
 		JpegBitmapEncoder e = new JpegBitmapEncoder { QualityLevel = quality };
-		e.Frames.Add(BitmapFrame.Create(b, null, notes, colours == null ? null : new System.Collections.ObjectModel.ReadOnlyCollection<ColorContext>(new[] { colours })));
+		e.Frames.Add(BitmapFrame.Create(b, null, notes, null));
 		MemoryStream s = new MemoryStream();
 		e.Save(s);
 		return s.ToArray();
@@ -132,7 +159,34 @@ internal static class PhotosDiagnostics
 		return at;
 	}
 
-	private static string Write(string name, BitmapEncoder e, params BitmapSource[] frames)
+	// A picture to look at: in memory, or a file with "all".
+	private static string Put(string name, byte[] bytes)
+	{
+		if (Disk)
+		{
+			return Write(name, bytes);
+		}
+		string at = Path.Combine(Here, name);
+		Kept[at] = (bytes, DateTime.UtcNow);
+		return at;
+	}
+
+	private static byte[] BytesOf(string path) => Kept.TryGetValue(path, out (byte[] Bytes, DateTime) f) ? f.Bytes : File.ReadAllBytes(path);
+
+	private static void Drop(string dir)
+	{
+		foreach (string p in Kept.Keys.Where(p => p.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase)).ToList())
+		{
+			Kept.TryRemove(p, out _);
+			Small.Remove(p);
+		}
+		if (Directory.Exists(dir))
+		{
+			Directory.Delete(dir, recursive: true);
+		}
+	}
+
+	private static string Put(string name, BitmapEncoder e, params BitmapSource[] frames)
 	{
 		foreach (BitmapSource f in frames)
 		{
@@ -140,7 +194,15 @@ internal static class PhotosDiagnostics
 		}
 		MemoryStream s = new MemoryStream();
 		e.Save(s);
-		return Write(name, s.ToArray());
+		return Put(name, s.ToArray());
+	}
+
+	// The colours a picture is meant in, put into the file as a camera does it: in a piece of its own after the first one.
+	private static byte[] Coloured(byte[] jpeg, byte[] profile)
+	{
+		int at = jpeg[2] == 0xFF && jpeg[3] == 0xE0 ? 4 + (jpeg[4] << 8 | jpeg[5]) : 2, n = profile.Length + 16;
+		byte[] head = new byte[] { 0xFF, 0xE2, (byte)(n >> 8), (byte)n }.Concat("ICC_PROFILE\0"u8.ToArray()).Concat(new byte[] { 1, 1 }).ToArray();
+		return jpeg[..at].Concat(head).Concat(profile).Concat(jpeg[at..]).ToArray();
 	}
 
 	private static PhotosSheet Read(string path, int boxW = 4000, int boxH = 4000, int page = -1)
@@ -176,7 +238,7 @@ internal static class PhotosDiagnostics
 		List<string> wrong = new List<string>();
 		for (int way = 1; way <= 8; way++)
 		{
-			string at = Write("way" + way + ".jpg", Marked(way, 320, 200));
+			string at = Put("way" + way + ".jpg", Marked(way, 320, 200));
 			PhotosSheet all = Read(at), small = Read(at, 100, 100);
 			if (all.Way != way || (all.W, all.H) != (320, 200) || !Straight(all.Picture) || !Straight(small.Picture) || (small.Picture.PixelWidth, small.Picture.PixelHeight) != (100, 62))
 			{
@@ -190,7 +252,7 @@ internal static class PhotosDiagnostics
 					wrong.Add("part of way " + way);
 				}
 			}
-			if (way is 1 or 3 or 6 or 8 && FilePictures.Photo(at, 200) is BitmapSource other && !Straight(other))
+			if (Disk && way is 1 or 3 or 6 or 8 && FilePictures.Photo(at, 200) is BitmapSource other && !Straight(other))
 			{
 				wrong.Add("other reader, way " + way);
 			}
@@ -205,15 +267,15 @@ internal static class PhotosDiagnostics
 		List<string> kinds = new List<string>();
 		foreach ((string name, BitmapEncoder e) in new (string, BitmapEncoder)[] { ("a.png", new PngBitmapEncoder()), ("a.bmp", new BmpBitmapEncoder()), ("a.gif", new GifBitmapEncoder()), ("a.tif", new TiffBitmapEncoder()), ("a.jxr", new WmpBitmapEncoder()) })
 		{
-			bool ok = Straight(Read(Write(name, e, marked)).Picture);
+			bool ok = Straight(Read(Put(name, e, marked)).Picture);
 			kinds.Add(name[2..] + (ok ? " ok" : " WRONG"));
 		}
 		T.Check("kinds of files", !kinds.Any(k => k.Contains("WRONG")), string.Join(", ", kinds));
-		string pages = Write("pages.tif", new TiffBitmapEncoder(), marked, Scene(90, 60), marked);
+		string pages = Put("pages.tif", new TiffBitmapEncoder(), marked, Scene(90, 60), marked);
 		T.Check("pages of a TIFF", Read(pages) is { Pages: 3 } && Read(pages, page: 1).W == 90 && Straight(Read(pages, page: 2).Picture));
 
 		FormatConvertedBitmap cmyk = new FormatConvertedBitmap(marked, PixelFormats.Cmyk32, null, 0.0), grey = new FormatConvertedBitmap(marked, PixelFormats.Gray8, null, 0.0);
-		uint c = At(Read(Write("cmyk.jpg", Jpeg(cmyk, 96))).Picture, 0.1, 0.1), g = At(Read(Write("grey.jpg", Jpeg(grey, 96))).Picture, 0.9, 0.9);
+		uint c = At(Read(Put("cmyk.jpg", Jpeg(cmyk, 96))).Picture, 0.1, 0.1), g = At(Read(Put("grey.jpg", Jpeg(grey, 96))).Picture, 0.9, 0.9);
 		T.Check("CMYK and grey JPEG", (c >> 16 & 255) > 150 && (c & 255) < 90 && Near(g, 0xFFFFFF), $"red of CMYK {c:X8}, white of grey {g:X8}");
 
 		if (Environment.GetEnvironmentVariable("PHOTOS_EXTRA") is { Length: > 0 } dir && Directory.Exists(dir))
@@ -225,9 +287,8 @@ internal static class PhotosDiagnostics
 		}
 
 		// colours of a wider space
-		string icc = Write("wide.icc", Wide());
 		uint[] flat = Enumerable.Repeat(0xFF64C864u, 64 * 64).ToArray();
-		string wide = Write("wide.jpg", Jpeg(Of(flat, 64, 64), 100, null, new ColorContext(new Uri(icc))));
+		string wide = Put("wide.jpg", Coloured(Jpeg(Of(flat, 64, 64), 100), Wide()));
 		uint seen = At(Read(wide).Picture, 0.5, 0.5);
 		// (Adobe RGB 100, 200, 100 is less than 0, 202, 93 in sRGB, worked out by hand)
 		T.Check("Adobe RGB is converted", Near(seen, 0x00CA5D, 3), $"{seen & 0xFFFFFF:X6}");
@@ -242,7 +303,7 @@ internal static class PhotosDiagnostics
 		{
 			ink[i] = i % 100 < 50 ? 0xFF101010u : 0u;
 		}
-		PhotosSheet through = Read(Write("ink.png", new PngBitmapEncoder(), Of(ink, 100, 100, PixelFormats.Pbgra32)));
+		PhotosSheet through = Read(Put("ink.png", new PngBitmapEncoder(), Of(ink, 100, 100, PixelFormats.Pbgra32)));
 		T.Check("dark ink on nothing is noticed", through.Alpha && through.Light is > 0.0 and < 0.2, through.Light.ToString("0.00"));
 	}
 
@@ -327,11 +388,22 @@ internal static class PhotosDiagnostics
 		List<string> wrong = new List<string>();
 		foreach ((string name, byte[] bytes) in new[] { ("with notes", noted), ("without", bare), ("with a way already", PhotosKeep.WithWay(noted, 3)) })
 		{
-			string at = Write("turn.jpg", bytes);
+			string at = Put("turn.jpg", bytes);
+			void Turn()
+			{
+				if (Disk)
+				{
+					PhotosKeep.Save(at, 1, File.GetLastWriteTimeUtc(at));
+				}
+				else
+				{
+					Put("turn.jpg", PhotosKeep.WithWay(BytesOf(at), PhotosKeep.Turned(Read(at).Way, 1)));   // (what is written, without writing it; "window" does)
+				}
+			}
 			uint[] before = Dots(new PngLike(at).Stored);
 			List<(string, string)> facts = PhotosFacts.Read(at, 1, 1, CancellationToken.None).Where(f => f.Name is not ("Changed" or "Size")).ToList();
 			PhotosSheet was = Read(at);
-			PhotosKeep.Save(at, 1, File.GetLastWriteTimeUtc(at));
+			Turn();
 			PhotosSheet now = Read(at);
 			TransformedBitmap turned = new TransformedBitmap(was.Picture, new RotateTransform(90.0));
 			if (!Dots(now.Picture).AsSpan().SequenceEqual(Dots(turned)))
@@ -348,7 +420,7 @@ internal static class PhotosDiagnostics
 			}
 			for (int i = 0; i < 3; i++)
 			{
-				PhotosKeep.Save(at, 1, File.GetLastWriteTimeUtc(at));
+				Turn();
 			}
 			if (!Dots(Read(at).Picture).AsSpan().SequenceEqual(Dots(was.Picture)))
 			{
@@ -364,14 +436,15 @@ internal static class PhotosDiagnostics
 		byte[] text = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta tiff:Orientation=\"1\"/>"u8.ToArray();
 		byte[] withText = new byte[] { 0xFF, 0xD8, 0xFF, 0xE1, 0, (byte)(text.Length + 2) }.Concat(text).Concat(bare.Skip(2)).ToArray();
 		T.Check("the same number in the text", System.Text.Encoding.Latin1.GetString(PhotosKeep.WithWay(withText, 8)).Contains("tiff:Orientation=\"8\""));
-		string changed = Write("changed.jpg", noted);
-		bool refused = false;
-		try { PhotosKeep.Save(changed, 1, DateTime.UtcNow.AddDays(-1.0)); } catch (PhotosTrouble) { refused = true; }
-		File.SetAttributes(changed, FileAttributes.ReadOnly);
-		bool kept = false;
-		try { PhotosKeep.Save(changed, 1, File.GetLastWriteTimeUtc(changed)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kept = true; }
-		File.SetAttributes(changed, FileAttributes.Normal);
-		T.Check("a file somebody else changed, or a read-only one, is left alone", refused && kept && File.ReadAllBytes(changed).AsSpan().SequenceEqual(noted) && !File.Exists(changed + ".part"), $"{refused} {kept}");
+		string changed = Put("changed.jpg", noted);
+		if (Disk)
+		{
+			File.SetAttributes(changed, FileAttributes.ReadOnly);
+			bool kept = false;
+			try { PhotosKeep.Save(changed, 1, File.GetLastWriteTimeUtc(changed)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kept = true; }
+			File.SetAttributes(changed, FileAttributes.Normal);
+			T.Check("a read-only file is left alone", kept && File.ReadAllBytes(changed).AsSpan().SequenceEqual(noted) && !File.Exists(changed + ".part"));
+		}
 		List<(string Name, string Value)> all = PhotosFacts.Read(changed, 801, 533, CancellationToken.None);
 		string said = string.Join("; ", all.Where(f => f.Name is not ("Folder" or "Changed" or "Size")).Select(f => f.Name + " " + f.Value));
 		T.Check("details", new[] { "Testmaker T1", "1/250 s", "f/2", "ISO 200", "35 mm", "37.97167, -23.71667" }.All(said.Contains), said);
@@ -384,7 +457,7 @@ internal static class PhotosDiagnostics
 
 		internal PngLike(string path)
 		{
-			using MemoryStream s = new MemoryStream(File.ReadAllBytes(path));
+			using MemoryStream s = new MemoryStream(BytesOf(path));
 			Stored = BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad).Frames[0];
 		}
 	}
@@ -405,16 +478,20 @@ internal static class PhotosDiagnostics
 	private static void Bad()
 	{
 		byte[] good = Jpeg(Scene(1200, 800));
-		string empty = Fails(Write("empty.jpg", Array.Empty<byte>())), noise = Fails(Write("noise.jpg", Enumerable.Range(0, 5000).Select(i => (byte)(i * 31 + i / 7)).ToArray())), missing = Fails(Path.Combine(Here, "not there.jpg"));
+		string empty = Fails(Put("empty.jpg", Array.Empty<byte>())), noise = Fails(Put("noise.jpg", Enumerable.Range(0, 5000).Select(i => (byte)(i * 31 + i / 7)).ToArray())), missing = Fails(Path.Combine(Here, "not there.jpg"));
 		T.Check("what cannot be read is told in words", empty.Length > 0 && noise.Length > 0 && missing.Length > 0, $"{empty} / {noise} / {missing}");
-		string half = Write("half.jpg", good[..(good.Length / 2)]);
+		string half = Put("half.jpg", good[..(good.Length / 2)]);
 		string said;
 		try { PhotosSheet s = Read(half, 600, 600); said = s.Cut ? "shown, cut" : ""; } catch (Exception ex) { said = PhotosReader.Words(ex); }
 		T.Check("half a JPEG is shown as far as it goes, and it is noticed", said.Length > 0, said);
-		byte[] png = File.ReadAllBytes(Write("x.png", new PngBitmapEncoder(), Scene(500, 400)));
-		string halfPng = Write("half.png", png[..(png.Length / 2)]);
+		byte[] png = BytesOf(Put("x.png", new PngBitmapEncoder(), Scene(500, 400)));
+		string halfPng = Put("half.png", png[..(png.Length / 2)]);
 		try { PhotosSheet s = Read(halfPng); said = s.Cut ? "shown, cut" : ""; } catch (Exception ex) { said = PhotosReader.Words(ex); }
 		T.Check("half a PNG too", said.Length > 0 && !Read(Path.Combine(Here, "x.png")).Cut, said);
+		if (!Disk)
+		{
+			return;
+		}
 		string free = Write("free.jpg", good);
 		Read(free);
 		File.Move(free, free + "2");
@@ -422,7 +499,7 @@ internal static class PhotosDiagnostics
 		T.Check("a file that was shown can be renamed and deleted", !File.Exists(free));
 	}
 
-	private static byte[] Gif()
+	private static byte[] Gif(int w = 80, int h = 60)
 	{
 		// three pictures: all red, a green square laid on it, a blue one where the green one was taken away
 		GifBitmapEncoder e = new GifBitmapEncoder();
@@ -431,7 +508,7 @@ internal static class PhotosDiagnostics
 			BitmapMetadata m = new BitmapMetadata("gif");
 			m.SetQuery("/grctlext/Delay", (ushort)5);
 			m.SetQuery("/grctlext/Disposal", (byte)1);
-			e.Frames.Add(BitmapFrame.Create(Of(Enumerable.Repeat(c, 80 * 60).ToArray(), 80, 60), null, m, null));
+			e.Frames.Add(BitmapFrame.Create(Of(Enumerable.Repeat(c, w * h).ToArray(), w, h), null, m, null));
 		}
 		MemoryStream s = new MemoryStream();
 		e.Save(s);
@@ -440,7 +517,7 @@ internal static class PhotosDiagnostics
 
 	private static void Films()
 	{
-		string at = Write("film\\moves.gif", Gif());
+		string at = Put("film\\moves.gif", Gif());
 		PhotosSheet s = Read(at);
 		T.Check("a GIF that moves is known", s.Film && s.Pages == 3);
 		PhotosFilm film = new PhotosFilm();
@@ -459,7 +536,7 @@ internal static class PhotosDiagnostics
 		int turns = film.Turns;
 		T.Rest(200);
 		T.Check("it moves, and stops when it is let go", seen.Count == 3 && film.Turns <= turns + 1, string.Join(" ", seen.Select(c => c.ToString("X6"))) + $", {turns} steps");
-		File.Delete(at);
+		Drop(Path.Combine(Here, "film"));
 		T.Check("its file is free", !File.Exists(at));
 	}
 
@@ -473,24 +550,32 @@ internal static class PhotosDiagnostics
 
 	private static string Folder(string name, int n, int w, int h)
 	{
-		string dir = Path.Combine(Here, name);
-		Directory.CreateDirectory(dir);
 		byte[][] some = Enumerable.Range(0, Math.Min(n, 4)).Select(i => Jpeg(Scene(w, h, i + 1), 88)).ToArray();
 		for (int i = 1; i <= n; i++)
 		{
-			File.WriteAllBytes(Path.Combine(dir, "IMG " + i + ".jpg"), some[i % some.Length]);
+			Put(name + "\\IMG " + i + ".jpg", some[i % some.Length]);
 		}
-		return dir;
+		return Path.Combine(Here, name);
 	}
 
 	private static void Windows_()
 	{
-		string dir = Folder("walk", 12, 1500, 1000);
-		File.WriteAllText(Path.Combine(dir, "IMG 3b.jpg"), "no picture");
-		File.WriteAllText(Path.Combine(dir, "words.txt"), "no picture");
+		// (real files, and few of them: this part saves, deletes and brings back)
+		int[] numbers = Disk ? Enumerable.Range(1, 12).ToArray() : new[] { 1, 2, 3, 10 };
+		string dir = Path.Combine(Here, "walk"), next = $"IMG {numbers[3]}.jpg";
+		byte[] one = Jpeg(Scene(1500, 1000, 1), 88), other = Jpeg(Scene(1500, 1000, 2), 88);
+		foreach (int i in numbers)
+		{
+			Write($"walk\\IMG {i}.jpg", i % 2 == 0 ? one : other);
+		}
+		Write("walk\\IMG 3b.jpg", "no picture"u8.ToArray());
+		Write("walk\\words.txt", "no picture"u8.ToArray());
+		bool refused = false;
+		try { PhotosKeep.Save(Path.Combine(dir, "IMG 1.jpg"), 1, DateTime.UtcNow.AddDays(-1.0)); } catch (PhotosTrouble) { refused = true; }
+		T.Check("a file somebody else changed is left alone", refused && File.ReadAllBytes(Path.Combine(dir, "IMG 1.jpg")).AsSpan().SequenceEqual(other));
 		PhotosWindow w = Opened(Path.Combine(dir, "IMG 2.jpg"));
 		T.Until(() => w.Count > 0);
-		T.Check("the folder in Explorer's order", string.Join("|", w.QaNames) == string.Join("|", new[] { "IMG 1.jpg", "IMG 2.jpg", "IMG 3.jpg", "IMG 3b.jpg" }.Concat(Enumerable.Range(4, 9).Select(i => $"IMG {i}.jpg"))), string.Join("|", w.QaNames));
+		T.Check("the folder in Explorer's order", string.Join("|", w.QaNames) == string.Join("|", new[] { "IMG 1.jpg", "IMG 2.jpg", "IMG 3.jpg", "IMG 3b.jpg" }.Concat(numbers.Skip(3).Select(i => $"IMG {i}.jpg"))), string.Join("|", w.QaNames));
 		w.QaPress(Key.Right);
 		T.Until(() => w.Stage.Sheet?.Path.EndsWith("IMG 3.jpg") == true);
 		T.Check("the next picture", w.Shown.EndsWith("IMG 3.jpg") && w.Stage.Sheet?.Path == w.Shown, w.Title);
@@ -499,7 +584,7 @@ internal static class PhotosDiagnostics
 		T.Check("a broken one says so and the next goes on", w.QaTrouble.Length > 0, w.QaTrouble);
 		w.QaPress(Key.Right);
 		T.Until(() => w.Stage.Sheet?.Path == w.Shown);
-		T.Check("after a broken one", w.QaTrouble.Length == 0 && w.Shown.EndsWith("IMG 4.jpg"));
+		T.Check("after a broken one", w.QaTrouble.Length == 0 && w.Shown.EndsWith(next));
 		w.QaPress(Key.End);
 		T.Until(() => w.Stage.Sheet?.Path == w.Shown);
 		w.QaPress(Key.Right);
@@ -572,11 +657,11 @@ internal static class PhotosDiagnostics
 		FileUndo.QaClear();
 		w.QaPress(Key.Delete);
 		T.Until(() => !File.Exists(gone) && w.Shown != gone, 8000);
-		T.Check("deleted to the Recycle Bin, the next one is shown", !File.Exists(gone) && w.Shown.EndsWith("IMG 2.jpg") && w.Count == 12, w.Shown + ", " + w.Count);
+		T.Check("deleted to the Recycle Bin, the next one is shown", !File.Exists(gone) && w.Shown.EndsWith("IMG 2.jpg") && w.Count == numbers.Length, w.Shown + ", " + w.Count);
 		FileUndo.Said = null;
 		w.QaPress(Key.Z, ctrl: true);
-		T.Until(() => File.Exists(gone) && w.Count == 13, 8000);
-		T.Check("and brought back", File.Exists(gone) && w.Count == 13, w.Count.ToString());
+		T.Until(() => File.Exists(gone) && w.Count == numbers.Length + 1, 8000);
+		T.Check("and brought back", File.Exists(gone) && w.Count == numbers.Length + 1, w.Count.ToString());
 		WeakReference sheet = Hold(w);
 		w.Close();
 		T.Rest(200);
@@ -612,13 +697,8 @@ internal static class PhotosDiagnostics
 		double rehearsed = Ms(PhotosWindow.Rehearse);
 		T.Note($"     made and laid out without being shown, second time: {rehearsed:0} ms");
 		string dir = Path.Combine(Here, "large");
-		Directory.CreateDirectory(dir);
-		string[] large = Enumerable.Range(1, 5).Select(i => Path.Combine(dir, $"L{i}.jpg")).ToArray();
 		byte[] a = Jpeg(Scene(6000, 4000, 1), 90), b = Jpeg(Scene(6000, 4000, 2), 90);
-		for (int i = 0; i < large.Length; i++)
-		{
-			File.WriteAllBytes(large[i], i % 2 == 0 ? a : b);
-		}
+		string[] large = Enumerable.Range(1, 5).Select(i => Put($"large\\L{i}.jpg", i % 2 == 1 ? a : b)).ToArray();
 		T.Note($"     24 MP JPEG of {a.Length / 1048576.0:0.0} MB");
 		List<double> whole = new List<double>(), scaled = new List<double>();
 		for (int i = 0; i < 3; i++)
@@ -671,9 +751,8 @@ internal static class PhotosDiagnostics
 			}
 			w.Close();
 		}
-		string huge = Path.Combine(dir, "H.jpg");
-		File.WriteAllBytes(huge, Jpeg(Scene(12000, 8333, 3), 85));
-		T.Note($"     100 MP JPEG of {new FileInfo(huge).Length / 1048576.0:0.0} MB: read for the window in {Ms(() => Read(huge, 1016, 664)):0} ms");
+		string huge = Put("large\\H.jpg", Jpeg(Scene(12000, 8333, 3), 85));
+		T.Note($"     100 MP JPEG of {BytesOf(huge).Length / 1048576.0:0.0} MB: read for the window in {Ms(() => Read(huge, 1016, 664)):0} ms");
 		using (PhotosWic f = new PhotosWic(huge, CancellationToken.None))
 		{
 			T.Note($"     a part of 3000 x 2000 of it, upper: {Ms(() => f.Make(f.W, f.H, new Int32Rect(1000, 500, 3000, 2000), CancellationToken.None)):0} ms, lower: {Ms(() => f.Make(f.W, f.H, new Int32Rect(7000, 6000, 3000, 2000), CancellationToken.None)):0} ms");
@@ -705,7 +784,7 @@ internal static class PhotosDiagnostics
 		T.Rest(300);
 		long after = Process.GetCurrentProcess().PrivateMemorySize64 >> 20;
 		T.Check("100 MP let go again", after < idle + 60, $"{after} MB, before {idle}");
-		Directory.Delete(dir, recursive: true);
+		Drop(dir);
 	}
 
 	private static void Many()
@@ -744,15 +823,15 @@ internal static class PhotosDiagnostics
 		me.Refresh();
 		long after = me.PrivateMemorySize64 >> 20;
 		T.Check("memory after 300 pictures", after < before + 90 && most < before + 420, $"before {before} MB, most {most} MB, after closing {after} MB (the small pictures of the strip stay 90 s, 16 MB at most)");
-		Directory.Delete(dir, recursive: true);
+		Drop(dir);
 	}
 
 	private static void Edits()
 	{
 		string dir = Path.Combine(Here, "edit");
-		string at = Write("edit\\mark.jpg", PhotosKeep.WithWay(Jpeg(Read(Write("edit\\m1.jpg", Marked(1, 400, 240))).Picture, 96, Notes()), 1));
+		string at = Write("edit\\mark.jpg", PhotosKeep.WithWay(Jpeg(Read(Put("m1.jpg", Marked(1, 400, 240))).Picture, 96, Notes()), 1));   // (a real file: it is written over in the end)
 		PhotosWindow w = Opened(at);
-		T.Check("two in the folder", T.Until(() => w.Count == 2), $"{string.Join("|", w.QaNames)}; {w.QaState}");
+		T.Check("one in the folder", T.Until(() => w.Count == 1), $"{string.Join("|", w.QaNames)}; {w.QaState}");
 		w.Crop();
 		w.UpdateLayout();
 		T.Check("the frame begins around all of it", w.QaCropSize == ("400", "240") && w.Cut() is { Part: null, W: 0 }, w.QaCropSize.ToString());
@@ -795,13 +874,16 @@ internal static class PhotosDiagnostics
 		w.CopyTo(Path.Combine(dir, "other.webp"), null, 50, 30);
 		T.Rest(200);
 		T.Check("no kind that cannot be written", !File.Exists(Path.Combine(dir, "other.webp")));
-		// the file is held for a moment while the new one takes its place
-		string busy = Write("edit\\busy.jpg", original), half = busy + ".part";
-		File.WriteAllBytes(half, new byte[] { 1, 2, 3 });
-		FileStream held = new FileStream(busy, FileMode.Open, FileAccess.Read, FileShare.None);
-		_ = System.Threading.Tasks.Task.Delay(120).ContinueWith(_ => held.Dispose());
-		PhotosKeep.Instead(half, busy);
-		T.Check("a file that is held for a moment is waited for", File.ReadAllBytes(busy).Length == 3 && !File.Exists(half));
+		if (Disk)
+		{
+			// the file is held for a moment while the new one takes its place
+			string busy = Write("edit\\busy.jpg", original), half = busy + ".part";
+			File.WriteAllBytes(half, new byte[] { 1, 2, 3 });
+			FileStream held = new FileStream(busy, FileMode.Open, FileAccess.Read, FileShare.None);
+			_ = System.Threading.Tasks.Task.Delay(120).ContinueWith(_ => held.Dispose());
+			PhotosKeep.Instead(half, busy);
+			T.Check("a file that is held for a moment is waited for", File.ReadAllBytes(busy).Length == 3 && !File.Exists(half));
+		}
 		object one = new object(), two = new object();
 		StayOn.Ask(one, true);
 		StayOn.Ask(two, true);
@@ -811,7 +893,262 @@ internal static class PhotosDiagnostics
 		T.Check("the screen stays on while one of them still asks", still && !StayOn.Now);
 		DataObject data = PhotosWindow.Packed(Path.Combine(dir, "turned.png"), -1, 1);
 		T.Check("for the clipboard", data.GetImage() is BitmapSource { PixelWidth: 200, PixelHeight: 120 });
+
+		// the question while a piece is being cut: Enter is for the answer that is chosen, and the one that is chosen can be another
+		T.Until(() => w.Stage.Sheet?.Path == w.Shown && !w.QaBusy);
+		w.Crop();
+		w.CopyTo(at, null, 50, 30);
+		bool asked = w.QaCard.Length > 0;
+		Below<FilesButton>(w).First(static b => System.Windows.Automation.AutomationProperties.GetName(b) == "Cancel").Focus();
+		Hit(w, Key.Enter);
+		T.Check("Enter on Cancel: the question goes, the piece stays, nothing is written", asked && w.QaCard.Length == 0 && w.QaCrop != null && !w.QaFull && File.ReadAllBytes(at).AsSpan().SequenceEqual(original), $"{asked} {w.QaCard} {w.QaCrop != null}");
+		w.CopyTo(at, null, 50, 30);
+		w.QaCrop!.Focus();   // (the user clicks on the picture while it is asked)
+		Hit(w, Key.Enter);
+		bool goesBack = w.QaCard.Length > 0 && FocusManager.GetFocusedElement(w) is FilesButton && File.ReadAllBytes(at).AsSpan().SequenceEqual(original);
+		done = false;
+		Hit(w, Key.Enter);
+		T.Until(() => done, 6000);
+		T.Check("from elsewhere Enter goes to the question first, then it answers", goesBack && done && Read(at) is { W: 50, H: 30 }, $"{goesBack} {done} {Read(at).W} x {Read(at).H}");
+		T.Until(() => !w.QaBusy);
 		w.Close();
+	}
+
+	// A key as the window gets it, without the keyboard.
+	private static void Hit(Window w, Key key)
+	{
+		UIElement at = FocusManager.GetFocusedElement(w) as UIElement ?? w;
+		foreach (RoutedEvent what in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent })
+		{
+			KeyEventArgs e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, key) { RoutedEvent = what };
+			at.RaiseEvent(e);
+			if (e.Handled)
+			{
+				return;
+			}
+		}
+	}
+
+	internal static IEnumerable<T1> Below<T1>(DependencyObject of) where T1 : DependencyObject
+	{
+		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(of); i++)
+		{
+			DependencyObject c = VisualTreeHelper.GetChild(of, i);
+			if (c is T1 one)
+			{
+				yield return one;
+			}
+			foreach (T1 deeper in Below<T1>(c))
+			{
+				yield return deeper;
+			}
+		}
+	}
+
+	internal static bool Has(object of, string field) => of.GetType().GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(of) switch { null => false, System.Collections.ICollection c => c.Cast<object?>().Any(static o => o != null), _ => true };
+
+	// What a review found: each of these was wrong once.
+	private static void Found()
+	{
+		byte[] scene = Jpeg(Scene(1500, 1000, 1), 88);
+		byte[] Heavy(int i) => Jpeg(Scene(1500, 1000, i), 88).Concat(new byte[1_200_000]).ToArray();   // (more than 1 MB: its small picture goes ahead)
+		BitmapSource Flat(uint c) => Of(Enumerable.Repeat(c, 96 * 96).ToArray(), 96, 96);
+
+		AppsKept.Set("photos.strip", null);   // (an earlier part may have left them on)
+		AppsKept.Set("photos.details", null);
+
+		// quick paging past pictures that are not read yet
+		string[] quick = Enumerable.Range(1, 5).Select(i => Put($"quick\\P {i}.jpg", Heavy(i))).ToArray();
+		(Small[quick[1]], Small[quick[2]]) = (Flat(0xFF20A040u), Flat(0xFFA04020u));
+		using ManualResetEventSlim go = new ManualResetEventSlim(false);
+		_reads = path =>
+		{
+			if (path != quick[0])
+			{
+				go.Wait(9000);
+			}
+		};
+		PhotosWindow w = Opened(quick[0]);
+		PhotosStage st = w.Stage;
+		T.Until(() => w.Count == 5 && !st.Moving);
+		w.Strips();
+		T.Rest(200);
+		w.QaPress(Key.Right);
+		string? first = st.StandsFor;
+		T.Rest(160);
+		w.QaPress(Key.Right);
+		string? second = st.StandsFor;
+		T.Rest(400);
+		bool keeps = st.StandsFor == quick[2];
+		w.QaPress(Key.Right);   // (this one has no small picture)
+		T.Rest(450);
+		bool gone = st.Empty && !st.Stands;
+		go.Set();
+		T.Until(() => st.Sheet?.Path == w.Shown && !st.Moving);
+		T.Check("a small picture stands only for its own file", first == quick[1] && second == quick[2] && keeps && gone && st.Sheet?.Path == quick[3] && st.QaOthers == 0, $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {keeps}, cleared {gone}, then {Path.GetFileName(st.Sheet?.Path)}");
+		_reads = null;
+		w.Strips();
+		AppsKept.Set("photos.strip", null);
+
+		// two fingers in one quick flick
+		T.Until(() => !w.QaBusy && !st.Moving);
+		string from = w.Shown;
+		foreach (int d in new[] { 40, 40, 240, 300, 120, 30 })
+		{
+			st.Sideways(d);
+			T.Rest(12);
+		}
+		string on = w.Shown;
+		T.Rest(350);
+		T.Until(() => !st.Moving);
+		bool once = from == quick[3] && on == quick[4] && w.Shown == quick[4];
+		st.Sideways(-120);
+		st.Sideways(-120);
+		T.Check("one quick flick is one picture, a wheel that tips one each time", once && w.Shown == quick[2], $"{Path.GetFileName(from)}, {Path.GetFileName(on)}, {Path.GetFileName(w.Shown)}");
+		T.Until(() => !w.QaBusy && !st.Moving);
+		w.Close();
+		Drop(Path.GetDirectoryName(quick[0])!);
+
+		// the same picture read again
+		string at = Put("same\\a.jpg", scene);
+		w = Opened(at);
+		st = w.Stage;
+		int reads = 0;
+		bool slid = false;
+		w.QaCame = what => reads += what == "picture" ? 1 : 0;
+		bool Again()
+		{
+			slid |= st.QaOthers > 0 || st.QaSlide != 0.0;
+			return reads > 0 && !w.QaBusy && !st.Moving;
+		}
+		T.Until(() => !w.QaBusy && !st.Moving);
+		(reads, slid) = (0, false);
+		w.QaPress(Key.R, shift: true);
+		bool left = T.Until(Again) && !slid && st.Quarters == -1;
+		reads = 0;
+		for (int i = 0; i < 5; i++)
+		{
+			w.QaPress(Key.R);
+		}
+		bool round = T.Until(Again) && !slid && st.Quarters == 4;
+		(reads, st) = (0, w.Stage);
+		Put("same\\a.jpg", scene);   // (written again by another program)
+		if (Disk)
+		{
+			File.SetLastWriteTimeUtc(at, DateTime.UtcNow.AddMinutes(1.0));
+		}
+		w.QaAgain();
+		bool written = T.Until(Again) && !slid;
+		T.Check("turned to the left, four times to the right, or written again: it stays where it is", left && round && written, $"{left} {round} {written}, slid {slid}");
+
+		// ... while a piece of it is being cut
+		w.QaPress(Key.R);
+		T.Rest(250);
+		T.Until(() => !w.QaBusy && !st.Moving);
+		w.Crop();
+		w.QaLean(5.0);
+		T.Until(() => !st.Moving);
+		(Int32Rect? Part, int W, int H)? cut = w.Cut();
+		(string, string) size = w.QaCropSize;
+		reads = 0;
+		Put("same\\a.jpg", scene);
+		if (Disk)
+		{
+			File.SetLastWriteTimeUtc(at, DateTime.UtcNow.AddMinutes(2.0));
+		}
+		w.QaAgain();
+		T.Until(Again);
+		T.Check("read again while it is cut: as straight as the scale says", st.Lean == 5.0 && cut is { Part: not null, W: 0, H: 0 } && cut.Equals(w.Cut()) && size == w.QaCropSize, $"{st.Lean}, {cut} and {w.Cut()}, {size} and {w.QaCropSize}");
+
+		// the strip and the details asked for while the bar for cutting is there
+		w.QaPress(Key.T);
+		w.QaPress(Key.I);
+		T.Rest(300);
+		bool hidden = w.QaStripAt is { IsVisible: false } && w.QaDetailsAt is { IsVisible: false };
+		w.Crop();
+		T.Rest(50);
+		bool there = w.QaStripAt is { IsVisible: true, Opacity: 1.0 } && w.QaDetailsAt is { IsVisible: true, Opacity: 1.0 };
+		w.Crop();
+		w.QaPress(Key.T);
+		w.QaPress(Key.I);
+		bool off = T.Until(() => w.QaStripAt == null && w.QaDetailsAt == null, 2000);
+		w.Crop();
+		T.Check("the strip and the details wait until the cutting is over", hidden && there && off && w.QaStripAt == null, $"{hidden} {there} {off}");
+		w.Close();
+		Drop(Path.GetDirectoryName(at)!);
+
+		// a large picture that moves, read again for another size
+		string gif = Put("gif\\large.gif", Gif(1400, 900));
+		w = Opened(gif);
+		st = w.Stage;
+		T.Until(() => st.QaFilm != null && !w.QaBusy);
+		ImageSource? film = st.QaFilm;
+		int wide = st.Sheet?.Picture.PixelWidth ?? 0;
+		(w.Width, w.Height) = (700.0, 500.0);
+		T.Rest(100);
+		reads = 0;
+		w.QaCame = what => reads += what == "picture" ? 1 : 0;
+		w.QaAgain();
+		T.Until(() => reads > 0);
+		int turns = w.QaFilmTurns;
+		T.Until(() => w.QaFilmTurns > turns + 2);
+		T.Check("a moving picture goes on when it was read for another size", film != null && ReferenceEquals(st.QaFilm, film) && w.QaFilmTurns > turns + 2 && st.Sheet?.Picture.PixelWidth is int less && less < wide, $"{wide} and {st.Sheet?.Picture.PixelWidth} wide, {w.QaFilmTurns - turns} steps");
+		Put("gif\\large.gif", Gif(1400, 900));
+		if (Disk)
+		{
+			File.SetLastWriteTimeUtc(gif, DateTime.UtcNow.AddMinutes(1.0));
+		}
+		w.QaAgain();
+		T.Until(() => st.QaFilm != null && !ReferenceEquals(st.QaFilm, film));
+		T.Check("and begins anew when its file is another one", st.QaFilm != null && !ReferenceEquals(st.QaFilm, film));
+		w.Close();
+		Drop(Path.GetDirectoryName(gif)!);
+
+		// the colours of high contrast, made up here
+		FilesLook look = new FilesLook(StyleKind.Mac, false);
+		look.Pal.HighContrast = true;
+		string dir = Path.Combine(Here, "plain");
+		(string Name, long, DateTime)[] three = Enumerable.Range(1, 3).Select(static i => ($"S {i}.jpg", 1L, DateTime.UnixEpoch)).ToArray();
+		foreach ((string name, _, _) in three)
+		{
+			Small[Path.Combine(dir, name)] = Flat(0xFF20A040u);
+		}
+		PhotosStrip strip = new PhotosStrip(look, static _ => { });
+		strip.Takes(dir, three, 0);
+		strip.QaOver(1);
+		uint under = At(Drawn(strip, 300.0, PhotosStrip.High), strip.QaLies(1).X / 300.0 + 0.07, 0.5);
+		strip.Close();
+		T.Check("high contrast: the picture under the pointer is still seen", Near(under, 0x20A040, 4), $"{under:X8}");
+		PhotosGlass glass = new PhotosGlass(look);
+		BitmapSource none = Drawn(new PhotosChoice(glass, "Shape", new[] { "One", "Two", "Three" }, -1, static _ => { }), 200.0, 28.0, Brushes.White), two = Drawn(new PhotosChoice(glass, "Shape", new[] { "One", "Two", "Three" }, 1, static _ => { }), 200.0, 28.0, Brushes.White);
+		int clear = Dots(none).Zip(Dots(two)).Take(200 * 4).Count(static p => !Near(p.First, p.Second, 90));   // (the upper edge only: no word reaches up there)
+		T.Check("high contrast: the chosen word has an edge", clear > 15, $"{clear} dots");
+
+		// another scaling: nothing keeps letters that were made for the other one
+		PhotosKey key = new PhotosKey(glass, 0xE8C8, "", "Copy", null);
+		PhotosChoice choice = new PhotosChoice(glass, "Shape", new[] { "One", "Two" }, 0, static _ => { });
+		StackPanel both = new StackPanel { Children = { key, choice } };
+		Drawn(both, 200.0, 80.0);
+		bool had = Has(key, "_drawn") && Has(choice, "_drawn");
+		VisualTreeHelper.SetRootDpi(both, new DpiScale(1.5, 1.5));
+		T.Check("letters are made anew for another scaling", had && !Has(key, "_drawn") && !Has(choice, "_drawn"), $"{had} {Has(key, "_drawn")} {Has(choice, "_drawn")}");
+	}
+
+	private static BitmapSource Drawn(FrameworkElement e, double w, double h, Brush? under = null)
+	{
+		e.Measure(new Size(w, h));
+		e.Arrange(new Rect(0.0, 0.0, w, h));
+		e.UpdateLayout();
+		DrawingVisual v = new DrawingVisual();
+		using (DrawingContext dc = v.RenderOpen())
+		{
+			dc.DrawRectangle(under ?? Brushes.Black, null, new Rect(0.0, 0.0, w, h));
+		}
+		RenderTargetBitmap b = new RenderTargetBitmap((int)w, (int)h, 96.0, 96.0, PixelFormats.Pbgra32);
+		b.Render(v);
+		b.Render(e);
+		b.Freeze();
+		return b;
 	}
 
 	private static void Fulls()
@@ -834,7 +1171,7 @@ internal static class PhotosDiagnostics
 			T.Until(() => w.Shown != first, (int)(PhotosWindow.ShowSeconds * 1000.0) + 1500);
 			T.Check("the slide show goes on by itself", w.Shown != first);
 			T.Rest(200);
-			T.Save(T.Shot(w), "full");
+			Shot(T, T.Shot(w), "full");
 			w.QaPress(Key.Escape);
 			T.Rest(100);
 			T.Check("and ends with Esc", !w.QaFull && !w.Shows && Math.Abs(w.ActualWidth - was.Width) < 1.0 && Math.Abs(w.ActualHeight - was.Height) < 1.0 && !w.Topmost && !PhotosFull.Has(h), $"{w.ActualWidth:0} x {w.ActualHeight:0}");
@@ -854,11 +1191,10 @@ internal static class PhotosDiagnostics
 	private static void Layouts()
 	{
 		string dir = Path.Combine(Here, "gaps");
-		Directory.CreateDirectory(dir);
 		uint[] green = Enumerable.Repeat(0xFF00C800u, 3000 * 900).ToArray();
-		File.WriteAllBytes(Path.Combine(dir, "a wide.png"), Png(Of(green, 3000, 900)));
-		File.WriteAllBytes(Path.Combine(dir, "b tall.png"), Png(Of(green, 900, 3000)));
-		File.WriteAllBytes(Path.Combine(dir, "c other.png"), Png(Of(green, 1500, 1000)));
+		Put("gaps\\a wide.png", Png(Of(green, 3000, 900)));
+		Put("gaps\\b tall.png", Png(Of(green, 900, 3000)));
+		Put("gaps\\c other.png", Png(Of(green, 1500, 1000)));
 		List<string> gaps = new List<string>(), over = new List<string>(), said = new List<string>();
 		MotionMode moved = Motion.Mode;
 		Motion.Mode = MotionMode.Off;   // (only where things stand is asked here)
@@ -1087,7 +1423,7 @@ internal static class PhotosDiagnostics
 		w.Close();
 
 		// what is saved straightened is the picture turned around its middle
-		BitmapSource marked = Read(Write("lean.jpg", Marked(1, 900, 600))).Picture;
+		BitmapSource marked = Read(Put("lean.jpg", Marked(1, 900, 600))).Picture;
 		BitmapSource leant = PhotosKeep.Leaned(marked, 7.0, null, CancellationToken.None);
 		double a = 7.0 * Math.PI / 180.0;
 		uint Seen(double u, double v) => At(marked, 0.5 + (Math.Cos(a) * u + Math.Sin(a) * v) / 900.0, 0.5 + (-Math.Sin(a) * u + Math.Cos(a) * v) / 600.0);
@@ -1097,6 +1433,54 @@ internal static class PhotosDiagnostics
 			wrong += Near(At(leant, 0.5 + u / leant.PixelWidth, 0.5 + v / leant.PixelHeight), Seen(u, v), 30) ? 0 : 1;
 		}
 		T.Check("straightened dot by dot", wrong == 0, $"{wrong} wrong, {leant.PixelWidth} x {leant.PixelHeight}, 24 MP in {Ms(() => PhotosKeep.Leaned(Scene(6000, 4000), 3.0, null, CancellationToken.None)):0} ms with making it");
+	}
+
+	// ----- pictures to look at: all of them in one file, with "all" each in its own
+
+	private static readonly List<(string Name, BitmapSource What)> Shots_ = new List<(string, BitmapSource)>();
+
+	internal static void Shot(AppsDiagnostics.Test t, BitmapSource b, string name)
+	{
+		if (t.More.Contains("all"))
+		{
+			t.Save(b, name);
+		}
+		else
+		{
+			Shots_.Add((name, b));
+		}
+	}
+
+	// "pictures.png"; where each one is in it is told in the notes.
+	internal static void Sheet(AppsDiagnostics.Test t)
+	{
+		const int Wide = 5300, Gap = 20;
+		if (Shots_.Count == 0)
+		{
+			return;
+		}
+		List<(int X, int Y)> where = new List<(int, int)>();
+		int x = 0, y = 0, high = 0;
+		foreach ((_, BitmapSource b) in Shots_)
+		{
+			if (x > 0 && x + b.PixelWidth > Wide)
+			{
+				(x, y, high) = (0, y + high + Gap, 0);
+			}
+			where.Add((x, y));
+			(x, high) = (x + b.PixelWidth + Gap, Math.Max(high, b.PixelHeight));
+		}
+		WriteableBitmap all = new WriteableBitmap(Wide, y + high, 96.0, 96.0, PixelFormats.Bgr32, null);
+		for (int i = 0; i < Shots_.Count; i++)
+		{
+			BitmapSource b = Shots_[i].What;
+			uint[] p = new uint[b.PixelWidth * b.PixelHeight];
+			new FormatConvertedBitmap(b, PixelFormats.Bgr32, null, 0.0).CopyPixels(p, b.PixelWidth * 4, 0);
+			all.WritePixels(new Int32Rect(where[i].X, where[i].Y, b.PixelWidth, b.PixelHeight), p, b.PixelWidth * 4, 0);
+			t.Note($"     picture {Shots_[i].Name}: {where[i].X},{where[i].Y} {b.PixelWidth}x{b.PixelHeight}");
+		}
+		Shots_.Clear();
+		t.Save(all, "pictures");
 	}
 
 	// The program in each of the four styles in the dark, on a Mac in the light too (PICTURES_ALL=1: all in both).
@@ -1120,7 +1504,7 @@ internal static class PhotosDiagnostics
 					Window w = t.Show(make(kind, kind != StyleKind.Windows81), width, height);
 					then?.Invoke(w);
 					t.Rest(40);
-					t.Save(t.Shot(w), kind.ToString().ToLowerInvariant() + (dark ? "-dark" : "-light") + (tag.Length > 0 ? "-" + tag : ""));
+					Shot(t, t.Shot(w), kind.ToString().ToLowerInvariant() + (dark ? "-dark" : "-light") + (tag.Length > 0 ? "-" + tag : ""));
 					w.Close();
 				}
 				finally
@@ -1137,11 +1521,19 @@ internal static class PhotosDiagnostics
 	private static void Shots()
 	{
 		string dir = Path.Combine(Here, "Summer 2026");
-		Directory.CreateDirectory(dir);
-		byte[][] some = Enumerable.Range(1, 5).Select(i => Jpeg(Scene(i == 5 ? 800 : 1200, i == 5 ? 1100 : 800, i), 90)).ToArray();
+		BitmapSource[] scenes = Enumerable.Range(1, 5).Select(i => Scene(i == 5 ? 800 : 1200, i == 5 ? 1100 : 800, i)).ToArray();
+		byte[][] some = scenes.Select(static s => Jpeg(s, 90)).ToArray();
 		for (int i = 1; i <= 24; i++)
 		{
-			File.WriteAllBytes(Path.Combine(dir, $"Evening {i}.jpg"), i == 7 ? Jpeg(Scene(1200, 800, 7), 90, Notes()) : some[(i - 1) % 5]);
+			BitmapSource seen = i == 7 ? Scene(1200, 800, 7) : scenes[(i - 1) % 5];
+			string at = Put($"Summer 2026\\Evening {i}.jpg", i == 7 ? Jpeg(seen, 90, Notes()) : some[(i - 1) % 5]);
+			if (!Disk)
+			{
+				double k = 96.0 / Math.Min(seen.PixelWidth, seen.PixelHeight);
+				BitmapSource small = new FormatConvertedBitmap(new TransformedBitmap(seen, new ScaleTransform(k, k)), PixelFormats.Bgr32, null, 0.0);
+				small.Freeze();
+				Small[at] = small;
+			}
 		}
 		string one = Path.Combine(dir, "Evening 7.jpg");
 		AppsKept.Set("photos.strip", null);   // (an earlier part may have left it on)
@@ -1211,9 +1603,7 @@ internal static class PhotosDiagnostics
 			T.Until(() => !p.Stage.Moving && !Frames.Moves && !p.QaBusy, 1500);
 		}, 1040.0, 740.0, "full");
 		PhotosFull.QaScreen = null;
-		string broken = Path.Combine(Here, "broken", "Holiday.jpg");
-		Directory.CreateDirectory(Path.GetDirectoryName(broken)!);
-		File.WriteAllText(broken, "no picture at all");
+		string broken = Put("broken\\Holiday.jpg", "no picture at all"u8.ToArray());
 		Pictures(T, (kind, glass) => new PhotosWindow(broken, kind, glass), w => T.Until(() => ((PhotosWindow)w).QaTrouble.Length > 0), 820.0, 560.0, "trouble");
 	}
 }

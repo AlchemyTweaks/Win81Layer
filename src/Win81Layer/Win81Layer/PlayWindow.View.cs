@@ -893,6 +893,10 @@ internal sealed partial class PlayWindow
 		}
 		if (_over.IsMouseOver || _dragged || _overBar!.Busy || Mouse.Captured is ContextMenu)
 		{
+			if (Mouse.Captured is ContextMenu)
+			{
+				_rest.Start();   // (nobody says when a menu closes)
+			}
 			return;   // (when the pointer leaves it, the knob is let go or the pane closes, it is asked again)
 		}
 		PlayOver over = _over;
@@ -1016,6 +1020,12 @@ internal sealed partial class PlayWindow
 	internal PlayOver? QaListOver => _list?.Over;
 
 	internal bool QaRest => _rest.IsEnabled;
+
+	internal Rect QaFilmAt => FilmAt();   // on the screen, in pixels
+
+	internal double QaVolume => _mute ? 0.0 : _volume;
+
+	internal void QaState() => OnStateChanged(EventArgs.Empty);
 
 	internal static double QaHides = 2400.0;   // how long the controls stay over a film
 

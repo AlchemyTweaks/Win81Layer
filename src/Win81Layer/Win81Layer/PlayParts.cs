@@ -186,6 +186,14 @@ internal sealed class PlayRows : FrameworkElement
 		To(_at.Target, atOnce: true);
 	}
 
+	// Another scaling (it came to another screen): letters are fitted to the dots of one.
+	protected override void OnDpiChanged(DpiScale before, DpiScale now)
+	{
+		base.OnDpiChanged(before, now);
+		_drawn.Clear();
+		InvalidateVisual();
+	}
+
 	protected override void OnRender(DrawingContext dc)
 	{
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
@@ -305,6 +313,18 @@ internal sealed class PlayOver : Window
 		TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 		Content = inside;
 		Owner = of;
+		if (!through)
+		{
+			// It never becomes the active window itself: whoever clicks in it means the player, and the keys should go there.
+			PreviewMouseDown += delegate
+			{
+				if (!_of.IsActive)
+				{
+					(QaFront ?? (() => _of.Activate()))();
+				}
+			};
+		}
+		DpiChanged += delegate { Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)Lie); };   // (after Windows has given it a size for the other scaling)
 		SourceInitialized += delegate
 		{
 			nint h = new WindowInteropHelper(this).Handle;
@@ -323,20 +343,44 @@ internal sealed class PlayOver : Window
 		return 0;
 	}
 
-	// As wide as the film; as high as what is in it, at its foot.
+	internal static Action? QaFront;   // for the tests: no window comes to the front
+
+	private bool _gone;
+
+	protected override void OnClosed(EventArgs e)
+	{
+		_gone = true;
+		base.OnClosed(e);
+	}
+
+	// As wide as the film; as high as what is in it, at its foot. In pixels: Left and Top are counted with the scaling this window has just
+	// now, and with two screens that are scaled differently that can be another one than where the film is.
 	internal void Lie()
 	{
 		Rect at = _where();
-		if (at.IsEmpty || at.Width < 20.0)
+		if (_gone || at.IsEmpty || at.Width < 20.0)
 		{
 			return;
 		}
-		double k = VisualTreeHelper.GetDpi(_of).DpiScaleX;
-		(double w, double h) = (at.Width / k, at.Height / k);
-		((UIElement)Content).Measure(new Size(w, h));
-		double high = _foot ? Math.Min(h, Math.Ceiling(((UIElement)Content).DesiredSize.Height)) : h;
-		(Left, Top, Width, Height) = (at.X / k, at.Y / k + h - high, w, Math.Max(1.0, high));
+		nint me = new WindowInteropHelper(this).EnsureHandle();
+		int x = (int)Math.Round(at.X), foot = (int)Math.Round(at.Bottom), wide = (int)Math.Round(at.Right) - x;
+		for (int i = 0; i < 2; i++)
+		{
+			double k = VisualTreeHelper.GetDpi(this).DpiScaleX, h = at.Height / k;
+			((UIElement)Content).Measure(new Size(wide / k, h));
+			double high = _foot ? Math.Min(h, Math.Ceiling(((UIElement)Content).DesiredSize.Height)) : h;
+			int tall = Math.Max(1, (int)Math.Round(high * k));
+			SetWindowPos(me, 0, x, foot - tall, wide, tall, 0x0014);   // as high in the pile as it is, not active
+			if (VisualTreeHelper.GetDpi(this).DpiScaleX == k)
+			{
+				return;
+			}
+			// (it came to a screen with another scaling: what is in it has another size in pixels there)
+		}
 	}
+
+	[DllImport("user32.dll")]
+	private static extern bool SetWindowPos(nint window, nint after, int x, int y, int w, int h, uint how);
 
 	[DllImport("user32.dll")]
 	private static extern nint GetWindowLongPtrW(nint window, int what);
