@@ -159,6 +159,7 @@ internal static partial class SeasonalDiagnostics
 			if (e is RimBorder { Glass: false } pane)
 			{
 				pane.Glass = true;   // (in the shell it asks for its glass when it comes)
+				pane.InvalidateVisual();   // (one that was laid out already would not be drawn again)
 			}
 			e.Measure(new Size(double.IsNaN(w) ? double.PositiveInfinity : w, double.IsNaN(h) ? double.PositiveInfinity : h));
 			e.Arrange(new Rect(0.0, 0.0, double.IsNaN(w) ? e.DesiredSize.Width : w, double.IsNaN(h) ? e.DesiredSize.Height : h));
@@ -295,7 +296,8 @@ internal static partial class SeasonalDiagnostics
 					FilesWindow f = new FilesWindow(folder, null, 0L, kind, glass) { Width = 1100.0, Height = 560.0 };
 					Window("files-" + view, f, () =>
 					{
-						t.Check("pictures of files", t.Until(() => f.QaList.Data.All.Length > 3 && f.QaList.Data.All.All(e => e.Picture is BitmapSource p && (view != FileView.Icons || Math.Max(p.PixelWidth, p.PixelHeight) >= 90)), 9000));
+						// (all six are wide; the sign of their kind, which stands there first, is square)
+						t.Check("pictures of files", t.Until(() => f.QaList.Data.All.Length > 3 && f.QaList.Data.All.All(e => e.Picture is BitmapSource p && p.PixelWidth * 5 > p.PixelHeight * 6 && (view != FileView.Icons || Math.Max(p.PixelWidth, p.PixelHeight) >= 90)), 9000));
 						f.QaList.Pick("img102.jpg", show: true);
 						t.Rest(450);
 					});
