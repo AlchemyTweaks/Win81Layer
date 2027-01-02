@@ -354,17 +354,13 @@ public partial class ThumbnailPreview : Window, IComponentConnector
 				_x.Value += _edge == "Left" ? 0.0 : (wide - base.ActualWidth) * (_edge == "Right" ? 1.0 : 0.5);
 				_y.Value += _edge == "Top" ? 0.0 : (low - base.ActualHeight) * (_edge is "Left" or "Right" ? 0.5 : 1.0);
 			}
-			(_x.Target, _y.Target) = (to.X, to.Y);
-			if (MacTokens.NewNow)
+			MacSpring how = low <= 0.0 ? MacSprings.Of27.Panel : MacSprings.Of27.Move;
+			_x.Go(to.X, how);
+			_y.Go(to.Y, how);
+			if (Motion.Still)
 			{
-				MacSpring how = low <= 0.0 ? MacTokens.Now.Springs.Panel : MacTokens.Now.Springs.Move;
-				_x.To(to.X, how);
-				_y.To(to.Y, how);
-				if (Motion.Still)
-				{
-					_x.Jump(to.X);
-					_y.Jump(to.Y);
-				}
+				_x.Jump(to.X);
+				_y.Jump(to.Y);
 			}
 			Frames.Run(Go);
 		}

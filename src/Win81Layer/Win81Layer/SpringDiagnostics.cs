@@ -74,6 +74,7 @@ internal static class SpringDiagnostics
 			Moving(t);
 			Scrolling(t);
 			Menus(t);
+			Halves(t);
 			Shadow(t);
 			Others(t);
 			Film(t);
@@ -657,6 +658,125 @@ internal static class SpringDiagnostics
 		}
 	}
 
+	// What is asked for in the middle of something else: nothing hangs half way, and nothing goes on for ever.
+	private static void Halves(AppsDiagnostics.Test t)
+	{
+		MacSprings s = MacTokens.Now.Springs;
+		// one that is done takes the others with it
+		int ran = 0;
+		Func<double, bool> a = _ => ++ran > 0, b = _ => ++ran > 0, last = null!;
+		last = _ =>
+		{
+			Frames.Stop(a);
+			Frames.Stop(b);
+			return false;
+		};
+		Frames.Run(a);
+		Frames.Run(b);
+		Frames.Run(last);
+		string said = "";
+		try
+		{
+			Frames.QaTurn(0.01);
+			Frames.QaTurn(0.01);
+		}
+		catch (Exception ex)
+		{
+			said = ex.Message;
+		}
+		t.Check("one that is done takes others with it", said.Length == 0 && ran == 0 && Frames.QaMoving == 0, $"{ran} {Frames.QaMoving} {said}");
+		// a fade that gets another end by hand
+		Spring light = new Spring(0.0, 0.2, 1.0, 0.01);
+		light.Fade(1.0, 0.1);
+		light.Step(0.05);
+		light.Target = 0.0;
+		int steps = 0;
+		while (light.Step(0.01) && steps < 500)
+		{
+			steps++;
+		}
+		t.Check("a fade with another end", steps < 20 && light.Value == 0.0 && light.Resting, $"{steps} steps, at {light.Value:0.00}");
+		// a panel that is opened again by what it tells when it is gone, and clicks while it goes
+		Border panel = new Border { Width = 200.0, Height = 120.0, Background = Brushes.Gray };
+		Window w = t.Show(new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Content = panel }, 220.0, 140.0);
+		nint h = new WindowInteropHelper(w).Handle;
+		bool Passes() => (GetWindowLongPtrW(h, -20) & 0x20) != 0;
+		Bloom.Open(panel, new Point(100.0, 140.0));
+		Finish();
+		bool stands = !Passes();
+		Bloom.Close(panel, () => Bloom.Open(panel, new Point(100.0, 140.0)));
+		bool goes = Passes();
+		for (int i = 0; i < 60; i++)
+		{
+			Frames.QaTurn(0.01);
+		}
+		t.Check("a panel that is asked for as it is gone", panel.Opacity == 1.0 && Bloom.Around(panel, null)!.Value.Wide == 1.0 && Frames.QaMoving == 0 && !Passes(), $"seen {panel.Opacity:0.00}, size {Bloom.Around(panel, null)!.Value.Wide:0.00}, {Frames.QaMoving} move");
+		Bloom.Close(panel, delegate { });
+		Frames.QaTurn(0.02);
+		Bloom.Open(panel, new Point(100.0, 140.0));
+		bool back = !Passes();
+		Finish();
+		Bloom.Close(panel, delegate { });
+		Finish();
+		t.Check("clicks reach what is behind a panel that goes", stands && goes && back && !Passes(), $"{stands} {goes} {back} {!Passes()}");
+		// closed in its first moments it does not go on growing
+		Bloom.Open(panel, new Point(100.0, 140.0), now: 0.3);
+		Frames.QaTurn(0.02);
+		double began = Bloom.Around(panel, null)!.Value.Wide, most = began;
+		Bloom.Close(panel, delegate { });
+		double speed = 0.0;
+		while (Frames.QaMoving > 0 && speed++ < 500)
+		{
+			Frames.QaTurn(0.005);
+			most = panel.Opacity > 0.0 && Frames.QaMoving > 0 ? Math.Max(most, Bloom.Around(panel, null)!.Value.Wide) : most;
+		}
+		t.Check("closed in its first moments", most < began + 0.12, $"{began:0.00}, at most {most:0.00}");
+		w.Close();
+		// a menu of a button that is let go of while it grows
+		Button sign = new Button { Width = 30.0, Height = 26.0, Content = "..." };
+		Window on = PaceDiagnostics.Stage(new Border { Child = sign, Width = 60.0, Height = 40.0 }, System.Windows.Forms.Screen.PrimaryScreen!.Bounds, 300.0, 400.0);
+		on.Show();
+		t.Rest(60);
+		ContextMenu menu = new ContextMenu { Style = (Style)Application.Current.Resources["Win81ContextMenu"], Placement = PlacementMode.Bottom, PlacementTarget = sign, StaysOpen = true };
+		TaskbarContextMenu.ApplyTheme(menu);
+		foreach (string line in new[] { "Open", "Copy", "Paste", "Rename" })
+		{
+			menu.Items.Add(TaskbarContextMenu.Leaf(line, delegate { }));
+		}
+		MenuMotion.SetFrom(menu, sign);
+		menu.Opened += delegate
+		{
+			if (PresentationSource.FromVisual(menu) is HwndSource of)
+			{
+				PaceDiagnostics.Cloak(of.Handle);
+			}
+		};
+		menu.IsOpen = true;
+		Frames.QaTurn(0.03);
+		Frames.QaTurn(0.03);
+		double size = Bloom.Around(menu, null)?.Wide ?? 1.0, seen = menu.Opacity, up = 0.0, was = seen;
+		menu.IsOpen = false;
+		for (int i = 0; i < 60 && Frames.QaMoving > 0; i++)
+		{
+			Frames.QaTurn(0.005);
+			up = Math.Max(up, menu.Opacity - was);
+			was = menu.Opacity;
+		}
+		t.Check("a menu let go of while it grows", size < 1.0 && seen > 0.2 && up <= 0.0 && was == 0.0 && Frames.QaMoving == 0, $"at {size:0.00} of its size and {seen:0.00} of its light; brighter by {up:0.00} on its way out, then {was:0.00}");
+		t.Rest(300);
+		menu.IsOpen = true;
+		Finish();
+		t.Check("and it comes back whole", (Bloom.Around(menu, null)?.Wide ?? 1.0) == 1.0 && menu.Opacity == 1.0 && menu.CacheMode == null, $"{menu.Opacity:0.00}");
+		menu.IsOpen = false;
+		t.Rest(60);
+		Finish();
+		t.Rest(250);
+		on.Close();
+	}
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern nint GetWindowLongPtrW(nint window, int what);
+
 	// The shadow has the size and the strength of its panel in every picture.
 	private static void Shadow(AppsDiagnostics.Test t)
 	{
@@ -891,6 +1011,22 @@ public sealed partial class PcSettingsWindow
 		{
 			Frames.QaTurn(0.005);
 		}
+		string twice = "";
+		try
+		{
+			pages.Child = two;
+			pages.Child = three;   // (before there was one picture of the second)
+			pages.Child = one;
+		}
+		catch (Exception ex)
+		{
+			twice = ex.Message;
+		}
+		for (int i = 0; i < 300 && Frames.QaMoving > 0; i++)
+		{
+			Frames.QaTurn(0.005);
+		}
+		t.Check("settings: two steps before one picture", twice.Length == 0 && ReferenceEquals(pages.Child, one) && one.Opacity == 1.0 && one.IsHitTestVisible, $"{(VisualTreeHelper.GetParent(one) as Grid)?.Children.Count} there {twice}");
 		t.Check("settings: three pages in a hurry", VisualTreeHelper.GetParent(one) is Grid { Children.Count: 1 } && one.Opacity == 1.0 && one.IsHitTestVisible && ((TranslateTransform)one.RenderTransform).X == 0.0, $"{(VisualTreeHelper.GetParent(one) as Grid)?.Children.Count} there, seen {one.Opacity:0.00}");
 		PcSettingsWindow w = new PcSettingsWindow(null!) { Left = -6000.0, Top = -6000.0, ShowActivated = false, ShowInTaskbar = false, Width = 980.0, Height = 760.0 };
 		w.Show();

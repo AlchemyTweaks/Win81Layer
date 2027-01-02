@@ -466,8 +466,6 @@ public sealed partial class Win7StartMenu
 
     private Point? _sign;   // the middle of the sign, as this window sees it
 
-    private bool _through;
-
     private void SpringOpen()
     {
         if (_root.ActualWidth <= 0.0)
@@ -483,7 +481,6 @@ public sealed partial class Win7StartMenu
 
     private void SpringClose(int g)
     {
-        Through(true);
         Bloom.Close(_root, delegate
         {
             if (!_qaSuppressCompleted && g == _gen && _dismissing)
@@ -492,21 +489,6 @@ public sealed partial class Win7StartMenu
             }
         }, now: 0.97);
     }
-
-    // While it goes, the mouse reaches what is behind it.
-    private void Through(bool on)
-    {
-        if (on == _through || new System.Windows.Interop.WindowInteropHelper(this).Handle is var h && h == IntPtr.Zero)
-        {
-            return;
-        }
-        _through = on;
-        SetWindowLongPtrW(h, -20, on ? GetWindowLongPtrW(h, -20) | 0x20 : GetWindowLongPtrW(h, -20) & ~(nint)0x20);
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint window, int what);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint window, int what, nint value);
 
     // The panel comes a few pixels from the taskbar's side into place while it fades in.
     private void BeginRise(double from)

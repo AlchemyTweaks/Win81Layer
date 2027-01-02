@@ -575,8 +575,11 @@ internal static class GlassDiagnostics
 			t.Check("no glass on glass", p[0].HasPane && !p[1].HasPane && p[2].HasPane);
 			w.Hide();
 			t.Check("and none is kept", p.All(b => !b.HasPane && b.QaDrawnEmpty));
-			w.Close();
 			GlassBack.QaSeesThrough = false;
+			w.Show();
+			w.UpdateLayout();
+			t.Check("opened again without glass it has its body", p.All(b => !b.HasPane && b.QaBody && b.QaDrawnEmpty), string.Join(" ", p.Select(b => $"{b.HasPane} {b.QaBody} {b.QaDrawnEmpty}")));
+			w.Close();
 			t.Check("plain without Windows' transparency", !On());
 			GlassBack.QaSeesThrough = null;
 			s.LiteMode = "On";

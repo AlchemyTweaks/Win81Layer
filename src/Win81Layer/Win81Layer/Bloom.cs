@@ -36,6 +36,8 @@ internal static class Bloom
 
 		internal Action? With;   // what goes along with it: its shadow
 
+		internal nint Passed;   // the window that lets the mouse through while this goes
+
 		internal double Flat = 1.0;   // how much faster its height grows than its width (out of a button: both begin as the button)
 
 		internal FrameworkElement[]? Inner;   // what is written on it comes a moment after the body
@@ -116,6 +118,7 @@ internal static class Bloom
 		m.Done = null;
 		bool turned = m.Going;   // (closed and opened again before it was gone)
 		m.Going = false;
+		Pass(root, m, false);
 		root.BeginAnimation(UIElement.OpacityProperty, null);
 		if (!On)
 		{
@@ -176,8 +179,9 @@ internal static class Bloom
 		if (MacTokens.NewNow)
 		{
 			MacSprings s = MacTokens.Now.Springs;
-			m.K.To(Motion.Still ? m.K.Value : now, s.Leave);
+			m.K.To(Motion.Still ? m.K.Value : Math.Min(now, m.K.Value), s.Leave);   // (let go while it was still small: it does not go on growing)
 			m.See.Fade(0.0, s.FadeOut);
+			Pass(root, m, true);
 		}
 		else
 		{
@@ -198,6 +202,47 @@ internal static class Bloom
 		Run(root, m);
 	}
 
+	// While it goes, the mouse reaches what lies behind it: no click is lost on something that is hardly there any more. (Only for
+	// a window that the desktop shines through, and not for one that lets the mouse through all the time.)
+	private static void Pass(FrameworkElement root, Move m, bool on)
+	{
+		if (!on)
+		{
+			if (m.Passed != 0)
+			{
+				SetWindowLongPtrW(m.Passed, -20, GetWindowLongPtrW(m.Passed, -20) & ~(nint)0x20);
+				m.Passed = 0;
+			}
+			return;
+		}
+		if (m.Passed == 0 && PresentationSource.FromVisual(root) is System.Windows.Interop.HwndSource { Handle: nint h and not 0 } && GetWindowLongPtrW(h, -20) is nint has && (has & 0x80020) == 0x80000)
+		{
+			m.Passed = h;
+			SetWindowLongPtrW(h, -20, has | 0x20);
+		}
+	}
+
+	internal static bool QaPasses(FrameworkElement root) => root.GetValue(MoveProperty) is Move { Passed: not 0 };
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern nint GetWindowLongPtrW(nint window, int what);
+
+	[System.Runtime.InteropServices.DllImport("user32.dll")]
+	private static extern nint SetWindowLongPtrW(nint window, int what, nint value);
+
+	// It stays as large as it is just then, and whoever asks for that fades it: a menu that is let go while it still grows.
+	internal static void Hold(FrameworkElement root)
+	{
+		if (root.GetValue(MoveProperty) is Move { Moving: true } m)
+		{
+			Frames.Stop(m.Turn);
+			m.K.Jump(m.K.Value);
+			m.See.Jump(m.See.Value);
+			m.Written.Jump(m.Written.Value);
+			Free(root, m);
+		}
+	}
+
 	internal static bool Going(FrameworkElement root) => root.GetValue(MoveProperty) is Move { Going: true };
 
 	// Whole and still.
@@ -209,6 +254,7 @@ internal static class Bloom
 			m.Late?.Stop();
 			m.Going = false;
 			m.Done = null;
+			Pass(root, m, false);
 			m.K.Jump(1.0);
 			m.See.Jump(1.0);
 			m.Size.ScaleX = m.Size.ScaleY = 1.0;
@@ -287,7 +333,7 @@ internal static class Bloom
 		if (m.Going && m.See.Value < (MacTokens.NewNow ? 0.001 : 0.03))
 		{
 			Gone(root, m);
-			return false;
+			return m.See.Target != 0.0 && m.Moving;   // (what it told has opened it again: then it goes on)
 		}
 		Show(root, m);
 		if (!more)
@@ -419,6 +465,7 @@ internal static class Bloom
 					RimBorder.Sink(menu);
 					if (MacTokens.NewNow && p.PopupAnimation == PopupAnimation.Fade)
 					{
+						Hold(menu);
 						Springs.Fade(menu, 0.0);
 					}
 				}

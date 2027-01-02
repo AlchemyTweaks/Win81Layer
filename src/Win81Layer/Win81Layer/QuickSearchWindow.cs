@@ -388,25 +388,22 @@ internal sealed partial class QuickSearchWindow : Window
 		Aim(FieldTall, FieldTall, 0.6);
 	}
 
-	// The new design of the macOS style has names for its springs: a button that grows for this field, and one for all that goes.
+	// The new design of the macOS style has names for its springs: a button that grows for this field, and one for all that goes. (In
+	// the others each has its own numbers, also after the style was changed: this window stays for the next time.)
 	private void Named()
 	{
-		if (!MacTokens.NewNow)
-		{
-			return;
-		}
-		MacSprings s = MacTokens.Now.Springs;
+		MacSprings s = MacSprings.Of27;
 		(MacSpring wide, MacSpring high) = _leaving ? (s.Leave, s.Leave) : (s.GrowWide, s.GrowHigh);
-		_w.To(_w.Target, wide);
-		_grow.To(_grow.Target, wide);
-		_x.To(_x.Target, wide);
-		_y.To(_y.Target, wide);
-		_h.To(_h.Target, high);
-		_up.To(_up.Target, high);
-		_segX.To(_segX.Target, s.Control);
-		_segW.To(_segW.Target, s.Control);
-		_slide.To(_slide.Target, s.Move);
-		_shake.To(_shake.Target, s.Refuse);
+		_w.Go(_w.Target, wide);
+		_grow.Go(_grow.Target, wide);
+		_x.Go(_x.Target, wide);
+		_y.Go(_y.Target, wide);
+		_h.Go(_h.Target, high);
+		_up.Go(_up.Target, high);
+		_segX.Go(_segX.Target, s.Control);
+		_segW.Go(_segW.Target, s.Control);
+		_slide.Go(_slide.Target, s.Move);
+		_shake.Go(_shake.Target, s.Refuse);
 	}
 
 	private void Gone()

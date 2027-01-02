@@ -191,7 +191,6 @@ public sealed partial class Win7StartMenu : Window
         _root.Opacity = 1.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
-        Through(false);
 
         // 2. Target monitor.
         System.Windows.Forms.Screen? scr = null;
@@ -326,7 +325,6 @@ public sealed partial class Win7StartMenu : Window
         _root.Opacity = 1.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
-        Through(false);
         ++_gen;
         if (!MotionOff)
         {

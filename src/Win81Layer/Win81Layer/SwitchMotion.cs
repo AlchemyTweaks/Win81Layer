@@ -55,6 +55,8 @@ internal static class SwitchMotion
 
 		private bool _dragged;
 
+		private bool _drew;   // (its parts are as this class has put them: in another style its knob has a movement of its own)
+
 		internal State(ToggleButton of)
 		{
 			_of = of;
@@ -196,6 +198,7 @@ internal static class SwitchMotion
 			{
 				return;
 			}
+			_drew = true;
 			double wide = Math.Max(0.0, _wide.Value), left = 2.0 + _at.Value * (Travel - wide);
 			knob.Width = Knob + wide;
 			if (knob.RenderTransform is not TranslateTransform { IsFrozen: false } t)
@@ -224,6 +227,11 @@ internal static class SwitchMotion
 			_at.Jump(Goal);
 			_colour.Jump(Goal);
 			_wide.Jump(0.0);
+			if (!_drew)
+			{
+				return;
+			}
+			_drew = false;
 			if (_of.Template?.FindName("Thumb", _of) is Border knob)
 			{
 				knob.ClearValue(FrameworkElement.WidthProperty);

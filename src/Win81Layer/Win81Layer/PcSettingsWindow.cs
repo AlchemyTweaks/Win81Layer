@@ -84,21 +84,18 @@ public sealed partial class PcSettingsWindow : Window
 					return;
 				}
 				MacSprings s = MacTokens.Now.Springs;
-				if (_pages.Children.Contains(value))
-				{
-					// (the page that was just leaving is asked for again: it comes back from where it is)
-					value.IsHitTestVisible = true;
-					value.ClearValue(KeyboardNavigation.TabNavigationProperty);
-				}
-				else
+				// (the page that was just leaving is asked for again: it comes back from where it is)
+				value.IsHitTestVisible = true;
+				value.ClearValue(KeyboardNavigation.TabNavigationProperty);
+				if (!_pages.Children.Contains(value))
 				{
 					_pages.Children.Add(value);
 					value.Opacity = 0.0;
 					At(value).X = Motion.AllowScale ? Far * Direction : 0.0;
 				}
-				foreach (UIElement page in _pages.Children)
+				// (a list of its own: one that was not to be seen yet is gone at once)
+				foreach (UIElement old in _pages.Children.Cast<UIElement>().ToArray())
 				{
-					UIElement old = page;
 					if (ReferenceEquals(old, value))
 					{
 						continue;

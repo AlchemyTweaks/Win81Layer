@@ -12078,6 +12078,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		timer.Tick += delegate
 		{
 			timer.Stop();
+			if (ReferenceEquals(AnimatedBar.Thrown?.El, el) && !_pinDragging)
+			{
+				AnimatedBar.Thrown = null;   // (it had no way to go, or the bar was built anew)
+			}
 			if (token != _pinDragSettleToken || _pinDragging)
 			{
 				return;

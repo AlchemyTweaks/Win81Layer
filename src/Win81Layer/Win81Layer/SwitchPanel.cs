@@ -286,11 +286,7 @@ internal sealed class SwitchPanel : Window
 		if (moved && IsVisible && Bloom.On)
 		{
 			// (one piece of glass that runs to the next icon and keeps its speed when the key comes again)
-			_run.Target = to;
-			if (MacTokens.NewNow)
-			{
-				_run.To(to, MacTokens.Now.Springs.Control);
-			}
+			_run.Go(to, MacSprings.Of27.Control);
 			Frames.Run(_runs);
 		}
 		else if (moved && IsVisible && Motion.Enabled)

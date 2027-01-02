@@ -294,6 +294,8 @@ public class RimBorder : Border
 
 	private System.Windows.Media.Imaging.BitmapSource? _cut, _was;
 
+	private long _wasAt;
+
 	private GlassPane.Spot _cutFor;
 
 	// The pane lies under the whole strip of a bar, and this is an island of it: it stays when the bar is hidden.
@@ -303,7 +305,21 @@ public class RimBorder : Border
 
 	internal bool QaFading => _was != null;
 
-	internal bool QaDrawnEmpty => _drawn == null || _drawn.Children.Count == 0;
+	internal bool QaDrawnEmpty => _drawn == null || !Pictured(_drawn);
+
+	internal bool QaBody => _drawn is { Children.Count: > 0 };
+
+	private static bool Pictured(DrawingGroup of)
+	{
+		foreach (Drawing d in of.Children)
+		{
+			if (d is GeometryDrawing { Brush: ImageBrush } or ImageDrawing || d is DrawingGroup g && Pictured(g))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 
 	// What it asks its pane for now.
 	internal (System.Drawing.Rectangle At, double Round, bool Edge) Place => (OnStrip(Scale), Math.Min(CornerRadius.TopLeft, Math.Min(ActualWidth, ActualHeight) * 0.5), BorderThickness.Left > 0.0);
@@ -319,7 +335,7 @@ public class RimBorder : Border
 		{
 			return;
 		}
-		(_pane, _part, _was) = (pane, part, fade && Motion.Enabled ? _cut : null);
+		(_pane, _part, _was, _wasAt) = (pane, part, fade && Motion.Enabled ? _cut : null, System.Diagnostics.Stopwatch.GetTimestamp());
 		first ??= pane?.First;
 		(_cut, _cutFor) = (first?.Picture, first?.For ?? default);
 		if (pane != null)
@@ -338,6 +354,7 @@ public class RimBorder : Border
 				if (!IsVisible && !_part)
 				{
 					DropPane();
+					InvalidateVisual();   // (it may open without glass the next time, and nobody would tell it then: it had no body at all)
 				}
 				else if (IsVisible && Glass && _pane == null && IsLoaded)
 				{
@@ -457,7 +474,9 @@ public class RimBorder : Border
 			{
 				c.DrawGeometry(Picture(_cut), null, body);
 			}
-			System.Windows.Media.Animation.DoubleAnimation a = new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(90.0));
+			// (drawn once more on the way, for another reason: it goes on from where it is)
+			double gone = Math.Clamp((System.Diagnostics.Stopwatch.GetElapsedTime(_wasAt).TotalMilliseconds - 16.0) / 90.0, 0.0, 1.0);
+			System.Windows.Media.Animation.DoubleAnimation a = new System.Windows.Media.Animation.DoubleAnimation(gone, 1.0, TimeSpan.FromMilliseconds(90.0 * (1.0 - gone)));
 			System.Windows.Media.Imaging.BitmapSource was = _was;
 			a.Completed += delegate
 			{

@@ -89,12 +89,14 @@ internal sealed class Spring
 		}
 		if (_even)
 		{
-			if (Math.Abs(Speed * dt) >= Math.Abs(Target - Value) || !Motion.Enabled)
+			// (always towards its end: one that was given another end by hand would go away from it for ever)
+			double by = Math.Abs(Speed) * dt;
+			if (Speed == 0.0 || by >= Math.Abs(Target - Value) || !Motion.Enabled)
 			{
 				Jump(Target);
 				return false;
 			}
-			Value += Speed * dt;
+			Value += Math.Sign(Target - Value) * by;
 			return true;
 		}
 		if (Motion.Still)
@@ -113,7 +115,7 @@ internal sealed class Spring
 			double beat = _pull * Math.Sqrt(1.0 - _damping * _damping), b = (Speed + slow * x) / beat, c = Math.Cos(beat * dt), s = Math.Sin(beat * dt);
 			(Value, Speed) = (Target + (x * c + b * s) * e, ((b * beat - slow * x) * c - (x * beat + slow * b) * s) * e);
 		}
-		if (Math.Abs(Value - Target) < _still && Math.Abs(Speed) < _still * 12.0)
+		if (Math.Abs(Value - Target) < _still && Math.Abs(Speed) < _still * 12.0 || !double.IsFinite(Value + Speed))   // (a size that is not known yet: it would never arrive)
 		{
 			Jump(Target);
 			return false;
@@ -183,6 +185,10 @@ internal static class Frames
 	{
 		for (int i = Moving.Count - 1; i >= 0; i--)
 		{
+			if (i >= Moving.Count)
+			{
+				continue;   // (one that has arrived took others along: a panel that is gone, and all that moved in it)
+			}
 			Func<double, bool> step = Moving[i];
 			bool more = false;
 			try
