@@ -580,6 +580,16 @@ internal sealed class W7Row : Grid
         }
     }
 
+    // What a chosen row looks like goes and comes at once: it blinks.
+    internal void SetChosen(bool on)
+    {
+        if (_hot != null)
+        {
+            Springs.Set(_hot, OpacityProperty, on ? 1.0 : 0.0);
+            Springs.Set(_press!, OpacityProperty, 0.0);
+        }
+    }
+
     internal void SetPressed(bool on)
     {
         if (_press == null)

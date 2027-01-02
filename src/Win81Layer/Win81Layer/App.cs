@@ -5530,6 +5530,7 @@ public partial class App : System.Windows.Application
 		Win7StartMenu menu = new Win7StartMenu(() => _startScreen?.AllApps, delegate(AppEntry a, bool asAdmin)
 		{
 			_startScreen?.LaunchHeadless(a, asAdmin);
+			TaskbarWindow.Started(a);
 		}, OpenPcSettings);
 		menu.StartButtonRectFor = delegate(Screen screen)
 		{

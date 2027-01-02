@@ -241,6 +241,15 @@ internal static class Bloom
 		}
 	}
 
+	// The same a moment before it begins to go: what was chosen in it still shows that it was, and the next click is meant for what comes.
+	internal static void LetThrough(FrameworkElement root)
+	{
+		if (root.GetValue(MoveProperty) is Move m)
+		{
+			Pass(root, m, true);
+		}
+	}
+
 	internal static bool QaPasses(FrameworkElement root) => root.GetValue(MoveProperty) is Move { Passed: not 0 };
 
 	[System.Runtime.InteropServices.DllImport("user32.dll")]

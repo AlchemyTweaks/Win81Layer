@@ -557,6 +557,31 @@ public partial class TaskbarWindow
 		return true;
 	}
 
+	// A program was started in Start: its icon on the bar hops as if it had been clicked there, until its window is there. (The new
+	// design of the macOS style. One that is open already has nothing to wait for.)
+	internal static void Started(AppEntry a)
+	{
+		if (!MacTokens.NewNow)
+		{
+			return;
+		}
+		foreach (TaskbarWindow bar in Standing)
+		{
+			if (bar._role != BarRole.Menu && !bar._stopped && bar.IsVisible)
+			{
+				bar.HopFor(a);
+			}
+		}
+	}
+
+	private bool HopFor(AppEntry a)
+	{
+		static bool Same(string? x, string? y) => !string.IsNullOrEmpty(x) && string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+		PinnedTile? pin = _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.LaunchPath, a.LaunchPath) || Same(p.ExePath, a.LaunchPath) || Same(p.Aumid, a.AppId))
+			?? _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.Name, a.Name));
+		return pin is { RunningHwnds.Count: 0 } && PinnedHost.ItemContainerGenerator.ContainerFromItem(pin) is FrameworkElement button && Hop(button, () => pin.RunningHwnds.Count > 0);
+	}
+
 	private bool Hop(FrameworkElement button, Func<bool> there)
 	{
 		if (Motion.Still)

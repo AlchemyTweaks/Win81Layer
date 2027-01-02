@@ -484,6 +484,66 @@ public sealed partial class Win7StartMenu
         Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: new FrameworkElement[] { _page! }, body: (RimBorder)_glassOuter);
     }
 
+    // Something was started here. It is started before anything moves, and from that moment the mouse reaches what lies behind this menu.
+    // The chosen row blinks once, as in a Mac's menus, and the menu leaves. (With less motion it only fades away.)
+    private void LeaveWith(string what, Action act, bool blinks)
+    {
+        Trace($"Win7 Start: hide cause = launch {what} at +{Environment.TickCount64 - _shownTick}ms");
+        W7Row? row = blinks && !Motion.Still ? _sel as W7Row : null;
+        (_dismissing, _dismissStartTick) = (true, Environment.TickCount64);
+        int g = ++_gen;
+        _root.IsHitTestVisible = false;
+        try
+        {
+            act();
+        }
+        catch (Exception ex)
+        {
+            Trace("Win7 Start: launch " + what + " failed: " + ex.Message);
+        }
+        if (g != _gen || !_dismissing || !IsVisible)
+        {
+            return;   // (what was started has opened it again, or put it away)
+        }
+        CloseChildMenu();
+        CancelPress();
+        RaiseOpen(false);
+        CloseLater(g);
+        if (row == null)
+        {
+            SpringClose(g);
+            return;
+        }
+        Bloom.LetThrough(_root);
+        row.SetChosen(false);
+        double left = BlinkTime;
+        Frames.Run(_blink = dt =>
+        {
+            left -= dt;
+            if (left > 0.0)
+            {
+                return true;
+            }
+            _blink = null;
+            row.SetChosen(true);
+            SpringClose(g);
+            return false;
+        });
+    }
+
+    private const double BlinkTime = 0.06;
+
+    private Func<double, bool>? _blink;
+
+    private void StopBlink()
+    {
+        if (_blink != null)
+        {
+            Frames.Stop(_blink);
+            _blink = null;
+        }
+    }
+
     private void SpringClose(int g)
     {
         Bloom.Close(_root, delegate

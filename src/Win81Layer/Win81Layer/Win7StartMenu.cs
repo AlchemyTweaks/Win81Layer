@@ -181,6 +181,7 @@ public sealed partial class Win7StartMenu : Window
         double reopenFrom = (IsVisible && _dismissing && !_hidePending) ? _root.Opacity : 0.0;
         _shownTick = Environment.TickCount64;
         ++_gen;
+        StopBlink();
         if (_hidePending)
         {
             UnhookRender();
@@ -681,6 +682,7 @@ public sealed partial class Win7StartMenu : Window
     private void HardHide(bool cleanFrame)
     {
         StopCloseFallback();
+        StopBlink();
         try
         {
             SmoothScroll.Stop(_progScroll);
@@ -935,12 +937,21 @@ public sealed partial class Win7StartMenu : Window
         UnhideOnLaunch(a.LaunchPath);
     }
 
-    // Grant the foreground while this window still owns it, close instantly, then run the action.
-    private void LaunchAndClose(string what, Action act)
+    // Grant the foreground while this window still owns it, close instantly, then run the action. (The new design of the macOS style runs
+    // it first, and the menu leaves after it: LeaveWith. blinks: the row was chosen in this menu itself and not in one of its own menus.)
+    private void LaunchAndClose(string what, Action act, bool blinks = true)
     {
         if (!_qa)
         {
             ShellLaunch.AllowForeground();
+        }
+        if (Sprung && !MotionOff && IsVisible && !_hidePending)
+        {
+            if (!_dismissing)   // (a second press on the way out starts nothing twice)
+            {
+                LeaveWith(what, act, blinks);
+            }
+            return;
         }
         Dismiss("launch " + what, instant: true);
         try

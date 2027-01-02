@@ -81,7 +81,7 @@ public sealed partial class Win7StartMenu
         return W7Item(header, delegate
         {
             _childCommandRan = true;
-            LaunchAndClose(header, delegate
+            LaunchAndClose(header, blinks: false, act: delegate
             {
                 TaskbarContextMenu.QueueCommand(act);
             });
