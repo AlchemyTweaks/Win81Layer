@@ -296,6 +296,44 @@ internal static class GlassDiagnostics
 		static int Grey(double light) => (int)Math.Round(255.0 * (light <= 0.0031308 ? 12.92 * light : 1.055 * Math.Pow(light, 1.0 / 2.4) - 0.055));
 	}
 
+	// Made by two cores the glass is the same picture, to the last pixel, each time.
+	private static void Halves(AppsDiagnostics.Test t, IEnumerable<(string Name, BitmapSource Picture)> backs)
+	{
+		int compared = 0;
+		List<string> other = new List<string>();
+		foreach ((string name, BitmapSource picture) in backs)
+		{
+			foreach ((int w, int h, double k) in new[] { (676, 620, 1.0), (376, 444, 1.0), (301, 337, 1.25), (676, 620, 1.5), (900, 90, 1.0) })
+			{
+				if (picture.PixelWidth < w || picture.PixelHeight < h)
+				{
+					continue;
+				}
+				GlassBack.QaScreen = r => Part(picture, 0, 0, Math.Min(r.Width, picture.PixelWidth), Math.Min(r.Height, picture.PixelHeight), 1.0);
+				byte[] One(bool alone)
+				{
+					GlassPane.QaAlone = alone;
+					BitmapSource b = GlassBack.PaneBehind(new Rectangle(0, 0, (int)(w * k), (int)(h * k)), MacTokens.Now.PanelBody, 16.0, k)!.First!.Picture;
+					byte[] px = new byte[b.PixelWidth * b.PixelHeight * 4];
+					b.CopyPixels(px, b.PixelWidth * 4, 0);
+					return px;
+				}
+				byte[] first = One(true);
+				for (int i = 0; i < 6; i++)
+				{
+					compared++;
+					if (!first.AsSpan().SequenceEqual(One(false)))
+					{
+						other.Add($"{name} {w} x {h} at {k}");
+					}
+				}
+			}
+		}
+		GlassPane.QaAlone = false;
+		GlassBack.QaScreen = null;
+		t.Check("two cores make the same glass as one", compared > 20 && other.Count == 0, $"{compared} pictures compared; {string.Join(", ", other.Distinct())}");
+	}
+
 	// Openings in turns, before and new, with the real copy of the screen. The pictures are looked at by nobody and thrown away.
 	private static void Costs(AppsDiagnostics.Test t)
 	{
@@ -348,7 +386,7 @@ internal static class GlassDiagnostics
 				GlassBack.PaneBehind(at, MacTokens.Now.PanelBody, 16.0, k);
 			}
 			GlassBack.QaLive = false;
-			t.Note("  body, edge, handed over: " + string.Join(", ", GlassPane.QaTimes.Take(3).Select(x => (x / 20.0).ToString("0.00"))));
+			t.Note("  body and edge, handed over: " + string.Join(", ", GlassPane.QaTimes.Take(2).Select(x => (x / 20.0).ToString("0.00"))));
 			GlassPane.QaTimes = null;
 			double more = all[1][25] - all[0][25];
 			t.Check($"cost of {w:0} x {h:0} at {k * 100:0} %", more <= 3.0, $"before {all[0][25]:0.00} ms (own work {work[0][25]:0.00}), new {all[1][25]:0.00} ms (own work {work[1][25]:0.00}), the copy of the screen alone {all[2][25]:0.00}, 45th of 50: {all[0][44]:0.00} and {all[1][44]:0.00}; more {more:0.00} ms");
@@ -664,6 +702,7 @@ internal static class GlassDiagnostics
 		Lines(t);
 		Stays(t);
 		Dress(true);
+		Halves(t, backs.Take(8));
 		Costs(t);
 		Draws(t);
 		Shadows(t);

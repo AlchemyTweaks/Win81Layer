@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -209,26 +210,84 @@ internal sealed class GlassPane
 		try
 		{
 			long start = System.Diagnostics.Stopwatch.GetTimestamp();
-			Fill((uint*)px, x * k, y * k, pw, ph, W * k, H * k);
-			long filled = System.Diagnostics.Stopwatch.GetTimestamp();
-			if (edge)
+			float lens = sharp != null ? (float)(Glass.LensWide * scale) : 0f, deep = Math.Min(Math.Max(lens, (float)(Glass.BandWide * scale)), Math.Min(pw, ph) * 0.5f);
+			Outline.Corner? corner = edge && deep >= 1f ? Outline.CornerOf(round * scale, deep, pw, ph) : null;
+			(nint to, nint from) = ((nint)px, (nint)sharp);
+			Shared(ph, (long)pw * ph >= 60000L, (a, b) =>
 			{
-				Ring((uint*)px, x * k, y * k, pw, ph, W * k, H * k, round * scale, scale, sharp, sharpWide, sharpTall, stride);
-			}
+				Fill((uint*)to, x * k, y * k, pw, ph, W * k, H * k, a, b);
+				if (corner != null)
+				{
+					Ring((uint*)to, x * k, y * k, pw, ph, W * k, H * k, scale, (byte*)from, sharpWide, sharpTall, stride, lens, deep, corner, a, b);
+				}
+			});
 			long drawn = System.Diagnostics.Stopwatch.GetTimestamp();
 			BitmapSource b = BitmapSource.Create(pw, ph, 96.0, 96.0, PixelFormats.Bgr32, null, (nint)px, pw * ph * 4, pw * 4);
 			b.Freeze();
 			if (QaTimes != null)
 			{
-				QaTimes[0] += System.Diagnostics.Stopwatch.GetElapsedTime(start, filled).TotalMilliseconds;
-				QaTimes[1] += System.Diagnostics.Stopwatch.GetElapsedTime(filled, drawn).TotalMilliseconds;
-				QaTimes[2] += System.Diagnostics.Stopwatch.GetElapsedTime(drawn).TotalMilliseconds;
+				QaTimes[0] += System.Diagnostics.Stopwatch.GetElapsedTime(start, drawn).TotalMilliseconds;
+				QaTimes[1] += System.Diagnostics.Stopwatch.GetElapsedTime(drawn).TotalMilliseconds;
 			}
 			return b;
 		}
 		finally
 		{
 			NativeMemory.Free(px);
+		}
+	}
+
+	internal static bool QaAlone;   // (a test compares the two)
+
+	// The rows of a picture by this thread and, for a large one, a second. Each takes the next few that nobody has: if the other core is
+	// busy this one does them all and waits for nobody. At the end it waits only for the few rows the other one is at.
+	private static void Shared(int rows, bool two, Action<int, int> some)
+	{
+		int next = 0, at = 0;
+		const int step = 32;
+		void Take()
+		{
+			for (int from; (from = Interlocked.Add(ref next, step) - step) < rows;)
+			{
+				some(from, Math.Min(rows, from + step));
+			}
+		}
+		Exception? wrong = null;
+		if (two && !QaAlone && Environment.ProcessorCount > 2)
+		{
+			ThreadPool.UnsafeQueueUserWorkItem(_ =>
+			{
+				Interlocked.Increment(ref at);   // (before it looks for rows: who sees none at work may free the picture)
+				try
+				{
+					Take();
+				}
+				catch (Exception ex)
+				{
+					wrong = ex;
+				}
+				finally
+				{
+					Interlocked.Decrement(ref at);
+				}
+			}, null);
+		}
+		try
+		{
+			Take();
+		}
+		finally
+		{
+			Interlocked.Add(ref next, rows);   // (after a fault here the other one finds nothing more)
+			SpinWait wait = default;
+			while (Volatile.Read(ref at) != 0)
+			{
+				wait.SpinOnce(-1);
+			}
+		}
+		if (wrong != null)
+		{
+			throw new InvalidOperationException(wrong.Message, wrong);
 		}
 	}
 
@@ -260,7 +319,8 @@ internal sealed class GlassPane
 		return Vector128.Narrow(s, s).AsUInt32().ToScalar() | 0xFF000000u;
 	}
 
-	private unsafe void Fill(uint* to, float x, float y, int w, int h, float wide, float tall)
+	// first, end: these rows of it.
+	private unsafe void Fill(uint* to, float x, float y, int w, int h, float wide, float tall, int first, int end)
 	{
 		int[] at = ArrayPool<int>.Shared.Rent(w);
 		float[] part = ArrayPool<float>.Shared.Rent(w), row = ArrayPool<float>.Shared.Rent(_sw * 4);
@@ -276,7 +336,7 @@ internal sealed class GlassPane
 			fixed (float* soft = _soft, line = row, noise = Noise, share = part)
 			fixed (int* from = at)
 			{
-				for (int j = 0; j < h; j++)
+				for (int j = first; j < end; j++)
 				{
 					float v = Math.Clamp((y + j + 0.5f) * _sh / tall - 0.5f, 0f, _sh - 1.001f);
 					int top = (int)v;
@@ -315,15 +375,9 @@ internal sealed class GlassPane
 		}
 	}
 
-	private unsafe void Ring(uint* to, float x, float y, int w, int h, float wide, float tall, double round, double scale, byte* sharp, int sharpWide, int sharpTall, int stride)
+	private unsafe void Ring(uint* to, float x, float y, int w, int h, float wide, float tall, double scale, byte* sharp, int sharpWide, int sharpTall, int stride, float lens, float deep, Outline.Corner corner, int first, int end)
 	{
-		float lens = sharp != null ? (float)(Glass.LensWide * scale) : 0f, bend = (float)(Glass.LensBend * scale), mix = (float)Glass.LensMix;
-		float band = (float)(Glass.BandWide * scale), dark = (float)Glass.BandDark, deep = Math.Min(Math.Max(lens, band), Math.Min(w, h) * 0.5f);
-		if (deep < 1f)
-		{
-			return;
-		}
-		Outline.Corner corner = Outline.CornerOf(round, deep, w, h);
+		float bend = (float)(Glass.LensBend * scale), mix = (float)Glass.LensMix, band = (float)(Glass.BandWide * scale), dark = (float)Glass.BandDark;
 		float[] light = GlassBack.ToLight;
 		int size = corner.Size, rows = (int)MathF.Ceiling(deep);
 		float kx = sharpWide / wide, ky = sharpTall / tall, endX = sharpWide - 1.001f, endY = sharpTall - 1.001f;
@@ -334,7 +388,7 @@ internal sealed class GlassPane
 		{
 			depths[i] = At(i + 0.5f);
 		}
-		for (int j = 0; j < h; j++)
+		for (int j = first; j < end; j++)
 		{
 			int jj = Math.Min(j, h - 1 - j);   // from the nearer end
 			float ny = j < h - 1 - j ? 1f : -1f;
