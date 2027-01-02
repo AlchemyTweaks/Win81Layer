@@ -53,8 +53,7 @@ public partial class TaskbarWindow
 			}
 			cls.Clear();
 			GetClassName(window, cls, cls.Capacity);
-			string kind = cls.ToString();   // (the last one: Windows' keyboard, emoji and clipboard panels stand in a window as large as the screen)
-			bool passes = NeverFullscreenClass(kind) || kind == "Windows.UI.Core.CoreWindow" || IsClickThrough(GetWindowLong(window, -20));
+			bool passes = NeverFullscreenClass(cls.ToString()) || IsClickThrough(GetWindowLong(window, -20));
 			list.Add(new Seen(place, (TrayReader.ProcessIdOf(window) == _ownPid && !PhotosFull.Has(window)) || ((_roomGiven || _noStrip) && ScreenRoom.IsMaximized(window)), passes));
 			return passes;   // the first one that counts is enough
 		}, IntPtr.Zero);

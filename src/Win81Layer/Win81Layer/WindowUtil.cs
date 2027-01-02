@@ -98,7 +98,15 @@ internal static class WindowUtil
 					}, ForegroundBroker.TimeoutMs, current);
 					if (GetForegroundWindow() != hwnd)
 					{
-						Logger.Log($"[foreground] could not take the foreground for 0x{(long)hwnd:X}: {ForegroundBroker.LastOutcome}; fg={Breadcrumbs.Describe(fg)}");
+						// (Windows' own search keeps the front after it has closed, unseen, and nobody can be attached to it: what is typed
+						// would go there. A movement of nothing by our own hand makes the last input ours, and then the front may be asked for)
+						bool own = false;
+						if (current() && !SettingsStore.ReadOnlyDiagnostics)
+						{
+							ShowScreen.EmptyMovement();
+							own = SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd;
+						}
+						Logger.Log($"[foreground] {(own ? "taken only after an empty movement" : "could not take the foreground")} for 0x{(long)hwnd:X}: {ForegroundBroker.LastOutcome}; fg={Breadcrumbs.Describe(fg)}");
 					}
 				}
 			}

@@ -76,8 +76,7 @@ internal readonly record struct ShowScreen(Rectangle Px, double Scale, string Na
 		{
 			// (a movement of nothing by our own hand: with it the last input is ours, and the front may be asked for)
 			how = "after an empty movement";
-			Input[] none = new Input[1];
-			SendInput(1, none, Marshal.SizeOf<Input>());
+			EmptyMovement();
 			own = SetForegroundWindow(h) && GetForegroundWindow() == h;
 		}
 		if (!own)
@@ -91,6 +90,8 @@ internal readonly record struct ShowScreen(Rectangle Px, double Scale, string Na
 			Logger.Log($"[show] the keyboard {(own ? "came" : "was refused")} {how}; in front: {WindowUtil.ForegroundDescription()}");
 		}
 	}
+
+	internal static void EmptyMovement() => SendInput(1, new Input[1], Marshal.SizeOf<Input>());
 
 	[StructLayout(LayoutKind.Sequential)]
 	private struct Input { public int Kind; public int Gap; public int X, Y; public uint Data, Flags, Time; public nint Extra; }   // (kind 0: the mouse)

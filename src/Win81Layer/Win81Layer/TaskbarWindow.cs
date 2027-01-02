@@ -12556,7 +12556,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		}
 		_clsSb.Clear();
 		GetClassName(w, _clsSb, _clsSb.Capacity);
-		if (NeverFullscreenClass(_clsSb.ToString()))
+		if (NeverFullscreenClass(_clsSb.ToString()) || Cloaked(w))   // (a window that is not drawn covers nothing, also when it has the front)
 		{
 			return false;
 		}
@@ -12586,6 +12586,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		case "WorkerW":
 		case "Shell_TrayWnd":
 		case "Shell_SecondaryTrayWnd":
+		case "Windows.UI.Core.CoreWindow":   // (Windows' search, keyboard, emoji and clipboard panels stand in a window as large as the screen)
 		case BootCover.CoverWindowClass:
 			return true;
 		}
@@ -12609,12 +12610,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			System.Drawing.Rectangle m = scr.Bounds;
 			System.Text.StringBuilder sb = new System.Text.StringBuilder(64);
 			GetClassName(fg, sb, sb.Capacity);
-			switch (sb.ToString())
+			if (NeverFullscreenClass(sb.ToString()) || Cloaked(fg))
 			{
-			case "Progman":
-			case "WorkerW":
-			case "Shell_TrayWnd":
-			case "Shell_SecondaryTrayWnd":
 				return false;
 			}
 			if (ScreenRoom.On(SettingsStore.FastSnapshot) && ScreenRoom.IsMaximized(fg))
