@@ -175,8 +175,9 @@ public sealed partial class Win7StartMenu
         };
         _glassOuter = new RimBorder
         {
-            CornerRadius = Look.PanelRadius,
-            BorderThickness = new Thickness(1.0)
+            CornerRadius = Sprung ? MacTokens.Now.LargeCorner.Round : Look.PanelRadius,
+            BorderThickness = new Thickness(1.0),
+            Panel = Sprung   // (it grows by its outline, with glass or without)
         };
         _glassOuter.SetResourceReference(Border.BackgroundProperty, "W7.PaneBg");
         _glassOuter.SetResourceReference(Border.BorderBrushProperty, "W7.PaneBorder");
@@ -218,6 +219,13 @@ public sealed partial class Win7StartMenu
         _searchClear.Width = 28.0;
         _searchClear.Height = 28.0;
         _searchClear.Margin = new Thickness(0.0, 0.0, 5.0, 0.0);
+        if (Sprung)
+        {
+            MacSet t = MacTokens.Now;
+            _searchBox.CornerRadius = t.LargeCorner.RoundInner;
+            (_search.FontFamily, _search.FontSize) = (t.TextSubtitle.Family, t.TextSubtitle.Size);
+            (_searchCue.FontFamily, _searchCue.FontSize) = (t.TextSubtitle.Family, t.TextSubtitle.Size);
+        }
     }
 
     // The name of the view on the left; All apps, Back or See more results on the right (the shared command row).
@@ -234,6 +242,10 @@ public sealed partial class Win7StartMenu
             IsHitTestVisible = false
         };
         _heading.SetResourceReference(TextBlock.ForegroundProperty, "W7.Ink");
+        if (Sprung)
+        {
+            MacTokens.Now.TextBodyStrong.On(_heading);
+        }
         g.Children.Add(_heading);
         _cmdRow = new W7Row(W7Row.Kind.Command30, onGlass: false)
         {
@@ -368,6 +380,7 @@ public sealed partial class Win7StartMenu
         _powerArrow.Width = 40.0;
         _powerArrow.Height = 40.0;
         _powerArrow.VerticalAlignment = VerticalAlignment.Center;
+        _powerArrow.BorderThickness = new Thickness(Sprung ? 1.0 : 0.0);   // (its line is seen in high contrast only)
         _powerArrow.Tag = "w7:power";
         _powerArrow.ToolTip = W7ToolTip("Power");
         AutomationProperties.SetName(_powerArrow, "Power");
@@ -468,6 +481,11 @@ public sealed partial class Win7StartMenu
     // ---- The new design of the macOS style: out of its sign on the bar and back into it, on the springs all panels have ----------
 
     private static bool Sprung => Look.Premium && MacTokens.NewNow;
+
+    // Its sizes and corners are those of the design it was made for: after a change of the design or of the style it is made again.
+    private readonly bool _madeSprung = Sprung;
+
+    internal bool OfThisDesign => _madeSprung == Sprung;
 
     private Point? _sign;   // the middle of the sign, as this window sees it
 

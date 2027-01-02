@@ -262,8 +262,49 @@ internal static class Win7Palette
         if (Look.Premium)
         {
             ApplyPremium(d, dark, rest);
+            MacSet t = MacTokens.Now;
+            if (t.New && t.Light == !dark && t.Rest == rest)
+            {
+                ApplyMac(d, t);
+            }
         }
         return d;
+    }
+
+    // The new design of the macOS style: its tokens. Dark rest keeps the colours of its own table.
+    private static void ApplyMac(ResourceDictionary d, MacSet t)
+    {
+        SolidColorBrush none = F(Colors.Transparent);
+        d["W7.FooterBg"] = none;   // (one surface; a line is enough)
+        d["W7.ChosenFill"] = t.Wash2;
+        if (t.Rest)
+        {
+            return;
+        }
+        d["W7.PaneBg"] = t.PanelBody;
+        d["W7.PaneBorder"] = t.Rim;
+        d["W7.GroupRule"] = t.Line;
+        d["W7.Ink"] = d["W7.SearchInk"] = d["W7.SearchCaret"] = d["W7.MenuInk"] = d["W7.TipInk"] = t.Ink;
+        d["W7.Ink2"] = d["W7.GroupHeaderInk"] = d["W7.SearchHint"] = d["W7.SearchGlyph"] = d["W7.Arrow"] = t.Ink2;
+        d["W7.HotFill"] = d["W7.PowerHotFill"] = t.Wash1;
+        d["W7.PressFill"] = d["W7.PowerPressFill"] = t.Wash3;
+        d["W7.SearchBg"] = t.Wash1;
+        d["W7.SearchBorder"] = t.Line;
+        d["W7.SearchBorderFocus"] = d["W7.SearchSelection"] = t.AccentLine;
+        d["W7.ScrollThumb"] = t.Wash3;
+        d["W7.ScrollThumbHot"] = d["W7.ScrollThumbDrag"] = t.Ink3;
+        d["W7.ScrollTrackHot"] = none;
+        d["W7.MenuBg"] = d["W7.TipBg"] = t.Card;
+        d["W7.MenuBorder"] = d["W7.TipBorder"] = t.Rim;
+        d["W7.MenuInkDisabled"] = t.Ink3;
+        d["W7.MenuSep"] = t.Line;
+        d["W7.MenuHotFill"] = t.Wash2;
+        if (t.Contrast)
+        {
+            // (a wash alone is not enough there: whatever is marked has a line round it)
+            d["W7.HotStroke"] = d["W7.PressStroke"] = d["W7.PowerHotStroke"] = d["W7.MenuHotStroke"] = t.AccentLine;
+            d["W7.SearchBg"] = t.Window;
+        }
     }
 
     // The Premium look on top of either theme: one panel, quiet washes for the highlight instead of outlined fills, hairlines
@@ -497,7 +538,14 @@ public sealed partial class Win7StartMenu
             source = CurrentGlassSource();
             transparency = ReadEnableTransparency();
         }
-        return (dark ? "dark" : "light") + $"|#{source.R:X2}{source.G:X2}{source.B:X2}|" + (transparency ? "t1" : "t0") + (rest ? "|rest" : "");
+        string own = "";
+        if (Sprung)
+        {
+            MacSet t = MacTokens.Now;
+            dark = !t.Light;
+            own = $"|27 {t.Window.Color} {t.Ink.Color} {t.AccentLine.Color} {t.Wash2.Color}" + (t.Contrast ? " contrast" : "");
+        }
+        return (dark ? "dark" : "light") + own + $"|#{source.R:X2}{source.G:X2}{source.B:X2}|" + (transparency ? "t1" : "t0") + (rest ? "|rest" : "");
     }
 
     // The taskbar source colour without decoding the wallpaper on the open path. When the taskbar theme has no cached

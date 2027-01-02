@@ -5525,7 +5525,12 @@ public partial class App : System.Windows.Application
 		Win7StartMenu existing = _win7Start;
 		if (existing != null)
 		{
-			return existing;
+			if (existing.OfThisDesign || existing.IsVisible)
+			{
+				return existing;
+			}
+			_win7Start = null;
+			existing.DisposeMenu();
 		}
 		Win7StartMenu menu = new Win7StartMenu(() => _startScreen?.AllApps, delegate(AppEntry a, bool asAdmin)
 		{
