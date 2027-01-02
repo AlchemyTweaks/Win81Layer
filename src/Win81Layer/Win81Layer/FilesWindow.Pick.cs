@@ -44,6 +44,14 @@ internal sealed partial class FilesWindow
 
 	private bool _looking;             // what was typed or brought is looked up, perhaps on a far drive: only Cancel and Windows' window go on
 
+	// A file that was pasted or dropped is on its way into the list: which, in what folder, and until when it is waited for.
+	private (string Pick, string Place, long Until)? _awaited;
+
+	private bool _bringing, _enter;    // Enter was pressed meanwhile: it means that file, as soon as it is there
+
+	// Another folder is being read and the old one still shows: what is chosen there is not what anybody means now.
+	private bool OldShows => _columns.Count == 0 && !Same(_list.Data.Place, _tab.Place);
+
 	private bool _onFolder;            // saving, and a folder is what was chosen last
 
 	private bool OpensFolder => _onFolder && _front.PickedCount == 1 && _front.Picked[0].Folder;   // so the button opens it
@@ -363,6 +371,17 @@ internal sealed partial class FilesWindow
 	// The button as it is now.
 	private void ButtonNow()
 	{
+		if (!_looking && _awaited is { } w && Same(w.Place, _tab.Place) && _front.Picked.Any(e => Same(e.Path, w.Pick) || Same(e.Name, w.Pick)))
+		{
+			bool now = _enter && Environment.TickCount64 < w.Until;
+			(_awaited, _enter) = (null, false);
+			NamePicked();
+			if (now)
+			{
+				Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)Accept);
+			}
+			return;
+		}
 		if (_go == null || _into == null)
 		{
 			return;
@@ -380,7 +399,16 @@ internal sealed partial class FilesWindow
 	// The button, Enter, or two clicks on a file.
 	private void Accept()
 	{
-		if (_wish == null || _answered || !CanGo)
+		if (_wish == null || _answered)
+		{
+			return;
+		}
+		if (_looking || _awaited is { } w && Same(w.Place, _tab.Place) && Environment.TickCount64 < w.Until)
+		{
+			_enter |= _bringing || !_looking;
+			return;
+		}
+		if (!CanGo || OldShows && !PicksFolders && (OpensFolder || !_typedName && !Saves))
 		{
 			return;
 		}
@@ -389,7 +417,7 @@ internal sealed partial class FilesWindow
 			Go(_front.Picked[0].Path);   // (Windows does the same: nothing is ever saved beside the folder that was meant)
 			return;
 		}
-		FileEntry[] p = _front.Picked.Where(e => e.Was == null).ToArray();
+		FileEntry[] p = OldShows ? Array.Empty<FileEntry>() : _front.Picked.Where(e => e.Was == null).ToArray();
 		if (!_typedName && !Saves)
 		{
 			if (!PicksFolders && p.Length == 1 && p[0].Folder)
@@ -503,7 +531,7 @@ internal sealed partial class FilesWindow
 	{
 		if (!_over)
 		{
-			_answered = _looking = false;
+			_answered = _looking = _enter = false;
 			Marks();
 			if (!Saves && _typedName && _nameBox != null)
 			{
@@ -547,7 +575,7 @@ internal sealed partial class FilesWindow
 		{
 			return false;
 		}
-		if (_answered || !_wish.Known || _looking && k != Key.Escape)
+		if (_answered || !_wish.Known || _looking && k is not (Key.Escape or Key.Enter))
 		{
 			return true;   // (the answer is on its way)
 		}
@@ -620,7 +648,8 @@ internal sealed partial class FilesWindow
 		}
 		if (Saves || files.Length == 1)
 		{
-			_looking = true;   // (it may lie on a drive of the network that does not answer)
+			_looking = _bringing = true;   // (it may lie on a drive of the network that does not answer)
+			_enter = false;
 			Marks();
 			Task.Run(() =>
 			{
@@ -628,13 +657,14 @@ internal sealed partial class FilesWindow
 				return (Place: FilePlace.Of(files[0], out string? pick), Pick: pick);
 			}).ContinueWith(r => Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
 			{
-				_looking = false;
+				_looking = _bringing = false;
 				if (_over || _answered)
 				{
 					return;
 				}
 				if (r.IsCompletedSuccessfully && r.Result.Place is string place)
 				{
+					_awaited = r.Result.Pick is string on ? (on, place, Environment.TickCount64 + 5000L) : null;
 					if (r.Result.Pick is string pick && !PicksFolders && !FileReader.Fits(Path.GetFileName(pick), OnlyNow))
 					{
 						_mask = "*";   // (somebody brought just this one: it is shown whatever its kind)
@@ -730,6 +760,9 @@ internal sealed partial class FilesWindow
 	internal static int QaFarMs;       // as if the drive were far away
 
 	internal static Action? QaPaste;
+
+	// As if another folder were being read.
+	internal void QaGoing(string place) => _tab.Place = place;
 
 	internal bool QaLooking => _looking;
 

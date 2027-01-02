@@ -530,7 +530,38 @@ internal static class PickerDiagnostics
 		x.QaBrought(new[] { Path.Combine(folder, "inner", "..", "numbers.csv") });
 		double held = Stopwatch.GetElapsedTime(at).TotalMilliseconds;
 		t.Check("a file that is brought from a far drive does not hold up the window", held < 120.0 && t.Until(() => x.QaList.PickedCount == 1, 3000), $"{held:0} ms");
+		x.Close();
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11 })
+		{
+			FilesLook.ForTest = ShellStyle.ForTest = kind;
+			foreach (PickKind what in new[] { PickKind.Open, PickKind.Save })
+			{
+				got.Clear();
+				x = Opened(t, Wish(folder, what, name: what == PickKind.Save ? "report.txt" : ""), kind, got);
+				x.QaList.Pick("one.txt", show: true);
+				t.Rest(20);
+				x.QaBrought(new[] { Path.Combine(folder, "inner", "..", "numbers.csv") });
+				x.QaPickKey(Key.Enter);
+				bool none = got.Count == 0;
+				t.Until(() => got.Count > 0, 3000);
+				t.Rest(60);
+				t.Check($"{kind}, {what}: Enter right after a file was pasted means that file", none && got.SequenceEqual(new[] { "numbers.csv" }), string.Join("; ", got));
+				x.Close();
+			}
+		}
 		FilesWindow.QaFarMs = 0;
+		FilesLook.ForTest = ShellStyle.ForTest = StyleKind.Windows11;
+		got.Clear();
+		x = Opened(t, Wish(folder, PickKind.Open), StyleKind.Windows11, got);
+		x.QaList.Pick("one.txt", show: true);
+		t.Rest(20);
+		x.QaGoing(Path.Combine(folder, "inner"));
+		x.QaPickKey(Key.Enter);
+		bool old = got.Count == 0;
+		x.QaGoing(folder);
+		x.QaPickKey(Key.Enter);
+		t.Check("Enter while another folder is still being read does not take a file of the old one", old && got.SequenceEqual(new[] { "one.txt" }), $"{old}; {string.Join("; ", got)}");
+		x.Anew();
 		int pasted = 0;
 		FilesWindow.QaPaste = () => pasted++;
 		bool plain = x.QaPickKey(Key.V, ctrl: true), shifted = x.QaPickKey(Key.V, ctrl: true, shift: true);
