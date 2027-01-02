@@ -278,6 +278,83 @@ internal static class StartSliceDiagnostics
 		Finish();
 		t.Check("close: a press outside soon after it was called is not lost", Win7StartMenu.Grace == 120, $"{Win7StartMenu.Grace} ms");
 		t.Check("launch: and stays, and nothing in it is marked", m.IsOpen && m.QaMarks().Length == 0 && m.QaPage.Opacity == 1.0, string.Join(", ", m.QaMarks()));
+
+		// closed and called again on its way: from one picture to the next neither its size nor its light jumps
+		(double Size, double Light) Now() => Bloom.Around(m.QaRoot, null) is (double w, _, _, double s) ? (w, s) : (1.0, 1.0);
+		const double shot = 1000.0 / 144.0;
+		List<string> jumps = new List<string>(), ways = new List<string>();
+		foreach (double part in new[] { 0.25, 0.50, 0.75 })
+		{
+			m.Dismiss("test", instant: true);
+			m.QaPaceOpen();
+			(double Size, double Light) was = Now(), now = was;
+			double begin = was.Size;
+			void Next()
+			{
+				was = now;
+				Turn(shot);
+				now = Now();
+			}
+			void Seen(string what, double speed, double light)
+			{
+				(double v, double l) = (now.Size - was.Size, now.Light - was.Light);
+				ways.Add($"{speed * 1000.0:0.0} to {v * 1000.0:0.0}");
+				if (Math.Abs(v - speed) > 0.003 || Math.Abs(l) > Math.Abs(light) + 0.20 || Math.Abs(v) > 0.012)
+				{
+					jumps.Add($"{what} at {part:0%}: size {was.Size:0.0000} to {now.Size:0.0000} after {speed:0.0000}, light {was.Light:0.00} to {now.Light:0.00}");
+				}
+			}
+			for (int i = 0; i < 200 && now.Size < begin + (1.0 - begin) * part; i++)
+			{
+				Next();
+			}
+			(double speed, double light) = (now.Size - was.Size, now.Light - was.Light);
+			m.Dismiss("test");
+			if (Now() != now)
+			{
+				jumps.Add($"closed at {part:0%}: {now} to {Now()} in the same picture");
+			}
+			Next();
+			Seen("closed", speed, light);
+			Next();
+			(speed, light) = (now.Size - was.Size, now.Light - was.Light);
+			m.QaPaceOpen();
+			if (Now() != now)
+			{
+				jumps.Add($"called again at {part:0%}: {now} to {Now()} in the same picture");
+			}
+			Next();
+			Seen("called again", speed, light);
+			Finish();
+			if (!m.IsOpen || Now() != (1.0, 1.0))
+			{
+				jumps.Add($"at {part:0%} it does not stand in the end");
+			}
+		}
+		t.Check("turn round: at 25, 50 and 75 % nothing jumps", jumps.Count == 0, jumps.Count > 0 ? string.Join(" | ", jumps) : "thousandths of its size a picture, before and after: " + string.Join(", ", ways));
+
+		// and it keeps nothing
+		long Kept()
+		{
+			for (int i = 0; i < 25; i++)
+			{
+				m.QaPaceOpen();
+				Turn(40.0);
+				m.QaAll();
+				m.QaLetter("m");
+				Finish();
+				m.QaPoint(0);
+				m.Dismiss("test");
+				Until(() => !m.IsVisible);
+			}
+			t.Rest(100);
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			return GC.GetTotalMemory(true);
+		}
+		Kept();
+		long first = Kept(), then = Kept();
+		t.Check("memory: 25 more openings keep nothing", then - first < 200_000, $"{first / 1024} KB, then {then / 1024} KB; {Frames.QaMoving} things still move");
 		m.AllowClose = true;
 		m.Close();
 	}
@@ -436,7 +513,7 @@ internal static class StartSliceDiagnostics
 	{
 		Win7StartMenu m = Made(screen);
 		Dispatcher ui = Dispatcher.CurrentDispatcher;
-		List<double> keys = new List<double>(), opens = new List<double>();
+		List<double> keys = new List<double>(), opens = new List<double>(), works = new List<double>();
 		List<(long From, int Left)> waits = new List<(long, int)>();
 		long asked = 0L;
 		TimeSpan last = TimeSpan.MinValue;
@@ -476,8 +553,9 @@ internal static class StartSliceDiagnostics
 		int whole = 0;
 		for (int i = 0; i < 20; i++)
 		{
-			asked = Stopwatch.GetTimestamp();
+			long called = asked = Stopwatch.GetTimestamp();
 			m.QaPaceOpen();
+			works.Add(Stopwatch.GetElapsedTime(called).TotalMilliseconds);
 			if (i % 2 == 0)
 			{
 				System.Threading.Tasks.Task hand = System.Threading.Tasks.Task.Run(() =>
@@ -513,10 +591,16 @@ internal static class StartSliceDiagnostics
 			return $"{s.Length} times, middle {middle:0.0} ms, 95 % {late:0.0}, longest {(s.Length == 0 ? 0.0 : s[^1]):0.0}";
 		}
 		string first = Of(opens, out double mid, out double slow);
-		t.Check("open: first picture", mid <= 23.0 && slow < 45.0, first);
+		t.Check("open: first picture", mid <= 23.0 && slow < 45.0, first + "; its own work: " + Of(works, out _, out _));
 		string key = Of(keys, out double typed, out _);
 		t.Check("type: from the key to its picture, while it grows", typed < 50.0 && keys.Count == 30, key);
 		t.Check("type: no letter was lost", whole == 10, $"{whole} of 10 words are whole");
+		m.QaPaceOpen();
+		(double busy, string what) = QuietCount.During(1200, 1000);
+		t.Check("at rest: open, it does nothing", m.IsOpen && busy < 40.0, $"{busy:0} a second: {what}");
+		m.Dismiss("test");
+		(busy, what) = QuietCount.During(1200, 1000);
+		t.Check("at rest: closed, it does nothing", !m.IsVisible && busy < 40.0, $"{busy:0} a second: {what}");
 		m.AllowClose = true;
 		m.Close();
 	}
