@@ -237,7 +237,9 @@ public static class AppInventory
 				{
 				}
 			}
-			if (count > baseline)
+			// A reading long after the sign-in is a whole one: with fewer programs than before the next sign-in would wait for some that
+			// are not on the PC any more.
+			if (count > baseline || (count != baseline && count > 20 && count >= baseline * 6 / 10 && !ColdBoot()))
 			{
 				baseline = count;
 				try
@@ -263,6 +265,26 @@ public static class AppInventory
 		catch (Exception ex)
 		{
 			Logger.Log("NoteInventoryCount: " + ex.Message);
+		}
+	}
+
+	// Is there (still) something behind this path for the shell of Windows?
+	internal static bool Exists(string path)
+	{
+		IShellItemImageFactory? item = null;
+		try
+		{
+			Guid iid = typeof(IShellItemImageFactory).GUID;
+			SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item);
+			return item != null;
+		}
+		catch
+		{
+			return false;
+		}
+		finally
+		{
+			ReleaseCom(item);
 		}
 	}
 
