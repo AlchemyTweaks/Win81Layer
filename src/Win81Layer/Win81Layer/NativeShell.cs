@@ -37,6 +37,15 @@ public static class NativeShell
 	// waits too (measured: the programs of the sign-in never started). So a host first gets the time to come up.
 	private const int SettleMs = 10000;
 
+	private static readonly uint OwnSession = ProcessIdToSessionId((uint)Environment.ProcessId, out uint s) ? s : uint.MaxValue;
+
+	// Somebody else can be signed in on this PC at the same time. Their Start and Search are their own affair: nothing of ours would
+	// wake them again there. (The launcher runs with all rights where it can, so it does reach them.)
+	internal static bool OfThisUser(uint session) => session == OwnSession || OwnSession == uint.MaxValue;
+
+	[DllImport("kernel32.dll")]
+	private static extern bool ProcessIdToSessionId(uint pid, out uint session);
+
 	// How many milliseconds are left of that time; `h` needs PROCESS_QUERY_LIMITED_INFORMATION.
 	internal static int Settling(nint h)
 	{
@@ -219,6 +228,10 @@ public static class NativeShell
 			for (int i = 0; i < n; i++)
 			{
 				SystemProcessSnapshot.HostInfo h = found[i];
+				if (!OfThisUser(h.Session))
+				{
+					continue;
+				}
 				if (h.SuspendedThreads > 0)
 				{
 					watch.Add(h.Pid);   // already dormant: no second suspend (no nested counts) and no re-trim
@@ -312,7 +325,7 @@ public static class NativeShell
 			{
 				try
 				{
-					if (action == NtSuspendProcess && ((fgPid != 0u && (uint)p.Id == fgPid) || OnScreen((uint)p.Id)))
+					if (action == NtSuspendProcess && (!OfThisUser((uint)p.SessionId) || (fgPid != 0u && (uint)p.Id == fgPid) || OnScreen((uint)p.Id)))
 					{
 						continue;   // never freeze a host that currently owns the foreground window
 					}

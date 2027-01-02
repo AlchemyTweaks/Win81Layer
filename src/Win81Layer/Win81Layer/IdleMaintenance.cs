@@ -347,7 +347,7 @@ internal sealed class IdleMaintenance : IDisposable
 				{
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 				}
-				NativeShell.TrimSelf();
+				NativeShell.TrimSelf(heaps: reason != IdleTrimPolicy.Reason.Pressure);   // short of memory is where the heaps are slow
 			}
 			catch
 			{

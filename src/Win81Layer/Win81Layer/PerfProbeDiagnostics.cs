@@ -1427,6 +1427,7 @@ internal static partial class PerfProbeDiagnostics
 		UnitShellClockAsleep();
 		UnitAumidCache();
 		UnitSuspensionGuard();
+		UnitHostsOfOneUser();
 		UnitHeartbeat();
 		UnitWardenDryRun();
 		UnitMotionTokens();
@@ -1894,6 +1895,24 @@ internal static partial class PerfProbeDiagnostics
 		if (right && ro && bo && p.X >= b.Right - 6 && p.Y >= b.Bottom - 6) m |= 8;
 		if (leftEdge && lo && p.X <= b.Left + 4 && p.Y > b.Top + 48 && p.Y < b.Bottom - 48) m |= 16;
 		return m;
+	}
+
+	// The snapshot tells whose session a process is in (csrss runs once for Windows itself and once for each who is signed in), and
+	// only the hosts of our own one are put to rest.
+	private static void UnitHostsOfOneUser()
+	{
+		using SystemProcessSnapshot snap = new SystemProcessSnapshot();
+		Span<SystemProcessSnapshot.HostInfo> found = stackalloc SystemProcessSnapshot.HostInfo[16];
+		int n = snap.Refresh() ? snap.FindProcesses(new[] { "csrss" }, found) : 0;
+		uint own = (uint)Process.GetCurrentProcess().SessionId;
+		int same = 0, ours = 0;
+		for (int i = 0; i < n; i++)
+		{
+			using Process p = Process.GetProcessById((int)found[i].Pid);
+			same += p.SessionId == found[i].Session ? 1 : 0;
+			ours += NativeShell.OfThisUser(found[i].Session) ? 1 : 0;
+		}
+		UnitCheck("hosts-of-one-user", n >= 2 && same == n && ours == 1 && NativeShell.OfThisUser(own) && !NativeShell.OfThisUser(own + 1u), $"{n} looked at, {same} in the session Windows names, {ours} in ours");
 	}
 
 	// A resume racing a warden pass must never end with the host suspended (fake host, private lock, fake claim).

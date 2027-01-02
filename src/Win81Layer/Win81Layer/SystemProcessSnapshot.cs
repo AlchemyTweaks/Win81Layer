@@ -58,6 +58,8 @@ internal sealed unsafe class SystemProcessSnapshot : IDisposable
 
 		public uint Pid;
 
+		public uint Session;
+
 		public int Threads;
 
 		public int SuspendedThreads;
@@ -150,6 +152,7 @@ internal sealed unsafe class SystemProcessSnapshot : IDisposable
 							{
 								NameIndex = n,
 								Pid = (uint)(ulong)*(nint*)(p + OffProcessId),
+								Session = *(uint*)(p + 100),
 								Threads = threads,
 								SuspendedThreads = suspended
 							};
