@@ -4211,9 +4211,9 @@ public partial class App : System.Windows.Application
 		}
 		catch (Exception exGesture) { Logger.Log("Charms edge gesture init failed: " + exGesture.Message); }
 		}
-		// One-shot working-set trim ~12s after startup, once the boot-time decode spike (icons, tiles, wallpaper) has
-		// settled — returns that transient RAM to the OS so the idle Task-Manager footprint reflects steady state, not
-		// the boot peak. Recurring reclaim after heavy surfaces is handled event-driven (StartScreen.ScheduleIdleTrim).
+		// Once, 12 s after the start: what the start itself needed and nobody uses any more (icons, tiles, the wallpaper) is given
+		// back. Only the managed memory. The pages stay until the PC is left alone for a minute (IdleMaintenance): given back here
+		// they had to be read again from a disk that is busiest at the sign-in, and on a small PC the bars stood still for seconds.
 		DispatcherTimer bootTrim = new DispatcherTimer((DispatcherPriority)4)
 		{
 			Interval = TimeSpan.FromSeconds(12.0)
@@ -4232,9 +4232,8 @@ public partial class App : System.Windows.Application
 			{
 				try
 				{
-					// Aggressive (blocking + compacting) so the GC also decommits its free regions, not just the working set.
+					// Aggressive (blocking + compacting) so the GC also decommits its free regions.
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-					NativeShell.TrimSelf(heaps: false);
 				}
 				catch
 				{

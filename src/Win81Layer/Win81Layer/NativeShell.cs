@@ -88,8 +88,8 @@ public static class NativeShell
 	// Cheap; only call at natural idle points (Start/flyout close, slow idle tick), never per-frame.
 	// pages: the pages in memory too, not only what is free in the heaps. They come back one by one as they are used again.
 	// heaps: what is free in Windows' heaps (HeapOptimizeResources, 0.5 to 1.5 MB). It takes half a millisecond, but 12 s after the
-	// sign-in of a small PC it took 4.0 to 4.7 s in 10 of 12 starts, and whoever wants memory meanwhile stands still. So not at the
-	// start, and where it was slow once it is left alone.
+	// sign-in of a small PC it took 4.0 to 4.7 s in 10 of 12 starts, and whoever wants memory meanwhile stands still. Where it was slow
+	// once it is left alone. (Nothing of this runs at the start any more.)
 	public static void TrimSelf(bool pages = true, bool heaps = true)
 	{
 		if (heaps && !_heapsSlow)
