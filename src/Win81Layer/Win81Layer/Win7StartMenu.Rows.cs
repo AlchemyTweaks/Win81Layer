@@ -816,9 +816,9 @@ public sealed partial class Win7StartMenu
         _zone = zone;
         _selByKeyboard = el != null && byKeyboard;
         _selAuto = false;
-        if (Sprung && ReferenceEquals(old, el) && el is W7Row same)
+        if (Sprung && el != null && ReferenceEquals(old, el))
         {
-            same.SetHot(true, animate: false, byKeyboard);
+            Highlight(el, on: true, animate: false);   // (now by the other hand)
         }
         if (!ReferenceEquals(old, el))
         {
@@ -858,6 +858,10 @@ public sealed partial class Win7StartMenu
         }
         else if (el is Button b)
         {
+            if (on && Sprung && b.Template?.FindName("HotLayer", b) is Border hot)
+            {
+                hot.SetResourceReference(Border.BackgroundProperty, _selByKeyboard ? "W7.ChosenFill" : "W7.PowerHotFill");
+            }
             SetPowerHot(b, on, animate);
         }
     }

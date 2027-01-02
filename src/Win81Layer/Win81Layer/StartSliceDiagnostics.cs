@@ -52,6 +52,7 @@ internal static class StartSliceDiagnostics
 			Frames.QaHeld = true;
 			Motion.QaWindows = true;
 			Path(t, screen.Bounds);
+			Turns(t, screen.Bounds);
 			Films(t, screen.Bounds);
 			States(t, screen.Bounds);
 			Frames.QaHeld = false;
@@ -201,6 +202,8 @@ internal static class StartSliceDiagnostics
 		double fades = Finish();
 		m.QaHit(Key.Right);
 		t.Check("select: and a key goes on from there", m.QaMarks() is [{ Strong: true }] && fades is > 100.0 and < 400.0, string.Join(", ", m.QaMarks()) + $"; the old mark was gone after {fades:0} ms");
+		Brush? power = m.QaPower(byKey: true), passed = m.QaPower(byKey: false);
+		t.Check("select: the power button has the same two marks", power == MacTokens.Now.Wash2 && passed == MacTokens.Now.Wash1, $"{power} by key, {passed} under the mouse");
 
 		// close
 		m.QaHit(Key.Escape);
@@ -233,6 +236,125 @@ internal static class StartSliceDiagnostics
 		m.QaHit(Key.Escape);
 		t.Check("without motion: closed", !m.IsVisible);
 		Motion.Mode = MotionMode.Fast;
+		m.AllowClose = true;
+		m.Close();
+	}
+
+	// What a quick hand does in between: another view while it grows, a folder, the mouse that is off a row that blinks, Start called again
+	// while it blinks.
+	private static void Turns(AppsDiagnostics.Test t, System.Drawing.Rectangle screen)
+	{
+		List<string> started = new List<string>();
+		Win7StartMenu m = Made(screen, a => started.Add(a.Name));
+		m.QaPaceOpen();
+		Turn(17.0);
+		m.QaAll();
+		Turn(8.0);
+		m.QaAll();
+		Turn(8.0);
+		m.QaAll();
+		m.UpdateLayout();
+		Finish();
+		(double list, double aside, double page) = m.QaStands();
+		t.Check("all apps: called while it grows, and back, and again, it stands whole", m.QaRows >= 10 && (list, aside, page) == (1.0, 0.0, 1.0) && Bloom.Around(m.QaRoot, null) is { Wide: 1.0, Seen: 1.0 }, $"{m.QaRows} rows, list {list:0.00}, {aside:0.0} aside, page {page:0.00}");
+		(int before, int open, int after) = m.QaFolder();
+		t.Check("all apps: a folder opens in its place, and closes", open > before && after == before && m.IsOpen && started.Count == 0, $"{before}, {open}, {after} rows");
+		m.QaPoint(1);
+		m.QaTake(1);
+		Turn(20.0);
+		m.QaAway(1);   // (from that moment the mouse is on what lies behind)
+		double gone = Until(() => !m.IsVisible);
+		m.QaPaceOpen();
+		Finish();
+		m.QaAll();
+		Finish();
+		t.Check("all apps: what was started is not marked any more the next time", started.Count == 1 && gone < 260.0 && m.QaMarks().Length == 0, $"{started.Count} started; marked: {string.Join(", ", m.QaMarks())}");
+		m.QaPoint(1);
+		m.QaTake(1);
+		Turn(20.0);
+		m.QaPaceOpen();
+		(double wide, _, _, double seen) = Bloom.Around(m.QaRoot, null) ?? (1.0, 1.0, default, 1.0);
+		t.Check("launch: called again while the row blinks it is still there", m.IsOpen && wide == 1.0 && seen == 1.0 && m.QaRoot.IsHitTestVisible && !Bloom.QaPasses(m.QaRoot), $"size {wide:0.000}, seen {seen:0.00}");
+		Finish();
+		t.Check("close: a press outside soon after it was called is not lost", Win7StartMenu.Grace == 120, $"{Win7StartMenu.Grace} ms");
+		t.Check("launch: and stays, and nothing in it is marked", m.IsOpen && m.QaMarks().Length == 0 && m.QaPage.Opacity == 1.0, string.Join(", ", m.QaMarks()));
+
+		// closed and called again on its way: from one picture to the next neither its size nor its light jumps
+		(double Size, double Light) Now() => Bloom.Around(m.QaRoot, null) is (double w, _, _, double s) ? (w, s) : (1.0, 1.0);
+		const double shot = 1000.0 / 144.0;
+		List<string> jumps = new List<string>(), ways = new List<string>();
+		foreach (double part in new[] { 0.25, 0.50, 0.75 })
+		{
+			m.Dismiss("test", instant: true);
+			m.QaPaceOpen();
+			(double Size, double Light) was = Now(), now = was;
+			double begin = was.Size;
+			void Next()
+			{
+				was = now;
+				Turn(shot);
+				now = Now();
+			}
+			void Seen(string what, double speed, double light)
+			{
+				(double v, double l) = (now.Size - was.Size, now.Light - was.Light);
+				ways.Add($"{speed * 1000.0:0.0} to {v * 1000.0:0.0}");
+				if (Math.Abs(v - speed) > 0.003 || Math.Abs(l) > Math.Abs(light) + 0.20 || Math.Abs(v) > 0.012)
+				{
+					jumps.Add($"{what} at {part:0%}: size {was.Size:0.0000} to {now.Size:0.0000} after {speed:0.0000}, light {was.Light:0.00} to {now.Light:0.00}");
+				}
+			}
+			for (int i = 0; i < 200 && now.Size < begin + (1.0 - begin) * part; i++)
+			{
+				Next();
+			}
+			(double speed, double light) = (now.Size - was.Size, now.Light - was.Light);
+			m.Dismiss("test");
+			if (Now() != now)
+			{
+				jumps.Add($"closed at {part:0%}: {now} to {Now()} in the same picture");
+			}
+			Next();
+			Seen("closed", speed, light);
+			Next();
+			(speed, light) = (now.Size - was.Size, now.Light - was.Light);
+			m.QaPaceOpen();
+			if (Now() != now)
+			{
+				jumps.Add($"called again at {part:0%}: {now} to {Now()} in the same picture");
+			}
+			Next();
+			Seen("called again", speed, light);
+			Finish();
+			if (!m.IsOpen || Now() != (1.0, 1.0))
+			{
+				jumps.Add($"at {part:0%} it does not stand in the end");
+			}
+		}
+		t.Check("turn round: at 25, 50 and 75 % nothing jumps", jumps.Count == 0, jumps.Count > 0 ? string.Join(" | ", jumps) : "thousandths of its size a picture, before and after: " + string.Join(", ", ways));
+
+		// and it keeps nothing
+		long Kept()
+		{
+			for (int i = 0; i < 25; i++)
+			{
+				m.QaPaceOpen();
+				Turn(40.0);
+				m.QaAll();
+				m.QaLetter("m");
+				Finish();
+				m.QaPoint(0);
+				m.Dismiss("test");
+				Until(() => !m.IsVisible);
+			}
+			t.Rest(100);
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			return GC.GetTotalMemory(true);
+		}
+		Kept();
+		long first = Kept(), then = Kept();
+		t.Check("memory: 25 more openings keep nothing", then - first < 200_000, $"{first / 1024} KB, then {then / 1024} KB; {Frames.QaMoving} things still move");
 		m.AllowClose = true;
 		m.Close();
 	}
@@ -391,7 +513,7 @@ internal static class StartSliceDiagnostics
 	{
 		Win7StartMenu m = Made(screen);
 		Dispatcher ui = Dispatcher.CurrentDispatcher;
-		List<double> keys = new List<double>(), opens = new List<double>();
+		List<double> keys = new List<double>(), opens = new List<double>(), works = new List<double>();
 		List<(long From, int Left)> waits = new List<(long, int)>();
 		long asked = 0L;
 		TimeSpan last = TimeSpan.MinValue;
@@ -431,8 +553,9 @@ internal static class StartSliceDiagnostics
 		int whole = 0;
 		for (int i = 0; i < 20; i++)
 		{
-			asked = Stopwatch.GetTimestamp();
+			long called = asked = Stopwatch.GetTimestamp();
 			m.QaPaceOpen();
+			works.Add(Stopwatch.GetElapsedTime(called).TotalMilliseconds);
 			if (i % 2 == 0)
 			{
 				System.Threading.Tasks.Task hand = System.Threading.Tasks.Task.Run(() =>
@@ -468,10 +591,16 @@ internal static class StartSliceDiagnostics
 			return $"{s.Length} times, middle {middle:0.0} ms, 95 % {late:0.0}, longest {(s.Length == 0 ? 0.0 : s[^1]):0.0}";
 		}
 		string first = Of(opens, out double mid, out double slow);
-		t.Check("open: first picture", mid <= 23.0 && slow < 45.0, first);
+		t.Check("open: first picture", mid <= 23.0 && slow < 45.0, first + "; its own work: " + Of(works, out _, out _));
 		string key = Of(keys, out double typed, out _);
 		t.Check("type: from the key to its picture, while it grows", typed < 50.0 && keys.Count == 30, key);
 		t.Check("type: no letter was lost", whole == 10, $"{whole} of 10 words are whole");
+		m.QaPaceOpen();
+		(double busy, string what) = QuietCount.During(1200, 1000);
+		t.Check("at rest: open, it does nothing", m.IsOpen && busy < 40.0, $"{busy:0} a second: {what}");
+		m.Dismiss("test");
+		(busy, what) = QuietCount.During(1200, 1000);
+		t.Check("at rest: closed, it does nothing", !m.IsVisible && busy < 40.0, $"{busy:0} a second: {what}");
 		m.AllowClose = true;
 		m.Close();
 	}
@@ -495,6 +624,32 @@ public sealed partial class Win7StartMenu
 
 	// As the mouse does it, without a mouse.
 	internal void QaPoint(int row) => Select(Zone.Left, ListRows()[row], byKeyboard: false);
+
+	// What marks the power button, chosen by key or under the mouse.
+	internal Brush? QaPower(bool byKey)
+	{
+		Select(Zone.PowerArrow, _powerArrow, byKey);
+		return (_powerArrow.Template?.FindName("HotLayer", _powerArrow) as Border)?.Background;
+	}
+
+	internal void QaTake(int row) => ActivateRow(ListRows()[row]);
+
+	internal void QaAway(int row) => ListRows()[row].RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent });
+
+	internal void QaAll() => ToggleAllPrograms();
+
+	internal (double List, double Aside, double Page) QaStands() => (_progScroll.Opacity, Math.Abs(Bloom.Aside(_progScroll.RenderTransform).X), _page!.Opacity);
+
+	// The rows before a folder is opened, with it open, and after.
+	internal (int Before, int Open, int After) QaFolder()
+	{
+		int before = ListRows().Count;
+		TreeNode folder = _allNodes.First(n => n.Folder != null && n.Children is { Count: > 0 });
+		ToggleFolder(folder, expand: null, bringIntoView: false);
+		int open = ListRows().Count;
+		ToggleFolder(folder, expand: null, bringIntoView: false);
+		return (before, open, ListRows().Count);
+	}
 
 	// One more that looks as if the mouse were over it (-1: none), for a picture of both marks.
 	internal void QaLight(int row)
