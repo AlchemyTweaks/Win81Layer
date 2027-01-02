@@ -15,6 +15,7 @@ internal static class TrayMenuDiagnostics
 {
 	internal static void Run(AppsDiagnostics.Test t)
 	{
+		Signs(t);
 		bool dark = ShellTheme.IsDark;
 		StyleKind? style = ShellStyle.ForTest;
 		List<Bitmap> all = new List<Bitmap>();
@@ -51,6 +52,39 @@ internal static class TrayMenuDiagnostics
 		}
 		sheet.Save(Path.Combine(t.Out, "tray menu.png"), ImageFormat.Png);
 		all.ForEach(static b => b.Dispose());
+	}
+
+	// The signs of the network as they stand on the bar, drawn by us (so they are where nobody put pictures of Windows beside the program): at every size the lower half has to be there as well as the upper one.
+	private static void Signs(AppsDiagnostics.Test t)
+	{
+		int[] sizes = { 16, 18, 20, 24, 32, 40 };
+		System.Windows.Media.DrawingVisual all = new System.Windows.Media.DrawingVisual();
+		using (System.Windows.Media.DrawingContext dc = all.RenderOpen())
+		{
+			dc.DrawRectangle(System.Windows.Media.Brushes.Black, null, new System.Windows.Rect(0, 0, 300, 100));
+			for (int i = 0; i < sizes.Length; i++)
+			{
+				foreach ((bool wifi, int y) in new[] { (false, 4), (true, 52) })
+				{
+					dc.DrawImage(NetIcons81.Draw(wifi ? NetworkIconKind.Wifi : NetworkIconKind.Ethernet, NetworkIconState.Connected, 4, sizes[i], System.Windows.Media.Colors.White), new System.Windows.Rect(4 + i * 48, y, sizes[i], sizes[i]));
+				}
+			}
+		}
+		System.Windows.Media.Imaging.RenderTargetBitmap b = new System.Windows.Media.Imaging.RenderTargetBitmap(300, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+		b.Render(all);
+		byte[] p = new byte[300 * 100 * 4];
+		b.CopyPixels(p, 1200, 0);
+		for (int i = 0; i < sizes.Length; i++)
+		{
+			int s = sizes[i];
+			double Ink(int from, int to) => Enumerable.Range(4 + from, to - from).Sum(y => Enumerable.Range(4 + i * 48, s).Sum(x => p[(y * 300 + x) * 4 + 1] / 255.0));
+			double top = Ink(0, s / 2), low = Ink(s / 2, s);
+			t.Check($"the sign of the cable at {s}: nothing of it is lost", low > top * 0.45 && top + low > s * 2.4, $"{top:0.0} {low:0.0}");
+		}
+		System.Windows.Media.Imaging.PngBitmapEncoder e = new System.Windows.Media.Imaging.PngBitmapEncoder();
+		e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b));
+		using FileStream o = File.Create(Path.Combine(t.Out, "signs.png"));
+		e.Save(o);
 	}
 
 	private static Bitmap Draw(AppsDiagnostics.Test t, string what)
