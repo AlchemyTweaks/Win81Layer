@@ -277,8 +277,11 @@ internal sealed partial class FilesWindow : Window
 		}
 	}
 
-	internal FilesWindow(string place, string? pick = null, long began = 0, StyleKind? kind = null, bool? glass = null)
+	// wish: another program asks for a file, and this is the window to choose it in (FilesWindow.Pick.cs).
+	internal FilesWindow(string place, string? pick = null, long began = 0, StyleKind? kind = null, bool? glass = null, PickWish? wish = null)
 	{
+		_wish = wish;
+		_kindNow = wish?.Type ?? 0;
 		_began = began == 0 ? Stopwatch.GetTimestamp() : began;
 		_look = new FilesLook(kind ?? FilesLook.Wanted(SettingsStore.FastSnapshot), glass ?? WindowGlass.On);
 		_tab = _tabs[0];
@@ -288,19 +291,19 @@ internal sealed partial class FilesWindow : Window
 		_ends = FilesKept.Get("ends") is string n ? n == "0" : _ends;
 		// The folder is read while the window is being made
 		_manner = FilesKept.Manner(place, Kind);
-		FileReader.Wish wish = WishNow();
+		FileReader.Wish how = WishNow();
 		CancellationTokenSource stop = _reading = new CancellationTokenSource();
-		Task<FileReader.Listing> first = Task.Run(() => FileReader.Read(place, wish, stop.Token));
+		Task<FileReader.Listing>? first = wish is { Known: false } ? null : Task.Run(() => FileReader.Read(place, how, stop.Token));
 
 		_pictures = new FilePictures(Dispatcher, Pictured);
 		_pulse = new FilesPulse(Dispatcher, () => $"{_manner.View} {_manner.Icon}, {_front?.Count ?? 0} item(s), {_pictures.Waiting} picture(s) on their way");
 		Title = FilePlace.NameOf(place);
 		WindowStyle = WindowStyle.None;
 		ResizeMode = ResizeMode.CanResize;
-		string[] size = (FilesKept.Get("size") ?? "").Split('x');
-		Width = size.Length == 2 && double.TryParse(size[0], out double wide) && double.IsFinite(wide) ? Math.Clamp(wide, 520.0, 4000.0) : Kind == StyleKind.Mac ? 960.0 : 1020.0;
-		Height = size.Length == 2 && double.TryParse(size[1], out double high) && double.IsFinite(high) ? Math.Clamp(high, 340.0, 4000.0) : 620.0;
-		MinWidth = 520.0;
+		string[] size = (FilesKept.Get(Choosing ? "pick size" : "size") ?? "").Split('x');
+		Width = size.Length == 2 && double.TryParse(size[0], out double wide) && double.IsFinite(wide) ? Math.Clamp(wide, 520.0, 4000.0) : Choosing ? 880.0 : Kind == StyleKind.Mac ? 960.0 : 1020.0;
+		Height = size.Length == 2 && double.TryParse(size[1], out double high) && double.IsFinite(high) ? Math.Clamp(high, 340.0, 4000.0) : Choosing ? 560.0 : 620.0;
+		MinWidth = Choosing ? 620.0 : 520.0;
 		MinHeight = 340.0;
 		UseLayoutRounding = true;
 		FontFamily = _look.Face.FontFamily;
@@ -319,6 +322,13 @@ internal sealed partial class FilesWindow : Window
 		_front = _list;
 		Icon = PictureOf(place);
 		Content = Build();
+		if (Choosing)
+		{
+			ShowInTaskbar = false;
+			ResizeMode = ResizeMode.CanResize;
+			TakesDrops();
+			Closing += delegate { Once(GaveUp); };
+		}
 		SourceInitialized += OnHandle;
 		PreviewKeyDown += OnKey;
 		PreviewMouseDown += delegate(object _, MouseButtonEventArgs e)
@@ -339,7 +349,7 @@ internal sealed partial class FilesWindow : Window
 		Activated += delegate { _pulse.Run(true); };
 		Activated += delegate
 		{
-			_lastFront = this;
+			_lastFront = Choosing ? _lastFront : this;
 			FileUndo.Said = Say;
 			CutStill();
 			if (_late)
@@ -363,13 +373,28 @@ internal sealed partial class FilesWindow : Window
 			}
 		};
 		SizeChanged += delegate { Narrow(); };
-		ShellTheme.Changed += Recolour;
+		if (!Choosing)
+		{
+			ShellTheme.Changed += Recolour;   // (one for choosing keeps its colours for the moment it is there)
+		}
 		Closed += delegate { Finish(); };
 		ContentRendered += delegate { Logger.Log($"Files: open in {Stopwatch.GetElapsedTime(_began).TotalMilliseconds:0} ms, {_list.Count} item(s), read in {_lastRead:0.0} ms"); };
-		Open_.Add(this);
+		if (!Choosing)
+		{
+			Open_.Add(this);
+		}
 
 		Titles();
-		// With the first picture come the files, unless the folder takes its time
+		if (first != null)
+		{
+			First(first, stop, pick);
+		}
+		Loaded += delegate { NameFirst(); };
+	}
+
+	// With the first picture come the files, unless the folder takes its time
+	private void First(Task<FileReader.Listing> first, CancellationTokenSource stop, string? pick)
+	{
 		try
 		{
 			if (first.Wait(120))
@@ -391,7 +416,6 @@ internal sealed partial class FilesWindow : Window
 		{
 			Logger.Log("Files: " + ex.InnerException?.Message);
 		}
-		Loaded += delegate { _front.TakeKeys(); };
 	}
 
 	// The window made and laid out once without being shown, while nobody is at the PC, so that the first opening after a start
@@ -442,7 +466,14 @@ internal sealed partial class FilesWindow : Window
 		source?.AddHook(PcSettingsWindow.FillsTheRoom);
 		source?.AddHook(WindowEdges.Hook);
 		source?.AddHook(Hook);
-		OwnWindows.Put(_handle, OwnWindows.Explorer, "Files");
+		if (Choosing)
+		{
+			NoBoxes(_handle);
+		}
+		else
+		{
+			OwnWindows.Put(_handle, OwnWindows.Explorer, "Files");
+		}
 	}
 
 	private nint Hook(nint window, int what, nint w, nint l, ref bool handled)
@@ -492,12 +523,18 @@ internal sealed partial class FilesWindow : Window
 		ShellTheme.Changed -= Recolour;
 		if (_handle != 0)
 		{
-			OwnWindows.Gone(_handle);
+			if (!Choosing)
+			{
+				OwnWindows.Gone(_handle);
+			}
 			if (WindowState == WindowState.Normal && ActualWidth > 0.0)
 			{
-				FilesKept.Set("size", ActualWidth.ToString("0") + "x" + ActualHeight.ToString("0"));
+				FilesKept.Set(Choosing ? "pick size" : "size", ActualWidth.ToString("0") + "x" + ActualHeight.ToString("0"));
 			}
-			FilesKept.Set("max", WindowState == WindowState.Maximized ? "1" : null);
+			if (!Choosing)
+			{
+				FilesKept.Set("max", WindowState == WindowState.Maximized ? "1" : null);
+			}
 		}
 		_reading?.Cancel();
 		_finding?.Cancel();
@@ -603,6 +640,7 @@ internal sealed partial class FilesWindow : Window
 		l.Dropped = Drop;
 		l.GotKeys = delegate { Front(l); };
 		l.Resized = KeepColumns;
+		(l.One, l.Fixed) = (OneOnly, Choosing);
 		return l;
 	}
 
@@ -626,7 +664,7 @@ internal sealed partial class FilesWindow : Window
 
 	// ----- where we are
 
-	private FileReader.Wish WishNow() => new FileReader.Wish(_manner.Sort, _manner.Down, _manner.View == FileView.Columns ? FileGroup.None : _manner.Group, _hidden, _ends, FoldersFirst: FilesKept.Get("mixed") != "1");
+	private FileReader.Wish WishNow() => new FileReader.Wish(_manner.Sort, _manner.Down, _manner.View == FileView.Columns ? FileGroup.None : _manner.Group, _hidden, _ends, FoldersFirst: FilesKept.Get("mixed") != "1", Only: OnlyNow);
 
 	// Folders that were shown a moment ago, for going back and for the other tabs: they are there at once and are read again after.
 	private readonly List<(string Place, FileReader.Wish Wish, FileReader.Listing Data)> _shownBefore = new List<(string, FileReader.Wish, FileReader.Listing)>();
@@ -1027,12 +1065,16 @@ internal sealed partial class FilesWindow : Window
 	private void Titles()
 	{
 		string name = FileKnown.Of(_tab.Place)?.Name ?? FilePlace.NameOf(_tab.Place);
-		Title = name;
-		_title.Text = name;
+		Title = _wish?.Title ?? name;
+		_title.Text = Choosing && Kind != StyleKind.Mac ? WhatFor : name;
+		if (_whatLine != null)
+		{
+			_whatLine.Text = WhatFor;
+		}
 		_way.Place = _tab.Place;
 		_side.At = _tab.Place;
 		_strip.Show(_tabs.Select(t => (FileKnown.Of(t.Place)?.Name ?? FilePlace.NameOf(t.Place), t.Place)), _tabs.IndexOf(_tab));
-		bool strip = Kind == StyleKind.Windows11 || _tabs.Count > 1 || FilesKept.Get("tabs") != "0";
+		bool strip = !Choosing && (Kind == StyleKind.Windows11 || _tabs.Count > 1 || FilesKept.Get("tabs") != "0");
 		_tabHolder.Visibility = strip ? Visibility.Visible : Visibility.Collapsed;
 		if (Kind != StyleKind.Windows11)
 		{
@@ -1053,6 +1095,11 @@ internal sealed partial class FilesWindow : Window
 		{
 			b.On = on();
 		}
+		if (_go != null)
+		{
+			_go.IsEnabled = CanGo;
+			_go.Opacity = CanGo ? 1.0 : 0.45;
+		}
 	}
 
 	private void Picked(FileList l)
@@ -1069,6 +1116,7 @@ internal sealed partial class FilesWindow : Window
 		{
 			ColumnPicked(l);
 		}
+		NamePicked();
 		Status();
 		if (QuickLook.LooksAt(_handle) && l.PickedCount > 0)
 		{
@@ -1127,6 +1175,11 @@ internal sealed partial class FilesWindow : Window
 
 	private void NewTab(string place, bool front = true, string? pick = null)
 	{
+		if (Choosing)
+		{
+			Go(place, pick);   // (one window, one place)
+			return;
+		}
 		Tab t = new Tab { Place = place, Pick = pick };
 		_tabs.Insert(_tabs.IndexOf(_tab) + 1, t);
 		if (front)
@@ -1195,7 +1248,10 @@ internal sealed partial class FilesWindow : Window
 	{
 		if (e.Was != null)
 		{
-			FileMenu(_front, e);   // in the bin nothing opens
+			if (!Choosing)
+			{
+				FileMenu(_front, e);   // in the bin nothing opens
+			}
 			return;
 		}
 		if (e.Folder)
@@ -1232,6 +1288,11 @@ internal sealed partial class FilesWindow : Window
 			catch
 			{
 			}
+		}
+		if (Choosing)
+		{
+			Accept();
+			return;
 		}
 		FileShell.Open(e.Path);
 	}
@@ -1365,6 +1426,11 @@ internal sealed partial class FilesWindow : Window
 
 	private void Found(FileEntry[] all, bool again)
 	{
+		if (Choosing)
+		{
+			all = Array.FindAll(all, Fits);
+			_foundAll = _foundDone ? all.Length : _foundAll;
+		}
 		NoColumns();
 		_found = new FileReader.Listing(_tab.Place, all, new[] { new FileReader.Group(null, 0, all.Length) }, null, 0.0);
 		ShowFound(again);
@@ -1402,7 +1468,7 @@ internal sealed partial class FilesWindow : Window
 		_cue.Visibility = Visibility.Visible;
 	}
 
-	private bool Typing => _search.IsKeyboardFocused || _way.Typing || _list.Renaming || _columns.Exists(c => c.Renaming);
+	private bool Typing => _search.IsKeyboardFocused || _nameBox is { IsKeyboardFocused: true } || _way.Typing || _list.Renaming || _columns.Exists(c => c.Renaming);
 
 	// ----- for the tests
 

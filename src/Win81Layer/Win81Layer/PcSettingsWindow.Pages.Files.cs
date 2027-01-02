@@ -39,6 +39,16 @@ public partial class PcSettingsWindow
 			RebuildCurrentPage();
 		}, "Windows is told, for this user only, which program opens a folder. It is taken back when this is switched off and whenever the launcher ends.",
 			secondary: s.FilesOnly ? "A double click on a folder, This PC or the bin opens here too" : "They open in Windows' own File Explorer"));
+		Dim(ToggleRow("files.pick", s.OwnPicker, delegate(bool v)
+		{
+			HubSettings.Update(x => x.OwnPicker = v);
+			Picker.Follow();
+			RebuildCurrentPage();
+		}, "Windows' own dialog stays behind ours and does the work, it is only not seen. One that has more in it than files, or belongs to a program with more rights, is left as it is. A click on \u201CWindows' window\u201D brings it back at any time.",
+			secondary: s.OwnPicker ? "When a program asks for a file, a folder or a name to save under" : "Programs show Windows' own Open and Save dialogs"));
+		FrameworkElement leave = ButtonRow("files.pickleave", "Choose...", PickLeaveMenu, "For a program that should show Windows' own");
+		Dim(leave);
+		leave.IsEnabled = s.OwnFiles && s.OwnPicker;
 		string[] ids = FilesLook.Choices.Select(c => c.Id).ToArray();
 		Dim(ChoiceRow("files.style", FilesLook.Choices.Select(c => c.Name).ToArray(), Math.Max(0, Array.IndexOf(ids, s.FilesStyle ?? "")), delegate(int i)
 		{

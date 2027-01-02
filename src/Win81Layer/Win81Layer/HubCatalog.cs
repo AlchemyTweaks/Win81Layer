@@ -670,6 +670,8 @@ internal static class HubCatalog
 			// ---- Files
 			R("files.on", "Windows", "Open folders in the launcher's own windows", "Άνοιγμα φακέλων στα παράθυρα του launcher", "file explorer finder custom own native win+e|εξερεύνηση αρχείων φάκελοι δικά μας παράθυρα", Tg),
 			R("files.only", "Windows", "Folders on the desktop and in other programs", "Φάκελοι της επιφάνειας εργασίας και άλλων προγραμμάτων", "default file manager only this pc double click desktop|προεπιλογή μόνο ο δικός μας αυτός ο υπολογιστής διπλό κλικ", Tg),
+			R("files.pick", "Windows", "Choose files in the launcher's own window", "Επιλογή αρχείων στο παράθυρο του launcher", "open save dialog file picker browse upload attach other programs|άνοιγμα αποθήκευση διάλογος επισύναψη άλλα προγράμματα", Tg),
+			R("files.pickleave", "Windows", "Programs that keep Windows' dialog", "Προγράμματα που κρατούν τον διάλογο των Windows", "except exclude open save dialog|εξαιρέσεις άνοιγμα αποθήκευση", Bt),
 			R("files.style", "Windows", "Style of file windows", "Στυλ των παραθύρων αρχείων", "mac finder windows 11 8.1 7 look preset|στυλ μορφή προφίλ", Ch),
 			R("files.begin", "Windows", "New windows begin with", "Τα νέα παράθυρα ξεκινούν από", "start folder this pc downloads|αρχικός φάκελος λήψεις", Ch),
 			R("files.tabs", "Windows", "Row of tabs", "Σειρά καρτελών", "tabs strip always second several windows in one|καρτέλες πάντα πολλά παράθυρα σε ένα", Ch),

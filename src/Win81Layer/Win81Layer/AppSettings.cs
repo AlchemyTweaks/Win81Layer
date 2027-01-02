@@ -412,6 +412,12 @@ public sealed class AppSettings
 
 	public string OtherFramesNot { get; set; } = "";
 
+	// Another program asks for a file, a folder or a name to save under: the launcher's own window for choosing stands in the place of
+	// Windows' dialog (Picker); and the programs that keep Windows' own (file names, with ;).
+	public bool OwnPicker { get; set; }
+
+	public string OwnPickerNot { get; set; } = "";
+
 	// The launcher's own Run window for Win+R, the menus and search.
 	public bool OwnRun { get; set; } = true;
 

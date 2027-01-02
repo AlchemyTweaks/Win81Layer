@@ -183,7 +183,7 @@ internal static class FilePlace
 		{
 			return Computer;
 		}
-		string t = Environment.ExpandEnvironmentVariables(text.Trim().Trim('"'));
+		string t = PickWish.Expanded(text.Trim().Trim('"'));
 		if (t is Computer or Bin)
 		{
 			return t;
@@ -367,7 +367,27 @@ internal static class FileReader
 {
 	internal sealed record Group(string? Title, int From, int Count);
 
-	internal sealed record Wish(FileSort Sort, bool Down, FileGroup Group, bool Hidden, bool HideKnownEnds, bool FoldersFirst = true);
+	// Only: the patterns of the files that are wanted ("*.txt;*.md"), for a window in which a file is chosen; null: all of them.
+	internal sealed record Wish(FileSort Sort, bool Down, FileGroup Group, bool Hidden, bool HideKnownEnds, bool FoldersFirst = true, string? Only = null);
+
+	internal const string NoFiles = "";   // (only folders)
+
+	internal static bool Fits(ReadOnlySpan<char> name, string? only)
+	{
+		if (only == null)
+		{
+			return true;
+		}
+		foreach (Range r in only.AsSpan().Split(';'))
+		{
+			ReadOnlySpan<char> p = only.AsSpan()[r].Trim();
+			if (p.Length > 0 && (p is "*.*" || FileSystemName.MatchesSimpleExpression(p, name)))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 
 	internal sealed record Listing(string Place, FileEntry[] All, Group[] Groups, string? Trouble, double Ms);
 
@@ -435,7 +455,7 @@ internal static class FileReader
 		int n = 0;
 		foreach (FileEntry e in new FileSystemEnumerable<FileEntry>(place, (ref FileSystemEntry e) => Make(ref e, place, wish.HideKnownEnds), Options)
 		{
-			ShouldIncludePredicate = (ref FileSystemEntry e) => wish.Hidden ? systemToo || (e.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != (FileAttributes.Hidden | FileAttributes.System) : (e.Attributes & FileAttributes.Hidden) == 0
+			ShouldIncludePredicate = (ref FileSystemEntry e) => (wish.Hidden ? systemToo || (e.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != (FileAttributes.Hidden | FileAttributes.System) : (e.Attributes & FileAttributes.Hidden) == 0) && (wish.Only == null || e.IsDirectory || Fits(e.FileName, wish.Only))
 		})
 		{
 			all.Add(e);

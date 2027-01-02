@@ -63,6 +63,8 @@ internal sealed partial class FileList : Grid
 
 	internal bool Chevrons;   // a column of the Mac's view by columns
 
+	internal bool One, Fixed;   // only one can be chosen; nothing is dragged away or renamed by a second click (a window for choosing)
+
 	internal readonly HashSet<string> Cut = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 	internal string Empty = "This folder is empty";
@@ -294,6 +296,10 @@ internal sealed partial class FileList : Grid
 
 	internal void PickAll()
 	{
+		if (One)
+		{
+			return;
+		}
 		foreach (FileEntry e in Data.All)
 		{
 			_picked.Add(KeyOf(e));
@@ -318,6 +324,10 @@ internal sealed partial class FileList : Grid
 
 	internal void PickOthers()
 	{
+		if (One)
+		{
+			return;
+		}
 		foreach (FileEntry e in Data.All)
 		{
 			if (!_picked.Remove(KeyOf(e)))
@@ -612,6 +622,7 @@ internal sealed partial class FileList : Grid
 
 	private void Choose(int i, bool range, bool toggle, bool gently = true)
 	{
+		(range, toggle) = (range && !One, toggle && !One);
 		if (i < 0 || i >= Count)
 		{
 			return;
@@ -1667,6 +1678,10 @@ internal sealed partial class FileList : Grid
 			{
 				return;
 			}
+			if (_l.Fixed && (_on >= 0 || _l.One))
+			{
+				return;
+			}
 			if (_on < 0)
 			{
 				_framing = true;
@@ -1794,7 +1809,7 @@ internal sealed partial class FileList : Grid
 				{
 					_l.Choose(_on, false, Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
 				}
-				if (_wasOnly && i >= 0 && i == _on && Keyboard.Modifiers == ModifierKeys.None && OnName(i, p))
+				if (_wasOnly && !_l.Fixed && i >= 0 && i == _on && Keyboard.Modifiers == ModifierKeys.None && OnName(i, p))
 				{
 					FileEntry f = _l.Data.All[i];
 					_slow ??= new DispatcherTimer(DispatcherPriority.Input);

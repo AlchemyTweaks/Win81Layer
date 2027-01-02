@@ -519,6 +519,7 @@ public partial class App : System.Windows.Application
 		}
 		ApplySnapLayouts(s.SnapLayouts);
 		OtherFrames.Follow();
+		Picker.Follow();
 	}
 
 	// The running shell itself, not a test or a maintenance command.
@@ -2089,6 +2090,7 @@ public partial class App : System.Windows.Application
 					{
 						throw new InvalidOperationException(recovery.Message);
 					}
+					PickerMark.PutBack(all: true);
 					FilesOnly.Remove();
 					OwnOutside.Leave();
 					SnapNative.Follow(false);
@@ -3339,6 +3341,7 @@ public partial class App : System.Windows.Application
 		{
 			DesktopComposition.Resume();
 			OtherFrames.Begin();
+			Picker.Begin();
 			BootTimeline.Mark("composition applied");
 		}, (DispatcherPriority)4, Array.Empty<object>());
 		// The bars come first, synchronously and with no dispatcher turn in between: nothing queued can run until OnStartup
@@ -6088,6 +6091,7 @@ public partial class App : System.Windows.Application
 		if (!_sessionEnding)
 		{
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
+			try { Picker.Stop(); } catch (Exception ex10) { Logger.Log("windows for choosing files: " + ex10.Message); }
 			try { if (!_restarting) { OtherFrames.Stop(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }

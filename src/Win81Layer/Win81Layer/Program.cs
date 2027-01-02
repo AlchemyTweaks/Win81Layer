@@ -72,6 +72,7 @@ internal static class Program
 		BootTimeline.Mark("main");
 		if (Array.IndexOf(args, "--supervisor") >= 0)
 		{
+			PickerMark.PutBackSoon();   // (a shell that ended hard may have left a hidden file dialog behind: seen again before anything else)
 			EarlyShell.Start();
 			Stand(Environment.SystemDirectory);
 		}

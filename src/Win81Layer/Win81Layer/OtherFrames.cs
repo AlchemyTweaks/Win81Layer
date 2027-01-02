@@ -344,7 +344,9 @@ internal static class OtherFrames
 		return at.Y - r.Top >= GetSystemMetricsForDpi(4, dpi);
 	}
 
-	private static string ProgramOf(nint h)
+	internal static string ProgramOf(nint h) => System.IO.Path.GetFileName(PathOf(h));
+
+	internal static string PathOf(nint h)
 	{
 		GetWindowThreadProcessId(h, out uint pid);
 		nint p = OpenProcess(0x1000u, false, pid);
@@ -356,7 +358,7 @@ internal static class OtherFrames
 		{
 			StringBuilder path = new StringBuilder(1024);
 			int n = path.Capacity;
-			return QueryFullProcessImageNameW(p, 0, path, ref n) ? System.IO.Path.GetFileName(path.ToString()) : "";
+			return QueryFullProcessImageNameW(p, 0, path, ref n) ? path.ToString() : "";
 		}
 		finally
 		{

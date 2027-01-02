@@ -56,6 +56,7 @@ internal static class FilesOnly
 		{
 			return;
 		}
+		Picker.Follow();
 		ThreadPool.QueueUserWorkItem(delegate
 		{
 			try

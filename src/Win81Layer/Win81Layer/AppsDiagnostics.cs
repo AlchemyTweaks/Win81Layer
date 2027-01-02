@@ -156,6 +156,7 @@ internal static partial class AppsDiagnostics
 		["ask"] = AskDiagnostics.Run,
 		["defender"] = DefendDiagnostics.Run,
 		["show"] = ShowDiagnostics.Run,
+		["pick"] = PickerDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 

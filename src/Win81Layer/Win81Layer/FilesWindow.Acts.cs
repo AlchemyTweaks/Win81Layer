@@ -336,6 +336,11 @@ internal sealed partial class FilesWindow
 
 	private void WayMenu(string path, UIElement at)
 	{
+		if (Choosing)
+		{
+			_way.Type();
+			return;
+		}
 		bool made = FilePlace.IsMade(path), file = !made && File.Exists(path);
 		string? kept = null;
 		try { kept = Clipboard.ContainsText() ? Clipboard.GetText().Trim().Trim('"') : null; }
@@ -412,6 +417,10 @@ internal sealed partial class FilesWindow
 	// Dropped with the right button: what is to happen is asked.
 	private void Drop(string[] files, string target, DragDropEffects how)
 	{
+		if (Choosing)
+		{
+			return;   // (TakesDrops)
+		}
 		if (!FilesDrag.Right || target == FilePlace.Bin)
 		{
 			FilesDrag.Drop(files, target, how);
@@ -492,7 +501,7 @@ internal sealed partial class FilesWindow
 			}
 			return;
 		}
-		if (OnAnyKey(k, ctrl, shift, alt))
+		if (OnPickKey(k, ctrl, shift, alt) || OnAnyKey(k, ctrl, shift, alt))
 		{
 			e.Handled = true;
 			return;
@@ -902,6 +911,10 @@ internal sealed partial class FilesWindow
 
 	private ContextMenu MoreMenu()
 	{
+		if (Choosing)
+		{
+			return PickMenu(null);
+		}
 		string? undo = FileUndo.Next;
 		bool made = FilePlace.IsMade(_tab.Place);
 		return Menu(
@@ -1022,6 +1035,10 @@ internal sealed partial class FilesWindow
 
 	private void SideMenu(string place, bool own)
 	{
+		if (Choosing)
+		{
+			return;
+		}
 		bool made = FilePlace.IsMade(place);
 		ContextMenu m = Menu(
 			Leaf("Open", 0xE838, () => Go(place)),
@@ -1080,7 +1097,7 @@ internal sealed partial class FilesWindow
 	private void FileMenu(FileList l, FileEntry? e, bool keys)
 	{
 		Front(l);
-		if (!keys && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e?.Was == null && _tab.Place != FilePlace.Bin)
+		if (!Choosing && !keys && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e?.Was == null && _tab.Place != FilePlace.Bin)
 		{
 			NativeMenu(all: true, ground: e == null);   // Shift and the right button: Windows' own at once
 			return;
@@ -1102,6 +1119,10 @@ internal sealed partial class FilesWindow
 
 	private ContextMenu MenuFor(FileList l, FileEntry? e)
 	{
+		if (Choosing)
+		{
+			return PickMenu(e);
+		}
 		Action native = () => NativeMenu(all: false);
 		ContextMenu m;
 		IReadOnlyList<FileEntry> picked = l.Picked;
