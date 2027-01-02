@@ -304,7 +304,7 @@ internal static class SpringDiagnostics
 				s.Close();
 				Finish();
 			}
-			yield return new Way("panel: " + name, s.Open, s.Close, () => Bloom.Around(root, null)!.Value.Wide, () => root.Opacity) { Shut = s.Of.Close };
+			yield return new Way("panel: " + name, s.Open, s.Close, () => Bloom.Around(root, null)!.Value.Wide, () => Math.Min(root.Opacity, Bloom.Around(root, null)!.Value.Seen)) { Shut = s.Of.Close };
 		}
 	}
 

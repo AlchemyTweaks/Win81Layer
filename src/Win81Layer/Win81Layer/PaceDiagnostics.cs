@@ -75,7 +75,7 @@ internal static class PaceDiagnostics
 		MenuMotion.Hook();
 	}
 
-	private static void Measure(AppsDiagnostics.Test t, Surface s, int hz, List<string> table)
+	internal static void Measure(AppsDiagnostics.Test t, Surface s, int hz, List<string> table)
 	{
 		List<double> gaps = new List<double>();
 		List<double> first = new List<double>();
@@ -311,7 +311,7 @@ internal static class PaceDiagnostics
 		internal int Bits, Wide, High, Flags, Hz, Icm, Intent, Media, Dither, R1, R2, PanWide, PanHigh;
 	}
 
-	private static int Rate(string screen)
+	internal static int Rate(string screen)
 	{
 		Mode m = new Mode { Size = (short)Marshal.SizeOf<Mode>() };
 		return EnumDisplaySettings(screen, -1, ref m) ? m.Hz : 0;

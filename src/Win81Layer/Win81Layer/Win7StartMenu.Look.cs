@@ -101,6 +101,8 @@ public sealed partial class Win7StartMenu
 
     private TextBlock? _heading;
 
+    private Grid? _page;
+
     private TextBlock? _cmdGlyph;
 
     private static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -187,8 +189,11 @@ public sealed partial class Win7StartMenu
         column.Children.Add(_searchBox);
         column.Children.Add(BuildHeading());
         column.Children.Add(BuildLists());
-        _glass.Children.Add(column);
-        _glass.Children.Add(BuildFooter());
+        // (all that is written on the body: it goes along with it as one, while the panel comes and goes)
+        _page = new Grid();
+        _page.Children.Add(column);
+        _page.Children.Add(BuildFooter());
+        _glass.Children.Add(_page);
         root.Children.Add(_glass);
 
         ApplyPremiumLayout(PremiumLayout(0, 0, 1036.0));
@@ -475,8 +480,8 @@ public sealed partial class Win7StartMenu
         }
         double w = _root.ActualWidth, h = _root.ActualHeight;
         Point from = _sign ?? _placedEdge switch { "Top" => new Point(w * 0.5, 0.0), "Left" => new Point(0.0, h * 0.5), "Right" => new Point(w, h * 0.5), _ => new Point(w * 0.5, h) };
-        // (its body can be read on within 60 ms, and what is on it comes a moment later)
-        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: _glass.Children.OfType<FrameworkElement>().Where(e => !ReferenceEquals(e, _glassOuter)).ToArray(), drawn: true);
+        // (its body can be read on within 60 ms, and what is on it comes a moment later; too large to be made smaller for each picture)
+        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: new FrameworkElement[] { _page! }, body: (RimBorder)_glassOuter);
     }
 
     private void SpringClose(int g)

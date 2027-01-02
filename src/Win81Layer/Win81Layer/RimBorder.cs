@@ -367,7 +367,7 @@ public class RimBorder : Border
 
 	private void DropPane()
 	{
-		(_pane, _cut, _was, _cutFor) = (null, null, null, default);
+		(_pane, _cut, _was, _cutFor, _brush) = (null, null, null, default, null);
 		Up.Remove(this);
 		if (_drawn != null)
 		{
@@ -429,6 +429,46 @@ public class RimBorder : Border
 		return new System.Drawing.Rectangle((int)Math.Round(at.X * scale), (int)Math.Round(at.Y * scale), (int)Math.Round(ActualWidth * scale), (int)Math.Round(ActualHeight * scale));
 	}
 
+	// While its panel comes and goes (Bloom) the body is cut out of glass that stays where it is, smaller than it will be and with less
+	// light: nothing is made smaller, and nothing is laid over the whole.
+	private Rect? _grown;
+
+	private double _light = 1.0;
+
+	private ImageBrush? _brush;
+
+	internal Rect? QaGrown => _grown;
+
+	internal void Grow(double wide, double high, Point from, double light)
+	{
+		double w = ActualWidth, h = ActualHeight;
+		Rect? now = wide == 1.0 && high == 1.0 && light >= 1.0 || w <= 2.0 || h <= 2.0 ? null : new Rect(from.X * (1.0 - wide), from.Y * (1.0 - high), w * wide, h * high);
+		if (now == _grown && light == _light)
+		{
+			return;
+		}
+		(_grown, _light) = (now, now == null ? 1.0 : light);
+		if (_drawn != null && _panel && MacTokens.Now.New)
+		{
+			Compose(w, h);
+		}
+		else
+		{
+			InvalidateVisual();
+		}
+	}
+
+	private Brush Lit(Brush b)
+	{
+		if (_light < 1.0)
+		{
+			b = b.CloneCurrentValue();
+			b.Opacity *= _light;
+			b.Freeze();
+		}
+		return b;
+	}
+
 	private void Compose(double w, double h)
 	{
 		double r = Math.Min(CornerRadius.TopLeft, Math.Min(w, h) * 0.5), scale = Scale, line = BorderThickness.Left;
@@ -437,23 +477,23 @@ public class RimBorder : Border
 			_pane = GlassBack.PaneBehind(new System.Drawing.Rectangle(0, 0, (int)Math.Round(w * scale), (int)Math.Round(h * scale)), Background, r, scale, Clear);
 			(_cut, _cutFor) = (_pane?.First?.Picture, _pane?.First?.For ?? default);
 		}
-		Rect all = new Rect(0.0, 0.0, w, h);
-		Geometry body = Outline.Of(all, r);
+		Rect whole = new Rect(0.0, 0.0, w, h), all = _grown is Rect part ? Rect.Intersect(part, whole) : whole;   // (there is no glass outside the place it was made for)
+		Geometry body = Outline.Of(all.IsEmpty ? all = whole : all, r);
 		using DrawingContext dc = _drawn!.Open();
 		if (_pane == null)
 		{
 			if (Background is Brush plain)
 			{
-				dc.DrawGeometry(Glass || _took ? Opaque(plain) : plain, null, body);
+				dc.DrawGeometry(Lit(Glass || _took ? Opaque(plain) : plain), null, body);
 			}
 			if (line > 0.0 && BorderBrush is Brush edge)
 			{
-				Pen pen = new Pen(edge, line);
+				Pen pen = new Pen(Lit(edge), line);
 				if (pen.CanFreeze)
 				{
 					pen.Freeze();
 				}
-				dc.DrawGeometry(null, pen, Outline.Of(new Rect(line * 0.5, line * 0.5, Math.Max(0.0, w - line), Math.Max(0.0, h - line)), Math.Max(0.0, r - line * 0.5)));
+				dc.DrawGeometry(null, pen, Outline.Of(new Rect(all.X + line * 0.5, all.Y + line * 0.5, Math.Max(0.0, all.Width - line), Math.Max(0.0, all.Height - line)), Math.Max(0.0, r - line * 0.5)));
 			}
 			return;
 		}
@@ -465,7 +505,7 @@ public class RimBorder : Border
 			_cutFor = new GlassPane.Spot(at.X, at.Y, at.Width, at.Height, r, scale);
 			_was = null;
 		}
-		if (_was != null)
+		if (_was != null && _grown == null)
 		{
 			// (the new one comes over the old one, which is gone afterwards)
 			dc.DrawGeometry(Picture(_was), null, body);
@@ -495,14 +535,24 @@ public class RimBorder : Border
 		}
 		if (line > 0.0)
 		{
-			GlassPane.Edge(dc, all, r, _pane.Dark, scale, _pane.Glass);
+			GlassPane.Edge(dc, all, r, _pane.Dark, scale, _light >= 1.0 ? _pane.Glass : _pane.Glass with { RimOuter = _pane.Glass.RimOuter * _light }, light: _light);
 		}
 
-		static Brush Picture(ImageSource of)
+		Brush Picture(ImageSource of)
 		{
-			ImageBrush b = new ImageBrush(of) { Stretch = Stretch.Fill };
-			b.Freeze();
-			return b;
+			if (_grown == null)
+			{
+				_brush = null;
+				ImageBrush b = new ImageBrush(of) { Stretch = Stretch.Fill };
+				b.Freeze();
+				return b;
+			}
+			if (_brush == null || !ReferenceEquals(_brush.ImageSource, of) || _brush.Viewport != whole)
+			{
+				_brush = new ImageBrush(of) { Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute, Viewport = whole };
+			}
+			_brush.Opacity = _light;
+			return _brush;
 		}
 	}
 }

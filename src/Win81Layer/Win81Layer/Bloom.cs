@@ -54,7 +54,9 @@ internal static class Bloom
 
 		internal double Since;
 
-		internal bool Drawn;
+		internal RimBorder? Body;   // it alone grows, and what is written on it goes along as large as it is
+
+		internal readonly TranslateTransform Along = new TranslateTransform(), Beat = new TranslateTransform();
 
 		internal bool Moving => !K.Resting || !See.Resting || Inner != null && !Written.Resting;
 	}
@@ -71,7 +73,7 @@ internal static class Bloom
 		bool first = false;
 		if (root.GetValue(MoveProperty) is Move m)
 		{
-			if (ReferenceEquals(root.RenderTransform, m.Size) || root.RenderTransform is TransformGroup g && g.Children.Contains(m.Size))
+			if (m.Body != null || ReferenceEquals(root.RenderTransform, m.Size) || root.RenderTransform is TransformGroup g && g.Children.Contains(m.Size))
 			{
 				return m;
 			}
@@ -79,9 +81,7 @@ internal static class Bloom
 		}
 		else
 		{
-			m = new Move();
-			m.Turn = dt => Step(root, m, dt);
-			root.SetValue(MoveProperty, m);
+			m = Made(root);
 			first = true;
 		}
 		// (a slide the element already has stays what it is)
@@ -101,19 +101,38 @@ internal static class Bloom
 		return m;
 	}
 
+	private static Move Made(FrameworkElement root)
+	{
+		Move m = new Move();
+		m.Turn = dt => Step(root, m, dt);
+		root.SetValue(MoveProperty, m);
+		return m;
+	}
+
 	// from: the point it grows out of, in its own coordinates, and it may lie outside. small: the size it begins with. now: the
 	// same in the new design of the macOS style, which has one spring for all panels (Panel) and one for all that go (Leave).
 	// light: the seconds of its fade there. inner: what is written on it, which comes a little later. shape: the button it grows out
-	// of, as it sees it, its width and its height each from the button's. drawn: a large one is drawn anew in every picture, which
-	// costs the processor half of what it costs to make a picture of so many dots smaller.
-	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80, double now = 0.90, MacSpring? how = null, double? light = null, FrameworkElement[]? inner = null, Rect? shape = null, bool drawn = false)
+	// of, as it sees it, its width and its height each from the button's. body: for a panel
+	// that is too large to be made smaller for each picture: only the outline of its body grows, over glass that stays where it is, and
+	// inner goes along as large as it is.
+	internal static void Open(FrameworkElement? root, Point from, double small = 0.9, double time = 0.30, double damping = 0.80, double now = 0.90, MacSpring? how = null, double? light = null, FrameworkElement[]? inner = null, Rect? shape = null, RimBorder? body = null)
 	{
 		if (root == null)
 		{
 			return;
 		}
+		if (body != null && (root.GetValue(MoveProperty) as Move)?.Body == null)
+		{
+			Move to = root.GetValue(MoveProperty) as Move ?? Made(root);
+			if (ReferenceEquals(root.RenderTransform, to.Size))
+			{
+				root.ClearValue(UIElement.RenderTransformProperty);   // (it was moved as a whole before, in another design)
+			}
+			to.Body = body;
+			body.RenderTransform = to.Beat;
+			Began?.Invoke();
+		}
 		Move m = Of(root);
-		m.Drawn = drawn;
 		m.Late?.Stop();
 		m.Done = null;
 		bool turned = m.Going;   // (closed and opened again before it was gone)
@@ -129,7 +148,7 @@ internal static class Bloom
 		if (MacTokens.NewNow)
 		{
 			MacSprings s = MacTokens.Now.Springs;
-			if (!turned && !(m.Moving && root.Opacity > 0.0))
+			if (!turned && !(m.Moving && m.See.Value > 0.0 && root.Opacity > 0.0))
 			{
 				(m.Flat, m.Since) = (1.0, 0.0);
 				if (shape is Rect b && b.Width > 0.0 && b.Width < w && b.Height > 0.0 && b.Height < h)
@@ -259,6 +278,7 @@ internal static class Bloom
 			m.See.Jump(1.0);
 			m.Size.ScaleX = m.Size.ScaleY = 1.0;
 			root.Opacity = 1.0;
+			Shape(root, m);
 			if (m.Inner != null)
 			{
 				m.Written.Jump(1.0);
@@ -283,7 +303,7 @@ internal static class Bloom
 					m.With = with;
 				}
 				Point at = ReferenceEquals(root, of) ? default : of.TranslatePoint(default, root);
-				return (m.Size.ScaleX, m.Size.ScaleY, new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y), m.Moving || m.Going ? root.Opacity : 1.0);
+				return (m.Size.ScaleX, m.Size.ScaleY, new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y), m.Moving || m.Going ? (m.Body != null ? root.Opacity * Math.Clamp(m.See.Value, 0.0, 1.0) : root.Opacity) : 1.0);
 			}
 		}
 		return null;
@@ -291,7 +311,14 @@ internal static class Bloom
 
 	private static void Run(FrameworkElement root, Move m)
 	{
-		if (Pictures && root.CacheMode == null && !m.Drawn)
+		if (m.Body != null)
+		{
+			foreach (FrameworkElement e in m.Inner ?? Array.Empty<FrameworkElement>())
+			{
+				e.RenderTransform = m.Along;
+			}
+		}
+		else if (Pictures && root.CacheMode == null)
 		{
 			double dpi = PresentationSource.FromVisual(root)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
 			root.CacheMode = new BitmapCache(dpi);
@@ -313,9 +340,38 @@ internal static class Bloom
 	{
 		m.Size.ScaleX = m.K.Value;
 		m.Size.ScaleY = 1.0 - (1.0 - m.K.Value) * m.Flat;
-		root.Opacity = Math.Clamp(m.See.Value, 0.0, 1.0);
-		m.Say(m.Written.Value);
+		if (m.Body != null)
+		{
+			root.Opacity = 1.0;
+			Shape(root, m);
+			m.Say(m.Written.Value * Math.Clamp(m.See.Value, 0.0, 1.0));
+		}
+		else
+		{
+			root.Opacity = Math.Clamp(m.See.Value, 0.0, 1.0);
+			m.Say(m.Written.Value);
+		}
 		m.With?.Invoke();
+	}
+
+	// The body gets its outline and its light, and the middle of what is written stays over the middle of the body. No layer is laid
+	// over the whole (that alone cost the processor every second picture at 144 Hz), and nothing is a picture that is laid over the
+	// glass: dots that the light shines through cost ten times as much as the letters and signs themselves.
+	private static void Shape(FrameworkElement root, Move m)
+	{
+		if (m.Body is not RimBorder body)
+		{
+			return;
+		}
+		Point at = body.TranslatePoint(default, root), from = new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y);
+		body.Grow(m.Size.ScaleX, m.Size.ScaleY, from, Math.Clamp(m.See.Value, 0.0, 1.0));
+		// (by whole dots of the screen: the letters stay sharp)
+		double k = PresentationSource.FromVisual(root)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+		m.Along.X = Math.Round((from.X - body.ActualWidth * 0.5) * (1.0 - m.Size.ScaleX) * k) / k;
+		m.Along.Y = Math.Round((from.Y - body.ActualHeight * 0.5) * (1.0 - m.Size.ScaleY) * k) / k;
+		// A picture in which only a drawing has changed, and no place, comes 20 to 35 ms after the one before it: WPF then waits for a clock
+		// of its own instead of the screen. So the body also has a place that changes, by far less than anybody can see.
+		m.Beat.X = m.Moving || m.Going ? (m.Beat.X > 0.0 ? 0.0 : 0.0005) : 0.0;
 	}
 
 	private static bool Step(FrameworkElement root, Move m, double dt)
@@ -351,6 +407,7 @@ internal static class Bloom
 		{
 			e.ClearValue(UIElement.CacheModeProperty);
 		}
+		m.Beat.X = 0.0;
 	}
 
 	private static void Gone(FrameworkElement root, Move m)

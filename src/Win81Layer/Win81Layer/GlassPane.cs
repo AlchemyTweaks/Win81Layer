@@ -427,7 +427,7 @@ internal sealed class GlassPane
 	// A dark pixel outside, and just inside it a line of light, strongest above, a little weaker at the foot and faint along the
 	// sides. It does not move with the pointer. Lines of whole pixels of the screen. top, foot: this piece of the pane has that
 	// end (the search draws its pane in pieces).
-	internal static void Edge(DrawingContext dc, Rect at, double r, bool dark, double scale, MacGlass g, bool top = true, bool foot = true)
+	internal static void Edge(DrawingContext dc, Rect at, double r, bool dark, double scale, MacGlass g, bool top = true, bool foot = true, double light = 1.0)
 	{
 		double line = Math.Max(1.0, Math.Floor(scale + 0.25)) / scale;
 		if (at.Width < 6.0 * line || at.Height < 6.0 * line)
@@ -439,7 +439,7 @@ internal sealed class GlassPane
 		(double up, double side, double down) = dark ? (g.RimTop, g.RimSide, g.RimFoot) : (0.95, 0.60, 0.75);   // (on a light pane the same strength would hardly be seen)
 		double turn = Math.Min(Math.Max(r * Outline.Reach, 12.0), at.Height * 0.45) / at.Height;
 		LinearGradientBrush b = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0.0, at.Top), EndPoint = new Point(0.0, at.Bottom) };
-		void Stop(double share, double where) => b.GradientStops.Add(new GradientStop(ColorThemes.Light((byte)Math.Round(255.0 * share), Color.FromRgb(0xFF, 0xFA, 0xF4)), where));
+		void Stop(double share, double where) => b.GradientStops.Add(new GradientStop(ColorThemes.Light((byte)Math.Round(255.0 * share * light), Color.FromRgb(0xFF, 0xFA, 0xF4)), where));
 		Stop(top ? up : side, 0.0);
 		Stop(side, turn);
 		Stop(side, 1.0 - turn);

@@ -140,7 +140,7 @@ internal static partial class AppsDiagnostics
 	{
 		["art"] = Art,
 		["styles"] = SeasonalDiagnostics.StyleSheets,
-		["pace"] = PaceDiagnostics.Run, ["springs"] = SpringDiagnostics.Run,
+		["pace"] = PaceDiagnostics.Run, ["springs"] = SpringDiagnostics.Run, ["slice"] = StartSliceDiagnostics.Run,
 		["tokens"] = TokenDiagnostics.Run,
 		["glass"] = GlassDiagnostics.Run,
 		["notes"] = NotesDiagnostics.Run,
