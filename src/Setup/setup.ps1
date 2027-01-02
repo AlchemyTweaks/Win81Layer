@@ -126,7 +126,10 @@ function Set-LeftOut([ValidateSet('Add','Remove')][string]$how){
   for($i=0;$i -lt 6;$i++){ if($i){ Start-Sleep -Milliseconds 300 }; $l=Get-LeftOut; if($null -eq $l){ break }; if(($l -contains $live) -eq ($how -eq 'Add')){ return $true } }
   return $false }
 # a word of ours beside what Windows had before
-function Read-Note { if(Test-Path -LiteralPath $before){ return (Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json) } }
+# (what PowerShell says of a broken one has all of its text in it: only the reason is passed on)
+function Read-Note { if(Test-Path -LiteralPath $before){
+  try { return (Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json) }
+  catch { throw "$before cannot be read: $((Why $_) -replace '(?s)(\s*\(\d+\): |[\r\n]).*','')" } } }
 function Write-Note([string]$name,$what){
   $j=Read-Note; if($null -eq $j){ return }; $j | Add-Member -NotePropertyName $name -NotePropertyValue $what -Force
   [IO.File]::WriteAllText("$before.part",($j | ConvertTo-Json -Depth 4)); Move-Item -LiteralPath "$before.part" -Destination $before -Force }
@@ -170,7 +173,9 @@ function Start-Shell {
       if(((Get-Date)-$since).TotalSeconds -ge 12 -and (Test-Path $beat) -and ((Get-Date)-(Get-Item $beat).LastWriteTime).TotalSeconds -lt 10){ $script:away=$false; return $true } }
     catch { } }   # (asked in the moment it changed: the next look tells)
   return $false }
-function Remove-Tasks { foreach($t in $tasks){ try { if(Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue){ Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { $script:good=$false; Say "  NOT taken away: the task ${t}: $(Why $_)" } } }
+# (-here: only one that starts a program out of this user's folder. Another user of this PC may have the shell, and the names are the same)
+function Remove-Tasks([switch]$here){ foreach($t in $tasks){ try { $x=Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+  if($x -and (-not $here -or @($x.Actions | Where-Object { "$($_.Execute)".Trim('"').StartsWith("$homeDir\",'OrdinalIgnoreCase') }).Count)){ Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { $script:good=$false; Say "  NOT taken away: the task ${t}: $(Why $_)" } } }
 # Windows' own desktop and bar start clean. Windows brings Explorer back by itself, with the right rights; where it is told not to, we do.
 # Its Start menu and its search may still sleep, as a shell that was ended left them: they start anew too, when they are needed.
 function Show-WindowsBar {
@@ -215,7 +220,8 @@ function Get-InWay([string]$folder,[int]$code){
   if($code -ne 5 -and $code -ne 32){ return '' }
   $who=@()
   try {
-    if(-not ('Alchemy.InUse' -as [type])){ Add-Type -TypeDefinition @'
+    # (made in Windows' own folder for that: in a user's folder with letters that the code page of this Windows has not, the compiler fails)
+    if(-not ('Alchemy.InUse' -as [type])){ $tmp=$env:TMP; $env:TMP=Join-Path $env:windir 'Temp'; try { Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 namespace Alchemy { public static class InUse {
   [StructLayout(LayoutKind.Sequential)] struct One { public int Id; public System.Runtime.InteropServices.ComTypes.FILETIME Since; }
@@ -235,14 +241,14 @@ namespace Alchemy { public static class InUse {
         for (int i = 0; i < count; i++) found.Add(list[i].Name + " (" + list[i].Process.Id + ")"); }
     finally { RmEndSession(s); }
     return found.ToArray(); } } }
-'@ }
+'@ } finally { $env:TMP=$tmp } }
     $who=@([Alchemy.InUse]::By([string[]]@(Get-ChildItem -LiteralPath $folder -Recurse -File -Force | ForEach-Object { $_.FullName }))) }
   catch { }
   if($who.Count){ return "It is in use by $($who -join ', '). Close that, or wait until it is done." }
   return 'Something in it is in use, and by what could not be found out: an antivirus at work, or a PowerShell, Terminal or Command Prompt window that stands there. Close those, or sign out and in again.' }
 
 # --- an update, and the way back from every step of it: $aside is where the version before stands, $placed: another stands in the live folder ---
-$script:aside=''; $script:placed=$false
+$script:aside=''; $script:placed=$false; $script:ran=$false
 # Where a version still stands aside because an earlier run ended in the middle or could not go back: as noted, or as older ones of these left it
 function Get-Waiting {
   $p=[string](Read-Note).aside; if(-not $p -and -not (Test-Path (Exe))){ $p="$live.prev" }
@@ -305,6 +311,7 @@ if($Do -eq 'install'){
   if((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want){ Say "$kind.zip is not whole (its check number differs). Copy the package again. Nothing was changed."; Done 2 }
   $free=(New-Object IO.DriveInfo ($homeDir.Substring(0,1))).AvailableFreeSpace/1GB
   if($free -lt 1.5){ Say ('Only {0:0.0} GB are free; 1.5 GB are needed. Nothing was changed.' -f $free); Done 2 }
+  $null=Read-Note   # (a note that is broken ends it here: nothing was asked yet, and the launcher runs on)
   $update=(Test-Path (Exe)) -or [bool](Get-Waiting)
   $look=Join-Path (Split-Path $PSScriptRoot) 'look'; $pictures=Join-Path (Split-Path $PSScriptRoot) 'pictures'
   Say ("Alchemy Launcher for this PC: Windows 11 {0} (build {1}), {2}." -f $os.DisplayVersion,$build,$kind)
@@ -386,7 +393,7 @@ if($Do -eq 'install'){
       if($PSScriptRoot -ne $keptSetup){ Copy-Item -LiteralPath $PSCommandPath -Destination "$keptSetup\setup.ps1" -Force } }
     catch { Say "The uninstaller could not be copied, so keep this package for its Uninstall.cmd: $(Why $_)" }
     $ok=(Invoke-Shell @('--ensure-logon-task')) -eq 0
-    if(-not $ok){ Say 'The task that starts the shell could not be made.' } else { Say 'Starting it...'; $ok=Start-Shell } }
+    if(-not $ok){ Say 'The task that starts the shell could not be made.' } else { Say 'Starting it...'; $script:ran=$true; $ok=Start-Shell } }
   if(-not $ok){
     if($update){
       if($tried){ Say 'The new version did not come up well.' }
@@ -410,7 +417,7 @@ if($Do -eq 'install'){
 if($Do -eq 'uninstall'){
   $byHand=$false
   if(-not $gaveUp){
-    if(-not (Test-Path (Exe)) -and -not (Test-Path $before)){ Remove-Item $listed -Recurse -Force -ErrorAction SilentlyContinue; Say 'Alchemy Launcher is not installed for this user.'; Done 0 }
+    if(-not (Test-Path (Exe)) -and -not (Test-Path $before)){ Remove-Tasks -here; Remove-Item $listed -Recurse -Force -ErrorAction SilentlyContinue; Say 'Alchemy Launcher is not installed for this user.'; Done 0 }
     if(-not (Ask "Take Alchemy Launcher away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
     if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?') }
     # no version is left that could put Windows back: an earlier run took the files, and noted what was not done
@@ -441,13 +448,16 @@ if($Do -eq 'uninstall'){
       $code=Invoke-Shell @('--put-all-back',"`"$report`"") 90000
       if(Test-Path -LiteralPath $report){ $lines=@(Get-Content -LiteralPath $report -Encoding UTF8 | ForEach-Object { "$_" }); break } } }
   catch { $good=$false; $blocked=Why $_ }
+  # (a first installation whose program does not even run: it changed nothing, so its no to this says nothing either)
+  if($gaveUp -and -not $script:ran -and -not $lines.Count){ $code=$null }
   try {
     $lines | ForEach-Object { Say "  $_" }
     if($code){ Say "  (the shell's own part ended with $code)" }
     # what it could not put back: its files go now, and when this runs again only the note knows of it
-    $no=@($lines | Where-Object { $_ -like 'ERROR *' })
+    # (not its word about its tasks: those are seen to right below, every time, and what stays of them is said there)
+    $all=@($lines | Where-Object { $_ -like 'ERROR *' }); $no=@($all | Where-Object { $_ -notlike 'ERROR start with Windows:*' })
     if($blocked){ $no+="the shell's own part was not done: $blocked"; Say "  NOT done: the shell's own part. $blocked" }
-    elseif($code -and -not $no.Count){ $no=@("the shell's own part ended with $code") }
+    elseif($code -and -not $all.Count){ $no=@("the shell's own part ended with $code") }
     elseif($null -eq $code -and -not $byHand){
       $no=@((Read-Note).notBack | Where-Object { $_ })
       if($no.Count){ Say '  What the shell itself could not put back the last time:'; $no | ForEach-Object { Say "  $_" } } }
