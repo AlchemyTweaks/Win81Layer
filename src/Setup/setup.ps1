@@ -29,6 +29,9 @@ $tasks='Win81Layer Logon','Win81Layer Boot','Win81Layer Warm'
 $listed='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AlchemyShell'
 $said=New-Object Collections.Generic.List[string]
 function Say($t){ Write-Host $t; $said.Add($t) }
+# What was typed before the words that are asked or said now were there is no answer to them: Enter pressed twice at a question, or while it works,
+# would close the window before anybody could read how it went.
+function Clear-Keys { try { while([Console]::KeyAvailable){ $null=[Console]::ReadKey($true) } } catch { } }
 # The last words are said. ($Sign: many close the window with its X now, and then it ends as if it had been cut off. The window before this one
 # finds the number in that file and knows better; after Enter the file is not needed.)
 function Done($code){
@@ -36,7 +39,7 @@ function Done($code){
   if($Log){ try { [IO.File]::WriteAllLines($Log,$said) } catch { } }
   if($Sign){ try { [IO.File]::WriteAllText($Sign,"$code") } catch { } }
   if($script:one){ try { $script:one.ReleaseMutex() } catch { } }
-  if(-not $Quiet){ Write-Host ''; Write-Host 'Press Enter to close.'; [void][Console]::ReadLine() }
+  if(-not $Quiet){ Clear-Keys; Write-Host ''; Write-Host 'Press Enter to close.'; [void][Console]::ReadLine() }
   if($Sign){ try { [IO.File]::Delete($Sign) } catch { } }
   exit $code }
 # Y or N, also with the Greek keyboard on (the same two keys, and "nai", which is yes). Whatever else is typed is asked again: a slip, or Enter alone, must
@@ -45,7 +48,7 @@ function Ask($t,[bool]$else=$false,[switch]$enter){
   if($Quiet){ return $true }
   Write-Host ''
   foreach($try in 1..5){
-    Write-Host "$t (Y/N) " -NoNewline; $a=[Console]::ReadLine(); if($null -eq $a){ break }
+    Clear-Keys; Write-Host "$t (Y/N) " -NoNewline; $a=[Console]::ReadLine(); if($null -eq $a){ break }
     $a=$a.Trim(); if(-not $a -and $enter){ break }
     if(@('y','yes','nai',[string][char]0x3C5,(-join [char[]](0x3BD,0x3B1,0x3B9))) -contains $a){ return $true }
     if(@('n','no',[string][char]0x3BD) -contains $a){ return $false }
