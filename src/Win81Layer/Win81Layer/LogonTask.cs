@@ -99,37 +99,9 @@ public static class LogonTask
 		return string.IsNullOrWhiteSpace(xml) ? null : ElementValue(xml!, "Command");
 	}
 
-	public static string? CurrentDefinition()
-	{
-		try
-		{
-			ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe")
-			{
-				UseShellExecute = false,
-				CreateNoWindow = true,
-				RedirectStandardOutput = true,
-				RedirectStandardError = true
-			};
-			string[] array = new string[4] { "/Query", "/TN", "Win81Layer Logon", "/XML" };
-			foreach (string a in array)
-			{
-				psi.ArgumentList.Add(a);
-			}
-			using Process p = Process.Start(psi);
-			if (p == null)
-			{
-				return null;
-			}
-			string outp = p.StandardOutput.ReadToEnd();
-			p.StandardError.ReadToEnd();
-			p.WaitForExit(8000);
-			return p.ExitCode == 0 ? outp : null;
-		}
-		catch
-		{
-			return null;
-		}
-	}
+	// Asked of the task service itself: what schtasks prints has a question mark for every letter that the console of this Windows has not,
+	// and then the task of a user with such a name (Greek on an English Windows) is never the right one.
+	public static string? CurrentDefinition() => new TskReal().Copy("\\" + TaskName).Xml;
 
 	private static string BuildXml()
 	{

@@ -88,7 +88,7 @@ internal static class BootCoverTask
 		return xml != null && IsCanonicalXml(xml, StubExe);
 	}
 
-	// The definition schtasks gives back (or BuildXml's own, which the test reads as text).
+	// The definition Windows gives back (or BuildXml's own, which the test reads as text).
 	internal static bool IsCanonicalXml(string xml, string stubExe)
 	{
 		try
@@ -132,33 +132,7 @@ internal static class BootCoverTask
 	internal static string? CurrentDefinition(string taskName)
 	{
 		SettingsGuard.ThrowIfReadOnly("boot task");
-		try
-		{
-			ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe")
-			{
-				UseShellExecute = false,
-				CreateNoWindow = true,
-				RedirectStandardOutput = true,
-				RedirectStandardError = true
-			};
-			foreach (string a in new[] { "/Query", "/TN", taskName, "/XML" })
-			{
-				psi.ArgumentList.Add(a);
-			}
-			using Process? p = Process.Start(psi);
-			if (p == null)
-			{
-				return null;
-			}
-			string outp = p.StandardOutput.ReadToEnd();
-			p.StandardError.ReadToEnd();
-			p.WaitForExit(8000);
-			return p.ExitCode == 0 ? outp : null;
-		}
-		catch
-		{
-			return null;
-		}
+		return new TskReal().Copy("\\" + taskName).Xml;   // (not from schtasks: see LogonTask)
 	}
 
 	internal static string? ElementValue(string xml, string localName)
