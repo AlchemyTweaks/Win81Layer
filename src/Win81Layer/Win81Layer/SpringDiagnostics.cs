@@ -855,7 +855,7 @@ internal static class SpringDiagnostics
 	private static void Film(AppsDiagnostics.Test t)
 	{
 		System.Drawing.Rectangle screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-		foreach ((string name, double wide, double high, double k) in new[] { ("clock", 376.0, 560.0, 0.55), ("start", 660.0, 760.0, 0.42) })
+		foreach ((string name, double wide, double high, double k) in new[] { ("clock", 376.0, 560.0, 0.55), ("actioncenter", 376.0, 560.0, 0.55), ("start", 660.0, 760.0, 0.42) })
 		{
 			PaceDiagnostics.Surface s = PaceDiagnostics.Make(t, name, screen);
 			s.Open();
@@ -871,6 +871,7 @@ internal static class SpringDiagnostics
 			{
 				d.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x2E, 0x5E, 0x9E), Color.FromRgb(0xF2, 0xB4, 0x7C), 70.0), null, new Rect(0.0, 0.0, cw * 6, ch * 2));
 				s.Open();
+				s.Of.UpdateLayout();   // (as before the first picture on a screen: what is drawn only then would be missing here)
 				double now = 0.0;
 				for (int i = 0; i < come.Length + go.Length; i++)
 				{

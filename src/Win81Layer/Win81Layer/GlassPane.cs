@@ -119,20 +119,21 @@ internal sealed class GlassPane
 			c *= _under;
 			float y = Vector128.Dot(c, Vector128.Create(0.0722f, 0.7152f, 0.2126f, 0f));
 			Vector128<float> grey = Vector128.Create(y), all = Vector128.Create(255f);
-			c = Vector128.Min(Vector128.Max(grey + (c - grey) * _colour, Vector128<float>.Zero), all);
+			// (Native: nothing here is ever not a number or beyond an int, and the careful forms cost the edge a sixth more time for the same picture)
+			c = Vector128.MinNative(Vector128.MaxNative(grey + (c - grey) * _colour, Vector128<float>.Zero), all);
 			// towards the body's brightness: darker by a share of the colour, so a red stays that red; lighter by white
 			float to = y + (_y - y) * _light;
-			c = to <= y ? c * (to / Math.Max(y, 1f)) : c + (all - c) * ((to - y) / (255f - y));
+			c = to <= y ? c * (to / (y > 1f ? y : 1f)) : c + (all - c) * ((to - y) / (255f - y));
 			c = c * row.Keep + row.Add;
 			if (Dark)
 			{
-				Vector128<int> i = Vector128.ConvertToInt32(c * 16f);
+				Vector128<int> i = Vector128.ConvertToInt32Native(c * 16f);
 				float l = 0.0722f * light[i.GetElement(0)] + 0.7152f * light[i.GetElement(1)] + 0.2126f * light[i.GetElement(2)];
-				float hold = _hold[(int)(MathF.Sqrt(l) * 1024f)];
+				float hold = _hold[float.ConvertToIntegerNative<int>(MathF.Sqrt(l) * 1024f)];
 				hold += (1f - hold) * free;
 				return c * (hold * (1f - row.Low * (1f - hold)));   // (what is held back is so a little more at the foot: the pane has a top and a foot over a white window too)
 			}
-			return c + (all - c) * _hold[(int)(Vector128.Dot(c, Vector128.Create(0.0722f, 0.7152f, 0.2126f, 0f)) * (1024f / 255.01f))];
+			return c + (all - c) * _hold[float.ConvertToIntegerNative<int>(Vector128.Dot(c, Vector128.Create(0.0722f, 0.7152f, 0.2126f, 0f)) * (1024f / 255.01f))];
 		}
 	}
 
@@ -387,9 +388,9 @@ internal sealed class GlassPane
 				Vector128<float> c = One((byte*)at);   // (the soft body is there already, grain and all)
 				if (of->Mix > 0f)
 				{
-					float sx = Math.Clamp((x + i + 0.5f + nx * of->Far) * kx - 0.5f, 0f, endX), sy = Math.Clamp((y + j + 0.5f + ny * of->Far) * ky - 0.5f, 0f, endY);
-					byte* p = sharp + (long)(int)sy * stride + (int)sx * 4;
-					Vector128<float> s = dress.Do(Between(p, stride, sx - (int)sx, sy - (int)sy), lit, light, of->Free);
+					float sx = Within((x + i + 0.5f + nx * of->Far) * kx - 0.5f, endX), sy = Within((y + j + 0.5f + ny * of->Far) * ky - 0.5f, endY);
+					int left = float.ConvertToIntegerNative<int>(sx), top = float.ConvertToIntegerNative<int>(sy);
+					Vector128<float> s = dress.Do(Between(sharp + (long)top * stride + left * 4, stride, sx - left, sy - top), lit, light, of->Free);
 					c += (s - c) * of->Mix;
 				}
 				*at = Packed(c * of->Keep + half);
@@ -398,6 +399,9 @@ internal sealed class GlassPane
 	}
 
 	private readonly record struct Depth(float Far, float Mix, float Free, float Keep);
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static float Within(float v, float end) => v > 0f ? v < end ? v : end : 0f;
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private static unsafe Vector128<float> Between(byte* p, int stride, float u, float v)
