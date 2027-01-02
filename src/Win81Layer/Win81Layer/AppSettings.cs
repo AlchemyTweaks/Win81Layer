@@ -412,6 +412,9 @@ public sealed class AppSettings
 
 	public string OtherFramesNot { get; set; } = "";
 
+	// The frame pulled open over the desktop: "" in Windows' own colour, "Style" in that of the chosen style.
+	public string DesktopFrame { get; set; } = "";
+
 	// The launcher's own Run window for Win+R, the menus and search.
 	public bool OwnRun { get; set; } = true;
 

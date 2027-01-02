@@ -150,6 +150,18 @@ internal static partial class WorkDiagnostics
 
 	// ----- the cards themselves, with a book in memory, beyond the edge of every screen
 
+	// Waits until a card that should be in sight is drawn, and says how long it took; -1: not in 1.5 s.
+	private static long InSight(WidgetWindow w)
+	{
+		long since = Environment.TickCount64;
+		while (!w.Seen() && Environment.TickCount64 - since < 1500L)
+		{
+			System.Threading.Thread.Sleep(10);
+			w.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, (Action)delegate { });
+		}
+		return w.Seen() ? Environment.TickCount64 - since : -1L;
+	}
+
 	private static WidgetWindow Open(string kind, string size, WidgetTone tone, Action<WidgetItem>? set = null)
 	{
 		WidgetItem item = new WidgetItem { Kind = kind, Size = size, Screen = "none" };
@@ -160,6 +172,8 @@ internal static partial class WorkDiagnostics
 		w.Appear(false);
 		w.Refresh(Environment.TickCount64, false);
 		w.Dispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+		// (a card that is not drawn yet lets every question go through it, and with the screens switched off Windows draws later than we ask)
+		InSight(w);
 		return w;
 	}
 

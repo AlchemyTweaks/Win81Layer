@@ -43,6 +43,8 @@ internal static partial class DesktopWallpaperApi
 
 		internal bool TakesNone;
 
+		internal bool TakesNothing, Slides;
+
 		// Whether Windows takes a picture for a screen that is not connected.
 		internal bool TakesAway = true;
 
@@ -87,7 +89,7 @@ internal static partial class DesktopWallpaperApi
 		public void SetWallpaper(string? monitorId, string wallpaper)
 		{
 			Meanwhile?.Invoke();
-			if (wallpaper.Length == 0 ? !TakesNone : !File.Exists(wallpaper))
+			if (TakesNothing || (wallpaper.Length == 0 ? !TakesNone : !File.Exists(wallpaper)))
 			{
 				throw new FileNotFoundException("no such picture");
 			}
@@ -136,7 +138,7 @@ internal static partial class DesktopWallpaperApi
 		{
 		}
 
-		public int GetStatus() => 0;
+		public int GetStatus() => Slides ? DssSlideshow : 0;
 
 		public void Enable(bool enable)
 		{

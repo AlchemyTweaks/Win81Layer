@@ -2387,6 +2387,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		SettingsStore.Save(settings);
 		RefreshBackground();
 		RefreshPersonalizeSelection(settings);
+		DesktopFrame.Follow();
 		sw.Stop();
 		Logger.Log($"Personalize {source} applied on UI in {sw.ElapsedMilliseconds} ms; full image decode and DWM accent refresh continue asynchronously");
 	}

@@ -209,7 +209,7 @@ internal sealed class SnapBar : SnapSurface
 		{
 			return (-1, -1);
 		}
-		return Strip.HitAt(new Point((px.X - base.At.Left) / Scale - Pad, (px.Y - base.At.Top) / Scale - Pad));
+		return Strip.HitAt(new Point((px.X - base.At.Left) / Scale - Pad, (px.Y - base.At.Top) / Scale - Pad), holds: true);
 	}
 
 	internal System.Drawing.Point PixelOf(int layout, int place)

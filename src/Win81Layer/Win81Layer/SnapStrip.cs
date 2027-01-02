@@ -69,6 +69,25 @@ internal sealed class SnapStrip : FrameworkElement
 	}
 
 	// The gaps belong to the nearest place, so nothing goes dark between two of them.
+	// holds: the lit one stays lit until the pointer is clearly past its edge, so a hand that trembles on a border does not make the
+	// large preview behind it come and go.
+	internal (int Layout, int Place) HitAt(Point at, bool holds)
+	{
+		(int Layout, int Place) at1 = HitAt(at);
+		if (!holds || at1 == _hot || _hot.Layout < 0 || _hot.Layout >= Layouts.Count || _hot.Place >= Layouts[_hot.Layout].Length)
+		{
+			return at1;
+		}
+		Rect r = Cell(_hot.Layout, Layouts[_hot.Layout][_hot.Place]);
+		if (at1.Layout >= 0)
+		{
+			// (in the margin beside the pictures the nearest place counts, so how far out the pointer is does not)
+			at = _tall ? new Point(Math.Clamp(at.X, 0.0, CellW * _size), at.Y) : new Point(at.X, Math.Clamp(at.Y, 0.0, CellH * _size));
+		}
+		double away = Math.Max(Math.Max(r.Left - at.X, at.X - r.Right), Math.Max(r.Top - at.Y, at.Y - r.Bottom));
+		return away <= (at1.Layout < 0 ? Gap + 8.0 : at1.Layout != _hot.Layout ? Gap * _size / 2.0 + 3.0 : Inner * _size / 2.0 + 3.0) ? _hot : at1;
+	}
+
 	internal (int Layout, int Place) HitAt(Point at)
 	{
 		double cross = _tall ? at.X : at.Y, along = _tall ? at.Y : at.X, thick = (_tall ? CellW : CellH) * _size, step = _tall ? CellH : CellW;

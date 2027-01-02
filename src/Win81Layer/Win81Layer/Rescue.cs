@@ -573,6 +573,14 @@ internal static class Rescue
 		NativeShell.ResumeAll();
 		AppBar.ShowNativeTaskbar();
 		SnapNative.Follow(false);
+		try
+		{
+			DesktopFrame.PutBack();
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("frame on the desktop: " + ex.Message);
+		}
 		if (FindWindowW("Progman", null) == 0)
 		{
 			Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true })?.Dispose();

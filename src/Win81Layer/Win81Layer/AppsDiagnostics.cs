@@ -152,6 +152,8 @@ internal static partial class AppsDiagnostics
 		["auto"] = AutoDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
+		["use"] = PictureUseDiagnostics.Run,
+		["traymenu"] = TrayMenuDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,
 		["ask"] = AskDiagnostics.Run,
 		["defender"] = DefendDiagnostics.Run,

@@ -24,7 +24,7 @@ internal static class FileVerbs
 
 	private static readonly HashSet<string> Pictures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
-		".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".tif", ".tiff"
+		".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif", ".avif"
 	};
 
 	private static readonly Dictionary<string, bool> Printable = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -103,21 +103,6 @@ internal static class FileVerbs
 	internal static void Mount(string path)
 	{
 		FileShell.Verb(path, "mount", "Windows.IsoFile");
-	}
-
-	internal static void SetWallpaper(string path)
-	{
-		ShellLaunch.Run(delegate
-		{
-			try
-			{
-				DesktopWallpaperApi.SetPicture(path);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("wallpaper " + path + ": " + ex.Message);
-			}
-		});
 	}
 
 	// Windows' share window. It belongs to a window, so an invisible one stands in for it until the sharing ends.

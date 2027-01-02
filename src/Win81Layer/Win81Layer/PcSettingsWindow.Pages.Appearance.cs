@@ -652,6 +652,7 @@ public sealed partial class PcSettingsWindow
 		{
 		}
 		ReskinShell();
+		DesktopFrame.Follow();
 		RebuildCompTiles();
 		RefreshCompStatus();
 		base.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);
@@ -1318,6 +1319,12 @@ public sealed partial class PcSettingsWindow
 			pg.Add(not = ButtonRow("frames.leave", "Choose...", LeaveMenu, "For a program whose title bar should stay as it is"));
 			not.IsEnabled = s.OtherFrames == OtherFrames.StyleId;
 		}
+		pg.Header("Desktop");
+		pg.Add(ToggleRow("frames.desktop", s.DesktopFrame == DesktopFrame.StyleId, delegate(bool v)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.DesktopFrame = v ? DesktopFrame.StyleId : ""; });
+			DesktopFrame.Follow();
+		}, "The frame you pull open over the desktop to choose icons. Older programs mark text and links with the same two colours of Windows, so they follow too. Off: what was there comes back at once."));
 		pg.Header("Options");
 		pg.Add(ChoiceRow("frames.buttons", new[] { "At the right", "At the left" }, s.MacButtons == "Left" ? 1 : 0, delegate(int i)
 		{

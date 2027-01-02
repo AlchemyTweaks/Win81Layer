@@ -617,6 +617,7 @@ internal static class HubCatalog
 			R("frames.mode", "Mode", "Composition mode", "Λειτουργία σύνθεσης", "aero glass flat native|γυαλί επίπεδο", Cu),
 			R("frames.others", "Windows of other programs", "Other programs follow the style", "Και τα άλλα προγράμματα στο στυλ", "title bars borders corners dwm glass mica acrylic all windows frame colour|γραμμές τίτλου πλαίσια γωνίες γυαλί όλα τα παράθυρα", Tg),
 			R("frames.leave", "Windows of other programs", "Programs left alone", "Προγράμματα που μένουν ως έχουν", "except exclude title bars|εξαιρέσεις γραμμές τίτλου", Bt),
+			R("frames.desktop", "Desktop", "The frame on the desktop follows the style", "Το πλαίσιο επιλογής στο χρώμα του στυλ", "selection rectangle marquee highlight colour blue icons|πλαίσιο επιλογής επιφάνεια εργασίας χρώμα μπλε εικονίδια", Tg),
 			R("frames.buttons", "Options", "Close, minimize and enlarge", "Κλείσιμο, ελαχιστοποίηση και μεγέθυνση", "window buttons traffic lights left right side mac|κουμπιά παραθύρων δεξιά αριστερά θέση", Ch),
 			R("frames.buttonsize", "Options", "Size of the window buttons", "Μέγεθος των κουμπιών των παραθύρων", "close minimize enlarge larger bigger traffic lights mac|κλείσιμο ελαχιστοποίηση μεγαλύτερα κουμπιά", Ch),
 			R("frames.transparency", "Options", "Transparency effects", "Εφέ διαφάνειας", "glass translucent|διαφάνεια", Tg),

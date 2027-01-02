@@ -757,6 +757,7 @@ public partial class App : System.Windows.Application
 			PointerScheme.ReconcileAsync("season");
 			// The Metro Tab browser extension follows the look (one small file in its folder, only when it changed).
 			ShellLookLink.Sync("live");
+			DesktopFrame.Follow();
 			Logger.Log("Seasonal: live refresh applied (active=" + SettingsStore.FastSnapshot.SeasonalActive + ")");
 		}
 		catch (Exception ex)
@@ -971,6 +972,7 @@ public partial class App : System.Windows.Application
 					Logger.Log($"Supervisor: {unhealthyBoots} unhealthy boots in window - safe-mode also failing; standing down to native shell until next reboot.");
 					BootCover.SignalReady("supervisor stand-down", shellUp: false);
 					try { ShellSupervisor.RecoverAfterOurExit(); } catch (Exception exRec) { Logger.Log("Supervisor stand-down restore failed: " + exRec.Message); }
+					try { DesktopFrame.PutBack(); } catch (Exception exFrame) { Logger.Log("frame on the desktop: " + exFrame.Message); }
 					System.Threading.Thread.Sleep(5000);
 					continue;
 				}
@@ -1257,6 +1259,7 @@ public partial class App : System.Windows.Application
 				else
 				{
 					Logger.Log("Watchdog: relaunch anti-loop tripped (>=3 in 5min) - standing down, native shell left in place");
+					DesktopFrame.PutBack();
 				}
 			}
 			catch (Exception ex)
@@ -2092,6 +2095,7 @@ public partial class App : System.Windows.Application
 					FilesOnly.Remove();
 					OwnOutside.Leave();
 					SnapNative.Follow(false);
+					try { DesktopFrame.PutBack(); } catch (Exception exFrame) { Logger.Log("frame on the desktop: " + exFrame.Message); }
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -3339,6 +3343,7 @@ public partial class App : System.Windows.Application
 		{
 			DesktopComposition.Resume();
 			OtherFrames.Begin();
+			DesktopFrame.Begin();
 			BootTimeline.Mark("composition applied");
 		}, (DispatcherPriority)4, Array.Empty<object>());
 		// The bars come first, synchronously and with no dispatcher turn in between: nothing queued can run until OnStartup
@@ -6089,6 +6094,7 @@ public partial class App : System.Windows.Application
 		{
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
 			try { if (!_restarting) { OtherFrames.Stop(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
+			try { if (!_restarting) { DesktopFrame.Stop(); } } catch (Exception ex9) { Logger.Log("frame on the desktop: " + ex9.Message); }
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }
 			try { if (!_restarting) { OwnOutside.Leave(); } } catch (Exception ex8) { Logger.Log("texts to Windows failed: " + ex8.Message); }

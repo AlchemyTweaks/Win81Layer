@@ -1291,7 +1291,7 @@ internal static class PhotosDiagnostics
 		w.Close();
 		string toned = Write("loses\\toned.jpg", Coloured(Jpeg(new FormatConvertedBitmap(Scene(400, 300), PixelFormats.Gray8, null, 0.0), 96), Named("Grey test", grey: true)));
 		r = Over(toned);
-		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && Frame(toned).ColorContexts is null or { Count: 0 }, r.Said);
+		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && File.ReadAllBytes(toned).AsSpan().IndexOf("ICC_PROFILE"u8) < 0, $"done {r.Done}; {r.Said}");
 		w.Close();
 		T.Rest(100);
 		Drop(dir);
@@ -1332,11 +1332,12 @@ internal static class PhotosDiagnostics
 		T.Rest(400);
 		bool keeps = st.StandsFor == quick[2];
 		w.QaPress(Key.Right);   // (this one has no small picture)
-		T.Rest(450);
-		bool gone = st.Empty && !st.Stands;
+		long since = Environment.TickCount64;
+		bool gone = T.Until(() => st.Empty && !st.Stands, 2500);
+		since = Environment.TickCount64 - since;
 		go.Set();
 		T.Until(() => st.Sheet?.Path == w.Shown && !st.Moving);
-		T.Check("a small picture stands only for its own file", first == quick[1] && second == quick[2] && keeps && gone && st.Sheet?.Path == quick[3] && st.QaOthers == 0, $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {keeps}, cleared {gone}, then {Path.GetFileName(st.Sheet?.Path)}");
+		T.Check("a small picture stands only for its own file", first == quick[1] && second == quick[2] && keeps && gone && st.Sheet?.Path == quick[3] && st.QaOthers == 0, $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {keeps}, cleared {gone} after {since} ms, then {Path.GetFileName(st.Sheet?.Path)}");
 		_reads = null;
 		w.Strips();
 		AppsKept.Set("photos.strip", null);

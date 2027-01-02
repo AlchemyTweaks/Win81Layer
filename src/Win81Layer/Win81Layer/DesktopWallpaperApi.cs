@@ -147,6 +147,7 @@ internal static partial class DesktopWallpaperApi
 	// "Set as wallpaper": the picture on every monitor, as Windows does.
 	internal static void SetPicture(string path)
 	{
+		GuardWrites();
 		IDesktopWallpaper dw = Create();
 		try
 		{
@@ -154,7 +155,7 @@ internal static partial class DesktopWallpaperApi
 		}
 		finally
 		{
-			Marshal.FinalReleaseComObject(dw);
+			Release(dw);
 		}
 	}
 
