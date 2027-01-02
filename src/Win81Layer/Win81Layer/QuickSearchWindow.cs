@@ -489,15 +489,18 @@ internal sealed partial class QuickSearchWindow : Window
 		int x = _home.X + (int)Math.Round(_x.Value * _k), y = _home.Y + (int)Math.Round((_y.Value + _up.Value) * _k);
 		_pane.GlassAt = new Rect(Side, Head - Rise - _up.Target, Wide, Full + Rise);   // (as it lies where the pane is going)
 		_pane.Draw(new Rect(Side + left, Head, w, h), _k, _grow.Value == 1.0);
-		bool named = MacTokens.NewNow, settled = _w.Resting && w == Wide && (!named || _h.Resting);
+		// (the new design of the macOS style unfolds over what is there already: then only what lies at the foot is cut, each thing by itself.
+		// One cut over all of it, moved in every picture, had every row and the glass under it drawn again each time.)
+		bool named = MacTokens.NewNow, settled = _w.Resting && w == Wide && (!QaWhole || _h.Resting), foot = named && settled && !_h.Resting;
+		double end = named ? (Math.Round(h * _k) - 2.0 * Math.Max(1.0, Math.Floor(_k + 0.25))) / _k : h;   // (what is in it ends before the two lines of its rim)
 		if (settled != (_inside.Clip == null))
 		{
 			_inside.Clip = settled ? null : _clip;
 		}
 		if (!settled)
 		{
-			_clip.Rect = new Rect(left, 0.0, w, h);
-			_clip.RadiusX = _clip.RadiusY = Math.Min(_pane.Radius, Math.Min(w, h) * 0.5);
+			_clip.Rect = new Rect(left, 0.0, w, end);
+			_clip.RadiusX = _clip.RadiusY = Math.Min(_pane.Radius, Math.Min(w, end) * 0.5);
 		}
 		_fieldAt.X = left;
 		_endAt.X = -left;
@@ -521,9 +524,13 @@ internal sealed partial class QuickSearchWindow : Window
 		for (int i = 0; i < Rows; i++)
 		{
 			// each comes as the pane reaches it
-			double p = named ? 1.0 : Math.Clamp((h - FieldTall - StripTall - (i + 1) * RowTall + 14.0) / 22.0, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p);
-			_rows[i].Come((1.0 - rest) * seen, rest * 8.0);
+			double p = named ? !foot || ListTop + i * RowTall < end ? 1.0 : 0.0 : Math.Clamp((h - FieldTall - StripTall - (i + 1) * RowTall + 14.0) / 22.0, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p);
+			_rows[i].Come((1.0 - rest) * seen, named ? 0.0 : rest * 8.0);
+			Cut(_rows[i], 10.0 + _slide.Value, ListTop + i * RowTall + 1.0, RowTall - 2.0, foot && p > 0.0, end);
 		}
+		Cut(_strip, 0.0, FieldTall, StripTall, foot, end);
+		Cut(_glow, 10.0 + _slide.Value, ListTop + _glowY.Value + 1.0, RowTall - 2.0, foot, end);
+		Cut(_none, _slide.Value, ListTop + 12.0, 24.0, foot, end);
 		_glow.Opacity = named ? 1.0 : Math.Min(Math.Clamp(_since / 0.12, 0.0, 1.0), Math.Clamp((h - FieldTall - StripTall - _glowY.Value - 32.0) / 22.0, 0.0, 1.0));
 		_thumb.Opacity = Math.Abs(_h.Value - _h.Target) < 4.0 ? 1.0 : 0.0;
 
@@ -532,6 +539,28 @@ internal sealed partial class QuickSearchWindow : Window
 			SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
 		}
 		(_atX, _atY) = (x, y);
+	}
+
+	private const double ListTop = FieldTall + StripTall;
+
+	// Something in the pane, (x, y) in from its corner and so tall, ends where the inside of the pane does, which is h tall just now.
+	private void Cut(FrameworkElement of, double x, double y, double tall, bool on, double h)
+	{
+		double r = Math.Min(_pane.Radius, h * 0.5);
+		if (!on || y + tall <= h - r)   // (above the round corners)
+		{
+			if (of.Clip != null)
+			{
+				of.Clip = null;
+			}
+			return;
+		}
+		if (of.Clip is not RectangleGeometry { IsFrozen: false } g)
+		{
+			of.Clip = g = new RectangleGeometry();
+		}
+		g.Rect = new Rect(-x, -y, Wide, h);
+		g.RadiusX = g.RadiusY = r;
 	}
 
 	private void ShowClear(bool on)
@@ -1355,6 +1384,13 @@ internal sealed partial class QuickSearchWindow : Window
 	internal IReadOnlyList<QuickItem> QaItems => _items;
 
 	internal FrameworkElement QaView => _root;
+
+	// One cut over all of it, to compare with.
+	internal static bool QaWhole;
+
+	internal void QaPaint() => Paint();
+
+	internal bool QaUnfolding => _w.Resting && !_h.Resting;
 
 	internal Size QaCard => new Size(_w.Value, _h.Value);
 

@@ -75,6 +75,7 @@ internal static class SpringDiagnostics
 			Scrolling(t);
 			Menus(t);
 			Halves(t);
+			Unfolds(t);
 			Shadow(t);
 			Others(t);
 			Film(t);
@@ -655,6 +656,77 @@ internal static class SpringDiagnostics
 				on.Close();
 				Plain();
 			}
+		}
+	}
+
+	// The search unfolds over its results, and each thing at its foot is cut by itself: it looks as if all of it were cut at once.
+	private static void Unfolds(AppsDiagnostics.Test t)
+	{
+		QuickSearch.Apps = (_, most) => new[] { "Word", "WordPad" }.Select(n => new AppEntry { Name = n, LaunchPath = Environment.ProcessPath!, TileBrush = Brushes.Transparent }).Take(most).ToList();
+		QuickSearch.QaFind = _ => new FileNames.Found(Enumerable.Range(1, 12).Select(i => new FileNames.Hit($@"C:\Work\Word notes {i}.docx", $"Word notes {i}.docx", false, 900 - i)).ToList(), 2439, 5.0);
+		QuickSearchWindow.QaStill = true;
+		QuickSearchWindow w = new QuickSearchWindow { Left = -4000.0, Top = -4000.0, ShowActivated = false };
+		try
+		{
+			w.QaEnter(-4000, -4000, null);
+			w.Show();
+			w.QaSettle();
+			w.QaType("word");
+			t.Rest(150);
+			w.QaSettle();
+			int seen = 0, other = 0;
+			double least = double.MaxValue, most = 0.0;
+			RenderTargetBitmap? middle = null;
+			foreach (string text in new[] { "", "word" })   // (it folds up, and unfolds again)
+			{
+				w.QaType(text);
+				t.Rest(150);   // (what was found comes from another thread)
+				for (int i = 0; i < 400 && w.QaStep(1.0 / 144.0); i++)
+				{
+					if (!w.QaUnfolding || i % 3 != 0)
+					{
+						continue;
+					}
+					w.UpdateLayout();
+					byte[] parts = Picture(out RenderTargetBitmap shown);
+					(QuickSearchWindow.QaWhole, double high) = (true, w.QaCard.Height);
+					w.QaPaint();
+					w.UpdateLayout();   // (a cut that was not there before is made with the layout)
+					byte[] whole = Picture(out RenderTargetBitmap one);
+					QuickSearchWindow.QaWhole = false;
+					w.QaPaint();
+					(seen, least, most) = (seen + 1, Math.Min(least, high), Math.Max(most, high));
+					int now = parts.Zip(whole).Count(p => Math.Abs(p.First - p.Second) > 3);   // (an edge cut twice is rounded twice: two steps of 255)
+					if (now > 0 && other == 0)
+					{
+						t.Save(shown, "search-foot-parts");
+						t.Save(one, "search-foot-whole");
+					}
+					other += now;
+					middle ??= text.Length > 0 && high > 250.0 ? shown : null;
+				}
+			}
+			t.Check("the search is cut at its foot", seen > 8 && most - least > 200.0 && other == 0, $"{seen} pictures between {least:0} and {most:0} high, {other} values that are others than with one cut over all of it");
+			if (middle != null)
+			{
+				t.Save(middle, "search-unfolds");
+			}
+
+			byte[] Picture(out RenderTargetBitmap r)
+			{
+				r = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96.0, 96.0, PixelFormats.Pbgra32);
+				r.Render(w.QaView);
+				r.Freeze();
+				byte[] px = new byte[r.PixelWidth * r.PixelHeight * 4];
+				r.CopyPixels(px, r.PixelWidth * 4, 0);
+				return px;
+			}
+		}
+		finally
+		{
+			w.Close();
+			(QuickSearchWindow.QaStill, QuickSearchWindow.QaWhole) = (false, false);
+			(QuickSearch.Apps, QuickSearch.QaFind) = (null, null);
 		}
 	}
 
