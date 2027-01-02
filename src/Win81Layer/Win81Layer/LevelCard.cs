@@ -124,6 +124,10 @@ internal sealed class LevelCard : Window
 			double sx = target.TransformToDevice.M11, sy = target.TransformToDevice.M22;
 			Left = screen.Bounds.Right / sx - ActualWidth - 10.0;
 			Top = screen.Bounds.Top / sy + TaskbarWindow.MenuHeight + 8.0;
+			if (NoticesSurface.Taken(screen) is { IsEmpty: false } cards && cards.Top < (Top + ActualHeight) * sy)
+			{
+				Left = cards.Left / sx - ActualWidth - 8.0;   // (beside the notifications, not over them)
+			}
 			if (opening)
 			{
 				_card.TakeGlass(new System.Drawing.Rectangle((int)Math.Round(Left * sx), (int)Math.Round(Top * sy), (int)Math.Round(_card.ActualWidth * sx), (int)Math.Round(_card.ActualHeight * sy)));

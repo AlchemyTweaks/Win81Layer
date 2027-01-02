@@ -620,6 +620,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		BootTimeline.Mark("bar after InitializeComponent");
 		SetUpRole();
 		SetUpMagnify();
+		if (_role != BarRole.Dock)
+		{
+			TrayRoot.Children.Insert(Math.Max(0, TrayRoot.Children.IndexOf(ClockPanel)), new NoticesBadge(() => _screen));   // (how many notifications wait)
+		}
 		// The clock and volume flyouts open where the Action Center does (the tray end of this bar's monitor); the right-click
 		// command popups and the network flyout stay anchored to their buttons.
 		ClockPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) => PlaceTrayFlyout(ClockPanel, popupSize, targetSize);

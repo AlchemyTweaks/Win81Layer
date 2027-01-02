@@ -37,7 +37,13 @@ public static class SettingsStore
 
 	// Mutex-free render/diagnostic processes must never migrate or commit user-owned settings from a staging path.
 	// Deliberately fail an accidental write so QA catches it instead of silently masking the mutation.
-	internal static bool ReadOnlyDiagnostics { get; set; }
+	internal static bool ReadOnlyDiagnostics
+	{
+		get => _readOnly;
+		set => _readOnly = NoticesSwitch.Testing = value;   // (that class may not ask anybody)
+	}
+
+	private static volatile bool _readOnly;
 
 	// QA only: while ReadOnlyDiagnostics is set, a non-null override is what every read returns (a fresh clone), so
 	// offscreen renders can show a look without writing it. Ignored by real runs.

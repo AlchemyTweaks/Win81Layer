@@ -198,6 +198,11 @@ internal static class HangDump
 		{
 			return;
 		}
+		if (TestDir == null && SettingsStore.Load().OwnNotices)
+		{
+			Logger.Log("[hang-dump] heap dump skipped: the words of notifications would be in it");
+			return;
+		}
 		if (!EnoughDisk())
 		{
 			Logger.Log("[hang-dump] heap dump skipped: under 4 GB free");

@@ -757,10 +757,18 @@ internal static class Widgets
 
 	private static readonly HashSet<string> FullScreens = new HashSet<string>(StringComparer.Ordinal);
 
+	// The same for other threads.
+	internal static volatile string[] FullOn = Array.Empty<string>();
+
 	// A game or a film fills this screen, or has left it: a card kept in front steps back for as long.
 	internal static void Fullscreen(string screen, bool on)
 	{
-		if (!(on ? FullScreens.Add(screen) : FullScreens.Remove(screen)) || Open.Count == 0)
+		if (!(on ? FullScreens.Add(screen) : FullScreens.Remove(screen)))
+		{
+			return;
+		}
+		FullOn = FullScreens.ToArray();
+		if (Open.Count == 0)
 		{
 			return;
 		}

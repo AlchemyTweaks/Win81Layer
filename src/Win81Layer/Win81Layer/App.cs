@@ -936,6 +936,7 @@ public partial class App : System.Windows.Application
 				{
 					continue;
 				}
+				NoticesSwitch.Back();   // (whatever is done about it below, or waited for: nobody of ours shows notifications now)
 				// Windows is ending (or asked to end) the session: a shell that left for that reason is not a failure,
 				// and relaunching it mid-logoff would only fight the logoff. The hold expires by itself if the session
 				// goes on (cancelled shutdown, Restart Manager, a spurious notification).
@@ -1095,6 +1096,13 @@ public partial class App : System.Windows.Application
 
 	private static void SupervisorKillShells()
 	{
+		NoticesSwitch.Back();
+		SupervisorKillAll();
+		NoticesSwitch.BackAfter();   // once more: one that only half stood still can have taken a program again until it was gone
+	}
+
+	private static void SupervisorKillAll()
+	{
 		// Kill the exact tracked shell first by pid (hang-proof), so the wedged shell always dies even if the name-based
 		// sweep below stalls; then sweep for orphans under a time bound so it can never freeze the loop.
 		int tracked = _supManagedPid;
@@ -1225,8 +1233,10 @@ public partial class App : System.Windows.Application
 								}
 							}
 							Logger.Log($"Watchdog: recovering shell (osHung={osConfirmsHung}, freshBeat={freshBeat}, staleMs={(long)staleMs}, wdAgeMs={(long)(nowUtc - wdStart).TotalMilliseconds}) - kill + relaunch");
+							NoticesSwitch.Back();
 							try { parent.Kill(); } catch { }
 							try { parent.WaitForExit(5000); } catch { }
+							NoticesSwitch.BackAfter();
 							break;
 							}
 					}
@@ -3127,6 +3137,7 @@ public partial class App : System.Windows.Application
 			Logger.Log("Self-heal (--healed): acquired the shell from the degraded instance.");
 		}
 		BootTimeline.Mark("mutex");
+		NoticesSwitch.Back();   // what a launcher that died has left of Windows' notifications
 		// Lighter rendering (PC settings > Launcher > Performance): set before the shell's first window, read once.
 		ApplyProcessRenderMode(SettingsStore.FastSnapshot);
 		object obj = _003C_003Ec._003C_003E9__30_2;
@@ -3795,6 +3806,7 @@ public partial class App : System.Windows.Application
 		{
 			TaskbarWindow.ShowMode();
 			ActionCenter.TilesChanged();
+			NoticesWatch.ModeChanged();
 		};
 		EveningLight.Told += delegate { ((DispatcherObject)this).Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)ActionCenter.TilesChanged); };
 		// (once the start is over: neither is worth making the bars wait for)
@@ -3803,6 +3815,9 @@ public partial class App : System.Windows.Application
 		{
 			modes.Stop();
 			EveningLight.Begin();
+			// Our own notifications: first the half that draws (Notices.Screen), then the one that hears. Before the focus modes, which ask who has them.
+			Notices.Screen = new NoticesSurface();
+			try { Notices.Engine = NoticesWatch.Begin(SafeMode); } catch (Exception ex) { Logger.Log("Notices: " + ex.GetType().Name + " " + ex.Message); }
 			WorkModes.Begin();
 		};
 		modes.Start();
@@ -3821,6 +3836,7 @@ public partial class App : System.Windows.Application
 			{
 				// Unlock or display-on: input typed on the lock screen or another desktop never reached the hooks.
 				_hookLiveness.Grace(Environment.TickCount64);
+				NoticesWatch.Woke();
 				_taskbar?.ClockWakeAll();
 				if (SettingsStore.FastSnapshot.SuspendNativeStart)
 				{
@@ -5041,6 +5057,7 @@ public partial class App : System.Windows.Application
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
+		try { NoticesWatch.Tick(); } catch (Exception ex) { ShellClock.LogFailure("notifications", ex); }
 		try { OtherFrames.Tick(); } catch (Exception ex) { ShellClock.LogFailure("title bars of other programs", ex); }
 		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
 		try { ShowTools.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("keys for presentations", ex); }
@@ -6031,6 +6048,8 @@ public partial class App : System.Windows.Application
 			}
 			return;
 		}
+		// First of all: Windows shows the notifications again, whatever happens below.
+		try { NoticesWatch.End(); } catch { }
 		string exitReason = _exitReason ?? (_sessionEnding ? "Windows session ending" : "application shutdown");
 		// Stop the native pin sync first: nothing may react to the native stores while the native shell comes back.
 		try { _pinSync?.Dispose(); } catch { }

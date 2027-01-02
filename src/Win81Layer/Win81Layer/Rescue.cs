@@ -565,10 +565,12 @@ internal static class Rescue
 			return;
 		}
 		// it does not answer: the note that it is closed on purpose, so that nobody starts it again, and what it took from Windows back
+		NoticesSwitch.Back();
 		File.WriteAllText(App.CleanExitNote, DateTime.Now.ToString("o"));
 		if (pid != 0)
 		{
 			End(pid);
+			NoticesSwitch.BackAfter();   // (one that only half stood still can have taken a program again meanwhile)
 		}
 		NativeShell.ResumeAll();
 		AppBar.ShowNativeTaskbar();

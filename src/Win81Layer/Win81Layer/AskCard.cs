@@ -157,8 +157,14 @@ internal sealed class AskCard : Window
 		}
 		else
 		{
-			System.Drawing.Rectangle s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-			(Left, Top) = Place(s, MonitorDpi.ScaleFor(s), Width, Height);
+			System.Windows.Forms.Screen on = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+			System.Drawing.Rectangle s = on.WorkingArea, cards = NoticesSurface.Taken(on);
+			double scale = MonitorDpi.ScaleFor(s);
+			(Left, Top) = Place(s, scale, Width, Height);
+			if (!cards.IsEmpty && cards.Bottom > Top * scale)
+			{
+				Left = Math.Round(cards.Left / scale - Width - 10.0);   // (beside the notifications that stand there already)
+			}
 		}
 		bool moves = Motion.Enabled;
 		if (moves)

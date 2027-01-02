@@ -190,6 +190,7 @@ public partial class App
 
 	private static void OnSupervisedShellExited(ProcessExitWatch w)
 	{
+		NoticesSwitch.Back();
 		Interlocked.CompareExchange(ref _supShellWatch, null, w);
 		try
 		{

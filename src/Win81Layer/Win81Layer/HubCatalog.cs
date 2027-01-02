@@ -240,7 +240,10 @@ internal static class HubCatalog
 			new HubPage("modes", "Focus and modes", "Συγκέντρωση και λειτουργίες", 4, '\uE7B3', "#6852C4", "focus study pomodoro sleep bedtime wind down recording do not disturb dim timer|συγκέντρωση μελέτη διάβασμα ύπνος εγγραφή μην ενοχλείτε χρονόμετρο"),
 			new HubPage("slipstream", Slipstream.Name, Slipstream.Name, 4, '\uE7FC', "#3F6B4F", "game mode gaming fps performance speed ram memory light lite battery task manager activity|παιχνίδια παιχνίδι απόδοση ταχύτητα μνήμη ελαφρύ μπαταρία διαχείριση εργασιών"),
 			new HubPage("taskbar/icons", "App icons beside the clock", "Εικονίδια δίπλα στο ρολόι", 0, '\uE71D', "#008299", "tray notification area icons hidden arrow|εικονίδια ειδοποίηση περιοχή βέλος", "taskbar"),
-			new HubPage("notifications", "Notifications", "Ειδοποιήσεις", 5, '', "#CF2056", "notification toast banners alerts|ειδοποιήσεις μηνύματα"),
+			new HubPage("notifications", "Notifications", "Ειδοποιήσεις", 5, '', "#CF2056", "notification toast banners alerts do not disturb quiet list own|ειδοποιήσεις μηνύματα μην ενοχλείτε ησυχία λίστα δικές μας"),
+			new HubPage("notifications/programs", "Programs that notify", "Προγράμματα που ειδοποιούν", 0, '\uEA8F', "#CF2056", "per app banner list off sound hide words|ανά εφαρμογή λίστα ήχος απόκρυψη", "notifications"),
+			new HubPage("notifications/through", "Always let through", "Περνούν πάντα", 0, '\uEA8F', "#CF2056", "important priority people quiet|σημαντικά προτεραιότητα άτομα ησυχία", "notifications"),
+			new HubPage("notifications/more", "More about notifications", "Περισσότερα για ειδοποιήσεις", 0, '\uEA8F', "#CF2056", "codes together hide words muted count|κωδικοί μαζί απόκρυψη σίγαση αριθμός", "notifications"),
 			new HubPage("accessibility", "Accessibility", "Προσβασιμότητα", 5, '', "#0063B1", "ease of access narrator magnifier contrast|ευκολία πρόσβασης αφηγητής μεγεθυντικός αντίθεση"),
 			new HubPage("time", "Time & language", "Ώρα και γλώσσα", 5, '', "#1E7145", "clock date region format language|ρολόι ημερομηνία περιοχή μορφή γλώσσα"),
 			new HubPage("apps", "Apps", "Εφαρμογές", 5, '', "#A20025", "programs default apps startup uninstall|προγράμματα προεπιλεγμένες εκκίνηση απεγκατάσταση"),
@@ -290,7 +293,8 @@ internal static class HubCatalog
 		return r.Id switch
 		{
 			// on their page only at times: the search leads to the row they come under
-			"modes.today" or "modes.work" or "modes.rest" or "modes.rounds" or "modes.longrest" or "modes.sound" or "modes.all" or "modes.from" or "modes.until" or "evening.off" or "evening.from" or "evening.to" or "programs.askapp" or "defender.all" => false,
+			"modes.today" or "modes.work" or "modes.rest" or "modes.rounds" or "modes.longrest" or "modes.sound" or "modes.all" or "modes.from" or "modes.until" or "evening.off" or "evening.from" or "evening.to" or "programs.askapp" or "defender.all" or "notifications.quietend" or "notifications.hoursfrom" or "notifications.hoursto" => false,
+			"notifications.state" or "notifications.center" => !PcSettingsWindow.NoticesOurs,   // (only while Windows shows them)
 			"home.wifi" or "network.wifitoggle" => caps?.HasWifi == true,
 			"network.wifi" => caps == null || caps.HasWifi,
 			"network.allwireless" => caps?.HasRadios == true,
@@ -369,6 +373,7 @@ internal static class HubCatalog
 			"defender" => "privacy/defender",
 			"evening" => "displays/evening",
 			"show" => "programs/show",
+			"notices" => "notifications/more",
 			"access" => "accessibility",
 			_ => page
 		};
@@ -794,10 +799,29 @@ internal static class HubCatalog
 			R("start.windows", "More", "Windows Start settings", "Ρυθμίσεις Έναρξης των Windows", "start menu native|εγγενές μενού", Ln, P("ms-settings:personalization-start")),
 
 			// ---- Notifications
-			R("notifications.state", "Windows notifications", "Windows notifications", "Ειδοποιήσεις των Windows", "toast banners on off|μηνύματα", In, P("ms-settings:notifications")),
-			R("notifications.center", "Windows notifications", "Open notification centre", "Άνοιγμα κέντρου ειδοποιήσεων", "win+n notification center|κέντρο ειδοποιήσεων", Bt),
-			R("notifications.settings", "Windows notifications", "Notification settings", "Ρυθμίσεις ειδοποιήσεων", "do not disturb apps senders|μην ενοχλείτε", Ln, P("ms-settings:notifications")),
-			R("notifications.duration", "Windows notifications", "Show notifications for", "Εμφάνιση ειδοποιήσεων για", "notification duration seconds|διάρκεια ειδοποίησης", Dr),
+			R("notifications.owner", "Who shows them", "Notifications shown by", "Ποιος δείχνει τις ειδοποιήσεις", "own native windows toast banner restore back alchemy|επαναφορά δικές μας μηνύματα", Sg),
+			R("notifications.sample", "Who shows them", "Show a sample", "Εμφάνιση δείγματος", "test preview try|δοκιμή", Bt),
+			R("notifications.quiet", "When it is quiet", "Do not disturb", "Μην ενοχλείτε", "silent quiet focus how long until tomorrow|σίγαση ησυχία πόση ώρα μέχρι αύριο", Tg),
+			R("notifications.quietend", "When it is quiet", "How long", "Για πόση ώρα", "until hour tomorrow|μέχρι ώρα αύριο", Ch),
+			R("notifications.hours", "When it is quiet", "Quiet hours", "Ώρες ησυχίας", "night schedule every day from until|νύχτα ώρες πρόγραμμα ησυχία από έως", Tg),
+			R("notifications.hoursfrom", "When it is quiet", "Quiet from", "Ησυχία από", "begin start hour|έναρξη ώρα", Ch),
+			R("notifications.hoursto", "When it is quiet", "Quiet until", "Ησυχία έως", "end hour morning|λήξη ώρα πρωί", Ch),
+			R("notifications.through", "When it is quiet", "Always let through", "Περνούν πάντα", "important priority people|σημαντικά προτεραιότητα άτομα", Dr),
+			R("notifications.programs", "How they come", "Programs", "Προγράμματα", "apps per app mute banner|εφαρμογές σίγαση", Dr),
+			R("notifications.duration", "How they come", "Show notifications for", "Εμφάνιση ειδοποιήσεων για", "notification duration seconds|διάρκεια ειδοποίησης", Dr),
+			R("notifications.sound", "How they come", "Notification sound", "Ήχος ειδοποιήσεων", "sound ring silent|ήχος", Tg),
+			R("notifications.recordings", "How they come", "Show in recordings and screenshots", "Εμφάνιση σε εγγραφές και στιγμιότυπα", "obs capture share privacy|εγγραφή οθόνη κοινή χρήση", Tg),
+			R("notifications.more", "How they come", "More", "Περισσότερα", "codes hide words missed count|κωδικοί απόκρυψη αριθμός", Dr),
+			R("notifications.state", "In Windows", "Windows notifications", "Ειδοποιήσεις των Windows", "toast banners on off|μηνύματα", In, P("ms-settings:notifications")),
+			R("notifications.center", "In Windows", "Open notification centre", "Άνοιγμα κέντρου ειδοποιήσεων", "win+n notification center|κέντρο ειδοποιήσεων", Bt),
+			R("notifications.settings", "In Windows", "Windows' notification settings", "Ρυθμίσεις ειδοποιήσεων των Windows", "do not disturb apps senders|μην ενοχλείτε", Ln, P("ms-settings:notifications")),
+			R("notices.codes", "On the cards", "Button to copy one-time codes", "Κουμπί αντιγραφής κωδικών μιας χρήσης", "otp 2fa login code sms|κωδικός σύνδεσης", Tg),
+			R("notices.together", "On the cards", "Keep together what belongs together", "Μαζί όσα ανήκουν μαζί", "chat group same conversation|συνομιλία ομάδα", Tg),
+			R("notices.hide", "On the cards", "Hide the words", "Απόκρυψη των λέξεων", "privacy private screen share content|απόρρητο περιεχόμενο", Ch),
+			R("notices.autoquiet", "Quiet by itself", "Quiet in games", "Ησυχία στα παιχνίδια", "full screen recording presentation game|πλήρης οθόνη εγγραφή παρουσίαση", Tg),
+			R("notices.quietwindows", "Quiet by itself", "Quiet for Windows' ones too", "Ησυχία και για όσα δείχνουν τα Windows", "focus modes do not disturb|λειτουργίες συγκέντρωσης", Tg),
+			R("notices.missed", "Quiet by itself", "Tell me what I missed", "Τι έχασα όσο έλειπα", "away summary back|απουσία σύνοψη", Tg),
+			R("notices.count", "At the clock", "Count at the clock", "Αριθμός δίπλα στο ρολόι", "badge number unread bar|αδιάβαστα αριθμός γραμμή", Tg),
 
 			// ---- Accessibility
 			R("access.textsize", "Vision", "Text size", "Μέγεθος κειμένου", "bigger text font|μεγαλύτερο κείμενο", Ln, P("ms-settings:easeofaccess-display")),

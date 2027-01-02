@@ -482,6 +482,50 @@ public sealed class AppSettings
 	// Focus, study, winding down and recording (WorkModes): what the user changed in them, one "name=value" per line.
 	public string ModesKept { get; set; } = "";
 
+	// The notifications of the whole PC are shown by us (Notices), and Windows' own banners are off. While this is false nothing of ours writes
+	// to Windows' switches, except to give back. What was before is kept in the registry (NoticesSwitch), not here.
+	public bool OwnNotices { get; set; }
+
+	// What the user has chosen for single programs, one "id=banner|stay|list|off;windows|ours|;sound|;hide|" per line (an empty part: as the
+	// rules say, no sound, not hidden), and what was learned about them, "id=rings|live|answer" per line: these are left to Windows.
+	public string NoticesPrograms { get; set; } = "";
+
+	public string NoticesTraits { get; set; } = "";
+
+	// Programs that come through when it is quiet (ids, "|" between them).
+	public string NoticesThrough { get; set; } = "";
+
+	// Do not disturb: "" off, "on" until it is switched off, or the time it ends (round-trip form, "o"). And every day by the hours, "23:00-08:00" or "".
+	public string NoticesQuietUntil { get; set; } = "";
+
+	public string NoticesHours { get; set; } = "";
+
+	// Our focus modes also set Windows' own do not disturb, for the programs that are left to Windows.
+	public bool NoticesQuietWindows { get; set; }
+
+	public bool NoticesSound { get; set; } = true;
+
+	// Cards and list can be seen in recordings, shared screens and screenshots.
+	public bool NoticesInRecordings { get; set; }
+
+	// Muted chats, never by name: the salt of this PC, then "SHA-256 of salt and chat=time it ends, or on" ("|" between them).
+	public string NoticesMuted { get; set; } = "";
+
+	// Quiet in games, full screen, presentations and recordings; one card for one chat; a button for a one-time code; "While you were away";
+	// the count at the clock.
+	public bool NoticesAutoQuiet { get; set; } = true;
+
+	public bool NoticesTogether { get; set; } = true;
+
+	public bool NoticesCodes { get; set; } = true;
+
+	public bool NoticesMissed { get; set; } = true;
+
+	public bool NoticesCount { get; set; } = true;
+
+	// The words are hidden until the pointer is on them: "Shared" (the screen is duplicated or presented), "Always" or "Never".
+	public string NoticesHide { get; set; } = "Shared";
+
 	// The screens get warmer in the evening (EveningLight): "Sun", "Hours" or "Always", how warm (kelvin) and how much darker
 	// (percent), and the programs (full paths, "|" between them) that keep the true colours.
 	public bool EveningLight { get; set; }

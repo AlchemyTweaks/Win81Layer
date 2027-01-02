@@ -184,6 +184,8 @@ internal static class TrayDiagnostics
 			return v3 ? new uint[] { 0x206, 0x205, 0x7B } : new uint[] { 0x206, 0x205 };
 		case TrayEvent.MiddleDoubleClick:
 			return new uint[] { 0x209, 0x208 };
+		case TrayEvent.BalloonClick:
+			return new uint[] { 0x405 };
 		}
 		return Array.Empty<uint>();
 	}

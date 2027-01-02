@@ -121,11 +121,21 @@ function Test-Asks { return ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
 function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.exe' OR Name='AlchemyGuard.exe' OR Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
-function Stop-Shell {
+# Windows shows its notifications again, by the notes the launcher made. Only files that know this word are called with it: older ones would
+# start a second shell. Before the first is stopped (then nobody is left who would do it) and once more when all are gone.
+function Give-Back([string]$from){
+  $exe=Join-Path $from 'AlchemyLauncher.exe'; $dll=Join-Path $from 'Win81Layer.dll'
+  if(-not (Test-Path 'HKCU:\Software\Win81Layer\Notices\Was') -or -not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $dll)){ return }
+  $word=-join('--notices-back'.ToCharArray() | ForEach-Object { "$_`0" })
+  if(-not [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll)).Contains($word)){ return }
+  try { $p=Start-Process -FilePath $exe -ArgumentList '--notices-back' -PassThru -WorkingDirectory $from; $null=$p.Handle; if(-not $p.WaitForExit(5000)){ Stop-Process -Id $p.Id -Force } } catch { } }
+function Stop-Shell([string]$from) {
+  Give-Back $from
   # the small guard first, then the supervisor: each would start the shell again
   $rank={ if($_.Name -in 'Win81Watch.exe','AlchemyGuard.exe'){0} elseif($_.CommandLine -match '--supervisor'){1} else {2} }
   Get-ScheduledTask -TaskName 'Win81Layer Logon' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
-  for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ return $true }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
+  for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ break }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
+  Give-Back $from
   return -not (Ours) }
 function Invoke-Shell([string[]]$with,[int]$ms=60000){
   $p=Start-Process -FilePath (Exe) -ArgumentList $with -PassThru -WorkingDirectory $live; $null=$p.Handle
@@ -210,7 +220,7 @@ if($Do -eq 'install'){
   [IO.Compression.ZipFile]::ExtractToDirectory($zip,$new)
   Get-ChildItem -LiteralPath $new -Recurse -File | Unblock-File
   if(-not (Test-Path (Join-Path $new 'AlchemyLauncher.exe'))){ Say 'The package has no shell in it. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 2 }
-  if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 3 }
+  if(-not (Stop-Shell $new)){ Say 'The running shell could not be stopped. Nothing was changed.'; Remove-Item -LiteralPath $new -Recurse -Force; Done 3 }
   if($update){
     foreach($keep in 'boot','golden'){ if(Test-Path "$live\$keep"){ Copy-Item "$live\$keep" "$new\$keep" -Recurse -Force } }
     if(Test-Path $old){ Remove-Item -LiteralPath $old -Recurse -Force }
@@ -230,7 +240,7 @@ if($Do -eq 'install'){
   $ok=(Invoke-Shell @('--ensure-logon-task')) -eq 0
   if(-not $ok){ Say 'The task that starts the shell could not be made.' } else { Say 'Starting it...'; $ok=Start-Shell }
   if(-not $ok){
-    $null=Stop-Shell
+    $null=Stop-Shell $live
     if($update){ Rename-Item -LiteralPath $live -NewName "$(Split-Path $live -Leaf).bad"; Rename-Item -LiteralPath $old -NewName (Split-Path $live -Leaf); $null=Invoke-Shell @('--ensure-logon-task'); $back=Start-Shell; Say "The new version did not come up well. The one before is back$(if($back){' and runs'}). What went wrong is in $data\log.txt"; Done 4 }
     Say 'The shell did not come up well on this PC. Putting everything back.'; $Do='uninstall'; $script:gaveUp=$true }
   else {
@@ -247,7 +257,7 @@ if($Do -eq 'uninstall'){
     if(-not (Test-Path (Exe)) -and -not (Test-Path $before)){ Say 'Alchemy Launcher is not installed for this user.'; Done 0 }
     if(-not (Ask "Take Alchemy Launcher away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
     if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?') } }
-  if(-not (Stop-Shell)){ Say 'The running shell could not be stopped. Nothing was changed.'; Done 3 }
+  if(-not (Stop-Shell $live)){ Say 'The running shell could not be stopped. Nothing was changed.'; Done 3 }
   $good=$true
   if(Test-Path (Exe)){
     $report=Join-Path $homeDir 'put-back.txt'; Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
@@ -284,6 +294,7 @@ if($Do -eq 'uninstall'){
   foreach($n in @($desk.GetValueNames() | Where-Object { $_ -like 'TranscodedImageCache*' })){ $b=$desk.GetValue($n); if($b -is [byte[]] -and $b.Length -gt 26){ $shown+=([Text.Encoding]::Unicode.GetString($b,24,$b.Length-24) -split "`0")[0] } }
   # the pictures: only those on our own list, never one that is on a screen, and not while another user of this PC has the shell
   $others=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\*' -ErrorAction SilentlyContinue | Where-Object { $_.ProfileImagePath -and $_.ProfileImagePath -ne $env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $_.ProfileImagePath 'Win81Layer\before.json')) }).Count
+  if($others){ Say '  other users of this PC have the launcher too. If Windows shows one of them no notifications, AlchemyLauncher.exe --notices-back, started by that user, brings them back' }
   if($others -and -not $gaveUp -and (Test-Path "$web\pictures.json")){ Say "  the desktop pictures stay for the other users: $web" }
   if(-not $gaveUp -and -not $others -and (Test-Path "$web\pictures.json")){
     try { $stays=$false

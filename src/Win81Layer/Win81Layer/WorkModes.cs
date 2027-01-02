@@ -239,19 +239,50 @@ internal static class WorkModes
 		Do.Awake(m.Awake);
 		if (m.Quiet && r.QuietBefore == null && !r.Asked)
 		{
-			r.Asked = true;
-			Do.Quiet(true, before =>
+			AskQuiet(r);
+		}
+	}
+
+	private static void AskQuiet(Running r)
+	{
+		r.Asked = true;
+		Do.Quiet(true, before =>
+		{
+			if (ReferenceEquals(Now, r) && before != null && NoticesWatch.LeavesWindowsQuiet)
 			{
-				if (ReferenceEquals(Now, r))
-				{
-					r.QuietBefore = before;
-					Keep();
-				}
-				else if (before != null && Now?.QuietBefore == null && Now?.Mode.Quiet != true)
-				{
-					Do.QuietBack(before);   // (it was over before Windows had answered)
-				}
-			});
+				Do.QuietBack(before);   // (they were ours again before Windows had answered)
+			}
+			else if (ReferenceEquals(Now, r))
+			{
+				r.QuietBefore ??= before;   // (asked twice, the second answer knows only what the first one did)
+				Keep();
+			}
+			else if (before != null && Now?.QuietBefore == null && Now?.Mode.Quiet != true)
+			{
+				Do.QuietBack(before);   // (it was over before Windows had answered)
+			}
+		});
+	}
+
+	// While a mode wants quiet the notifications went from us to Windows, or came back: then Windows has to be quiet too, or need not be any more.
+	internal static void NoticesMoved()
+	{
+		if (Now is not Running { Mode.Quiet: true } r)
+		{
+			return;
+		}
+		if (!NoticesWatch.LeavesWindowsQuiet)
+		{
+			if (r.QuietBefore == null)
+			{
+				AskQuiet(r);
+			}
+		}
+		else if (r.QuietBefore != null)
+		{
+			Do.QuietBack(r.QuietBefore);
+			r.QuietBefore = null;
+			Keep();
 		}
 	}
 
@@ -697,6 +728,11 @@ internal static class WorkModes
 
 		internal virtual void Quiet(bool on, Action<string?> before)
 		{
+			if (NoticesWatch.LeavesWindowsQuiet)
+			{
+				before(null);   // the notifications are ours: they ask the mode themselves, and nothing of Windows is changed
+				return;
+			}
 			Dispatcher ui = Dispatcher.CurrentDispatcher;
 			Task.Run(delegate
 			{

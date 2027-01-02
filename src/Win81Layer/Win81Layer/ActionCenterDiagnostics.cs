@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -145,7 +146,7 @@ internal static class ActionCenterDiagnostics
 						Style = "Compact Windows 8.1 Quick settings panel in the tray flyout family (clock, volume, network)",
 						Layout = "376 DIP wide, sized to content (71 + tile rows + 40 per slider), anchored 6 DIP from the taskbar at its tray end on the monitor it opened from",
 						Content = "Four-column quick tiles, volume and brightness sliders, All settings link and Power button; no header, no notification list",
-						Notifications = "Entirely Windows' own: the Notifications tile sends Win+N; the launcher never reads, counts, mirrors or dismisses notifications",
+						Notifications = "The panel shows none: the Notifications tile sends Win+N. Our own ones (Notices) are shown apart from it, and only for programs whose banners Windows does not show",
 						Motion = "Open: 12 DIP rise over 250 ms DECELERATE + 120 ms fade; close: 100 ms fade + 6 DIP toward the taskbar, ACCELERATE",
 						Performance = "No timer or worker while closed; one cancellable state snapshot per open"
 					}
@@ -273,8 +274,8 @@ internal static class ActionCenterDiagnostics
 		return (ok, rows);
 	}
 
-	// No notification UI and no notification API anywhere: the rendered texts, the scroll viewers, the deleted types and the
-	// assembly's type references.
+	// No notification UI in the panel, and Windows' parts for notifications are used only by the engine of our own ones (the Notices types):
+	// the rendered texts, the scroll viewers, the deleted types and what every method of the assembly calls.
 	private static (bool, string) NoNotificationSurface(ActionCenterQaMetrics[] metrics)
 	{
 		// (built from parts, so a source search for the removed strings finds none outside the panel's history)
@@ -289,6 +290,7 @@ internal static class ActionCenterDiagnostics
 			using FileStream fs = File.OpenRead(typeof(App).Assembly.Location);
 			using PEReader pe = new PEReader(fs);
 			MetadataReader md = pe.GetMetadataReader();
+			Dictionary<int, string> parts = new Dictionary<int, string>();
 			foreach (TypeReferenceHandle h in md.TypeReferences)
 			{
 				TypeReference tr = md.GetTypeReference(h);
@@ -296,8 +298,45 @@ internal static class ActionCenterDiagnostics
 				string name = md.GetString(tr.Name);
 				if (ns.StartsWith("Windows.UI." + "Notifications", StringComparison.Ordinal) || name == "UserNotification" + "Listener" || name == "UserNotification" || name == "ToastNotification" + "Manager")
 				{
-					refs.Add(ns + "." + name);
+					parts[MetadataTokens.GetToken(h)] = name;
 				}
+			}
+			foreach (MemberReferenceHandle h in md.MemberReferences)
+			{
+				if (parts.TryGetValue(MetadataTokens.GetToken(md.GetMemberReference(h).Parent), out string of))
+				{
+					parts[MetadataTokens.GetToken(h)] = of;
+				}
+			}
+			int seen = 0;
+			foreach (MethodDefinitionHandle h in md.MethodDefinitions)
+			{
+				MethodDefinition m = md.GetMethodDefinition(h);
+				if (m.RelativeVirtualAddress == 0)
+				{
+					continue;
+				}
+				TypeDefinition t = md.GetTypeDefinition(m.GetDeclaringType());
+				while (!t.GetDeclaringType().IsNil)
+				{
+					t = md.GetTypeDefinition(t.GetDeclaringType());
+				}
+				byte[] il = pe.GetMethodBody(m.RelativeVirtualAddress).GetILBytes() ?? Array.Empty<byte>();
+				for (int i = 0; i + 4 <= il.Length; i++)
+				{
+					if (il[i + 3] is 0x01 or 0x0A && parts.TryGetValue(BitConverter.ToInt32(il, i), out string used))
+					{
+						seen++;
+						if (!md.GetString(t.Name).StartsWith("Notices", StringComparison.Ordinal))
+						{
+							refs.Add(md.GetString(t.Name) + "." + md.GetString(m.Name) + " uses " + used);
+						}
+					}
+				}
+			}
+			if (seen == 0)
+			{
+				refs.Add("the engine's own use was not found: this check sees nothing");
 			}
 		}
 		catch (Exception ex)

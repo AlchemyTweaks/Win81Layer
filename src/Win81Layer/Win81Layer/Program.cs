@@ -10,6 +10,15 @@ internal static class Program
 	[STAThread]
 	public static void Main(string[] args)
 	{
+		if (args.Length > 0 && args[0] == NoticesSwitch.Switch)
+		{
+			NoticesSwitch.Back();   // the setup, or somebody by hand: Windows shows its notifications again. Nothing else is loaded.
+			return;
+		}
+		if (args.Length > 0 && args[0] == "--supervisor")
+		{
+			NoticesSwitch.Back();   // the launcher is not there, or stands still: first of all this, and only then everything that takes time
+		}
 		if (args.Length > 0 && args[0] == OwnNotepad.Switch)
 		{
 			ToolRun.Mark();
