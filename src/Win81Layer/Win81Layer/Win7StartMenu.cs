@@ -181,6 +181,7 @@ public sealed partial class Win7StartMenu : Window
         double reopenFrom = (IsVisible && _dismissing && !_hidePending) ? _root.Opacity : 0.0;
         _shownTick = Environment.TickCount64;
         ++_gen;
+        StopBlink();
         if (_hidePending)
         {
             UnhookRender();
@@ -532,6 +533,7 @@ public sealed partial class Win7StartMenu : Window
             _placedEdge = edge;
             bool centered = TaskbarWindow.StartPlace(fs).Centered;
             (x, y) = PremiumPlace(TaskbarWindow.Joined(fs) && btn is { } sign ? Beside(work, sign, edge, scale) : work, scr.Bounds, edge, centered, btn, scale, _layout.W, _layout.H);
+            _sign = btn is { } s ? new Point((s.Left + s.Width / 2.0 - x) / scale, (s.Top + s.Height / 2.0 - y) / scale) : null;
         }
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
         if (!string.Equals(System.Windows.Forms.Screen.FromHandle(hwnd).DeviceName, scr.DeviceName, StringComparison.OrdinalIgnoreCase))
@@ -595,6 +597,11 @@ public sealed partial class Win7StartMenu : Window
     // first frame is transparent and the end value can never fall back to 0.
     private void BeginOpenFade(double from)
     {
+        if (Sprung)
+        {
+            SpringOpen();
+            return;
+        }
         _root.BeginAnimation(OpacityProperty, null);
         _root.Opacity = 1.0;
         if (from >= 0.999)
@@ -623,6 +630,12 @@ public sealed partial class Win7StartMenu : Window
         int g = ++_gen;
         RaiseOpen(false);
         _root.IsHitTestVisible = false;
+        if (Sprung)
+        {
+            SpringClose(g);
+            CloseLater(g);
+            return;
+        }
         double from = _root.Opacity;
         DoubleAnimation fade = new DoubleAnimation(from, 0.0, _qaDur.HasValue ? new Duration(_qaDur.Value) : Motion.Dur(Motion.Tok.FadeOut))
         {
@@ -641,6 +654,11 @@ public sealed partial class Win7StartMenu : Window
             }
         };
         _root.BeginAnimation(OpacityProperty, fade);
+        CloseLater(g);
+    }
+
+    private void CloseLater(int g)
+    {
         StopCloseFallback();
         DispatcherTimer fallback = new DispatcherTimer(DispatcherPriority.Normal)
         {
@@ -665,6 +683,7 @@ public sealed partial class Win7StartMenu : Window
     private void HardHide(bool cleanFrame)
     {
         StopCloseFallback();
+        StopBlink();
         try
         {
             SmoothScroll.Stop(_progScroll);
@@ -684,6 +703,7 @@ public sealed partial class Win7StartMenu : Window
         _menuRowMenu = null;
         Topmost = true;
         _root.BeginAnimation(OpacityProperty, null);
+        Bloom.Rest(_root);
         _root.Opacity = 0.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
@@ -918,12 +938,21 @@ public sealed partial class Win7StartMenu : Window
         UnhideOnLaunch(a.LaunchPath);
     }
 
-    // Grant the foreground while this window still owns it, close instantly, then run the action.
-    private void LaunchAndClose(string what, Action act)
+    // Grant the foreground while this window still owns it, close instantly, then run the action. (The new design of the macOS style runs
+    // it first, and the menu leaves after it: LeaveWith. blinks: the row was chosen in this menu itself and not in one of its own menus.)
+    private void LaunchAndClose(string what, Action act, bool blinks = true)
     {
         if (!_qa)
         {
             ShellLaunch.AllowForeground();
+        }
+        if (Sprung && !MotionOff && IsVisible && !_hidePending)
+        {
+            if (!_dismissing)   // (a second press on the way out starts nothing twice)
+            {
+                LeaveWith(what, act, blinks);
+            }
+            return;
         }
         Dismiss("launch " + what, instant: true);
         try

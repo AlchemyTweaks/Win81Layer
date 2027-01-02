@@ -227,7 +227,12 @@ internal sealed partial class NotesWindow
 			_tellSoon.Interval = TimeSpan.FromSeconds(9.0);
 			_tellSoon.Start();
 		}
-		_tellMoves = new Spring(Motion.Enabled && IsVisible ? 0.0 : 1.0, 0.26, 0.9, 0.004) { Target = 1.0 };
+		_tellMoves = new Spring(Motion.Enabled && IsVisible ? 0.0 : 1.0, 0.26, 0.9, 0.004);
+		_tellMoves.Go(1.0, MacSprings.Of27.Move);
+		if (Motion.Still && _tellMoves.Value < 1.0)
+		{
+			_tellMoves.Fade(1.0, MacSprings.Of27.FadeIn);
+		}
 		if (_tellMoves.Value < 1.0)
 		{
 			TellAt(0.0);
@@ -240,7 +245,7 @@ internal sealed partial class NotesWindow
 		if (_tell != null)
 		{
 			_tell.Opacity = Math.Clamp(k * 1.4, 0.0, 1.0);
-			_tell.RenderTransform = k == 1.0 ? null : new TranslateTransform(0.0, (1.0 - k) * 12.0);
+			_tell.RenderTransform = k == 1.0 || Motion.Still ? null : new TranslateTransform(0.0, (1.0 - k) * 12.0);
 		}
 	}
 
@@ -273,7 +278,11 @@ internal sealed partial class NotesWindow
 			return;
 		}
 		_tell.IsHitTestVisible = false;
-		_tellMoves.Target = 0.0;
+		_tellMoves.Go(0.0, MacSprings.Of27.Move);
+		if (Motion.Still)
+		{
+			_tellMoves.Fade(0.0, MacSprings.Of27.FadeOut);
+		}
 		Frames.Run(TellMoves);
 	}
 

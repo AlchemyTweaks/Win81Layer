@@ -3,6 +3,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -65,7 +66,7 @@ internal sealed class LevelCard : Window
 		StackPanel row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
 		row.Children.Add(_picture);
 		row.Children.Add(right);
-		_card = new RimBorder { Width = CardWidth, CornerRadius = Look.PanelRadius, BorderBrush = Look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(16.0, 12.0, 0.0, 14.0), Child = row };
+		_card = new RimBorder { Clear = true, Width = CardWidth, CornerRadius = Look.PanelRadius, BorderBrush = Look.Rim, BorderThickness = new Thickness(1.0), Padding = new Thickness(16.0, 12.0, 0.0, 14.0), Child = row };
 		Content = _card;
 		_hide.Tick += delegate
 		{
@@ -83,24 +84,28 @@ internal sealed class LevelCard : Window
 
 	internal void ShowBrightness(int pct)
 	{
-		Put("Brightness", pct.ToString(), pct, false, "sun", ink => new TextBlock { Text = "\uE706", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 24.0, Foreground = ink, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+		Put("Brightness", pct.ToString(), pct, false, "sun", Sun);
 		Come();
 	}
 
+	private static FrameworkElement Sun(Brush ink) => new TextBlock { Text = "\uE706", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 24.0, Foreground = ink, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
 	private void Put(string name, string value, int pct, bool quiet, string picture, Func<Brush, FrameworkElement> draw)
 	{
-		bool rest = DarkRest.Visuals;
-		Brush ink = rest ? DarkRestPalette.Ink : Brushes.White;
-		_card.Background = OsdWindow.CardBackground();
+		MacSet t = MacTokens.Cards;
+		Brush ink = t.Ink;
+		_card.Background = t.PanelBody;
+		_card.BorderBrush = t.Rim;
 		_name.Text = name;
 		_name.Foreground = ink;
 		_value.Text = value;
-		_value.Foreground = ink;
-		_value.Opacity = 0.75;
-		_track.Background = Look.Lift3;
-		_level.Background = quiet ? (rest ? DarkRestPalette.OsdMuted : Look.Lift3) : ink;
-		_level.Width = Math.Round(LevelWidth * Math.Clamp(pct, 0, 100) / 100.0);
-		picture += rest;
+		_value.Foreground = t.New ? t.Ink2 : ink;
+		_value.Opacity = t.New ? 1.0 : 0.75;
+		Typography.SetNumeralAlignment(_value, t.New ? FontNumeralAlignment.Tabular : FontNumeralAlignment.Normal);
+		_track.Background = t.Wash3;
+		_level.Background = quiet ? (t.Rest ? DarkRestPalette.OsdMuted : t.Wash3) : ink;
+		To(Math.Round(LevelWidth * Math.Clamp(pct, 0, 100) / 100.0), picture.StartsWith("sun"));
+		picture += t.Ink.Color;   // (drawn in the ink: once more when that is another)
 		if (picture != _drawn)
 		{
 			_drawn = picture;
@@ -108,6 +113,33 @@ internal sealed class LevelCard : Window
 		}
 		_picture.Opacity = quiet ? 0.45 : 1.0;
 	}
+
+	// The new design: while the card stands there the level runs to its new place, ten keys in a row are one run.
+	private readonly Spring _wide = new Spring(0.0, MacSprings.Of27.Control, 0.3);
+
+	private bool _sun;
+
+	private void To(double wide, bool sun)
+	{
+		if (!MacTokens.NewNow || !Motion.Enabled || Motion.Still || !IsVisible || _leaving || sun != _sun)
+		{
+			_sun = sun;
+			_wide.Jump(wide);
+			_level.Width = wide;
+			return;
+		}
+		_wide.To(wide, MacSprings.Of27.Control);
+		Frames.Run(Runs);
+	}
+
+	private bool Runs(double dt)
+	{
+		bool more = _wide.Step(dt);
+		_level.Width = Math.Clamp(_wide.Value, 0.0, LevelWidth);
+		return more;
+	}
+
+	internal double QaLevel => _level.Width;
 
 	private void Come()
 	{
@@ -135,7 +167,7 @@ internal sealed class LevelCard : Window
 			Opacity = 1.0;
 			if (opening || Bloom.Going(_card))
 			{
-				Bloom.Open(_card, new Point(_card.ActualWidth - 30.0, 0.0), 0.86);
+				Bloom.Open(_card, new Point(_card.ActualWidth - 30.0, 0.0), 0.86, now: 0.94);
 			}
 			_hide.Stop();
 			_hide.Start();
@@ -157,7 +189,7 @@ internal sealed class LevelCard : Window
 				{
 					Hide();
 				}
-			}, 0.9);
+			}, 0.9, now: 0.94);
 			return;
 		}
 		DoubleAnimation a = new DoubleAnimation(0.0, Motion.Dur(Motion.Tok.FadeOutLong));
@@ -171,11 +203,13 @@ internal sealed class LevelCard : Window
 		BeginAnimation(OpacityProperty, a);
 	}
 
+	internal void QaLeave() => Leave();
+
 	// Offscreen, for the pictures.
 	internal FrameworkElement QaCard(string name, string kind, int pct, bool muted)
 	{
 		SoundNow.Take(name, kind);
-		Put(kind == "sun" ? "Brightness" : name, muted ? "Muted" : pct.ToString(), pct, muted, kind, ink => SoundIcons.Draw(kind, 34.0, ink));
+		Put(kind == "sun" ? "Brightness" : name, muted ? "Muted" : pct.ToString(), pct, muted, kind, kind == "sun" ? Sun : ink => SoundIcons.Draw(kind, 34.0, ink));
 		Content = null;
 		_card.Measure(new Size(400.0, 200.0));
 		_card.Arrange(new Rect(_card.DesiredSize));

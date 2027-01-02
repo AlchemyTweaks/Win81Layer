@@ -287,7 +287,7 @@ internal sealed class WidgetCard : Decorator
 			RenderTransform = _lean ??= new MatrixTransform();
 			RenderTransformOrigin = new Point(0.5, 0.5);
 		}
-		_give.Target = at == null ? 0.0 : 1.0;
+		_give.Go(at == null ? 0.0 : 1.0, at == null ? MacSprings.Of27.Release : MacSprings.Of27.Press);
 		Frames.Run(Give);
 	}
 
@@ -573,11 +573,31 @@ internal sealed class WidgetWindow : Window
 		{
 			return;
 		}
+		if (MacTokens.NewNow)
+		{
+			Springs.Fade(Card, 1.0, from: 0.0);
+			if (fresh)
+			{
+				Springs.Size(Middle(), 1.0, MacSprings.Of27.Panel, from: 0.90);
+			}
+			return;
+		}
 		Card.BeginAnimation(OpacityProperty, Motion.Anim(0.0, 1.0, Motion.Tok.FadeOutLong));
 		if (fresh && Motion.AllowPress)
 		{
 			Grow(0.86, 1.0, Motion.Tok.MoveShort, null);
 		}
+	}
+
+	// It grows and shrinks about its middle, and from the size it has just then.
+	private ScaleTransform Middle()
+	{
+		Card.RenderTransformOrigin = new Point(0.5, 0.5);
+		if (Card.RenderTransform is not ScaleTransform { IsFrozen: false } s)
+		{
+			Card.RenderTransform = s = new ScaleTransform();
+		}
+		return s;
 	}
 
 	private void Grow(double from, double to, Motion.Tok t, Action? then)
@@ -604,6 +624,15 @@ internal sealed class WidgetWindow : Window
 			return;
 		}
 		IsHitTestVisible = false;
+		if (MacTokens.NewNow)
+		{
+			if (!Motion.Still)   // (with less motion it only fades)
+			{
+				Springs.Size(Middle(), 0.90, MacSprings.Of27.Leave);
+			}
+			Springs.Fade(Card, 0.0, Close);
+			return;
+		}
 		Card.Opacity = 0.0;
 		Card.BeginAnimation(OpacityProperty, Motion.Anim(1.0, 0.0, Motion.Tok.ExitMoveLong));
 		Grow(1.0, 0.9, Motion.Tok.ExitMoveLong, Close);
@@ -612,9 +641,20 @@ internal sealed class WidgetWindow : Window
 	// Glides to its place after it was let go.
 	internal void Slide(Rectangle to)
 	{
-		if (!Motion.Enabled || to.Size != _at.Size)
+		if (!Motion.Enabled || to.Size != _at.Size || Motion.Still)
 		{
 			Put(to);
+			return;
+		}
+		if (MacTokens.NewNow)
+		{
+			_x.Jump(_at.X);
+			_y.Jump(_at.Y);
+			_x.To(to.X, MacSprings.Of27.Settle);
+			_y.To(to.Y, MacSprings.Of27.Settle);
+			(_x.Speed, _y.Speed) = (_handX.Speed, _handY.Speed);
+			(_goal, _here) = (to, _at);
+			Frames.Run(Settles);
 			return;
 		}
 		Point from = new Point(_at.X, _at.Y);
@@ -636,6 +676,47 @@ internal sealed class WidgetWindow : Window
 		}
 		CompositionTarget.Rendering += Step;
 	}
+
+	// The new design: it goes on as fast as the hand that let it go, and settles in its place.
+	private readonly Spring _x = new Spring(0.0, MacSprings.Of27.Settle, 0.5), _y = new Spring(0.0, MacSprings.Of27.Settle, 0.5);
+
+	private readonly Hand _handX = new Hand(), _handY = new Hand();
+
+	private Rectangle _goal, _here;
+
+	private bool Settles(double dt)
+	{
+		if (_dragging || _at != _here)
+		{
+			return false;   // (taken again on the way, or it got another place from somewhere else)
+		}
+		bool more = _x.Step(dt) | _y.Step(dt);
+		if (!more)
+		{
+			Put(_goal);
+			return false;
+		}
+		Move((int)Math.Round(_x.Value), (int)Math.Round(_y.Value));
+		_here = _at;
+		return true;
+	}
+
+	internal void QaThrow(double x, double y)   // (tests: as if a hand had moved it so fast)
+	{
+		_handX.Forget();
+		_handY.Forget();
+		_handX.At(0.0);
+		_handY.At(0.0);
+		long t0 = Stopwatch.GetTimestamp();
+		System.Threading.Thread.Sleep(20);
+		double s = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+		_handX.At(x * s);
+		_handY.At(y * s);
+	}
+
+	internal Rectangle QaAt => _at;
+
+	internal (double X, double Y, double Fast) QaOnWay => (_x.Value, _y.Value, _x.Speed);
 
 	// ----- order
 
@@ -732,6 +813,12 @@ internal sealed class WidgetWindow : Window
 				if (!_dragging && Math.Abs(now.X - down.X) + Math.Abs(now.Y - down.Y) > 6 * _scale)
 				{
 					_dragging = Mouse.Capture(this, CaptureMode.Element);
+					_handX.Forget();
+					_handY.Forget();
+					if (MacTokens.NewNow)
+					{
+						_from = new Rectangle(_at.X - now.X + down.X, _at.Y - now.Y + down.Y, _at.Width, _at.Height);   // (it may have been on its way: it is held where it is)
+					}
 					ShowTools(false);
 					Card.Press(null);
 				}
@@ -739,6 +826,8 @@ internal sealed class WidgetWindow : Window
 				{
 					System.Drawing.Point to = Widgets.Pull(new Rectangle(_from.X + now.X - down.X, _from.Y + now.Y - down.Y, _at.Width, _at.Height));
 					Move(to.X, to.Y);
+					_handX.At(to.X);
+					_handY.At(to.Y);
 					e.Handled = true;
 				}
 			}
@@ -966,6 +1055,11 @@ internal sealed class WidgetWindow : Window
 		}
 		_tools.IsHitTestVisible = on;
 		double from = _tools.Opacity, to = on ? 1.0 : 0.0;
+		if (MacTokens.NewNow)
+		{
+			Springs.Fade(_tools, to);
+			return;
+		}
 		_tools.Opacity = to;
 		if (from != to && Motion.Enabled)
 		{

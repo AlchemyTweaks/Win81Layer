@@ -1463,7 +1463,7 @@ internal sealed partial class FilesWindow
 		{
 			_columnsAt.Jump(room.HorizontalOffset);
 		}
-		_columnsAt.Target = to;
+		_columnsAt.Go(to, MacSprings.Of27.Move);
 		Frames.Run(ColumnsGlide);
 	}
 

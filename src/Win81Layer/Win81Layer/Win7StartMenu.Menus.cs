@@ -81,7 +81,7 @@ public sealed partial class Win7StartMenu
         return W7Item(header, delegate
         {
             _childCommandRan = true;
-            LaunchAndClose(header, delegate
+            LaunchAndClose(header, blinks: false, act: delegate
             {
                 TaskbarContextMenu.QueueCommand(act);
             });
@@ -169,6 +169,7 @@ public sealed partial class Win7StartMenu
     // lit while it is open. From the keyboard its first item is highlighted.
     private void OpenPowerMenu(bool keyboard)
     {
+        MenuMotion.SetFrom(_powerMenu, _powerArrow);
         OpenChildMenu(_powerMenu, _powerArrow, PlacementMode.Custom, PlacePowerMenu, focusFirst: keyboard);
         if (PowerMenuOpen)
         {

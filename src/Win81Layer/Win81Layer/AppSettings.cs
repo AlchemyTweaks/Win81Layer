@@ -294,6 +294,9 @@ public sealed class AppSettings
 	// How large the three lights are, and the room around each where a click still counts: Small (as on a Mac), Medium, Large.
 	public string MacButtonSize { get; set; } = "Medium";
 
+	// The design of the macOS style: "New", or "Before", as it was until the end of 2026 (MacTokens). The user's own choice, not a profile's.
+	public string MacDesign { get; set; } = "New";
+
 	// What stands before a place at the side of the files in the macOS style: "Signs", as in the Finder, or "Pictures", the icons themselves.
 	public string FilesSideSigns { get; set; } = "Signs";
 

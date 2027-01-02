@@ -40,7 +40,7 @@ internal sealed class QuickItem
 
 // The search of the launcher: a round glass button that opens into a field, and the field into a list. Everything in it moves
 // on springs (Springs.cs), can be used from the first moment, and turns round wherever it is when it is closed half way.
-internal sealed class QuickSearchWindow : Window
+internal sealed partial class QuickSearchWindow : Window
 {
 	private const double Wide = 640.0, FieldTall = 58.0, StripTall = 40.0, RowTall = 46.0, Pad = 10.0, Full = FieldTall + StripTall + Rows * RowTall + Pad;
 
@@ -327,10 +327,11 @@ internal sealed class QuickSearchWindow : Window
 		_shake.Jump(0.0);
 		_slide.Jump(0.0);
 		_h.Jump(FieldTall);
-		_pane.Glass = GlassBack.Behind(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round((Head - Rise) * _k), (int)Math.Round(Wide * _k), (int)Math.Round((Full + Rise) * _k)), _pal.Page);
+		_pane.Take(new System.Drawing.Rectangle(_home.X + (int)Math.Round(Side * _k), _home.Y + (int)Math.Round((Head - Rise) * _k), (int)Math.Round(Wide * _k), (int)Math.Round((Full + Rise) * _k)), _pal.Page, _k);
 		_x.Jump(0.0);
 		_y.Jump(0.0);
 		_up.Jump(0.0);
+		Named();
 		if (!Motion.AllowScale)
 		{
 			_w.Jump(Wide);
@@ -368,7 +369,7 @@ internal sealed class QuickSearchWindow : Window
 		_stop.Cancel();
 		_busyFor = -1.0;
 		QuickSearch.Left();
-		if (!Motion.AllowScale || !Look.Premium)
+		if (!Look.Premium || !(Motion.AllowScale || Motion.Still && Motion.Enabled))
 		{
 			Gone();
 			return;
@@ -379,7 +380,30 @@ internal sealed class QuickSearchWindow : Window
 		{
 			SetForegroundWindow(_before);   // the keys go where they went before, at once
 		}
+		if (Motion.Still)
+		{
+			Move();   // (it only fades then)
+			return;
+		}
 		Aim(FieldTall, FieldTall, 0.6);
+	}
+
+	// The new design of the macOS style has names for its springs: a button that grows for this field, and one for all that goes. (In
+	// the others each has its own numbers, also after the style was changed: this window stays for the next time.)
+	private void Named()
+	{
+		MacSprings s = MacSprings.Of27;
+		(MacSpring wide, MacSpring high) = _leaving ? (s.Leave, s.Leave) : (s.GrowWide, s.GrowHigh);
+		_w.Go(_w.Target, wide);
+		_grow.Go(_grow.Target, wide);
+		_x.Go(_x.Target, wide);
+		_y.Go(_y.Target, wide);
+		_h.Go(_h.Target, high);
+		_up.Go(_up.Target, high);
+		_segX.Go(_segX.Target, s.Control);
+		_segW.Go(_segW.Target, s.Control);
+		_slide.Go(_slide.Target, s.Move);
+		_shake.Go(_shake.Target, s.Refuse);
 	}
 
 	private void Gone()
@@ -400,6 +424,7 @@ internal sealed class QuickSearchWindow : Window
 	private void Aim(double w, double h, double grow)
 	{
 		(_w.Target, _h.Target, _grow.Target) = (w, h, grow);
+		Named();
 		if (!Motion.AllowScale)
 		{
 			_w.Jump(w);
@@ -422,13 +447,14 @@ internal sealed class QuickSearchWindow : Window
 
 	private bool Step(double seconds)
 	{
-		double dt = seconds / Math.Max(0.06, Motion.Factor);
+		bool named = MacTokens.NewNow;
+		double dt = named ? seconds : seconds / Math.Max(0.06, Motion.Factor);
 		bool more = false;
-		if (_leaving)
+		if (_leaving && !named)
 		{
 			dt *= 1.5;   // going is shorter than coming
 		}
-		_seen = Math.Clamp(_seen + (_leaving ? -dt / 0.16 : dt / 0.07), 0.0, 1.0);
+		_seen = Math.Clamp(_seen + (named ? (_leaving ? -dt / MacTokens.Now.Springs.FadeOut : dt / MacTokens.Now.Springs.FadeIn) / Spring.Pace : _leaving ? -dt / 0.16 : dt / 0.07), 0.0, 1.0);
 		more |= _seen is > 0.0 and < 1.0;
 		more |= _x.Step(dt) | _y.Step(dt) | _up.Step(dt);
 		more |= _w.Step(dt) | _h.Step(dt) | _grow.Step(dt) | _glowY.Step(dt) | _segX.Step(dt) | _segW.Step(dt) | _shake.Step(dt) | _slide.Step(dt);
@@ -463,15 +489,18 @@ internal sealed class QuickSearchWindow : Window
 		int x = _home.X + (int)Math.Round(_x.Value * _k), y = _home.Y + (int)Math.Round((_y.Value + _up.Value) * _k);
 		_pane.GlassAt = new Rect(Side, Head - Rise - _up.Target, Wide, Full + Rise);   // (as it lies where the pane is going)
 		_pane.Draw(new Rect(Side + left, Head, w, h), _k, _grow.Value == 1.0);
-		bool settled = _w.Resting && w == Wide;
+		// (the new design of the macOS style unfolds over what is there already: then only what lies at the foot is cut, each thing by itself.
+		// One cut over all of it, moved in every picture, had every row and the glass under it drawn again each time.)
+		bool named = MacTokens.NewNow, settled = _w.Resting && w == Wide && (!QaWhole || _h.Resting), foot = named && settled && !_h.Resting;
+		double end = named ? (Math.Round(h * _k) - 2.0 * Math.Max(1.0, Math.Floor(_k + 0.25))) / _k : h;   // (what is in it ends before the two lines of its rim)
 		if (settled != (_inside.Clip == null))
 		{
 			_inside.Clip = settled ? null : _clip;
 		}
 		if (!settled)
 		{
-			_clip.Rect = new Rect(left, 0.0, w, h);
-			_clip.RadiusX = _clip.RadiusY = Math.Min(_pane.Radius, Math.Min(w, h) * 0.5);
+			_clip.Rect = new Rect(left, 0.0, w, end);
+			_clip.RadiusX = _clip.RadiusY = Math.Min(_pane.Radius, Math.Min(w, end) * 0.5);
 		}
 		_fieldAt.X = left;
 		_endAt.X = -left;
@@ -483,7 +512,8 @@ internal sealed class QuickSearchWindow : Window
 		_root.Opacity = _seen;
 		(_signAt.X, _signAt.Y) = (Math.Cos(_turn) * 2.4 * _look, Math.Sin(_turn) * 2.4 * _look);
 
-		double below = Math.Clamp((h - FieldTall - 24.0) / 16.0, 0.0, 1.0);
+		// (the new design of the macOS style: the results are all there at once, and the pane unfolds over them)
+		double below = named ? h > FieldTall + 0.5 ? 1.0 : 0.0 : Math.Clamp((h - FieldTall - 24.0) / 16.0, 0.0, 1.0);
 		_strip.Opacity = below;
 		_strip.Visibility = _list.Visibility = below > 0.0 ? Visibility.Visible : Visibility.Hidden;
 		_segAt.X = _segX.Value;
@@ -494,10 +524,14 @@ internal sealed class QuickSearchWindow : Window
 		for (int i = 0; i < Rows; i++)
 		{
 			// each comes as the pane reaches it
-			double p = Math.Clamp((h - FieldTall - StripTall - (i + 1) * RowTall + 14.0) / 22.0, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p);
-			_rows[i].Come((1.0 - rest) * seen, rest * 8.0);
+			double p = named ? !foot || ListTop + i * RowTall < end ? 1.0 : 0.0 : Math.Clamp((h - FieldTall - StripTall - (i + 1) * RowTall + 14.0) / 22.0, 0.0, 1.0), rest = (1.0 - p) * (1.0 - p);
+			_rows[i].Come((1.0 - rest) * seen, named ? 0.0 : rest * 8.0);
+			Cut(_rows[i], 10.0 + _slide.Value, ListTop + i * RowTall + 1.0, RowTall - 2.0, foot && p > 0.0, end);
 		}
-		_glow.Opacity = Math.Min(Math.Clamp(_since / 0.12, 0.0, 1.0), Math.Clamp((h - FieldTall - StripTall - _glowY.Value - 32.0) / 22.0, 0.0, 1.0));
+		Cut(_strip, 0.0, FieldTall, StripTall, foot, end);
+		Cut(_glow, 10.0 + _slide.Value, ListTop + _glowY.Value + 1.0, RowTall - 2.0, foot, end);
+		Cut(_none, _slide.Value, ListTop + 12.0, 24.0, foot, end);
+		_glow.Opacity = named ? 1.0 : Math.Min(Math.Clamp(_since / 0.12, 0.0, 1.0), Math.Clamp((h - FieldTall - StripTall - _glowY.Value - 32.0) / 22.0, 0.0, 1.0));
 		_thumb.Opacity = Math.Abs(_h.Value - _h.Target) < 4.0 ? 1.0 : 0.0;
 
 		if (IsVisible && (x != _atX || y != _atY))
@@ -507,6 +541,28 @@ internal sealed class QuickSearchWindow : Window
 		(_atX, _atY) = (x, y);
 	}
 
+	private const double ListTop = FieldTall + StripTall;
+
+	// Something in the pane, (x, y) in from its corner and so tall, ends where the inside of the pane does, which is h tall just now.
+	private void Cut(FrameworkElement of, double x, double y, double tall, bool on, double h)
+	{
+		double r = Math.Min(_pane.Radius, h * 0.5);
+		if (!on || y + tall <= h - r)   // (above the round corners)
+		{
+			if (of.Clip != null)
+			{
+				of.Clip = null;
+			}
+			return;
+		}
+		if (of.Clip is not RectangleGeometry { IsFrozen: false } g)
+		{
+			of.Clip = g = new RectangleGeometry();
+		}
+		g.Rect = new Rect(-x, -y, Wide, h);
+		g.RadiusX = g.RadiusY = r;
+	}
+
 	private void ShowClear(bool on)
 	{
 		if (_clear.IsHitTestVisible == on)
@@ -514,6 +570,11 @@ internal sealed class QuickSearchWindow : Window
 			return;
 		}
 		_clear.IsHitTestVisible = on;
+		if (MacTokens.NewNow)
+		{
+			Springs.Fade(_clear, on ? 1.0 : 0.0);
+			return;
+		}
 		Duration d = new Duration(TimeSpan.FromMilliseconds(Motion.Enabled ? 140.0 * Motion.Factor : 1.0));
 		ScaleTransform s = (ScaleTransform)((TransformGroup)_clear.RenderTransform).Children[0];
 		(s.CenterX, s.CenterY) = (0.0, 0.0);
@@ -830,7 +891,7 @@ internal sealed class QuickSearchWindow : Window
 		_glow.Visibility = _items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 		_none.Visibility = _items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
 		_glowY.Target = (_at - _top) * RowTall;
-		if (!Motion.AllowScale || !Unfolded)
+		if (!Motion.AllowScale || !Unfolded || MacTokens.NewNow)   // (there the mark is where it was asked to be, in the next picture)
 		{
 			_glowY.Jump(_glowY.Target);
 		}
@@ -896,7 +957,7 @@ internal sealed class QuickSearchWindow : Window
 			case Key.Enter when _box.Text.Trim() is { Length: > 0 } typed && typed != _shown && !(_moved && typed == _answered): _wait = with; break;
 			case Key.Enter when item != null: Open(item, with); break;
 			case Key.Enter:
-				_shake.Speed = Motion.AllowScale ? 460.0 : 0.0;   // no: a shake of the head
+				_shake.Speed = !Motion.AllowScale ? 0.0 : MacTokens.NewNow ? 6.0 * 2.0 * Math.PI / (MacTokens.Now.Springs.Refuse.Time * Spring.Pace) * 1.39 : 460.0;   // no: a shake of the head (there 6 to the side)
 				Move();
 				break;
 			case Key.Right when _rest.Length > 0 && with == ModifierKeys.None:
@@ -1323,6 +1384,13 @@ internal sealed class QuickSearchWindow : Window
 	internal IReadOnlyList<QuickItem> QaItems => _items;
 
 	internal FrameworkElement QaView => _root;
+
+	// One cut over all of it, to compare with.
+	internal static bool QaWhole;
+
+	internal void QaPaint() => Paint();
+
+	internal bool QaUnfolding => _w.Resting && !_h.Resting;
 
 	internal Size QaCard => new Size(_w.Value, _h.Value);
 

@@ -712,7 +712,7 @@ internal sealed class NotesEditor : TextEditor
 		{
 			_glide.Jump(_scroll!.VerticalOffset);
 		}
-		_glide.Target = Math.Clamp(_glide.Target + by, 0.0, _scroll!.ScrollableHeight);
+		_glide.Go(Math.Clamp(_glide.Target + by, 0.0, _scroll!.ScrollableHeight), MacSprings.Of27.Scroll);
 		Frames.Run(Glide);
 	}
 

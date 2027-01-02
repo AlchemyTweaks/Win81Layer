@@ -196,7 +196,10 @@ internal static class WidgetDiagnostics
 		item.Set["text"] = "stays";
 		WidgetWindow w = new WidgetWindow(item, WidgetTone.Of(StyleKind.Mac, true));
 		w.Put(new Rectangle(-9000, -9000, 340, 164));
+		bool calm = Motion.CalmOverride;
+		Motion.CalmOverride = false;   // (Dark rest moves less: here it is seen how things move in every look)
 		w.Appear(false);
+		Rest(300);
 		List<string> seen = new List<string>();
 		foreach (StyleKind style in styles)
 		{
@@ -225,6 +228,8 @@ internal static class WidgetDiagnostics
 		Rest(900);
 		check("tile-slides", (!motion || (WidgetStage.Moves == moves + 1 && during == 2)) && stage.Children.Count == 1 && !stage.ClipToBounds, $"{during} then {stage.Children.Count}");
 		w.Leave(false);
+		Rest(300);
+		Motion.CalmOverride = calm;
 		// a Mac's card is quiet, and comes back as it was
 		WidgetTone mac = WidgetTone.Of(StyleKind.Mac, true).For(WidgetKind.Find("calendar")!, "S");
 		Color full = ((SolidColorBrush)mac.Sign).Color;

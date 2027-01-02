@@ -116,6 +116,11 @@ internal sealed class CalcKey : Button
 			_lit.Jump(down ? 1.0 : 0.0);
 		}
 		_lit.Target = down ? 1.0 : 0.0;
+		bool fresh = MacTokens.NewNow;
+		if (fresh && !down && Motion.Enabled)
+		{
+			_lit.Fade(0.0, Motion.Still ? MacSprings.Of27.FadeOut : MacSprings.Of27.PressOut);
+		}
 		InvalidateVisual();
 		if (!Motion.Enabled)
 		{
@@ -130,7 +135,7 @@ internal sealed class CalcKey : Button
 			}
 			// (a Mac's key springs back a little past its size, the flat tile of Windows 8.1 and the button of Windows 7 only sink)
 			_give ??= _paint.Mac ? new Spring(1.0, 0.26, 0.50, 0.001) : new Spring(1.0, 0.16, 1.0, 0.001);
-			_give.Target = !down ? 1.0 : _paint.Mac ? 0.92 : 0.975;
+			_give.Go(!down || Motion.Still ? 1.0 : fresh ? 0.96 : _paint.Mac ? 0.92 : 0.975, down ? MacSprings.Of27.Press : MacSprings.Of27.Release);
 		}
 		Frames.Run(Moves);
 	}
@@ -160,6 +165,8 @@ internal sealed class CalcKey : Button
 		}
 		return lights || gives || _hold > 0.0;
 	}
+
+	internal void QaPressed(bool down) => Press(down);
 
 	internal (double Lit, double Size) QaPress => (_lit?.Value ?? 0.0, _scale?.ScaleX ?? 1.0);
 

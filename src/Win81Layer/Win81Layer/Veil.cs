@@ -185,6 +185,21 @@ internal static class Veil
 		{
 			return;
 		}
+		if (MacTokens.NewNow)
+		{
+			_turn?.Stop();
+			if (!Motion.Enabled || Motion.Still)
+			{
+				Frames.Stop(Dims);
+				_shown = _to;
+				Paint();
+				return;
+			}
+			_dim.Value = _shown;
+			_dim.Fade(_to, MacSprings.Of27.FadeIn);
+			Frames.Run(Dims);
+			return;
+		}
 		if (_turn == null)
 		{
 			_turn = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(12.0) };
@@ -195,6 +210,23 @@ internal static class Veil
 			_last = Stopwatch.GetTimestamp();
 			_turn.Start();
 		}
+	}
+
+	// The new design of the macOS style: in the time of every other fade, in step with the pictures of the screen.
+	private static readonly Spring _dim = new Spring(0.0, MacSprings.Of27.Move, 0.004);
+
+	private static bool Dims(double dt)
+	{
+		if (!MacTokens.NewNow)
+		{
+			_shown = _to;   // (another style meanwhile)
+			Paint();
+			return false;
+		}
+		bool more = _dim.Step(dt);
+		_shown = more ? _dim.Value : _to;
+		Paint();
+		return more;
 	}
 
 	private static void Step()
@@ -209,6 +241,11 @@ internal static class Veil
 			_shown = _to;
 			_turn!.Stop();
 		}
+		Paint();
+	}
+
+	private static void Paint()
+	{
 		foreach (nint v in Windows.Values)
 		{
 			SetLayeredWindowAttributes(v, 0u, (byte)Math.Round(_shown * 255.0), 2u);

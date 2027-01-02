@@ -336,7 +336,7 @@ internal sealed partial class CalcWindow
 			return;
 		}
 		_rise.Jump(Math.Round(_box.ActualHeight * 0.46));
-		_rise.Target = 0.0;
+		_rise.Go(0.0, MacSprings.Of27.Move);
 		_riseBy.Y = _rise.Value;
 		Frames.Run(Rises);
 	}
@@ -366,9 +366,21 @@ internal sealed partial class CalcWindow
 		{
 			return;
 		}
+		if (MacTokens.NewNow && !_come.Resting && !Motion.Still)
+		{
+			// (the last one is still coming: this one goes on from where that is, and as fast, also when it comes from the other side)
+			(_come.Value, _come.Speed) = (_come.Value * _comeWay * way, _come.Speed * _comeWay * way);
+		}
+		else
+		{
+			_come.Jump(1.0);
+		}
 		_comeWay = way;
-		_come.Jump(1.0);
-		_come.Target = 0.0;
+		_come.Go(0.0, MacSprings.Of27.Move);
+		if (Motion.Still)
+		{
+			_come.Fade(0.0, MacSprings.Of27.FadeIn);
+		}
 		foreach (UIElement e in _coming)
 		{
 			e.RenderTransform = _comeBy;
@@ -384,13 +396,17 @@ internal sealed partial class CalcWindow
 		{
 			_come.Jump(0.0);
 		}
-		_comeBy.X = Math.Round(_come.Value * 26.0 * _comeWay);
+		_comeBy.X = Motion.Still ? 0.0 : Math.Round(_come.Value * 26.0 * _comeWay);
 		foreach (UIElement e in _coming)
 		{
-			e.Opacity = 1.0 - 0.85 * _come.Value;
+			e.Opacity = 1.0 - 0.85 * Math.Abs(_come.Value);
 		}
 		return more;
 	}
+
+	internal double QaCome => Motion.Still ? 0.0 : _come.Value * 26.0 * _comeWay;
+
+	internal double QaSeen => _figure!.Opacity;
 
 	internal bool QaRests => _come.Resting && _rise.Resting && _figure is not { QaMoves: true } && !_switch.QaMoves;
 

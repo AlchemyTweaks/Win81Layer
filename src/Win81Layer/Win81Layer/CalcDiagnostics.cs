@@ -1338,6 +1338,18 @@ internal static class CalcDiagnostics
 		(double x2, _) = w.QaSwitch.QaThumb;
 		t.Check("moves: the thumb of the switch slides", x1 > x0 + 1.0 && x1 < x2 - 0.5 && w0 > 10.0, $"{x0:0} {x1:0.0} {x2:0}");
 		w.QaKey(Key.D1, alt: true);
+		t.Until(() => w.QaRests && !Frames.Moves, 3000);
+		w.QaKey(Key.Escape);
+		Type(w, "1");
+		t.Until(() => w.QaRests && !Frames.Moves, 3000);
+		SpringDiagnostics.Ways((n, good, said) => t.Check("moves: " + n, good, said), new[]
+		{
+			new SpringDiagnostics.Way("calculator: the kinds", () => w.QaKey(Key.D2, alt: true), () => w.QaKey(Key.D1, alt: true), () => w.QaSwitch.QaThumb.X),
+			new SpringDiagnostics.Way("calculator: another kind", () => w.QaKey(Key.D2, alt: true), () => w.QaKey(Key.D1, alt: true), () => w.QaCome, () => w.QaSeen) { Anew = true },
+			new SpringDiagnostics.Way("calculator: a digit more", () => w.QaFigureAt!.Show("12", false, false), () => w.QaFigureAt!.Show("1", false, false), () => w.QaFigureAt!.QaFirst),
+			new SpringDiagnostics.Way("calculator: a key", () => w.QaKeyOf("7").QaPressed(true), () => w.QaKeyOf("7").QaPressed(false), () => w.QaKeyOf("7").QaPress.Size)
+		});
+		w.QaKey(Key.Escape);
 		foreach (CalcMode m in Each)
 		{
 			w.QaMode(m, true);

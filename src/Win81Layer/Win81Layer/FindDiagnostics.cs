@@ -246,7 +246,7 @@ internal static class FindDiagnostics
 		int weak = items.ToList().FindIndex(i => i.Title == "Password Safe"), file = items.ToList().FindIndex(i => i.Path != null);
 		Check("window-weak-later", weak > file && file > 0, $"{file} before {weak}");
 		Check("window-size", small == 58.0 && w.QaCard.Height is > 440.0 and < 500.0 && w.QaCard.Width == 640.0, $"{small:0} and {w.QaCard.Height:0}");
-		// the line chosen slides on, and the rest of its name stands behind what was typed
+		// the line chosen slides on (it is there at once in the new design, as on a Mac), and the rest of its name stands behind what was typed
 		w.QaKey(System.Windows.Input.Key.Down);
 		double from = w.QaMoves.Glow;
 		w.QaStep(0.03);
@@ -254,7 +254,7 @@ internal static class FindDiagnostics
 		string rest = w.QaMoves.Ghost;
 		Save(Look2(2.0), "chosen-moving");
 		w.QaSettle();
-		Check("window-slide", from == 0.0 && way is > 2.0 and < 44.0 && w.QaMoves.Glow == 46.0 && rest == "Pad" && w.QaMoves.Tell.StartsWith("Open"), $"{from:0}, {way:0.0}, {w.QaMoves.Glow:0}, {rest}, {w.QaMoves.Tell}");
+		Check("window-slide", (MacTokens.NewNow ? from == 46.0 && way == 46.0 : from == 0.0 && way is > 2.0 and < 44.0) && w.QaMoves.Glow == 46.0 && rest == "Pad" && w.QaMoves.Tell.StartsWith("Open"), $"{from:0}, {way:0.0}, {w.QaMoves.Glow:0}, {rest}, {w.QaMoves.Tell}");
 		w.QaKey(System.Windows.Input.Key.Right);
 		Rest(60);
 		Check("window-complete", w.QaText == "WordPad", w.QaText);

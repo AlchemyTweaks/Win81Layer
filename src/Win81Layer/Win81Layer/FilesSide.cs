@@ -380,7 +380,7 @@ internal sealed class FileSide : FrameworkElement
 		base.OnMouseWheel(e);
 		e.Handled = true;
 		double most = Math.Max(0.0, _all - ActualHeight);
-		_slide.Target = Math.Clamp(_slide.Target - e.Delta / 120.0 * 3.0 * _look.SideRowH, 0.0, most);
+		_slide.Go(Math.Clamp(_slide.Target - e.Delta / 120.0 * 3.0 * _look.SideRowH, 0.0, most), MacSprings.Of27.Scroll);
 		if (Motion.Enabled)
 		{
 			Frames.Run(Step);
@@ -1031,7 +1031,7 @@ internal sealed class FileTabs : FrameworkElement
 		if (Whole && ActualWidth > 0.0)
 		{
 			// the lifted piece glides to the tab that was chosen, as in the switches of a telephone
-			_glide.Target = on;
+			_glide.Go(on, MacSprings.Of27.Control);
 			if (count != _tabs.Count || !Motion.Enabled || !IsVisible)
 			{
 				_glide.Jump(on);
@@ -1046,7 +1046,7 @@ internal sealed class FileTabs : FrameworkElement
 			_glide.Jump(on);
 		}
 		// the row grows by a tab, or closes up
-		_long.Target = _tabs.Count;
+		_long.Go(_tabs.Count, MacSprings.Of27.Move);
 		if (Whole && count > 0 && count != _tabs.Count && Motion.Enabled && IsVisible && ActualWidth > 0.0)
 		{
 			Frames.Run(Grow);
@@ -1060,6 +1060,8 @@ internal sealed class FileTabs : FrameworkElement
 	}
 
 	private readonly Spring _glide = new Spring(0.0, 0.28, 0.86, 0.002);   // counted in tabs
+
+	internal double QaMark => _glide.Value;
 
 	private bool Glide(double dt)
 	{

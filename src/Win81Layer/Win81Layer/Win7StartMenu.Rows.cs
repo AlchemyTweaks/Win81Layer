@@ -138,6 +138,10 @@ internal sealed class W7Row : Grid
                 Kind.Place31 => (40.0, 0, 0.0, 0.0, 10.0),
                 _ => (36.0, 0, 0.0, 0.0, 10.0)
             };
+            if (_mac && kind == Kind.Tile)
+            {
+                (_box, iconY) = (48, 7.0);
+            }
         }
         Height = height;
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(iconCol) });
@@ -150,6 +154,11 @@ internal sealed class W7Row : Grid
             if (Look.Premium)
             {
                 CornerRadius round = kind is Kind.Tile or Kind.Dock ? Look.CardRadius : Look.RowRadius;
+                if (_mac)
+                {
+                    // (the signs at the bottom are round like the power button beside them; what is large has the inner corner of the panel)
+                    round = kind is Kind.Dock or Kind.Place31 ? new CornerRadius(height * 0.5) : kind is Kind.Tile or Kind.Program36 ? MacTokens.Now.LargeCorner.RoundInner : round;
+                }
                 _hot.CornerRadius = round;
                 _hot.Margin = kind == Kind.Tile ? new Thickness(1.0) : default;
             }
@@ -186,7 +195,7 @@ internal sealed class W7Row : Grid
             // is inset by 1 px (30 x 30, the icon still centred at 24) and keeps a gap to it; the 22 px rows have room.
             _plate = new Border
             {
-                CornerRadius = Look.Premium ? Look.RowRadius : new CornerRadius(2.0),
+                CornerRadius = _mac && kind == Kind.Tile ? new CornerRadius(12.0) : Look.Premium ? Look.RowRadius : new CornerRadius(2.0),
                 Margin = new Thickness(kind == Kind.Program36 ? 1.0 : 0.0),
                 Visibility = Visibility.Collapsed,
                 SnapsToDevicePixels = true
@@ -264,6 +273,9 @@ internal sealed class W7Row : Grid
         ToolTipService.SetInitialShowDelay(this, 700);
     }
 
+    // Made for the new design of the macOS style.
+    private readonly bool _mac = Look.Premium && MacTokens.NewNow;
+
     // The Premium sizes: a label under a tile's icon on up to two lines, larger row text, and no text on the bottom icons.
     private void DressText(Kind kind)
     {
@@ -289,6 +301,15 @@ internal sealed class W7Row : Grid
         default:
             _text.FontSize = 13.0;
             break;
+        }
+        if (_mac)
+        {
+            MacSet t = MacTokens.Now;
+            (kind switch { Kind.Tile => t.TextNote, Kind.Header24 => t.TextBodyStrong, _ => t.TextBody }).On(_text);
+            if (kind == Kind.Tile)
+            {
+                _text.Margin = new Thickness(5.0, 57.0, 5.0, 0.0);
+            }
         }
     }
 
@@ -546,16 +567,28 @@ internal sealed class W7Row : Grid
 
     // Hover in is instant. Hover out fades the highlight from where it is to 0 over Motion Cat.Micro (CubicOut); the base
     // value is set to 0 first and the fade stops itself, so nothing is left holding a value.
-    internal void SetHot(bool on, bool animate)
+    // key: chosen with the keyboard, or as the first result: seen better than what the mouse only passes over.
+    internal void SetHot(bool on, bool animate, bool key = false)
     {
         if (_hot == null)
         {
             return;
         }
-        if (on)
+        if (on && _mac && _byKey != key)
         {
-            _hot.BeginAnimation(OpacityProperty, null);
-            _hot.Opacity = 1.0;
+            _byKey = key;
+            _hot.SetResourceReference(Border.BackgroundProperty, key ? "W7.ChosenFill" : "W7.HotFill");
+        }
+        if (on || Look.Premium && MacTokens.NewNow)
+        {
+            if (on || !animate || !Motion.Enabled)
+            {
+                Springs.Set(_hot, OpacityProperty, on ? 1.0 : 0.0);
+            }
+            else
+            {
+                Springs.Fade(_hot, 0.0, seconds: MacTokens.Now.Springs.HoverOut);
+            }
             return;
         }
         double from = _hot.Opacity;
@@ -574,10 +607,45 @@ internal sealed class W7Row : Grid
         }
     }
 
+    private bool _byKey;
+
+    // What a chosen row looks like goes and comes at once: it blinks.
+    internal void SetChosen(bool on)
+    {
+        if (_hot != null)
+        {
+            Springs.Set(_hot, OpacityProperty, on ? 1.0 : 0.0);
+            Springs.Set(_press!, OpacityProperty, 0.0);
+        }
+    }
+
     internal void SetPressed(bool on)
     {
         if (_press == null)
         {
+            return;
+        }
+        if (Look.Premium && MacTokens.NewNow)
+        {
+            // (its light at once, and it goes slowly; the whole tile gives a little)
+            MacSprings s = MacTokens.Now.Springs;
+            if (on || _press.Opacity == 0.0)
+            {
+                Springs.Set(_press, OpacityProperty, on ? 1.0 : 0.0);
+            }
+            else
+            {
+                Springs.Fade(_press, 0.0, seconds: s.PressOut);
+            }
+            if (RowKind == Kind.Tile && _iconBox != null && (on || RenderTransform is ScaleTransform))
+            {
+                if (RenderTransform is not ScaleTransform { IsFrozen: false } size)
+                {
+                    RenderTransformOrigin = new Point(0.5, 0.5);
+                    RenderTransform = size = new ScaleTransform(1.0, 1.0);
+                }
+                Springs.Size(size, on && Motion.AllowScale ? 0.98 : 1.0, on ? s.Press : s.Release);
+            }
             return;
         }
         _press.BeginAnimation(OpacityProperty, null);
@@ -748,11 +816,15 @@ public sealed partial class Win7StartMenu
         _zone = zone;
         _selByKeyboard = el != null && byKeyboard;
         _selAuto = false;
+        if (Sprung && ReferenceEquals(old, el) && el is W7Row same)
+        {
+            same.SetHot(true, animate: false, byKeyboard);
+        }
         if (!ReferenceEquals(old, el))
         {
             if (old != null)
             {
-                Highlight(old, on: false, animate);
+                Highlight(old, on: false, animate && !(Sprung && byKeyboard));   // (a key moves the mark in one picture)
             }
             if (el != null)
             {
@@ -782,7 +854,7 @@ public sealed partial class Win7StartMenu
             {
                 return;   // its item menu is open
             }
-            row.SetHot(on, animate);
+            row.SetHot(on, animate, _selByKeyboard);
         }
         else if (el is Button b)
         {
@@ -1479,6 +1551,18 @@ public sealed partial class Win7StartMenu
     {
         if (b.Template?.FindName(part, b) is not UIElement layer)
         {
+            return;
+        }
+        if (Sprung)
+        {
+            if (to > 0.0 || !cat.HasValue || MotionOff)
+            {
+                Springs.Set(layer, OpacityProperty, to);
+            }
+            else
+            {
+                Springs.Fade(layer, to, seconds: part == "PressLayer" ? MacTokens.Now.Springs.PressOut : MacTokens.Now.Springs.HoverOut);
+            }
             return;
         }
         double from = layer.Opacity;

@@ -198,16 +198,25 @@ public partial class TaskbarWindow
 			if (left <= 0L)
 			{
 				double asked = System.Diagnostics.Stopwatch.GetElapsedTime(HotCorners.EdgeStamp).TotalMilliseconds;
+				CopyUnder();
 				SetHiddenState(hide: false);
 				NoteBack(asked, fromRight);
 			}
 		}
 		bool taken = _autoHide || ScreenRoom.IsTaken(_screen.Bounds, fresh);
+		if (!taken && _under != null)
+		{
+			ForgetUnder();
+		}
 		bool used = AnyTaskbarFlyoutOpen() || _pinDragging || System.Windows.Input.Mouse.Captured != null || ActionCenter.IsOpenOn(_screen.DeviceName);
 		if (_hidden)
 		{
 			if (!taken || used)
 			{
+				if (taken)
+				{
+					CopyUnder();   // (Start or a flyout was called by a key, over a window)
+				}
 				SetHiddenState(hide: false);
 			}
 			else if (left < long.MaxValue)
@@ -319,6 +328,7 @@ public partial class TaskbarWindow
 			if (hide && _hidden && !_stopped)
 			{
 				CommitPhysicalRect(hidden: true);
+				ForgetUnder();
 			}
 		};
 		DependencyProperty across = side ? TranslateTransform.YProperty : TranslateTransform.XProperty;

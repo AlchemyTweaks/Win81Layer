@@ -26,6 +26,11 @@ public static class SmoothScroll
 		public double LastVerticalOffset = double.NaN;
 
 		public int VerticalStalledFrames;
+
+		// The new design of the macOS style: a spring, the same as in files, and where it put the page last.
+		public Spring? Vertical;
+
+		public double Put = double.NaN;
 	}
 
 	private static readonly ConditionalWeakTable<ScrollViewer, State> States = new ConditionalWeakTable<ScrollViewer, State>();
@@ -95,6 +100,7 @@ public static class SmoothScroll
 			st.VerticalTarget = current;
 			st.LastVerticalOffset = double.NaN;
 			st.VerticalStalledFrames = 0;
+			st.Put = double.NaN;
 		}
 		else
 		{
@@ -120,6 +126,30 @@ public static class SmoothScroll
 			VerticalActive.Add((sv, st));
 			EnsureRenderingHook();
 		}
+	}
+
+	// The wheel over a page that Windows would move by steps, in the new design of the macOS style. What lies in it and scrolls
+	// by itself keeps the wheel.
+	internal static void Wheel(ScrollViewer sv)
+	{
+		sv.PreviewMouseWheel += (_, e) =>
+		{
+			if (!MacTokens.NewNow || !Motion.Enabled || Motion.Still || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None || Math.Abs(e.Delta) < 60)   // (a touch pad glides by itself)
+			{
+				return;
+			}
+			System.Windows.DependencyObject? at = e.OriginalSource as System.Windows.DependencyObject;
+			while (at is not null and not ScrollViewer)
+			{
+				at = at is Visual ? VisualTreeHelper.GetParent(at) : System.Windows.LogicalTreeHelper.GetParent(at);   // (a part of a text)
+			}
+			if (ReferenceEquals(at, sv))
+			{
+				e.Handled = true;
+				int lines = System.Windows.SystemParameters.WheelScrollLines;
+				ByVertical(sv, -e.Delta / 120.0 * (lines < 0 ? sv.ViewportHeight * 0.9 : lines * 16.0));
+			}
+		};
 	}
 
 	public static void ToVertical(ScrollViewer sv, double target)
@@ -306,8 +336,27 @@ public static class SmoothScroll
 				continue;
 			}
 			double next = target + (current - target) * verticalFactor;
+			if (MacTokens.NewNow)
+			{
+				Spring s = st.Vertical ??= new Spring(current, MacSprings.Of27.Scroll, SnapEpsilon);
+				if (double.IsNaN(st.Put))
+				{
+					s.Jump(current);
+				}
+				else if (Math.Abs(current - Math.Clamp(st.Put, 0.0, sv.ScrollableHeight)) > 1.0)
+				{
+					s.Value = current;   // (somebody else moved it: it goes on from there)
+				}
+				s.To(target, MacSprings.Of27.Scroll);
+				next = st.Put = s.Step(newFrame ? dt : 0.0) ? s.Value : target;
+				if (next != target && Math.Abs(target - next) <= SnapEpsilon)
+				{
+					next = target + Math.Sign(next - target) * (SnapEpsilon + 0.01);   // (it only passes it)
+				}
+			}
 			if (Math.Abs(target - next) <= SnapEpsilon)
 			{
+				st.Put = double.NaN;
 				sv.ScrollToVerticalOffset(target);
 				st.VerticalActive = false;
 				VerticalActive.RemoveAt(i);

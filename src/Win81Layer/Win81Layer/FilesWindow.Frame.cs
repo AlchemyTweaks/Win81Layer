@@ -164,8 +164,11 @@ internal sealed partial class FilesWindow
 		m.VerticalOffset = 2.0;
 		m.Closed += delegate { (_hung, _hungFrom, _hanging) = (Environment.TickCount64, under, null); };
 		_hanging = m;
+		MenuMotion.SetFrom(m, under as FilesButton);   // (the new design: it grows out of its button)
 		m.IsOpen = true;
 	}
+
+	internal void QaBelow(ContextMenu m, UIElement under) => Below(m, under);
 
 	private Rectangle1 Space() => new Rectangle1(_look.Line);
 
@@ -552,7 +555,8 @@ internal sealed partial class FilesWindow
 		(double sideTo, double detailsTo) = (side ? _sideWidth + (Kind == StyleKind.Mac ? PaneEdge : 0.0) : 0.0, details ? _detailsRow != null ? 64.0 : _detailsWidth : 0.0);
 		if (gently && Motion.Enabled && IsLoaded)
 		{
-			(_sideNow.Target, _detailsNow.Target) = (sideTo, detailsTo);
+			_sideNow.Go(sideTo, MacSprings.Of27.Move);
+			_detailsNow.Go(detailsTo, MacSprings.Of27.Move);
 			Frames.Run(SidesMove);
 		}
 		else if (_sideNow.Target != sideTo || _detailsNow.Target != detailsTo || _sideNow.Resting && _detailsNow.Resting)   // (a window that only changes its size does not stop the movement)
@@ -594,6 +598,8 @@ internal sealed partial class FilesWindow
 		_firstToGo.Add(e);
 		return e;
 	}
+
+	internal (Action Switch, Func<double> Wide, Func<double> Mark) QaFrame => (SideSwitch, () => _sideNow.Value, () => _strip.QaMark);
 
 	private void SideSwitch()
 	{

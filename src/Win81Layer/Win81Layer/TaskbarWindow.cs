@@ -1162,6 +1162,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		ApplyBarSurface();
 		ApplyTaskbarInk();
 		ApplyDaylight();
+		ApplyTitles();
 		ShowOwnSign();
 		ApplyClockCalendarTheme();
 		ApplySoundFlyoutTheme();
@@ -2613,6 +2614,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				return;
 			}
 			UpdateClockText();
+			SeePlain();
 			ArmMinuteClock();
 		};
 		ArmMinuteClock();
@@ -2883,6 +2885,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				}
 			}
 			catch { }
+		}
+		if (msg == WM_SETTINGCHANGE)
+		{
+			GlassBack.LookAgain();
+			SeePlain();
 		}
 		if (msg == WM_SETTINGCHANGE && _isPrimary)
 		{
@@ -7667,7 +7674,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			return;
 		}
 		list.BeginAnimation(UIElement.OpacityProperty, null);
-		list.Opacity = 1.0;
+		if (MacTokens.NewNow && animate && show)
+		{
+			list.Visibility = want;
+			Springs.Fade(list, 1.0, from: 0.0);
+			return;
+		}
+		Springs.Set(list, UIElement.OpacityProperty, 1.0);
 		list.Visibility = want;
 		if (show && animate && Motion.Enabled)
 		{
@@ -7678,6 +7691,18 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// The chevron turns 180 degrees over 167 ms (MoveMicro, DECELERATE); with motion off it is set at once.
 	private static void TurnChevron(RotateTransform turn, double angle, bool animate)
 	{
+		if (MacTokens.NewNow)
+		{
+			if (animate)
+			{
+				Springs.To(turn, RotateTransform.AngleProperty, angle, MacTokens.Now.Springs.Move, 0.2);
+			}
+			else
+			{
+				Springs.Set(turn, RotateTransform.AngleProperty, angle);
+			}
+			return;
+		}
 		if (Math.Abs(turn.Angle - angle) < 0.01 && !turn.HasAnimatedProperties)
 		{
 			return;
@@ -8245,8 +8270,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		// labels whole in every tier (Auto label row); the tile icons take the rest (26 / 24 / 20 DIP)
 		NetworkFooterRow.Height = new GridLength(veryCompact ? 96.0 : (compact ? 100.0 : 106.0));
 		NetworkBodyScroll.Padding = veryCompact ? new Thickness(9.0, 4.0, 6.0, 4.0) : (compact ? new Thickness(11.0, 5.0, 8.0, 4.0) : new Thickness(13.0, 7.0, 9.0, 6.0));
-		NetTitle.FontSize = veryCompact ? 22.0 : (compact ? 24.0 : 26.0);
-		NetConnectionStatus.FontSize = veryCompact ? 13.0 : (compact ? 14.0 : 15.0);
+		if (_lettersBefore == null)   // (the new design has one size for every panel)
+		{
+			NetTitle.FontSize = veryCompact ? 22.0 : (compact ? 24.0 : 26.0);
+			NetConnectionStatus.FontSize = veryCompact ? 13.0 : (compact ? 14.0 : 15.0);
+		}
 	}
 
 	private CustomPopupPlacement[] PlaceNetworkPopup(System.Windows.Size popupSize, System.Windows.Size targetSize, System.Windows.Point offset)
@@ -8717,6 +8745,20 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	private void AnimateMonthChange(int direction)
 	{
 		int token = ++_monthAnimationToken;
+		if (MacTokens.NewNow)
+		{
+			// (one click after another: the next month takes over where the last one was on its way)
+			MacSpring how = MacTokens.Now.Springs.Move;
+			double side = direction > 0 ? 8.0 : -8.0;
+			Springs.Fade(MonthGrid, 1.0, from: 0.0);
+			Springs.Fade(MonthLabel, 1.0, from: 0.0);
+			if (Motion.AllowScale)
+			{
+				Springs.To(MonthGridSlide, TranslateTransform.XProperty, 0.0, how, 0.05, from: side);
+				Springs.To(MonthLabelSlide, TranslateTransform.XProperty, 0.0, how, 0.05, from: side * 0.6);
+			}
+			return;
+		}
 		SettleMonthMotion();
 		if (!Motion.Enabled || token != _monthAnimationToken)
 		{
@@ -8737,6 +8779,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 	// The month at rest (no fade or slide running).
 	private void SettleMonthMotion()
 	{
+		Springs.Set(MonthGrid, UIElement.OpacityProperty, 1.0);
+		Springs.Set(MonthLabel, UIElement.OpacityProperty, 1.0);
+		Springs.Set(MonthGridSlide, TranslateTransform.XProperty, 0.0);
+		Springs.Set(MonthLabelSlide, TranslateTransform.XProperty, 0.0);
 		MonthGrid.BeginAnimation(UIElement.OpacityProperty, null);
 		MonthLabel.BeginAnimation(UIElement.OpacityProperty, null);
 		MonthGridSlide.BeginAnimation(TranslateTransform.XProperty, null);
@@ -10055,7 +10101,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		Rect footerRect = QaRectIn(ClockFooterBar, root);
 		Rect gearRect = QaRectIn(ClockSettingsGear, root);
 		Rect labelRect = QaRectIn(ClockSettingsLabel, root);
-		bool baselinesShared = ClockBig.LineHeight == 40.0 && ClockSeconds.LineHeight == 40.0
+		(double timeSize, double timeLine) = _lettersBefore == null ? (32.0, 40.0) : (MacTokens.Now.TextLarge.Size, MacTokens.Now.TextLarge.Line);
+		bool baselinesShared = ClockBig.LineHeight == timeLine && ClockSeconds.LineHeight == timeLine
 			&& ClockBig.LineStackingStrategy == LineStackingStrategy.BlockLineHeight && ClockSeconds.LineStackingStrategy == LineStackingStrategy.BlockLineHeight
 			&& ClockBig.FontFamily.Source == ClockSeconds.FontFamily.Source && !bigRect.IsEmpty && !secondsRect.IsEmpty
 			&& Math.Abs(bigRect.Top - secondsRect.Top) < 0.5 && Math.Abs(bigRect.Height - secondsRect.Height) < 0.5;
@@ -10121,7 +10168,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			ClockText = ClockBig.Text + ":" + ClockSeconds.Text,
 			TimeBaselinesShared = baselinesShared,
 			TypographyTwelve = QaTextIsTwelve(clockContent, ClockBig, ClockSeconds) && _calendarDayButtons.All(b => Math.Abs(b.FontSize - 12.0) < 0.01)
-				&& ClockBig.FontSize == 32.0 && ClockSeconds.FontSize == 15.0,
+				&& ClockBig.FontSize == timeSize && ClockSeconds.FontSize == 15.0,
 			HeaderLeftDiu = bigRect.IsEmpty ? 0.0 : bigRect.Left,
 			HeaderRightDiu = headerRect.IsEmpty ? 0.0 : headerRect.Right,
 			NavLeftDiu = monthRect.IsEmpty ? 0.0 : monthRect.Left,
@@ -10213,6 +10260,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		el.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
 		el.Arrange(new Rect(el.DesiredSize));
 		el.UpdateLayout();
+		if (QaShot.Taken(el, el.DesiredSize.Width, el.DesiredSize.Height))
+		{
+			return;
+		}
 		PresentationSource src = PresentationSource.FromVisual(this);
 		double? num;
 		if (src == null)
@@ -10933,6 +10984,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			st = (ScaleTransform)(el.RenderTransform = new ScaleTransform(1.0, 1.0));
 			el.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
 		}
+		if (MacTokens.NewNow)
+		{
+			Springs.Size(st, 1.0, MacTokens.Now.Springs.Release, from: 0.96);   // (it was pressed: it comes back)
+			return;
+		}
 		// launch pulse: 1 -> 0.90 over PressDown, then back over 250 ms DECELERATE (no overshoot); none in calm motion or Off
 		if (!Motion.AllowPress)
 		{
@@ -11452,11 +11508,38 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		});
 		popup.Opened += OnBarPopupOpened;
 		popup.IsOpen = true;
+		if (MacTokens.NewNow && Bloom.On && popup.Child is FrameworkElement panel)
+		{
+			Bloom.Open(panel, Bloom.Middle(panel, anchor));   // (a panel as the others: out of the sign that was clicked)
+			return;
+		}
 		MenuMotion.PlayPopupEntrance(popup.Child, popup.Placement);
 	}
 
 	private Border BuildGroupFlyout(GroupTile group, Action? onClose)
 	{
+		void Open(PinnedTile member)
+		{
+			onClose?.Invoke();
+			ActivateOrLaunch(member);
+		}
+		void Menu(PinnedTile member)
+		{
+			// The app's own menu, with "Remove from group" in it: a bare right-click never changes the group.
+			onClose?.Invoke();
+			System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
+			{
+				Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]
+			};
+			TaskbarContextMenu.ApplyTheme(menu);
+			AppendPinnedTileItems(menu, member, inGroupFlyout: true);
+			menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+			OpenTrackedMenu(menu);
+		}
+		if (MacTokens.Now.New)
+		{
+			return NewGroupPanel(group, Open, Menu);
+		}
 		StackPanel panel = new StackPanel
 		{
 			MinWidth = 170.0
@@ -11499,24 +11582,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				Style = (Style)base.Resources["DeviceRow"]
 			};
 			PinnedTile member = m;
-			btn.Click += delegate
-			{
-				onClose?.Invoke();
-				ActivateOrLaunch(member);
-			};
+			btn.Click += delegate { Open(member); };
 			btn.MouseRightButtonUp += delegate(object _, MouseButtonEventArgs ev)
 			{
-				// The app's own menu, with "Remove from group" in it: a bare right-click never changes the group.
 				ev.Handled = true;
-				onClose?.Invoke();
-				System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
-				{
-					Style = (Style)System.Windows.Application.Current.Resources["Win81ContextMenu"]
-				};
-				TaskbarContextMenu.ApplyTheme(menu);
-				AppendPinnedTileItems(menu, member, inGroupFlyout: true);
-				menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-				OpenTrackedMenu(menu);
+				Menu(member);
 			};
 			panel.Children.Add(btn);
 		}
@@ -11644,9 +11714,13 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			if (_pinDragEl != null)
 			{
 				System.Windows.Controls.Panel.SetZIndex(_pinDragEl, 100);
-				_pinDragEl.Opacity = 0.85;
+				_pinDragEl.Opacity = MacTokens.NewNow ? 1.0 : 0.85;
 				_pinDragEl.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
 				AnimatedBar.DragExempt = _pinDragEl;
+				if (MacTokens.NewNow)
+				{
+					LiftPin(pos.X);
+				}
 			}
 		}
 		// Compositor-only from here: mutate NO collection until drop. `from` is the fixed start slot, `over` the live
@@ -11700,6 +11774,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				tt = new TranslateTransform();
 				_pinDragEl.RenderTransform = tt;
 			}
+			if (MacTokens.NewNow)
+			{
+				_pinHand.At(pos.X);
+				_pinHeldAt = pos.X - naturalLeft - _pinDragGrabOffset;
+				Springs.Set(tt, TranslateTransform.XProperty, _pinHeldAt + _pinBehind.Value);
+				e.Handled = true;
+				return;
+			}
 			tt.BeginAnimation(TranslateTransform.XProperty, null);
 			tt.X = pos.X - naturalLeft - _pinDragGrabOffset;
 		}
@@ -11744,6 +11826,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			tt = new TranslateTransform();
 			fe.RenderTransform = tt;
 		}
+		if (MacTokens.NewNow)
+		{
+			Springs.To(tt, TranslateTransform.XProperty, targetX, MacTokens.Now.Springs.Move, 0.1);
+			return;
+		}
 		if (Math.Abs(tt.X - targetX) < 0.5)
 		{
 			return;
@@ -11762,6 +11849,19 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			if (PinnedHost.ItemContainerGenerator.ContainerFromIndex(idx) is FrameworkElement el)
 			{
 				_groupHiliteEl = el;
+				if (MacTokens.NewNow)
+				{
+					// (the button in it: the place itself may still be on its way)
+					if (ScaleInside(el) is ScaleTransform inside)
+					{
+						Springs.Size(inside, Motion.AllowScale ? 1.25 : 1.0, MacTokens.Now.Springs.Control);
+					}
+					if (!Motion.AllowScale)
+					{
+						el.Opacity = 0.6;   // (with reduced motion it only gets paler)
+					}
+					return;
+				}
 				el.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
 				// Grow-in on a compositor ScaleTransform (was an instant 1.25x pop that jarred beside the gliding neighbours).
 				ScaleTransform st = new ScaleTransform(1.0, 1.0);
@@ -11777,7 +11877,15 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		if (_groupHiliteEl != null)
 		{
 			FrameworkElement el = _groupHiliteEl;
-			if (el.RenderTransform is ScaleTransform st)
+			if (MacTokens.NewNow)
+			{
+				el.Opacity = 1.0;
+				if (ScaleInside(el) is ScaleTransform inside)
+				{
+					Springs.Size(inside, 1.0, MacTokens.Now.Springs.Control);
+				}
+			}
+			else if (el.RenderTransform is ScaleTransform st)
 			{
 				// Ease back to 1.0, then drop the transform once settled (mirror of the grow-in).
 				DoubleAnimation back = Motion.To(1.0, Motion.Cat.Hover);
@@ -11818,6 +11926,10 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				// is what used to snap it back to its slot. It eases home via the animations kicked off below.
 				el.Opacity = 1.0;
 			}
+			if (MacTokens.NewNow && el != null)
+			{
+				DropPin(el, comesHome: groupIdx >= 0 || from < 0 || to < 0 || to == from);
+			}
 			ClearGroupHilite();
 			bool rebuilt = false;
 			bool clickInstead = false;
@@ -11826,7 +11938,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				// Grouping gesture. On a real merge GroupOnDrop fires PinsChanged -> RebuildPins regenerates every
 				// container (which clears our transforms). On a no-op fallback it returns false and we settle the tile.
 				rebuilt = GroupOnDrop(dt, groupIdx);
-				if (!rebuilt && el?.RenderTransform is TranslateTransform ttg)
+				if (!rebuilt && !MacTokens.NewNow && el?.RenderTransform is TranslateTransform ttg)
 				{
 					ttg.BeginAnimation(TranslateTransform.XProperty, Motion.GlideTo(ttg.X, 0.0));
 				}
@@ -11846,7 +11958,7 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 				// Dropped back where it started: no reorder, so nothing to save. Ease the lifted tile home from wherever
 				// the cursor left it; when the release is still on the pressed button the press was a click after all
 				// (the drag ate the Button's Click), so it acts as one.
-				if (el?.RenderTransform is TranslateTransform tt)
+				if (!MacTokens.NewNow && el?.RenderTransform is TranslateTransform tt)
 				{
 					tt.BeginAnimation(TranslateTransform.XProperty, Motion.GlideTo(tt.X, 0.0));
 				}
@@ -11877,6 +11989,80 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		_pinDragGapIndex = -1;
 	}
 
+	// ----- a pin in the hand, in the new design of the macOS style
+
+	private readonly Hand _pinHand = new Hand();
+
+	private double _pinHeldAt;
+
+	private readonly Spring _pinBehind = new Spring(0.0, 0.15, 1.0, 0.1);   // how far it still is from the hand that took it
+
+	private Func<double, bool>? _pinCatches;
+
+	private static ScaleTransform? ScaleInside(FrameworkElement place)
+	{
+		if (VisualTreeHelper.GetChildrenCount(place) == 0 || VisualTreeHelper.GetChild(place, 0) is not FrameworkElement button)
+		{
+			return null;
+		}
+		if (button.RenderTransform is not ScaleTransform { IsFrozen: false } s)
+		{
+			button.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
+			button.RenderTransform = s = new ScaleTransform(1.0, 1.0);
+		}
+		return s;
+	}
+
+	// It comes a little nearer, and it catches up with the hand, which had to go a way before this was a drag at all.
+	private void LiftPin(double hand)
+	{
+		MacSprings s = MacTokens.Now.Springs;
+		_pinHand.Forget();
+		if (_pinDragEl is not { } el)
+		{
+			return;
+		}
+		if (Motion.AllowScale && ScaleInside(el) is ScaleTransform size)
+		{
+			Springs.Size(size, 1.06, s.Press);
+		}
+		double at = el.RenderTransform is TranslateTransform now ? now.X : 0.0;
+		_pinBehind.Jump(at - (hand - _pinDragFromVisible * PinSlot - _pinDragGrabOffset));
+		_pinBehind.To(0.0, s.Press);
+		if (!Motion.AllowScale)
+		{
+			_pinBehind.Jump(0.0);
+			return;
+		}
+		Frames.Run(_pinCatches ??= dt =>
+		{
+			bool more = _pinDragging && _pinBehind.Step(dt);
+			if (_pinDragging && _pinDragEl?.RenderTransform is TranslateTransform t)
+			{
+				t.X = _pinHeldAt + _pinBehind.Value;
+			}
+			return more;
+		});
+	}
+
+	// Let go: it goes to its place with the speed the hand had.
+	private void DropPin(FrameworkElement el, bool comesHome)
+	{
+		MacSprings s = MacTokens.Now.Springs;
+		double speed = Motion.AllowScale ? _pinHand.Speed : 0.0;
+		_pinBehind.Jump(0.0);
+		if (ScaleInside(el) is ScaleTransform size)
+		{
+			Springs.Size(size, 1.0, s.Settle);
+		}
+		if (comesHome && el.RenderTransform is TranslateTransform t)
+		{
+			Springs.To(t, TranslateTransform.XProperty, 0.0, s.Settle, 0.1, speed: speed);
+			return;
+		}
+		AnimatedBar.Thrown = (el, speed);
+	}
+
 	// Drop the just-dragged tile back to ZIndex 0 AFTER its settle animation lands (so it stays visually on top until
 	// it reaches its slot). Token-guarded so a rapid re-grab of the same tile can't be yanked down mid-drag.
 	private void ScheduleDragLiftReset(FrameworkElement el)
@@ -11888,11 +12074,15 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		int token = ++_pinDragSettleToken;
 		System.Windows.Threading.DispatcherTimer timer = new System.Windows.Threading.DispatcherTimer
 		{
-			Interval = Motion.Time(Motion.Cat.Reposition) + TimeSpan.FromMilliseconds(40.0)
+			Interval = MacTokens.NewNow ? TimeSpan.FromMilliseconds(450.0) : Motion.Time(Motion.Cat.Reposition) + TimeSpan.FromMilliseconds(40.0)
 		};
 		timer.Tick += delegate
 		{
 			timer.Stop();
+			if (ReferenceEquals(AnimatedBar.Thrown?.El, el) && !_pinDragging)
+			{
+				AnimatedBar.Thrown = null;   // (it had no way to go, or the bar was built anew)
+			}
 			if (token != _pinDragSettleToken || _pinDragging)
 			{
 				return;
@@ -12201,6 +12391,11 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			{
 				st = (ScaleTransform)(el.RenderTransform = new ScaleTransform(1.0, 1.0));
 				el.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
+			}
+			if (MacTokens.NewNow)
+			{
+				Springs.Size(st, 1.0, MacTokens.Now.Springs.Release, from: 0.96);
+				return;
 			}
 			// press pulse: 1 -> 0.92 over PressDown, back over PressUp (no overshoot); none in calm motion or Off
 			if (!Motion.AllowPress)

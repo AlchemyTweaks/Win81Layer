@@ -24,7 +24,8 @@ internal static class Genie
 
 	internal static How? QaHow;
 
-	internal static How Effect => QaHow ?? Of(SettingsStore.Peek());
+	// (reduced motion in the new design of the macOS style: Windows alone, and with its own switch off it does not move a window)
+	internal static How Effect => QaHow ?? (Motion.Still ? How.Windows : Of(SettingsStore.Peek()));
 
 	internal static How Of(AppSettings s) => (s.MinimizeEffect ?? (TaskbarWindow.WantsMenuBar(s) ? "genie" : "scale")) switch
 	{

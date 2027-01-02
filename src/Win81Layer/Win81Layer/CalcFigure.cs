@@ -21,6 +21,8 @@ internal sealed class CalcFigure : FrameworkElement
 		internal double At, From;
 
 		internal int New;   // 0: it was there, 1: written behind the others, 2: another one in its place
+
+		internal double Speed;   // (the new design) it had when it got this place to go to, in dots a second
 	}
 
 	private readonly CalcPaint _paint;
@@ -37,7 +39,7 @@ internal sealed class CalcFigure : FrameworkElement
 
 	private OneLine? _line;   // words
 
-	private Spring? _move, _grow, _shake, _clear;
+	private Spring? _move, _grow, _shake, _clear, _carry;   // _carry: what becomes of a speed of 1 (see the same in FileList)
 
 	internal CalcFigure(CalcPaint paint)
 	{
@@ -57,6 +59,8 @@ internal sealed class CalcFigure : FrameworkElement
 
 	internal bool QaMoves => _move is { Resting: false } || _grow is { Resting: false } || _shake is { Resting: false } || _clear is { Resting: false };
 
+	internal double QaFirst => _marks.Length == 0 ? 0.0 : (_marks[0].From + (_marks[0].At - _marks[0].From) * (_move?.Value ?? 1.0) + _marks[0].Speed * (_carry?.Value ?? 0.0)) * (_grow?.Value ?? 1.0);
+
 	internal double QaShake => _shake?.Value ?? 0.0;
 
 	internal double QaGrow => _grow?.Value ?? 1.0;
@@ -75,7 +79,7 @@ internal sealed class CalcFigure : FrameworkElement
 		bool finished = done && !_done && !words, same = text == _text && words == _words;
 		double was = _size;
 		Mark[] before = _marks;
-		double at = _move?.Value ?? 1.0, grown = _grow?.Value ?? 1.0;
+		double at = _move?.Value ?? 1.0, goes = _move?.Speed ?? 0.0, carried = _carry?.Value ?? 0.0, slows = _carry?.Speed ?? 0.0, grown = _grow?.Value ?? 1.0;
 		bool alive = Motion.Enabled && IsVisible && _laidW > 0.0;
 		(_text, _words, _done) = (text, words, done);
 		AutomationProperties.SetName(this, text);
@@ -89,16 +93,26 @@ internal sealed class CalcFigure : FrameworkElement
 			double k = was > 0.0 && _size > 0.0 ? was / _size : 1.0;
 			if (!same)
 			{
-				Pair(before, _marks, at, k);
+				Pair(before, _marks, at, k, goes, carried, slows);
 				_move ??= new Spring(1.0, 0.19, 1.0, 0.004);
 				_move.Jump(0.0);
-				_move.Target = 1.0;
+				_move.Go(1.0, MacSprings.Of27.Move);
+				if (MacTokens.NewNow)
+				{
+					_carry ??= new Spring(0.0, 0.30, 1.0, 0.0002);
+					_carry.Jump(0.0);
+					if (Array.Exists(_marks, m => m.Speed != 0.0))
+					{
+						_carry.To(0.0, MacSprings.Of27.Move);
+						_carry.Speed = 1.0;
+					}
+				}
 			}
 			if (Math.Abs(k * grown - 1.0) > 0.004)
 			{
 				_grow ??= new Spring(1.0, 0.30, finished ? 0.66 : 0.9, 0.0015);
 				_grow.Value = k * grown;
-				_grow.Target = 1.0;
+				_grow.Go(1.0, MacSprings.Of27.Control);
 			}
 			_clear ??= new Spring(1.0, 0.24, 1.0, 0.01);
 			_clear.Target = done ? 1.0 : Typing;
@@ -125,8 +139,8 @@ internal sealed class CalcFigure : FrameworkElement
 			return;
 		}
 		_shake ??= new Spring(0.0, 0.115, 0.17, 0.25);
-		_shake.Target = 0.0;
-		_shake.Speed = 430.0;
+		_shake.Go(0.0, MacSprings.Of27.Refuse);
+		_shake.Speed = MacTokens.NewNow ? 6.0 * 2.0 * Math.PI / (MacSprings.Of27.Refuse.Time * Spring.Pace) * 1.39 : 430.0;   // (6 dots to the side, as in the search)
 		Frames.Run(Moves);
 	}
 
@@ -135,13 +149,14 @@ internal sealed class CalcFigure : FrameworkElement
 		_move?.Jump(1.0);
 		_grow?.Jump(1.0);
 		_shake?.Jump(0.0);
+		_carry?.Jump(0.0);
 		_clear?.Jump(_done ? 1.0 : Typing);
 	}
 
 	private bool Moves(double dt)
 	{
 		bool more = false;
-		foreach (Spring? s in new[] { _move, _grow, _shake, _clear })
+		foreach (Spring? s in new[] { _move, _grow, _shake, _clear, _carry })
 		{
 			more |= s?.Step(dt) ?? false;
 		}
@@ -158,13 +173,14 @@ internal sealed class CalcFigure : FrameworkElement
 
 	// Which signs of the new number are old ones: from the front as far as the digits are the same, then from the end. The signs between
 	// the thousands come and go with them.
-	private static void Pair(Mark[] old, Mark[] now, double t, double k)
+	private static void Pair(Mark[] old, Mark[] now, double t, double k, double goes, double carried, double slows)
 	{
 		for (int n = 0; n < now.Length; n++)
 		{
 			(now[n].New, now[n].From) = (2, now[n].At);
 		}
-		double Was(in Mark m) => (m.From + (m.At - m.From) * t) * k;
+		double Was(in Mark m) => (m.From + (m.At - m.From) * t + m.Speed * carried) * k;
+		double Went(in Mark m) => MacTokens.NewNow ? ((m.At - m.From) * goes + m.Speed * slows) * k : 0.0;
 		int i = 0, j = 0;
 		while (true)
 		{
@@ -180,7 +196,7 @@ internal sealed class CalcFigure : FrameworkElement
 			{
 				break;
 			}
-			(now[j].New, now[j].From) = (0, Was(old[i]));
+			(now[j].New, now[j].From, now[j].Speed) = (0, Was(old[i]), Went(old[i]));
 			i++;
 			j++;
 		}
@@ -192,7 +208,7 @@ internal sealed class CalcFigure : FrameworkElement
 			{
 				break;
 			}
-			(now[b].New, now[b].From) = (0, Was(old[a]));
+			(now[b].New, now[b].From, now[b].Speed) = (0, Was(old[a]), Went(old[a]));
 			a--;
 			b--;
 		}
@@ -293,7 +309,7 @@ internal sealed class CalcFigure : FrameworkElement
 		}
 		else
 		{
-			double foot = h - Math.Max(RoomUnder, Math.Round(h * 0.16)), t = _move?.Value ?? 1.0, grow = _grow?.Value ?? 1.0, clear = _clear?.Value ?? (_done ? 1.0 : Typing), y = Math.Round((foot - _paint.NumberFoot * _size) * dpi) / dpi, cell = 0.0;
+			double foot = h - Math.Max(RoomUnder, Math.Round(h * 0.16)), t = _move?.Value ?? 1.0, grow = _grow?.Value ?? 1.0, clear = _clear?.Value ?? (_done ? 1.0 : Typing), carried = _carry?.Value ?? 0.0, y = Math.Round((foot - _paint.NumberFoot * _size) * dpi) / dpi, cell = 0.0;
 			if (grow != 1.0)
 			{
 				dc.PushTransform(new ScaleTransform(grow, grow, w, foot));
@@ -307,14 +323,14 @@ internal sealed class CalcFigure : FrameworkElement
 			foreach (Mark m in _marks)
 			{
 				OneLine g = Glyph(m.Sign, _size, dpi);
-				double x = w - (m.From + (m.At - m.From) * t) + (char.IsAsciiDigit(m.Sign) ? (cell - g.Width) / 2.0 : 0.0), up = 0.0, seen = 1.0;
+				double x = w - (m.From + (m.At - m.From) * t + m.Speed * carried) + (char.IsAsciiDigit(m.Sign) ? (cell - g.Width) / 2.0 : 0.0), up = 0.0, seen = 1.0;
 				if (m.New != 0 && t < 1.0)
 				{
 					seen = Math.Clamp(t, 0.0, 1.0);
 					(x, up) = m.New == 1 ? (x + (1.0 - t) * _size * 0.22, 0.0) : (x, (1.0 - t) * _size * 0.15);
 					dc.PushOpacity(seen);
 				}
-				g.Draw(dc, t < 1.0 || grow != 1.0 ? x : Math.Round(x * dpi) / dpi, y + up);
+				g.Draw(dc, t < 1.0 || grow != 1.0 || carried != 0.0 ? x : Math.Round(x * dpi) / dpi, y + up);
 				if (m.New != 0 && t < 1.0)
 				{
 					dc.Pop();

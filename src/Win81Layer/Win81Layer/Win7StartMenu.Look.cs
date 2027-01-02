@@ -101,6 +101,8 @@ public sealed partial class Win7StartMenu
 
     private TextBlock? _heading;
 
+    private Grid? _page;
+
     private TextBlock? _cmdGlyph;
 
     private static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -148,7 +150,11 @@ public sealed partial class Win7StartMenu
     }
 
     // QA (--looktest): the glass again for the picture that follows.
-    internal void QaTakeGlass() => ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(0, 0, (int)_layout.Gw, (int)_layout.Gh));
+    internal void QaTakeGlass()
+    {
+        RimBorder.QaNoneOpen();
+        ((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle(0, 0, (int)_layout.Gw, (int)_layout.Gh));
+    }
 
     private UIElement BuildPremiumRoot()
     {
@@ -169,8 +175,9 @@ public sealed partial class Win7StartMenu
         };
         _glassOuter = new RimBorder
         {
-            CornerRadius = Look.PanelRadius,
-            BorderThickness = new Thickness(1.0)
+            CornerRadius = Sprung ? MacTokens.Now.LargeCorner.Round : Look.PanelRadius,
+            BorderThickness = new Thickness(1.0),
+            Panel = Sprung   // (it grows by its outline, with glass or without)
         };
         _glassOuter.SetResourceReference(Border.BackgroundProperty, "W7.PaneBg");
         _glassOuter.SetResourceReference(Border.BorderBrushProperty, "W7.PaneBorder");
@@ -183,8 +190,11 @@ public sealed partial class Win7StartMenu
         column.Children.Add(_searchBox);
         column.Children.Add(BuildHeading());
         column.Children.Add(BuildLists());
-        _glass.Children.Add(column);
-        _glass.Children.Add(BuildFooter());
+        // (all that is written on the body: it goes along with it as one, while the panel comes and goes)
+        _page = new Grid();
+        _page.Children.Add(column);
+        _page.Children.Add(BuildFooter());
+        _glass.Children.Add(_page);
         root.Children.Add(_glass);
 
         ApplyPremiumLayout(PremiumLayout(0, 0, 1036.0));
@@ -209,6 +219,13 @@ public sealed partial class Win7StartMenu
         _searchClear.Width = 28.0;
         _searchClear.Height = 28.0;
         _searchClear.Margin = new Thickness(0.0, 0.0, 5.0, 0.0);
+        if (Sprung)
+        {
+            MacSet t = MacTokens.Now;
+            _searchBox.CornerRadius = t.LargeCorner.RoundInner;
+            (_search.FontFamily, _search.FontSize) = (t.TextSubtitle.Family, t.TextSubtitle.Size);
+            (_searchCue.FontFamily, _searchCue.FontSize) = (t.TextSubtitle.Family, t.TextSubtitle.Size);
+        }
     }
 
     // The name of the view on the left; All apps, Back or See more results on the right (the shared command row).
@@ -225,6 +242,10 @@ public sealed partial class Win7StartMenu
             IsHitTestVisible = false
         };
         _heading.SetResourceReference(TextBlock.ForegroundProperty, "W7.Ink");
+        if (Sprung)
+        {
+            MacTokens.Now.TextBodyStrong.On(_heading);
+        }
         g.Children.Add(_heading);
         _cmdRow = new W7Row(W7Row.Kind.Command30, onGlass: false)
         {
@@ -359,6 +380,7 @@ public sealed partial class Win7StartMenu
         _powerArrow.Width = 40.0;
         _powerArrow.Height = 40.0;
         _powerArrow.VerticalAlignment = VerticalAlignment.Center;
+        _powerArrow.BorderThickness = new Thickness(Sprung ? 1.0 : 0.0);   // (its line is seen in high contrast only)
         _powerArrow.Tag = "w7:power";
         _powerArrow.ToolTip = W7ToolTip("Power");
         AutomationProperties.SetName(_powerArrow, "Power");
@@ -455,6 +477,101 @@ public sealed partial class Win7StartMenu
     }
 
     private string _placedEdge = "Bottom";
+
+    // ---- The new design of the macOS style: out of its sign on the bar and back into it, on the springs all panels have ----------
+
+    private static bool Sprung => Look.Premium && MacTokens.NewNow;
+
+    // Its sizes and corners are those of the design it was made for: after a change of the design or of the style it is made again.
+    private readonly bool _madeSprung = Sprung;
+
+    internal bool OfThisDesign => _madeSprung == Sprung;
+
+    private Point? _sign;   // the middle of the sign, as this window sees it
+
+    private void SpringOpen()
+    {
+        if (_root.ActualWidth <= 0.0)
+        {
+            _root.Measure(new Size(_layout.W, _layout.H));
+            _root.Arrange(new Rect(0.0, 0.0, _layout.W, _layout.H));
+        }
+        double w = _root.ActualWidth, h = _root.ActualHeight;
+        Point from = _sign ?? _placedEdge switch { "Top" => new Point(w * 0.5, 0.0), "Left" => new Point(0.0, h * 0.5), "Right" => new Point(w, h * 0.5), _ => new Point(w * 0.5, h) };
+        // (its body can be read on within 60 ms, and what is on it comes a moment later; too large to be made smaller for each picture)
+        Bloom.Open(_root, from, now: 0.94, light: 0.06, inner: new FrameworkElement[] { _page! }, body: (RimBorder)_glassOuter);
+    }
+
+    // Something was started here. It is started before anything moves, and from that moment the mouse reaches what lies behind this menu.
+    // The chosen row blinks once, as in a Mac's menus, and the menu leaves. (With less motion it only fades away.)
+    private void LeaveWith(string what, Action act, bool blinks)
+    {
+        Trace($"Win7 Start: hide cause = launch {what} at +{Environment.TickCount64 - _shownTick}ms");
+        W7Row? row = blinks && !Motion.Still ? _sel as W7Row : null;
+        (_dismissing, _dismissStartTick) = (true, Environment.TickCount64);
+        int g = ++_gen;
+        _root.IsHitTestVisible = false;
+        try
+        {
+            act();
+        }
+        catch (Exception ex)
+        {
+            Trace("Win7 Start: launch " + what + " failed: " + ex.Message);
+        }
+        if (g != _gen || !_dismissing || !IsVisible)
+        {
+            return;   // (what was started has opened it again, or put it away)
+        }
+        CloseChildMenu();
+        CancelPress();
+        RaiseOpen(false);
+        CloseLater(g);
+        if (row == null)
+        {
+            SpringClose(g);
+            return;
+        }
+        Bloom.LetThrough(_root);
+        row.SetChosen(false);
+        double left = BlinkTime;
+        Frames.Run(_blink = dt =>
+        {
+            left -= dt;
+            if (left > 0.0)
+            {
+                return true;
+            }
+            _blink = null;
+            row.SetChosen(true);
+            SpringClose(g);
+            return false;
+        });
+    }
+
+    private const double BlinkTime = 0.06;
+
+    private Func<double, bool>? _blink;
+
+    private void StopBlink()
+    {
+        if (_blink != null)
+        {
+            Frames.Stop(_blink);
+            _blink = null;
+        }
+    }
+
+    private void SpringClose(int g)
+    {
+        Bloom.Close(_root, delegate
+        {
+            if (!_qaSuppressCompleted && g == _gen && _dismissing)
+            {
+                HardHide(cleanFrame: !_qa);
+            }
+        }, now: 0.97);
+    }
 
     // The panel comes a few pixels from the taskbar's side into place while it fades in.
     private void BeginRise(double from)
@@ -601,10 +718,17 @@ public sealed partial class Win7StartMenu
     }
 
     // QA (--looktest): the menu in one of its views with sample pins, on a transparent bitmap.
+    // (a name and a picture that are nobody's, for pictures that are compared with each other)
+    internal static (string Name, ImageSource Picture)? QaWho;
+
     internal BitmapSource QaLook(string view)
     {
         QaInit();
         QaReset();
+        if (QaWho is { } who)
+        {
+            (_qaName, _qaPicture) = (who.Name, who.Picture);
+        }
         EnsurePalette();
         EnsureShortcutIndex(synchronous: true);
         QaInjectDefault();
@@ -627,7 +751,17 @@ public sealed partial class Win7StartMenu
             _search.Text = "s";
         }
         QaEnsureShown();
-        return SnapBitmap(backdrop: false);
+        if (QaShot.Take == null)
+        {
+            return SnapBitmap(backdrop: false);
+        }
+        if (Look.Premium)
+        {
+            QaTakeGlass();
+        }
+        BitmapSource shot = SnapBitmap(backdrop: false);   // (only then everything stands where it belongs)
+        QaShot.Taken((Visual)Content, ActualWidth, ActualHeight);
+        return shot;
     }
 
     // QA (--looktest): walks the arrow keys over the main view and says what was highlighted at every step.

@@ -108,7 +108,7 @@ internal sealed record Scene
 
 	internal bool Hidden { get; init; }
 
-	internal string Panel { get; init; } = "";   // start, tiles, search, pane, charms, switcher, snap, corners
+	internal string Panel { get; init; } = "";   // start, tiles, search, pane, charms, switcher, snap, corners, list, listbefore
 
 	internal string PanelBody { get; init; } = GlassBack.GlassId;
 
@@ -1253,6 +1253,27 @@ internal static class SceneArt
 				if (i == 2) { Box(dc, line, x + 14.2, y + 6.6, 7.0, 5.4, 1.4); }
 			}
 			Box(dc, B(Color.FromArgb(70, accent.R, accent.G, accent.B)), 4.0, top + 24.0, 102.0, Scene.H - bar - top - 26.0, s.Square ? 0.0 : 5.0, P(B(accent), 0.9));
+			return;
+		}
+		case "list":
+		case "listbefore":
+		{
+			// a group of pins over the dock: soft rows, or the coloured ones of before
+			bool now = s.Panel == "list";
+			double w = 58.0, h = 50.0, x = (Scene.W - w) / 2.0, y = Scene.H - bar - h;
+			Shade(dc, new Rect(x, y, w, h), r);
+			Box(dc, body, x, y, w, h, r, rim);
+			Box(dc, ink, x + 6.5, y + 6.5, 17.0, 2.2, 1.1);
+			for (int i = 0; i < 3; i++)
+			{
+				double at = y + 13.0 + i * 11.5;
+				if (!now || i == 1)
+				{
+					Box(dc, now ? B(s.Dark ? 0xFFF1E2 : 0x2A1C10, 0.2) : B(0x0A4D83), x + 4.0, at, w - 8.0, 10.5, now ? 3.0 : 0.0);
+				}
+				Box(dc, B(new[] { 0x4C9BE8, 0xE8A33C, 0x5BB974 }[i]), x + 7.0, at + 2.25, 6.0, 6.0, 1.6);
+				Box(dc, now || s.Dark ? ink : B(0x1F1A16), x + 16.5, at + 4.3, new[] { 24.0, 30.0, 19.0 }[i], 1.9, 0.95);
+			}
 			return;
 		}
 		case "corners":

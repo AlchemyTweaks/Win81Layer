@@ -283,7 +283,7 @@ public sealed class OsdWindow : Window
 			base.Opacity = 1.0;
 			if (opening || Bloom.Going(grows))
 			{
-				Bloom.Open(grows, new System.Windows.Point(grows.ActualWidth * 0.5, grows.ActualHeight * 0.5), 0.88);
+				Bloom.Open(grows, new System.Windows.Point(grows.ActualWidth * 0.5, grows.ActualHeight * 0.5), 0.88, now: 0.94);
 			}
 			_hide.Stop();
 			_hide.Start();
@@ -306,7 +306,7 @@ public sealed class OsdWindow : Window
 				{
 					Hide();
 				}
-			}, 0.92);
+			}, 0.92, now: 0.94);
 			return;
 		}
 		// out over 167 ms linear (FadeOutLong)
@@ -460,6 +460,10 @@ public sealed class OsdWindow : Window
 		card.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
 		card.Arrange(new Rect(card.DesiredSize));
 		card.UpdateLayout();
+		if (QaShot.Taken(card, card.ActualWidth, card.ActualHeight))
+		{
+			return;
+		}
 		int w = Math.Max(1, (int)Math.Ceiling(card.ActualWidth));
 		int h = Math.Max(1, (int)Math.Ceiling(card.ActualHeight));
 		RenderTargetBitmap rtb = new RenderTargetBitmap(w, h, 96.0, 96.0, PixelFormats.Pbgra32);

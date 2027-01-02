@@ -1061,6 +1061,12 @@ internal static class FilesDiagnostics
 	{
 		w.UpdateLayout();
 		Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Loaded, (Action)delegate { });
+		Drawn();
+	}
+
+	// WPF's render thread is through with all it was given.
+	internal static void Drawn()
+	{
 		_complete ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("CompleteRender", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 		_context ??= typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext")!.GetMethod("From", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new object[] { Dispatcher.CurrentDispatcher });
 		_complete!.Invoke(_context, null);
@@ -1699,7 +1705,7 @@ internal static class FilesDiagnostics
 		int folder = Array.FindIndex(l.Data.All, e => e.Folder);
 		l.QaPress(folder);
 		Rest(120);
-		Check("gives-way", l.QaSizeOf(folder) is > 0.84 and < 0.96, l.QaSizeOf(folder).ToString("0.000"));
+		Check("gives-way", l.QaSizeOf(folder) is > 0.84 and < 0.975, l.QaSizeOf(folder).ToString("0.000"));
 		Save(Shot(w, 1.0), Path.Combine(_out, "pressed.png"));
 		l.QaPress(-1);
 		Check("comes-back", Until(() => l.QaRests, 2000) && l.QaSizeOf(folder) == 1.0);
@@ -1707,8 +1713,54 @@ internal static class FilesDiagnostics
 		For("into-a-folder", () => l.Data.Place != root && !l.QaRests);
 		w.QaBack();
 		For("and-back", () => l.Data.Place == root && !l.QaRests);
+		// turned round on the way
+		FileEntry low = l.Data.All[^1];
+		SpringDiagnostics.Ways(Check, new[]
+		{
+			new SpringDiagnostics.Way("files: larger signs", () => w.QaManner = w.QaManner with { Icon = 96 }, () => w.QaManner = w.QaManner with { Icon = 64 }, () => l.QaPlace(low)),
+			new SpringDiagnostics.Way("files: one that is pressed", () => l.QaPress(folder), () => l.QaPress(-1), () => l.QaSizeOf(folder)),
+			new SpringDiagnostics.Way("files: the side pane", w.QaFrame.Switch, w.QaFrame.Switch, w.QaFrame.Wide)
+		});
+		w.QaNewTab(root);
+		Until(() => Seen(w) && !Frames.Moves, 4000);
+		SpringDiagnostics.Ways(Check, new[] { new SpringDiagnostics.Way("files: the mark of the tabs", () => w.QaToTab(0), () => w.QaToTab(1), w.QaFrame.Mark) });
+		// a menu out of its button
+		FilesButton? from = Within(w).OfType<FilesButton>().LastOrDefault(b => b.IsVisible && b.ActualWidth is > 20.0 and < 60.0 && b.ActualHeight > 20.0);
+		if (from != null)
+		{
+			ContextMenu hangs = w.QaMenu("ground");
+			hangs.Opened += delegate
+			{
+				if (PresentationSource.FromVisual(hangs) is System.Windows.Interop.HwndSource of)
+				{
+					PaceDiagnostics.Cloak(of.Handle);
+				}
+			};
+			bool calm = Motion.CalmOverride;
+			Motion.CalmOverride = false;   // (Dark rest moves less)
+			MenuMotion.Hook();   // (as the shell does at its start)
+			w.QaBelow(hangs, from);
+			double first = Bloom.Around(hangs, null)?.Wide ?? 1.0;
+			bool whole = Until(() => hangs.IsVisible && (Bloom.Around(hangs, null)?.Wide ?? 1.0) == 1.0 && hangs.Opacity == 1.0 && !Frames.Moves, 2000);
+			hangs.IsOpen = false;
+			Motion.CalmOverride = calm;
+			Check("menu-of-a-button", (MacTokens.NewNow ? first < 0.5 : true) && whole, $"from {first:0.00} of its width, whole {whole}");
+		}
 		w.Close();
 		Rest(200);
+	}
+
+	private static IEnumerable<DependencyObject> Within(DependencyObject o)
+	{
+		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+		{
+			DependencyObject c = VisualTreeHelper.GetChild(o, i);
+			yield return c;
+			foreach (DependencyObject d in Within(c))
+			{
+				yield return d;
+			}
+		}
 	}
 
 	// What a menu and a second window cost while a window is on the graphics card. (Told to draw with the processor meanwhile, the

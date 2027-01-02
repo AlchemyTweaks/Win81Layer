@@ -174,6 +174,15 @@ public sealed partial class PcSettingsWindow
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
 		pg.Add(ShellLookRow(s));
+		if (ShellStyle.Fits("appearance.design", s))   // (not even counted at the foot of the page in the other styles)
+		{
+			string[] designs = { MacTokens.NewId, MacTokens.BeforeId };
+			pg.Add(SegmentedRow("appearance.design", designs, s.MacDesign == MacTokens.BeforeId ? 1 : 0, delegate(int i)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.MacDesign = designs[i]; });
+				MacTokens.Follow();
+			}, "The new design of the macOS style: warm colours, calmer rows and letters. \"Before\" brings back the look it had until now, at once and without a restart. The other styles are not touched by it."));
+		}
 		if (Look.Premium)
 		{
 			string[] glassVals = { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId };
@@ -1355,6 +1364,10 @@ public sealed partial class PcSettingsWindow
 			if (v)
 			{
 				Motion.Mode = MotionMode.Reduced;
+			}
+			else if (MacTokens.NewNow)
+			{
+				Motion.Mode = Motion.Parse(SettingsStore.Peek().MotionMode);   // (it stayed without until the next start)
 			}
 			RefreshCompStatus();
 		}, "Reduce animations and heavy effects."));

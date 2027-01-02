@@ -260,6 +260,7 @@
   <!-- The same switch in the Mac manner: a round track without an edge and a white knob. -->
   <Style x:Key="Metro81.ToggleSwitch.Mac" TargetType="ToggleButton" BasedOn="{StaticResource Metro81.ToggleSwitch}">
     <Setter Property="MinWidth" Value="36" /><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="local:SwitchMotion.On" Value="True" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">

@@ -1072,14 +1072,14 @@ public sealed partial class ActionCenter
 		root.MouseEnter += delegate { ApplyMetroTileVisual(tile, animate: true, hover: true); };
 		root.MouseLeave += delegate
 		{
-			AnimateScale(tile.Scale, 1.0, TileClickMilliseconds);
+			Press(tile, false);
 			ApplyMetroTileVisual(tile, animate: true, hover: false);
 		};
 		root.MouseLeftButtonDown += delegate(object _, MouseButtonEventArgs e)
 		{
 			if (tile.Busy) return;
 			root.Focus();
-			AnimateScale(tile.Scale, 0.96, TileClickMilliseconds);
+			Press(tile, true);
 			e.Handled = true;
 		};
 		root.MouseLeftButtonUp += async delegate(object _, MouseButtonEventArgs e)
@@ -1111,7 +1111,7 @@ public sealed partial class ActionCenter
 	private async Task RunMetroTileAsync(MetroTile tile)
 	{
 		tile.Busy = true;
-		AnimateScale(tile.Scale, 1.0, TileClickMilliseconds);
+		Press(tile, false);
 		tile.Root.Opacity = 0.86;
 		try
 		{
@@ -1416,7 +1416,7 @@ public sealed partial class ActionCenter
 
 	// The premium look: every tile is the same quiet card and only a switch that is on carries the accent, so what is on
 	// reads at a glance.
-	private void ApplyPremiumTile(MetroTile tile, bool on, bool animate, bool hover)
+	private void ApplyPremiumTile(MetroTile tile, bool on, bool animate, bool hover, double? gone = null)
 	{
 		if (_themeBackground == null)
 		{
@@ -1435,7 +1435,15 @@ public sealed partial class ActionCenter
 		if (tile.Chip != null)
 		{
 			target = System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? hover ? 0x1C : 0x0F : hover ? 0x2A : 0x18), light.R, light.G, light.B);
-			tile.Chip.Color = on ? accent : System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? 0x1A : 0x22), light.R, light.G, light.B);
+			System.Windows.Media.Color disc = on ? accent : System.Windows.Media.Color.FromArgb((byte)(_dayPalette ? 0x1A : 0x22), light.R, light.G, light.B);
+			if (MacTokens.NewNow)
+			{
+				Colour(tile.Chip, disc, animate ? MacTokens.Now.Springs.FadeIn : 0.0);
+			}
+			else
+			{
+				tile.Chip.Color = disc;
+			}
 		}
 		bool off = tile.IsOn != null && !on;
 		bool lit = _dayPalette ? on && tile.Chip == null : !(darkSign && tile.Chip == null);   // (white words: a dark panel, or a light one's card that carries the accent)
@@ -1457,6 +1465,12 @@ public sealed partial class ActionCenter
 		}
 		tile.Status.Foreground = on && tile.Chip == null ? ink : quiet;
 		tile.Icon.Opacity = off ? RestOffGlyphOpacity : 1.0;
+		if (MacTokens.NewNow)
+		{
+			// (its light under the mouse comes at once and goes slowly)
+			Colour(tile.Fill, target, !animate ? 0.0 : gone ?? (hover ? 0.0 : MacTokens.Now.Springs.HoverOut));
+			return;
+		}
 		tile.Fill.BeginAnimation(SolidColorBrush.ColorProperty, null);
 		if (!animate || tile.Fill.Color == target)
 		{
@@ -1480,6 +1494,39 @@ public sealed partial class ActionCenter
 	private static readonly Thickness TileContentMargin = Look.Premium ? new Thickness(11.0, 10.0, 9.0, 8.0) : new Thickness(7.0, 7.0, 5.0, 6.0);
 
 	private static readonly Thickness TileContentMarginInBorder = new Thickness(6.0, 6.0, 4.0, 5.0);
+
+	// (the new design of the macOS style: light at once and one pixel larger, as the buttons of a Mac)
+	private void Press(MetroTile tile, bool down)
+	{
+		if (!Look.Premium || !MacTokens.NewNow)
+		{
+			AnimateScale(tile.Scale, down ? 0.96 : 1.0, TileClickMilliseconds);
+			return;
+		}
+		MacSprings s = MacTokens.Now.Springs;
+		Springs.Size(tile.Scale, down && Motion.AllowScale ? 1.0 + 1.0 / Math.Max(40.0, tile.Root.ActualWidth) : 1.0, down ? s.Press : s.Release);
+		if (down)
+		{
+			System.Windows.Media.Color light = _dayPalette ? Daylight.Shade(255) : Look.Wash(255), now = tile.Fill.Color;
+			Colour(tile.Fill, tile.Chip != null ? System.Windows.Media.Color.FromArgb((byte)Math.Min(255, now.A + 0x12), now.R, now.G, now.B) : Mix(now, light, 0.07), 0.0);
+		}
+		else if (tile.Root.IsMouseOver)
+		{
+			ApplyPremiumTile(tile, tile.IsOn?.Invoke() == true, animate: true, hover: true, gone: s.PressOut);
+		}
+	}
+
+	// A colour goes evenly from what it is to another one.
+	private static void Colour(SolidColorBrush brush, System.Windows.Media.Color to, double seconds)
+	{
+		if (seconds <= 0.0 || !Motion.Enabled)
+		{
+			brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+			brush.Color = to;
+			return;
+		}
+		brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(to, TimeSpan.FromSeconds(seconds * Spring.Pace)), HandoffBehavior.SnapshotAndReplace);
+	}
 
 	private static void AnimateScale(ScaleTransform transform, double target, int milliseconds)
 	{
@@ -1559,7 +1606,8 @@ public sealed partial class ActionCenter
 		// taskbar while it fades in. No BitmapCache, no scale.
 		_metroRoot.CacheMode = null;
 		bool bloom = Bloom.On;
-		if (bloom)
+		// (the new design of the macOS style: asked for again while it goes, it comes back from where it is)
+		if (bloom && !(MacTokens.NewNow && base.IsVisible && Bloom.Going(_frame)))
 		{
 			Bloom.Rest(_frame);
 			_frame.Opacity = 0.0;
@@ -1611,8 +1659,7 @@ public sealed partial class ActionCenter
 		Logger.Log($"Action Center: show via {_via} edge={_edge} {_placedPx.Width}x{_placedPx.Height}@{_placedPx.Left},{_placedPx.Top} active={base.IsActive} fg={ForegroundDescription()} took={(long)tookMs}ms precise={tookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}ms");
 		if (bloom)
 		{
-			// (out of the corner it stands in, where its sign is)
-			Bloom.Open(_frame, new Point(_frame.ActualWidth - 40.0 - _toward.X * _frame.ActualWidth * 0.5, _frame.ActualHeight * (0.5 + _toward.Y * 0.5) + _toward.Y * 20.0), 0.88);
+			Grow();
 		}
 		else if (!Motion.Enabled)
 		{
@@ -1642,6 +1689,9 @@ public sealed partial class ActionCenter
 		}
 		StartMetroRefresh();
 	}
+
+	// (out of the corner it stands in, where its sign is)
+	private void Grow() => Bloom.Open(_frame, new Point(_frame.ActualWidth - 40.0 - _toward.X * _frame.ActualWidth * 0.5, _frame.ActualHeight * (0.5 + _toward.Y * 0.5) + _toward.Y * 20.0), 0.88);
 
 	// One idempotent "hide and fully reset" primitive. The window's only real Hide() used to live SOLELY
 	// inside the close animation's Completed callback; if that clock was ever abandoned (a dual-monitor focus

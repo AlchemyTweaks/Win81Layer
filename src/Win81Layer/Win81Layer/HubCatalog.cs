@@ -304,6 +304,7 @@ internal static class HubCatalog
 			"power.sleepbutton" => power && caps?.SleepButtonPresent == true,
 			"power.lid" => power && caps?.LidPresent == true,
 			"taskbar.body" or "taskbar.floats" or "appearance.glass" or "appearance.windowglass" or "appearance.colors" or "colors.ready" or "colors.tones" => Look.Premium,
+			"appearance.design" => Look.Premium && ShellStyle.Mac,
 			"colors.putback" => !string.IsNullOrEmpty(SettingsStore.FastSnapshot.LookBefore),
 			"colors.hue" or "colors.tint" or "colors.accenthue" or "colors.accent" => Look.Premium && ColorThemes.IdOf(SettingsStore.FastSnapshot.ColorTheme) is ColorThemes.OwnId or ColorThemes.PictureId,
 			_ => true
@@ -581,6 +582,7 @@ internal static class HubCatalog
 			R("colors.accent", "Colours", "How strong the accent is", "Πόσο έντονη η έμφαση", "accent strength|ένταση έμφασης", Sl),
 			R("appearance.look", "Look", "Look", "Όψη", "light dark mode rest night theme|φωτεινό σκούρο σκοτεινή ξεκούραση θέμα", Cu),
 			R("appearance.shelllook", "Look", "Corners", "Γωνίες", "premium rounded modern classic windows 8.1 square flat style design restart|στρογγυλεμένο μοντέρνο κλασικό επίπεδο σχεδίαση επανεκκίνηση", Sg),
+			R("appearance.design", "Look", "Design", "Σχεδίαση", "new before old previous macos mac design version back|νέα πριν παλιά προηγούμενη σχεδίαση έκδοση επιστροφή", Sg),
 			R("appearance.rest", "Look", "Dark rest options", "Επιλογές σκοτεινής ξεκούρασης", "dark rest wallpaper calm dim night light|σκοτεινή ξεκούραση ταπετσαρία ήρεμο θαμπό", Dr),
 			R("appearance.restwallpaper", "Dark rest", "Dark rest desktop wallpaper", "Ταπετσαρία σκοτεινής ξεκούρασης", "dark wallpaper|σκοτεινή ταπετσαρία", Tg),
 			R("appearance.restpicture", "Dark rest", "Dark rest desktop picture", "Εικόνα σκοτεινής ξεκούρασης", "custom picture|εικόνα", Ln),

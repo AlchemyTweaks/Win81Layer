@@ -699,9 +699,7 @@ public partial class App : System.Windows.Application
 			TileMetrics.Scale = settings.TileScale;
 			_startScreen?.SetTileDensity(settings.TileScale);
 			_startScreen?.RefreshBackground();
-			Motion.Mode = settings.DeskCompOptimizePerf
-				? MotionMode.Reduced
-				: Motion.Parse(settings.MotionMode);
+			Motion.Mode = Motion.For(settings);
 			TaskbarWindow.RaiseTaskbarPositionChanged();
 			TaskbarWindow.RaiseTaskbarSizeChanged();
 			TaskbarWindow.RaiseTaskbarAlignmentChanged();
@@ -3260,10 +3258,18 @@ public partial class App : System.Windows.Application
 		// UsageStore.Load() (usage.json read/deserialize) moved off the boot UI thread to the head of the apps STA
 		// thread (StartScreen.LoadAppsOnStaThread), before its first consumer UsageStore.RegisterInventory.
 		Motion.Mode = Motion.Parse(settings.MotionMode);
-		if (settings.MotionMode == "Authentic" && !SystemParameters.ClientAreaAnimation)
+		if (settings.MotionMode == "Authentic" && !SystemParameters.ClientAreaAnimation && !MacTokens.IsNew(settings))   // (that one asks Windows all the time, Motion.Mode)
 		{
 			Motion.Mode = Motion.Parse("Reduced");
 		}
+		// (what answers the mouse in the bar is another thing without motion)
+		SystemParameters.StaticPropertyChanged += delegate(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation) && MacTokens.NewNow)
+			{
+				Dispatcher.BeginInvoke((Action)MacTokens.Follow);
+			}
+		};
 		// Dark rest's calmer animations (the Motion setting itself is not changed), and its surfaces stepping aside at
 		// once when High Contrast is turned on.
 		DarkRest.Sync();
@@ -5524,11 +5530,17 @@ public partial class App : System.Windows.Application
 		Win7StartMenu existing = _win7Start;
 		if (existing != null)
 		{
-			return existing;
+			if (existing.OfThisDesign || existing.IsVisible)
+			{
+				return existing;
+			}
+			_win7Start = null;
+			existing.DisposeMenu();
 		}
 		Win7StartMenu menu = new Win7StartMenu(() => _startScreen?.AllApps, delegate(AppEntry a, bool asAdmin)
 		{
 			_startScreen?.LaunchHeadless(a, asAdmin);
+			TaskbarWindow.Started(a);
 		}, OpenPcSettings);
 		menu.StartButtonRectFor = delegate(Screen screen)
 		{

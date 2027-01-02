@@ -104,7 +104,7 @@ internal static class BloomDiagnostics
 				way.Add($"{t:0}:{k:0.000}/{see:0.00}");
 			}
 		}
-		Check("move-way", most < 1.01 && half < 45.0 && full < 260.0 && panel.CacheMode == null, $"half seen {half:0} ms, full size {full:0} ms, at most {most:0.0000}; {string.Join(" ", way)}");
+		Check("move-way", most < 1.01 && half < (MacTokens.NewNow ? 80.0 : 45.0) && full < 260.0 && panel.CacheMode == null, $"half seen {half:0} ms, full size {full:0} ms, at most {most:0.0000}; {string.Join(" ", way)}");
 		// closed while it opens: it turns round, nothing jumps
 		Bloom.Rest(panel);
 		Bloom.Open(panel, new Point(300.0, 470.0), 0.86);
