@@ -549,7 +549,8 @@ public class RimBorder : Border
 			}
 			if (_brush == null || !ReferenceEquals(_brush.ImageSource, of) || _brush.Viewport != whole)
 			{
-				_brush = new ImageBrush(of) { Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute, Viewport = whole };
+				// (Tile: nothing repeats, the body is never larger than the picture, but a picture that ends somewhere is drawn in twice the time)
+				_brush = new ImageBrush(of) { Stretch = Stretch.Fill, TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = whole };
 			}
 			_brush.Opacity = _light;
 			return _brush;
