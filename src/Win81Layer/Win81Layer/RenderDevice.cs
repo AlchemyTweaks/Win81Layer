@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -22,6 +23,12 @@ namespace Win81Layer;
 // stay in software. The device goes back as soon as the last window has closed (without a window it is gone anyway, and the next
 // one would wait for a new one: 155 to 214 ms to open instead of 75), and some time after the last one was minimized.
 //
+// A window that is only open does not keep it either. Measured: one file window on the device is 65 MB of private memory in this
+// process, most of it the graphics driver's own, and while the device lives every further window leaves some MB that only its end
+// gives back. So once nobody has touched any of them for a while (RestSeconds) they go on in software, as they began, and take the
+// device again in the first pause after somebody came back (PauseMs): a new device stops every picture of ours for 100 ms, and on a
+// busy PC for half a second and more. Who scrolls at once does that in software until then.
+//
 // What WPF does here, measured: a render target takes the process mode only when its own mode is written with a different
 // value, hence the two writes. A device has no release call; it goes away at a composition pass after its last user is gone,
 // two passes in practice. A hidden window does not render, so another visible window is invalidated for those passes.
@@ -33,6 +40,14 @@ internal static class RenderDevice
 
 	internal static double KeepSeconds = 25.0;   // (a minimized window may come back at once)
 
+	internal static double RestSeconds = 120.0;   // (somebody may read for a while, and each new device leaves 0.1 MB in the driver)
+
+	private const long PauseMs = 350L;
+
+	internal static bool QaAsBefore;             // (the memory lab: every window keeps the device while it is open, and what opens beside it uses it too)
+
+	private const long DwellMs = 250L;           // (the pointer only crossed a window on its way)
+
 	private static bool _held, _start;
 
 	private static int _passes;
@@ -41,11 +56,30 @@ internal static class RenderDevice
 	{
 		internal Window W = null!;
 		internal bool Drawn, OnCard, Uses;
+		internal long Last, Entered;      // when somebody last did something in it, and when the pointer came
+		internal Func<bool>? Moves;
+
+		internal bool Open => Drawn && W.IsVisible && W.WindowState != WindowState.Minimized;
+
+		internal bool Shown => Open && Large(W);
+	}
+
+	// The calculator, the Run box or a question is drawn by the processor in 2 or 3 ms: not worth 65 MB and a device.
+	private const double LargePixels = 400000.0;
+
+	private static bool Large(FrameworkElement w)
+	{
+		if (QaAsBefore)
+		{
+			return true;
+		}
+		double scale = VisualTreeHelper.GetDpi(w).DpiScaleX;
+		return w.ActualWidth * w.ActualHeight * scale * scale >= LargePixels;
 	}
 
 	private static readonly List<Follower> Followers = new List<Follower>();
 
-	private static DispatcherTimer? _keep;
+	private static DispatcherTimer? _keep, _look, _wake;
 
 	private static bool Wanted => SettingsStore.FastSnapshot.WindowsOnCard && !Slipstream.Resting && HasCard;
 
@@ -54,14 +88,14 @@ internal static class RenderDevice
 	// (one that Windows itself imitates would be no faster than we are)
 	private static bool HasCard => _hasCard ??= RenderCapability.Tier >> 16 >= 2;
 
-	// A window of ours, from the moment it has its handle.
-	internal static void Follow(Window w)
+	// A window of ours, from the moment it has its handle. moves: true while it shows something that moves by itself.
+	internal static void Follow(Window w, Func<bool>? moves = null)
 	{
 		if (!App.ProcessSoftwareRendering)
 		{
 			return;
 		}
-		Follower f = new Follower { W = w };
+		Follower f = new Follower { W = w, Moves = moves, Last = Environment.TickCount64 };
 		Followers.Add(f);
 		if (RenderOptions.ProcessRenderMode == RenderMode.Default && PresentationSource.FromVisual(w) is HwndSource { CompositionTarget: not null } source)
 		{
@@ -73,8 +107,30 @@ internal static class RenderDevice
 			w.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)delegate
 			{
 				f.Drawn = true;
+				f.Last = Environment.TickCount64;
 				See();
 			});
+		};
+		w.Activated += delegate { Touch(f); };
+		w.PreviewKeyDown += delegate { Touch(f); };
+		w.PreviewMouseDown += delegate { Touch(f); };
+		w.PreviewMouseWheel += delegate { Touch(f); };
+		w.PreviewDragOver += delegate { Touch(f); };
+		w.PreviewTouchDown += delegate { Touch(f); };
+		w.MouseEnter += delegate { f.Entered = Environment.TickCount64; };
+		w.PreviewMouseMove += delegate
+		{
+			if (f.Uses || w.IsActive || Environment.TickCount64 - f.Entered >= DwellMs)
+			{
+				Touch(f);
+			}
+		};
+		w.SizeChanged += delegate
+		{
+			if (f.Drawn && !f.Uses && Large(w))
+			{
+				Touch(f);
+			}
 		};
 		w.IsVisibleChanged += delegate { See(); };
 		w.StateChanged += delegate { See(); };
@@ -86,6 +142,50 @@ internal static class RenderDevice
 		};
 	}
 
+	// Every move of the pointer comes here: a window that cannot have the device (too small, a game is in front, switched off) only notes it.
+	private static void Touch(Follower f)
+	{
+		f.Last = Environment.TickCount64;
+		if (f.Uses || !f.Shown || !Wanted)
+		{
+			return;
+		}
+		if (_held)
+		{
+			See();
+			return;
+		}
+		if (_wake == null)
+		{
+			_wake = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120.0) };
+			_wake.Tick += delegate { Woken(); };
+		}
+		_wake.Start();
+	}
+
+	// Somebody came back to a window that had given the device back: it takes it again when nothing moves and nothing is held.
+	private static void Woken()
+	{
+		long last = long.MinValue / 2;
+		foreach (Follower f in Followers)
+		{
+			last = f.Shown && !f.Uses ? Math.Max(last, f.Last) : last;
+		}
+		long quiet = Environment.TickCount64 - last;
+		if (_held || quiet >= RestSeconds * 1000.0)
+		{
+			_wake!.Stop();
+		}
+		else if (quiet >= PauseMs && !Frames.Moves && Mouse.LeftButton == MouseButtonState.Released)
+		{
+			_wake!.Stop();
+			See();
+		}
+	}
+
+	// Somebody has done something in one of our windows just now, a small one too.
+	internal static bool InUse(long ms) => !App.ProcessSoftwareRendering || Followers.Exists(f => f.Open && Environment.TickCount64 - f.Last < ms);
+
 	// Who needs the device now. Also asked when a game begins or ends and when the setting changes.
 	internal static void See()
 	{
@@ -95,11 +195,13 @@ internal static class RenderDevice
 		}
 		try
 		{
-			bool wanted = Wanted, any = false;
+			bool wanted = Wanted, any = false, rests = false;
+			long now = Environment.TickCount64;
 			foreach (Follower f in Followers.ToArray())
 			{
-				f.Uses = wanted && f.Drawn && f.W.IsVisible && f.W.WindowState != WindowState.Minimized;
+				f.Uses = wanted && f.Shown && (QaAsBefore || now - f.Last < RestSeconds * 1000.0 || f.Moves?.Invoke() == true);
 				any |= f.Uses;
+				rests |= f.Shown && !f.Uses;
 				if (f.Uses && !f.OnCard)
 				{
 					Hold();
@@ -110,11 +212,20 @@ internal static class RenderDevice
 			if (any)
 			{
 				_keep?.Stop();
+				_wake?.Stop();
 				_release?.Stop();
+				if (_look == null)
+				{
+					_look = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(Math.Min(10.0, RestSeconds / 4.0)) };
+					_look.Tick += delegate { See(); };
+				}
+				_look.Start();
+				return;
 			}
-			else if (_held && !_start)
+			_look?.Stop();
+			if (_held && !_start)
 			{
-				if (!wanted || !Followers.Exists(f => f.OnCard))
+				if (!wanted || rests || !Followers.Exists(f => f.OnCard))
 				{
 					_keep?.Stop();
 					GiveBack();
@@ -132,8 +243,7 @@ internal static class RenderDevice
 						}
 					};
 				}
-				_keep.Stop();
-				_keep.Start();
+				_keep.Start();   // (one that runs goes on: what happens in other windows does not put it off)
 			}
 		}
 		catch (Exception ex)
@@ -142,8 +252,36 @@ internal static class RenderDevice
 		}
 	}
 
+	private static bool _others;
+
+	// What else opens while the device is up (a menu, Quick Search, a card, a preview) would come up on it, and for each of them the
+	// driver keeps some MB until the device goes. They stay in software, as at any other time. Their first size comes before their
+	// first picture. Where Metro Start holds the device, for its user all session long, the large ones (the search pane, the app
+	// list) come up on it as they always did: they slide over half a screen.
+	private static void KeepOthersOff()
+	{
+		if (_others)
+		{
+			return;
+		}
+		_others = true;
+		SizeChangedEventHandler sized = delegate(object sender, SizeChangedEventArgs e)
+		{
+			if (_held && !QaAsBefore && sender is FrameworkElement v && sender is not StartScreen && !(_start && Large(v)) && !Followers.Exists(f => ReferenceEquals(f.W, v)) && PresentationSource.FromVisual(v) is HwndSource { CompositionTarget: HwndTarget target })
+			{
+				Small(target);
+			}
+		};
+		EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.SizeChangedEvent, sized);
+		if (typeof(System.Windows.Controls.Primitives.Popup).Assembly.GetType("System.Windows.Controls.Primitives.PopupRoot") is Type popup)
+		{
+			EventManager.RegisterClassHandler(popup, FrameworkElement.SizeChangedEvent, sized);
+		}
+	}
+
 	private static void Hold()
 	{
+		KeepOthersOff();
 		_release?.Stop();
 		_held = true;
 		RenderOptions.ProcessRenderMode = RenderMode.Default;
@@ -264,6 +402,10 @@ internal static class RenderDevice
 				_release?.Stop();
 				GetProcessHandleCount(GetCurrentProcess(), out uint handles);
 				Logger.Log($"[render] device given back: handles {_handlesAtHide} -> {handles}");
+				if (Followers.Exists(f => f.Open))
+				{
+					AfterWindow.Closed();   // (a window that stays has pictures of before waiting to be collected: as after one that closed)
+				}
 				return;
 			}
 			foreach (Window w in Application.Current.Windows)

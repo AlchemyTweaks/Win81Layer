@@ -430,6 +430,12 @@ internal static partial class PcHubDiagnostics
 		SystemSearchIndex? keep = SystemSearchIndex.Current;
 		try
 		{
+			// another window was closed while PC settings is open: what comes after a closed window leaves the index alone
+			PcSettingsWindow w = NewWindow();
+			Show(w);
+			bool open = PcSettingsWindow.IsOpen && !AfterWindow.LetIndexGo() && SystemSearchIndex.Current != null;
+			w.Close();
+			Pump();
 			// asking for the complete index only notes the use (nothing is built or read)
 			SystemSearchIndex.Ensure(synchronous: false);
 			bool recent = !SystemSearchIndex.MaybeRelease(Environment.TickCount64 + 1000, inUse: false) && SystemSearchIndex.Current != null;
@@ -444,7 +450,7 @@ internal static partial class PcHubDiagnostics
 			data2.Hits.Add(new SystemHit { Id = "qa:1", Kind = SystemHitKind.Setting, Name = "Pointer", Keywords = new[] { "mouse" }, Target = "ms-settings:mousetouchpad" });
 			ulong fullHash = SystemSearchIndex.FromData(data2, "qa", 0.0, compact: false).ContentHash;
 			bool lazy = compactHash == 0UL && fullHash != 0UL;
-			Check("index-lifetime", inUse && released && recent && lazy && ReferenceEquals(SystemSearchIndex.Current, keep), $"kept while in use={inUse} released after 5 min={released} kept while recent={recent}; hash only when asked (compact={compactHash}, full={fullHash != 0UL})");
+			Check("index-lifetime", inUse && open && released && recent && lazy && ReferenceEquals(SystemSearchIndex.Current, keep), $"kept while in use={inUse} kept while PC settings is open={open} released after 5 min={released} kept while recent={recent}; hash only when asked (compact={compactHash}, full={fullHash != 0UL})");
 		}
 		finally
 		{

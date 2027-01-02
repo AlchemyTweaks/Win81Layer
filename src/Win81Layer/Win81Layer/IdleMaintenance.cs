@@ -248,7 +248,7 @@ internal sealed class IdleMaintenance : IDisposable
 			_policy.Compacted(now, GC.GetTotalAllocatedBytes());
 			CompactFree("the first Start open");
 		}
-		else if (Volatile.Read(ref _trimming) == 0 && _policy.ReleaseCompactDue(now, inputIdleMs, open))
+		else if (Volatile.Read(ref _trimming) == 0 && !Slipstream.Playing && _policy.ReleaseCompactDue(now, inputIdleMs, open))
 		{
 			_policy.Compacted(now, GC.GetTotalAllocatedBytes());
 			CompactFree("something was let go");

@@ -71,6 +71,8 @@ internal static partial class PerfProbeDiagnostics
 
 	private const int HardDeadlineMs = 115000;
 
+	private static readonly int Longer = Environment.GetCommandLineArgs().Contains("long") ? 3 : 1;   // (many rounds of the memory lab)
+
 	private static string _outDir = "";
 
 	private static string _scenario = "mem";
@@ -118,7 +120,7 @@ internal static partial class PerfProbeDiagnostics
 		// Hard deadline: whatever happens on the UI thread, the process is gone within 115 s.
 		Thread deadline = new Thread(delegate()
 		{
-			Thread.Sleep(HardDeadlineMs);
+			Thread.Sleep(HardDeadlineMs * Longer);
 			try { File.AppendAllText(Path.Combine(_outDir, "perfprobe-hardexit.txt"), DateTime.Now.ToString("O") + " hard deadline\r\n"); } catch { }
 			Environment.Exit(3);
 		})
@@ -129,7 +131,7 @@ internal static partial class PerfProbeDiagnostics
 		deadline.Start();
 		DispatcherTimer soft = new DispatcherTimer(DispatcherPriority.Send)
 		{
-			Interval = TimeSpan.FromMilliseconds(SoftDeadlineMs)
+			Interval = TimeSpan.FromMilliseconds(SoftDeadlineMs * Longer)
 		};
 		soft.Tick += delegate
 		{
@@ -209,6 +211,9 @@ internal static partial class PerfProbeDiagnostics
 					break;
 				case "icons":
 					await RunIcons();
+					break;
+				case "keep":
+					await RunKeep();
 					break;
 				default:
 					Note("unknown scenario " + _scenario);
@@ -303,7 +308,9 @@ internal static partial class PerfProbeDiagnostics
 		}
 		string[] refusals = PerfProbe.Refusals;
 		bool stateOk = changed.Count == 0;
-		if (code == 0 && (!stateOk || refusals.Length > 0))
+		// (the memory lab runs for minutes beside the shell in use, and that one saves its own files meanwhile: noted, not counted.
+		// A diagnostic cannot write them: SettingsStore.ReadOnlyDiagnostics)
+		if (code == 0 && (!stateOk && _scenario != "keep" || refusals.Length > 0))
 		{
 			code = 1;
 		}
@@ -1217,6 +1224,7 @@ internal static partial class PerfProbeDiagnostics
 		PerfProbeIdleRig rig = PerfProbeIdleRig.Create(PerfProbe.LegacyPolicy, _outDir, _assumeIdle);
 		rig.Start();
 		await Delay(30000);   // settle (JIT, first gathers)
+		Dictionary<string, int> handles = OwnHandles.ByKind();
 		IdleCounters c0 = IdleCounters.Take(uiTid, rig);
 		await Delay(60000);
 		IdleCounters c1 = IdleCounters.Take(uiTid, rig);
@@ -1240,7 +1248,8 @@ internal static partial class PerfProbeDiagnostics
 			HeartbeatBeatsPerSec = Math.Round((c1.Beats - c0.Beats) / secs, 3),
 			ThreadPoolItemsPerSec = Math.Round((c1.TpItems - c0.TpItems) / secs, 2),
 			PageFaultsPerSec = Math.Round((c1.Faults - c0.Faults) / secs, 2),
-			Threads = c1.Threads
+			Threads = c1.Threads,
+			HandlesMore = OwnHandles.ByKind().Select(k => (k.Key, More: k.Value - handles.GetValueOrDefault(k.Key))).Where(k => k.More != 0).ToDictionary(k => k.Key, k => k.More)
 		};
 		Report["idleSchedule"] = rig.Describe();
 	}

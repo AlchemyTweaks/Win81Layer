@@ -3,6 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 
 namespace Win81Layer;
 
@@ -52,6 +55,61 @@ internal static unsafe class IconFile
 		}
 		finally
 		{
+			if (extract != null && Marshal.IsComObject(extract))
+			{
+				Marshal.ReleaseComObject(extract);
+			}
+			if (item != null)
+			{
+				Marshal.ReleaseComObject(item);
+			}
+		}
+	}
+
+	// The icon drawn by whoever knows it, for an item without an icon file (a packaged app): the same answer the shell gets, but
+	// it does not go through the shell's list. Null when there is none.
+	internal static BitmapSource? Drawn(string path, int px)
+	{
+		object? extract = null;
+		AppInventory.IShellItem? item = null;
+		nint large = 0, small = 0;
+		try
+		{
+			Guid iid = typeof(AppInventory.IShellItem).GUID;
+			if (SHCreateItemFromParsingName(path, 0, ref iid, out item) != 0 || item == null)
+			{
+				return null;
+			}
+			Guid ui = new Guid("3981e225-f559-11d3-8e3a-00c04f6837d5"), want = typeof(IExtractIconW).GUID;
+			item.BindToHandler(0, ref ui, ref want, out extract);
+			char[] at = new char[1040];
+			if (extract is not IExtractIconW x || x.GetIconLocation(0u, at, (uint)at.Length, out int index, out uint flags) != 0 || (flags & NotAFile) == 0)
+			{
+				return null;
+			}
+			int end = Array.IndexOf(at, '\0');
+			if (x.Extract(new string(at, 0, end < 0 ? at.Length : end), (uint)index, out large, out small, (uint)(px | 16 << 16)) != 0 || large == 0)
+			{
+				return null;
+			}
+			BitmapSource s = Imaging.CreateBitmapSourceFromHIcon(large, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+			s.Freeze();
+			return s;
+		}
+		catch
+		{
+			return null;
+		}
+		finally
+		{
+			if (large != 0)
+			{
+				DestroyIcon(large);
+			}
+			if (small != 0 && small != large)
+			{
+				DestroyIcon(small);
+			}
 			if (extract != null && Marshal.IsComObject(extract))
 			{
 				Marshal.ReleaseComObject(extract);
@@ -130,6 +188,8 @@ internal static unsafe class IconFile
 	}
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHCreateItemFromParsingName(string path, nint bind, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out AppInventory.IShellItem? item);
+
+	[DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
 
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint LoadLibraryExW(string file, nint zero, uint flags);
 

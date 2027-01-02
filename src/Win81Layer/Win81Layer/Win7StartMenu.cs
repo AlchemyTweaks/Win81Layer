@@ -545,10 +545,11 @@ public sealed partial class Win7StartMenu : Window
         Left = x / scale;
         Top = y / scale;
         // The secondary monitor renders in software when the user chose that, so the menu never creates a second
-        // Direct3D device there. Set before the first frame on that monitor.
+        // Direct3D device there. Set before the first frame on that monitor. With lighter rendering it is never on the card, not
+        // even while one of our large windows is.
         if (PresentationSource.FromVisual(this) is HwndSource hs && hs.CompositionTarget is HwndTarget target)
         {
-            RenderMode want = (!scr.Primary && fs.SecondaryMonitorSoftwareRender) ? RenderMode.SoftwareOnly : RenderMode.Default;
+            RenderMode want = ((!scr.Primary && fs.SecondaryMonitorSoftwareRender) || App.ProcessSoftwareRendering) ? RenderMode.SoftwareOnly : RenderMode.Default;
             if (target.RenderMode != want)
             {
                 target.RenderMode = want;

@@ -159,6 +159,9 @@ public static class AppInventory
 	private static extern int GetDIBits(nint dc, nint bitmap, uint first, uint count, [Out] byte[] bits, ref BITMAPINFOHEADER info, uint usage);
 
 	[DllImport("user32.dll")]
+	private static extern int GetSystemMetrics(int index);
+
+	[DllImport("user32.dll")]
 	private static extern nint GetDC(nint window);
 
 	[DllImport("user32.dll")]
@@ -559,6 +562,7 @@ public static class AppInventory
 	internal static ImageSource? IconFromItem(IShellItem item, int preferredPixels = PreferredIconPixels)
 	{
 		//IL_0040: Unknown result type (might be due to invalid IL or missing references)
+		QaAskedShell?.Enqueue($"{preferredPixels} an app: {GetDisplayName(item, 2147581953u)}");
 		nint hBitmap = IntPtr.Zero;
 		try
 		{
@@ -1149,20 +1153,40 @@ public static class AppInventory
 
 	internal static bool ShellPicturesOnly;   // for the comparison in the tests
 
-	// The icon of a link, a document or any other item, from the file it is in: the same picture as the shell's, without the
-	// shell's list (IconFile). Null where it could look different, and then the shell is asked as before: no icon file, or none
-	// of its sizes is the one wanted.
+	internal static System.Collections.Concurrent.ConcurrentQueue<string>? QaAskedShell;   // what the shell had to be asked for
+
+	// The icon of a link, a document, an app or any other item, without the shell's list (IconFile): from the file it is in, and
+	// of a packaged app from the one who draws it for the shell too. The same picture as the shell's: in the size itself, or in the
+	// size of the shell's list it would be taken from, made smaller. Null where it could look different, and then the shell is
+	// asked as before: no icon, or neither of the two sizes.
 	private static BitmapSource? FromIconFile(string path, int px)
 	{
-		if (ShellPicturesOnly || IconFile.Of(path) is not (string file, int index))
+		if (ShellPicturesOnly)
 		{
 			return null;
 		}
+		int small = GetSystemMetrics(49), large = GetSystemMetrics(11), middle = large * 3 / 2;
+		int from = px <= small ? small : px <= large ? large : px <= middle ? middle : 256;
+		BitmapSource? Right(BitmapSource? s, int size) => s == null || s.PixelWidth != size || s.PixelHeight != size ? null : size == px ? s : Smaller(s, px);
+		if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && path.Contains('!') || IconFile.Of(path) is not (string file, int index))
+		{
+			return Right(IconFile.Drawn(path, from), from);
+		}
 		if (Path.GetExtension(file).Equals(".ico", StringComparison.OrdinalIgnoreCase))
 		{
-			return ExactIconFile(file, px) is BitmapSource one && one.PixelWidth == px && one.PixelHeight == px ? one : null;
+			return Right(ExactIconFile(file, px), px) ?? (from == px ? null : Right(ExactIconFile(file, from), from));
 		}
-		return IconFile.Sizes(file, index).Contains(px) ? ExactExtractIcon(file, index, px) : null;
+		List<int> sizes = IconFile.Sizes(file, index);
+		int size = sizes.Contains(px) ? px : from;
+		return sizes.Contains(size) ? Right(ExactExtractIcon(file, index, size), size) : null;
+	}
+
+	private static BitmapSource Smaller(BitmapSource s, int px)
+	{
+		ScaleTransform by = new ScaleTransform((double)px / s.PixelWidth, (double)px / s.PixelHeight);
+		BitmapSource small = new CachedBitmap(new TransformedBitmap(new FormatConvertedBitmap(s, PixelFormats.Pbgra32, null, 0.0), by), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+		small.Freeze();
+		return small;
 	}
 
 	internal static ImageSource? LoadShellIcon(string path, int preferredPixels)
@@ -1171,6 +1195,7 @@ public static class AppInventory
 		{
 			return TrimToOpaque(own);
 		}
+		QaAskedShell?.Enqueue($"{preferredPixels} {path}");
 		nint hBitmap = IntPtr.Zero;
 		IShellItemImageFactory? factory = null;
 		try
@@ -1460,6 +1485,7 @@ public static class AppInventory
 		{
 			return own;
 		}
+		QaAskedShell?.Enqueue($"{px} {pathOrIconLocation}");
 		nint hBitmap = IntPtr.Zero;
 		IShellItemImageFactory? factory = null;
 		try

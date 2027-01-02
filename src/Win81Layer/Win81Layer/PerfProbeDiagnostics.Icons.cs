@@ -24,7 +24,7 @@ internal static partial class PerfProbeDiagnostics
 		List<object> rows = new List<object>();
 		foreach ((string what, string[] items) in new[] { ("links", links), ("apps", apps) })
 		{
-			foreach (int px in new[] { 256, 32 })
+			foreach (int px in new[] { 256, 96, 64, 48, 32 })
 			{
 				Dictionary<string, (int W, int H, byte[] Dots)?> own = new(), shell = new();
 				double start = Held();

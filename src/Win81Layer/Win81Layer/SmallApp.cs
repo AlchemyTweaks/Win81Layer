@@ -81,6 +81,9 @@ internal abstract class SmallApp : Window
 
 	protected virtual bool CanShrink => true;
 
+	// It shows something that moves without anybody touching it: it keeps the graphics card (RenderDevice).
+	protected virtual bool MovesByItself => false;
+
 	// id: short name for what it keeps and for the log; taken: the program of Windows whose button on the taskbar it shares.
 	protected SmallApp(string id, string title, string taken, double width, double height, double leastWidth, double leastHeight, bool canEnlarge = true, StyleKind? kind = null, bool? glass = null, long began = 0)
 	{
@@ -101,7 +104,7 @@ internal abstract class SmallApp : Window
 		SourceInitialized += delegate
 		{
 			_handle = new WindowInteropHelper(this).Handle;
-			RenderDevice.Follow(this);
+			RenderDevice.Follow(this, () => MovesByItself);
 			Look.RoundWindow(_handle);
 			WindowGlass.Moves(_handle);
 			if (L.Glass)

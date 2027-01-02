@@ -14,9 +14,37 @@ using Microsoft.Win32;
 namespace Win81Layer;
 
 // Windows' performance counters, by their English names in every language.
+//
+// pdh.dll is taken and let go by hand: to understand a name it reads the names and the explanations of every counter there is,
+// 2 MB and more, and keeps them for as long as it is loaded, closed queries or not. The pages that show the numbers end while a
+// worker may still be reading, hence the lock, and the end is done by a worker too: nobody waits for it.
 internal sealed unsafe class Pdh : IDisposable
 {
 	internal delegate void Each(ReadOnlySpan<char> instance, double value);
+
+	private static readonly object Door = new object();
+
+	private static nint _library;
+
+	private static int _users;
+
+	private static delegate* unmanaged<char*, nint, nint*, uint> _open;
+
+	private static delegate* unmanaged<nint, char*, nint, nint*, uint> _add;
+
+	private static delegate* unmanaged<nint, uint> _collect, _close;
+
+	private static delegate* unmanaged<nint, uint, nint, long*, uint> _value;
+
+	private static delegate* unmanaged<nint, uint, int*, int*, byte*, uint> _array;
+
+	private static Timer? _letGo;
+
+	internal static double KeepSeconds = 60.0;
+
+	internal static bool QaLoaded => _library != 0;
+
+	private readonly object _use = new object();
 
 	private nint _query;
 
@@ -24,33 +52,83 @@ internal sealed unsafe class Pdh : IDisposable
 
 	private int _size;
 
-	internal Pdh() => PdhOpenQuery(null, 0, out _query);
+	internal Pdh()
+	{
+		lock (Door)
+		{
+			if (_library == 0)
+			{
+				if (!NativeLibrary.TryLoad("pdh.dll", typeof(Pdh).Assembly, DllImportSearchPath.System32, out _library))
+				{
+					return;
+				}
+				_open = (delegate* unmanaged<char*, nint, nint*, uint>)NativeLibrary.GetExport(_library, "PdhOpenQueryW");
+				_add = (delegate* unmanaged<nint, char*, nint, nint*, uint>)NativeLibrary.GetExport(_library, "PdhAddEnglishCounterW");
+				_collect = (delegate* unmanaged<nint, uint>)NativeLibrary.GetExport(_library, "PdhCollectQueryData");
+				_close = (delegate* unmanaged<nint, uint>)NativeLibrary.GetExport(_library, "PdhCloseQuery");
+				_value = (delegate* unmanaged<nint, uint, nint, long*, uint>)NativeLibrary.GetExport(_library, "PdhGetFormattedCounterValue");
+				_array = (delegate* unmanaged<nint, uint, int*, int*, byte*, uint>)NativeLibrary.GetExport(_library, "PdhGetFormattedCounterArrayW");
+			}
+			_users++;
+		}
+		nint q;
+		_query = _open(null, 0, &q) == 0 ? q : 0;
+		_counted = true;
+	}
 
-	internal nint Add(string path) => _query != 0 && PdhAddEnglishCounter(_query, path, 0, out nint c) == 0 ? c : 0;
+	private bool _counted;
 
-	internal bool Collect() => _query != 0 && PdhCollectQueryData(_query) == 0;
+	internal nint Add(string path)
+	{
+		nint c;
+		lock (_use)
+		{
+			fixed (char* p = path)
+			{
+				return _query != 0 && _add(_query, p, 0, &c) == 0 ? c : 0;
+			}
+		}
+	}
+
+	internal bool Collect()
+	{
+		lock (_use)
+		{
+			return _query != 0 && _collect(_query) == 0;
+		}
+	}
 
 	internal double Value(nint counter)
 	{
 		long* v = stackalloc long[2];
-		return counter != 0 && PdhGetFormattedCounterValue(counter, 0x8200u, 0, v) == 0 && *(uint*)v is 0u or 1u ? *(double*)(v + 1) : 0.0;
+		lock (_use)
+		{
+			return counter != 0 && _query != 0 && _value(counter, 0x8200u, 0, v) == 0 && *(uint*)v is 0u or 1u ? *(double*)(v + 1) : 0.0;
+		}
 	}
 
 	internal void All(nint counter, Each each)
 	{
-		if (counter == 0)
+		lock (_use)
 		{
-			return;
+			if (counter != 0 && _query != 0)
+			{
+				Each_(counter, each);
+			}
 		}
-		int size = _size;
-		uint r = PdhGetFormattedCounterArray(counter, 0x8200u, ref size, out int count, _buf);
+	}
+
+	private void Each_(nint counter, Each each)
+	{
+		int size = _size, count;
+		uint r = _array(counter, 0x8200u, &size, &count, _buf);
 		if (r == 0x800007D2u)
 		{
 			NativeMemory.Free(_buf);
 			_size = size + 16384;
 			_buf = (byte*)NativeMemory.Alloc((nuint)_size);
 			size = _size;
-			r = PdhGetFormattedCounterArray(counter, 0x8200u, ref size, out count, _buf);
+			r = _array(counter, 0x8200u, &size, &count, _buf);
 		}
 		for (int i = 0; r == 0u && i < count; i++)
 		{
@@ -64,22 +142,48 @@ internal sealed unsafe class Pdh : IDisposable
 
 	public void Dispose()
 	{
-		if (_query != 0)
-		{
-			PdhCloseQuery(_query);
-			_query = 0;
-		}
-		NativeMemory.Free(_buf);
-		_buf = null;
-		_size = 0;
+		GC.SuppressFinalize(this);
+		ThreadPool.UnsafeQueueUserWorkItem(static p => ((Pdh)p!).End(), this);
 	}
 
-	[DllImport("pdh.dll", EntryPoint = "PdhOpenQueryW", CharSet = CharSet.Unicode)] private static extern uint PdhOpenQuery(string? source, nint user, out nint query);
-	[DllImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", CharSet = CharSet.Unicode)] private static extern uint PdhAddEnglishCounter(nint query, string path, nint user, out nint counter);
-	[DllImport("pdh.dll")] private static extern uint PdhCollectQueryData(nint query);
-	[DllImport("pdh.dll")] private static extern uint PdhGetFormattedCounterValue(nint counter, uint format, nint type, long* value);
-	[DllImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")] private static extern uint PdhGetFormattedCounterArray(nint counter, uint format, ref int size, out int count, byte* into);
-	[DllImport("pdh.dll")] private static extern uint PdhCloseQuery(nint query);
+	~Pdh() => End();   // (a page that was closed while it was still being made)
+
+	private static void LetGo()
+	{
+		lock (Door)
+		{
+			if (_users == 0 && _library != 0)
+			{
+				NativeLibrary.Free(_library);
+				_library = 0;
+			}
+		}
+	}
+
+	private void End()
+	{
+		lock (_use)
+		{
+			if (_query != 0)
+			{
+				_close(_query);
+				_query = 0;
+			}
+			NativeMemory.Free(_buf);
+			_buf = null;
+			_size = 0;
+			lock (Door)
+			{
+				if (_counted && --_users == 0)
+				{
+					// (not at once: whoever opens the page again within the minute has its numbers sooner)
+					_letGo ??= new Timer(static _ => LetGo(), null, Timeout.Infinite, Timeout.Infinite);
+					_letGo.Change((int)(KeepSeconds * 1000.0), Timeout.Infinite);
+				}
+				_counted = false;
+			}
+		}
+	}
 }
 
 // The graphics cards: how busy each is, and with what each process keeps it busy.

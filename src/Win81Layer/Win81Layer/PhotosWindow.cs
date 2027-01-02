@@ -1188,6 +1188,8 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	internal bool Shows => _show != null;
 
+	protected override bool MovesByItself => Shows;
+
 	internal void Show_()
 	{
 		if (_show != null)
