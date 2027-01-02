@@ -145,13 +145,28 @@ internal sealed class SnapBar : SnapSurface
 		TranslateTransform down = new TranslateTransform();
 		Strip.RenderTransform = down;
 		Content = new Border { Padding = new Thickness(Pad), Child = Strip };
-		if (Motion.Enabled)
+		if (!Comes(Strip, new System.Windows.Point(0.5, 0.0)) && Motion.Enabled)
 		{
 			down.BeginAnimation(TranslateTransform.YProperty, Motion.Anim(-10.0, 0.0, Motion.Move(10.0)));
 			Strip.BeginAnimation(OpacityProperty, Motion.Anim(0.0, 1.0, Motion.Move(10.0)));
 		}
 		int w = (int)Math.Ceiling(WidthFor(Strip.Layouts.Count) * scale), h = (int)Math.Ceiling(HeightDip * scale);
 		ShowAt(new Rectangle(area.Left + (area.Width - w) / 2, area.Top + (int)Math.Round(12.0 * scale), w, h), scale);
+	}
+
+	// The new design of the macOS style: what is in it grows a little from the edge of the screen it stands at. False: another style.
+	internal static bool Comes(FrameworkElement what, System.Windows.Point edge)
+	{
+		if (!MacTokens.NewNow || !Motion.Enabled)
+		{
+			return false;
+		}
+		ScaleTransform size = new ScaleTransform();
+		what.RenderTransformOrigin = edge;
+		what.RenderTransform = size;
+		Springs.Size(size, 1.0, MacSprings.Of27.Panel, from: 0.96);
+		Springs.Fade(what, 1.0, from: 0.0);
+		return true;
 	}
 
 	internal void ShowOver(Rectangle area, double scale)
@@ -175,7 +190,7 @@ internal sealed class SnapBar : SnapSurface
 		TranslateTransform from = new TranslateTransform();
 		Strip.RenderTransform = from;
 		Content = new Border { Padding = new Thickness(Pad), Child = Strip };
-		if (Motion.Enabled)
+		if (!Comes(Strip, new System.Windows.Point(side < 0 ? 0.0 : 1.0, 0.5)) && Motion.Enabled)
 		{
 			from.BeginAnimation(TranslateTransform.XProperty, Motion.Anim(side * 10.0, 0.0, Motion.Move(10.0)));
 			Strip.BeginAnimation(OpacityProperty, Motion.Anim(0.0, 1.0, Motion.Move(10.0)));
@@ -209,7 +224,7 @@ internal sealed class SnapBar : SnapSurface
 		{
 			return (-1, -1);
 		}
-		return Strip.HitAt(new Point((px.X - base.At.Left) / Scale - Pad, (px.Y - base.At.Top) / Scale - Pad));
+		return Strip.HitAt(new Point((px.X - base.At.Left) / Scale - Pad, (px.Y - base.At.Top) / Scale - Pad), holds: true);
 	}
 
 	internal System.Drawing.Point PixelOf(int layout, int place)

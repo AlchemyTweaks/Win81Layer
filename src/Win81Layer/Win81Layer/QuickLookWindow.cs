@@ -152,7 +152,14 @@ internal sealed class QuickLookWindow : Window
 				Show();
 				Logger.Log($"[quick look] up in {QuickLook.SinceKey:0} ms ({(file.Pdf ? "pdf" : file.Text != null ? "text" : file.Picture != null ? "picture" : "facts")})");
 			}
-			if (Motion.AllowPress)
+			if (MacTokens.NewNow)
+			{
+				if (Motion.Enabled)
+				{
+					Springs.Fade(_body, 1.0, from: first ? 0.0 : 0.4);
+				}
+			}
+			else if (Motion.AllowPress)
 			{
 				_body.BeginAnimation(OpacityProperty, new DoubleAnimation(first ? 0.0 : 0.4, 1.0, TimeSpan.FromMilliseconds(120.0)));
 			}

@@ -139,6 +139,10 @@ internal static partial class AppsDiagnostics
 	private static readonly Dictionary<string, Action<Test>> All = new Dictionary<string, Action<Test>>(StringComparer.OrdinalIgnoreCase)
 	{
 		["art"] = Art,
+		["styles"] = SeasonalDiagnostics.StyleSheets,
+		["pace"] = PaceDiagnostics.Run, ["springs"] = SpringDiagnostics.Run, ["slice"] = StartSliceDiagnostics.Run,
+		["tokens"] = TokenDiagnostics.Run,
+		["glass"] = GlassDiagnostics.Run,
 		["notes"] = NotesDiagnostics.Run,
 		["photos"] = PhotosDiagnostics.Run,
 		["calc"] = static t => { PhotosDiagnostics.Rules(t); PlayDiagnostics.Rules(t); CalcDiagnostics.Run(t); },   // (their rules are numbers and bytes in memory: no file, no window)
@@ -152,11 +156,15 @@ internal static partial class AppsDiagnostics
 		["auto"] = AutoDiagnostics.Run,
 		["vm"] = VmDiagnostics.Run,
 		["frames"] = OtherFramesDiagnostics.Run,
+		["use"] = PictureUseDiagnostics.Run,
+		["traymenu"] = TrayMenuDiagnostics.Run,
+		["programs"] = ProgramsWatchDiagnostics.Run,
 		["outside"] = OwnOutsideDiagnostics.Run,
 		["ask"] = AskDiagnostics.Run,
 		["defender"] = DefendDiagnostics.Run,
 		["show"] = ShowDiagnostics.Run,
 		["pick"] = PickerDiagnostics.Run,
+		["notices"] = NoticesDiagnostics.Run,
 		["quiet"] = Quiet
 	};
 

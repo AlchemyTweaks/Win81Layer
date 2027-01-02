@@ -174,6 +174,15 @@ public sealed partial class PcSettingsWindow
 		_restWallpaperRow = null;
 		RebuildSeasonTiles();
 		pg.Add(ShellLookRow(s));
+		if (ShellStyle.Fits("appearance.design", s))   // (not even counted at the foot of the page in the other styles)
+		{
+			string[] designs = { MacTokens.NewId, MacTokens.BeforeId };
+			pg.Add(SegmentedRow("appearance.design", designs, s.MacDesign == MacTokens.BeforeId ? 1 : 0, delegate(int i)
+			{
+				SettingsStore.Update(delegate(AppSettings x) { x.MacDesign = designs[i]; });
+				MacTokens.Follow();
+			}, "The new design of the macOS style: warm colours, calmer rows and letters. \"Before\" brings back the look it had until now, at once and without a restart. The other styles are not touched by it."));
+		}
 		if (Look.Premium)
 		{
 			string[] glassVals = { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId };
@@ -652,6 +661,7 @@ public sealed partial class PcSettingsWindow
 		{
 		}
 		ReskinShell();
+		DesktopFrame.Follow();
 		RebuildCompTiles();
 		RefreshCompStatus();
 		base.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)SyncRestSkin);
@@ -1318,6 +1328,12 @@ public sealed partial class PcSettingsWindow
 			pg.Add(not = ButtonRow("frames.leave", "Choose...", LeaveMenu, "For a program whose title bar should stay as it is"));
 			not.IsEnabled = s.OtherFrames == OtherFrames.StyleId;
 		}
+		pg.Header("Desktop");
+		pg.Add(ToggleRow("frames.desktop", s.DesktopFrame == DesktopFrame.StyleId, delegate(bool v)
+		{
+			SettingsStore.Update(delegate(AppSettings x) { x.DesktopFrame = v ? DesktopFrame.StyleId : ""; });
+			DesktopFrame.Follow();
+		}, "The frame you pull open over the desktop to choose icons. Older programs mark text and links with the same two colours of Windows, so they follow too. Off: what was there comes back at once."));
 		pg.Header("Options");
 		pg.Add(ChoiceRow("frames.buttons", new[] { "At the right", "At the left" }, s.MacButtons == "Left" ? 1 : 0, delegate(int i)
 		{
@@ -1348,6 +1364,10 @@ public sealed partial class PcSettingsWindow
 			if (v)
 			{
 				Motion.Mode = MotionMode.Reduced;
+			}
+			else if (MacTokens.NewNow)
+			{
+				Motion.Mode = Motion.Parse(SettingsStore.Peek().MotionMode);   // (it stayed without until the next start)
 			}
 			RefreshCompStatus();
 		}, "Reduce animations and heavy effects."));

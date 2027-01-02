@@ -21,7 +21,7 @@ namespace Win81Layer;
 // its glass is made from the wallpaper file, off the UI thread, and only again when the picture changes.
 // Every pixel of the result stays dark enough (or light enough, on a light panel) for the soft text to be read over it, so
 // a white window behind the menu cannot wash the menu out.
-internal static class GlassBack
+internal static partial class GlassBack
 {
 	internal const string SolidId = "Solid";
 
@@ -31,7 +31,7 @@ internal static class GlassBack
 
 	private static string? _kind;
 
-	internal static string Kind => SystemParameters.HighContrast || (SettingsStore.ReadOnlyDiagnostics && QaScreen == null) ? SolidId : _kind ??= KindOf(SettingsStore.FastSnapshot.PanelGlass);
+	internal static string Kind => SystemParameters.HighContrast || (SettingsStore.ReadOnlyDiagnostics && QaScreen == null && !QaLive) || Plain(SettingsStore.FastSnapshot) ? SolidId : _kind ??= KindOf(SettingsStore.FastSnapshot.PanelGlass);
 
 	internal static bool On => Kind != SolidId;
 
@@ -55,7 +55,7 @@ internal static class GlassBack
 	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least; Frost: the
 	// light the pane itself holds. A Mac's glass takes less colour of its own and more light: over a black desktop a pane that only
 	// tints is black too, and nobody sees that it is glass.
-	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true, double Frost = 0.0);
+	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true, double Frost = 0.0, double Hold = 1.0);
 
 	private static Material Of(string kind) => Of(kind, ShellStyle.Mac && !DarkRest.Visuals);
 
@@ -64,7 +64,9 @@ internal static class GlassBack
 		: kind == ClearId ? new Material(4, 3, 0.22, 1.35, 3.7) : new Material(8, 3, 0.36, 1.7, 4.5);
 
 	// The body for a panel at this place of the screen (device pixels); null keeps the plain body.
-	internal static ImageSource? Behind(Rectangle at, Brush? body)
+	// pieces: several cards are cut out of it (notifications). Then it has no light of its own from above, and is held back a little
+	// more, so that each card can have its own and is still read well.
+	internal static ImageSource? Behind(Rectangle at, Brush? body, bool pieces = false)
 	{
 		string kind = Kind;
 		if (kind == SolidId || at.Width < 8 || at.Height < 8 || Tone(body) is not Color tint || Environment.TickCount64 < _restUntil)
@@ -74,7 +76,7 @@ internal static class GlassBack
 		long start = Stopwatch.GetTimestamp();
 		try
 		{
-			Material m = Of(kind);
+			Material m = pieces ? Of(kind) with { Shine = false, Hold = 0.80 } : Of(kind);
 			Small? copy = QaScreen != null ? FromPicture(QaScreen(at), m.Step) : Grab(at, m.Step);
 			if (copy == null)
 			{
@@ -95,18 +97,23 @@ internal static class GlassBack
 		}
 		finally
 		{
-			LastMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-			long now = Environment.TickCount64;
-			if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics && now - _slowMs > 15000)
-			{
-				_slowMs = now;   // one slow copy is only the first after a pause
-			}
-			else if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
-			{
-				// the graphics card is busy with something heavier: plain bodies for a while, so opening stays instant
-				_restUntil = now + 20000;
-				Logger.Log($"Glass: {LastMs:0} ms for {at.Width}x{at.Height}, plain panels for 20 s");
-			}
+			Timed(Stopwatch.GetElapsedTime(start).TotalMilliseconds, at);
+		}
+	}
+
+	private static void Timed(double ms, Rectangle at)
+	{
+		LastMs = ms;
+		long now = Environment.TickCount64;
+		if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics && now - _slowMs > 15000)
+		{
+			_slowMs = now;   // one slow copy is only the first after a pause
+		}
+		else if (LastMs > 30.0 && !SettingsStore.ReadOnlyDiagnostics)
+		{
+			// the graphics card is busy with something heavier: plain bodies for a while, so opening stays instant
+			_restUntil = now + 20000;
+			Logger.Log($"Glass: {LastMs:0} ms for {at.Width}x{at.Height}, plain panels for 20 s");
 		}
 	}
 
@@ -280,7 +287,7 @@ internal static class GlassBack
 	private static void Dress(Small s, Color body, Material m)
 	{
 		bool dark = Light(body.R, body.G, body.B) < 0.3;
-		double limit = dark ? Darkest(m.Read) : Lightest(m.Read);
+		double limit = dark ? Darkest(m.Read) * m.Hold : 1.0 - (1.0 - Lightest(m.Read)) * m.Hold;
 		double r0 = body.R, g0 = body.G, b0 = body.B;
 		// Light falls on the pane from above and is caught along its edge; below, a white window behind it is held back a little
 		// more than the text needs, so the pane has a top and a foot there too and is not one flat grey.
@@ -353,7 +360,7 @@ internal static class GlassBack
 
 	private static double FromLinear(double v) => FromLight[(int)(Math.Sqrt(Math.Clamp(v, 0.0, 1.0)) * 4095.0 + 0.5)];
 
-	private static readonly float[] ToLight = Table(255 * 16 + 1, i =>
+	internal static readonly float[] ToLight = Table(255 * 16 + 1, i =>
 	{
 		double v = i / (255.0 * 16.0);
 		return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
@@ -393,7 +400,8 @@ internal static class GlassBack
 	// ----- the bar
 
 	// A bar's glass: the picture under the whole strip, or how opaque a see-through body has to be on this wallpaper.
-	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha, bool Bright = false);
+	// (Pane: the same in the new design of the macOS style.)
+	internal sealed record BarGlass(string Key, ImageSource? Image, byte Alpha, bool Bright = false, GlassPane? Pane = null);
 
 	private static readonly Dictionary<string, BarGlass> Bars = new Dictionary<string, BarGlass>(StringComparer.OrdinalIgnoreCase);
 
@@ -413,7 +421,8 @@ internal static class GlassBack
 		catch
 		{
 		}
-		string key = $"{monitor}|{strip}|{path}|{stamp}|{position}|{body}|{kind}";
+		MacSet? fresh = MacTokens.IsNew(SettingsStore.Peek()) ? MacTokens.Now : null;
+		string key = $"{monitor}|{strip}|{path}|{stamp}|{position}|{body}|{kind}{(fresh != null ? "|27" + FloorInk(fresh) + fresh.Rest : "")}";
 		string bar = $"{monitor}|{strip.Y == monitor.Y}";   // a menu bar and a dock lie on the same monitor
 		lock (Bars)
 		{
@@ -435,6 +444,16 @@ internal static class GlassBack
 			{
 				Material m = Of(kind) with { Step = 4, Radius = kind == ClearId ? 1 : 4 };
 				string? own = probe ? DesktopWallpaperApi.PathAt(monitor) : null;
+				if (fresh != null && kind is not (ClearId or NoneId))
+				{
+					made = new BarGlass(key, null, 0xFF, Pane: PaneOfWallpaper(own ?? path, position, desktop, monitor, strip, body, fresh));
+					lock (Bars)
+					{
+						Bars[bar] = made;
+						Making.Remove(key);
+					}
+					return;
+				}
 				Small s = Wallpaper(own ?? path, position, desktop, monitor, strip, m.Step);
 				byte alpha = Alpha(s, body);
 				if (kind is ClearId or NoneId)

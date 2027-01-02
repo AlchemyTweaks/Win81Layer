@@ -523,8 +523,74 @@ public partial class TaskbarWindow
 
 	private const int MostHops = 10;
 
+	// With reduced motion nothing hops: the dot under the icon shows itself twice.
+	private bool Pulse(FrameworkElement place)
+	{
+		if (!LikeDock || !SettingsStore.FastSnapshot.DockHop || VisualTreeHelper.GetChildrenCount(place) == 0 || VisualTreeHelper.GetChild(place, 0) is not Button button || button.Template?.FindName("Ind", button) is not FrameworkElement dot)
+		{
+			return false;
+		}
+		if (dot.HasAnimatedProperties)
+		{
+			return true;
+		}
+		bool open = dot.Visibility == Visibility.Visible;
+		double low = open ? 0.25 : 0.0;
+		MacSprings s = MacTokens.Now.Springs;
+		dot.Visibility = Visibility.Visible;
+		DoubleAnimationUsingKeyFrames twice = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+		double at = 0.0;
+		twice.KeyFrames.Add(new DiscreteDoubleKeyFrame(low, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+		for (int i = 0; i < 2; i++)
+		{
+			foreach ((double to, double time) in new[] { (1.0, s.FadeIn), (1.0, 0.16), (i == 1 && open ? 1.0 : low, s.FadeOut), (i == 1 && open ? 1.0 : low, 0.14) })
+			{
+				twice.KeyFrames.Add(new LinearDoubleKeyFrame(to, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(at += time))));
+			}
+		}
+		twice.Completed += delegate
+		{
+			dot.BeginAnimation(OpacityProperty, null);
+			dot.ClearValue(VisibilityProperty);
+		};
+		dot.BeginAnimation(OpacityProperty, twice);
+		return true;
+	}
+
+	// A program was started in Start: its icon on the bar hops as if it had been clicked there, until its window is there. (The new
+	// design of the macOS style. One that is open already has nothing to wait for.)
+	internal static void Started(AppEntry a)
+	{
+		if (!MacTokens.NewNow)
+		{
+			return;
+		}
+		foreach (TaskbarWindow bar in Standing)
+		{
+			if (bar._role != BarRole.Menu && !bar._stopped && bar.IsVisible)
+			{
+				bar.HopFor(a);
+			}
+		}
+	}
+
+	private bool HopFor(AppEntry a)
+	{
+		static bool Same(string? x, string? y) => !string.IsNullOrEmpty(x) && string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+		PinnedTile? pin = _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.LaunchPath, a.LaunchPath) || Same(p.ExePath, a.LaunchPath) || Same(p.Aumid, a.AppId))
+			?? _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.Name, a.Name));
+		// (the bar of each screen may show only its own windows: every bar is asked. Two pins can be one program started in two ways)
+		bool Open() => Standing.Any(b => !b._stopped && b._allTiles.Any(t => t.RunningHwnds.Count > 0
+			&& (ReferenceEquals(t, pin) || Same(t.LaunchPath, pin!.LaunchPath) && string.Equals(t.Args ?? "", pin.Args ?? "", StringComparison.OrdinalIgnoreCase))));
+		return pin != null && !Open() && PinnedHost.ItemContainerGenerator.ContainerFromItem(pin) is FrameworkElement button && Hop(button, Open);
+	}
+
 	private bool Hop(FrameworkElement button, Func<bool> there)
 	{
+		if (Motion.Still)
+		{
+			return Motion.Enabled && Pulse(button);
+		}
 		if (!LikeDock || _orientedVertical == true || !Motion.AllowPress || !SettingsStore.FastSnapshot.DockHop
 			|| FindIcon(button) is not { } icon || VisualTreeHelper.GetParent(icon) is not FrameworkElement place)
 		{
@@ -540,6 +606,10 @@ public partial class TaskbarWindow
 			Grow(icon, 1.0, now: false, _position);
 		}
 		double high = Math.Min(20.0, Math.Max(8.0, (button.ActualHeight - icon.ActualHeight) / 2.0 + Headroom - 2.0));
+		if (MacTokens.NewNow)
+		{
+			high = Math.Min(high, 0.36 * icon.ActualHeight);
+		}
 		TranslateTransform move = new TranslateTransform();
 		place.RenderTransform = move;
 		int hops = 0;
@@ -569,6 +639,37 @@ public partial class TaskbarWindow
 		}
 		Once();
 		return true;
+	}
+
+	// (tests: with reduced motion its dot shows itself twice and is then as it was)
+	internal string QaPulse(int which)
+	{
+		if (PinnedHost.ItemContainerGenerator.ContainerFromIndex(which) is not FrameworkElement place || VisualTreeHelper.GetChild(place, 0) is not Button button || button.Template.FindName("Ind", button) is not FrameworkElement dot)
+		{
+			return "no dot";
+		}
+		Visibility was = dot.Visibility;
+		if (!Hop(place, () => false))
+		{
+			return "nothing happens";
+		}
+		int times = 0;
+		bool up = false, moved = false;
+		for (int i = 0; i < 90; i++)
+		{
+			System.Windows.Threading.DispatcherFrame wait = new System.Windows.Threading.DispatcherFrame();
+			System.Windows.Threading.DispatcherTimer t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15.0) };
+			t.Tick += delegate { t.Stop(); wait.Continue = false; };
+			t.Start();
+			System.Windows.Threading.Dispatcher.PushFrame(wait);
+			if (!up && dot.IsVisible && dot.HasAnimatedProperties && dot.Opacity > 0.8)
+			{
+				(up, times) = (true, times + 1);
+			}
+			up &= dot.Opacity > 0.4;
+			moved |= FindIcon(place) is { } icon && VisualTreeHelper.GetParent(icon) is FrameworkElement { RenderTransform.Value.IsIdentity: false };
+		}
+		return times == 2 && !moved && dot.Visibility == was && !dot.HasAnimatedProperties ? "" : $"{times} times, the icon moved: {moved}, {was} -> {dot.Visibility}";
 	}
 
 	// (tests: an icon hops, stays inside the window, and is still when its window is there; empty: as it should be)
@@ -641,11 +742,26 @@ public partial class TaskbarWindow
 
 	private FrameworkElement? _dimmed;
 
+	private const double Pressed = 0.55;
+
 	// The icon that is pressed goes dark until it is let go.
 	private void Dim(FrameworkElement? icon)
 	{
 		if (ReferenceEquals(icon, _dimmed))
 		{
+			return;
+		}
+		if (MacTokens.NewNow)
+		{
+			if (_dimmed != null)
+			{
+				Springs.Fade(_dimmed, 1.0, seconds: 0.14 / (1.0 - Pressed));
+			}
+			_dimmed = icon;
+			if (icon != null)
+			{
+				Springs.Set(icon, OpacityProperty, Pressed);   // (the answer to the button comes at once)
+			}
 			return;
 		}
 		_dimmed?.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140.0)) { EasingFunction = Motion.Decelerate, FillBehavior = FillBehavior.Stop });
@@ -674,6 +790,7 @@ public partial class TaskbarWindow
 
 	private void Swell(FrameworkElement? place, bool now = false)
 	{
+		place = Motion.Still ? null : place;   // (a wash answers the mouse then)
 		if (ReferenceEquals(place, _swollen.Slot) && (place == null || _swollen.Icon is { IsLoaded: true }))
 		{
 			return;
@@ -696,6 +813,19 @@ public partial class TaskbarWindow
 		if (icon.RenderTransform is not ScaleTransform { IsFrozen: false } scale)
 		{
 			icon.RenderTransform = scale = new ScaleTransform(1.0, 1.0);
+		}
+		if (MacTokens.NewNow)
+		{
+			MacSprings s = MacTokens.Now.Springs;
+			if (now)
+			{
+				Springs.Set(scale, ScaleTransform.ScaleXProperty, to, ScaleTransform.ScaleYProperty);
+			}
+			else
+			{
+				Springs.Size(scale, to, to > 1.0 ? s.Control : s.Leave);
+			}
+			return;
 		}
 		if (now)
 		{

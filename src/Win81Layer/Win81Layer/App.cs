@@ -700,9 +700,7 @@ public partial class App : System.Windows.Application
 			TileMetrics.Scale = settings.TileScale;
 			_startScreen?.SetTileDensity(settings.TileScale);
 			_startScreen?.RefreshBackground();
-			Motion.Mode = settings.DeskCompOptimizePerf
-				? MotionMode.Reduced
-				: Motion.Parse(settings.MotionMode);
+			Motion.Mode = Motion.For(settings);
 			TaskbarWindow.RaiseTaskbarPositionChanged();
 			TaskbarWindow.RaiseTaskbarSizeChanged();
 			TaskbarWindow.RaiseTaskbarAlignmentChanged();
@@ -758,6 +756,7 @@ public partial class App : System.Windows.Application
 			PointerScheme.ReconcileAsync("season");
 			// The Metro Tab browser extension follows the look (one small file in its folder, only when it changed).
 			ShellLookLink.Sync("live");
+			DesktopFrame.Follow();
 			Logger.Log("Seasonal: live refresh applied (active=" + SettingsStore.FastSnapshot.SeasonalActive + ")");
 		}
 		catch (Exception ex)
@@ -940,6 +939,7 @@ public partial class App : System.Windows.Application
 				{
 					continue;
 				}
+				NoticesSwitch.Back();   // (whatever is done about it below, or waited for: nobody of ours shows notifications now)
 				// Windows is ending (or asked to end) the session: a shell that left for that reason is not a failure,
 				// and relaunching it mid-logoff would only fight the logoff. The hold expires by itself if the session
 				// goes on (cancelled shutdown, Restart Manager, a spurious notification).
@@ -972,6 +972,7 @@ public partial class App : System.Windows.Application
 					Logger.Log($"Supervisor: {unhealthyBoots} unhealthy boots in window - safe-mode also failing; standing down to native shell until next reboot.");
 					BootCover.SignalReady("supervisor stand-down", shellUp: false);
 					try { ShellSupervisor.RecoverAfterOurExit(); } catch (Exception exRec) { Logger.Log("Supervisor stand-down restore failed: " + exRec.Message); }
+					try { DesktopFrame.PutBack(); } catch (Exception exFrame) { Logger.Log("frame on the desktop: " + exFrame.Message); }
 					System.Threading.Thread.Sleep(5000);
 					continue;
 				}
@@ -1098,6 +1099,13 @@ public partial class App : System.Windows.Application
 	}
 
 	private static void SupervisorKillShells()
+	{
+		NoticesSwitch.Back();
+		SupervisorKillAll();
+		NoticesSwitch.BackAfter();   // once more: one that only half stood still can have taken a program again until it was gone
+	}
+
+	private static void SupervisorKillAll()
 	{
 		// Kill the exact tracked shell first by pid (hang-proof), so the wedged shell always dies even if the name-based
 		// sweep below stalls; then sweep for orphans under a time bound so it can never freeze the loop.
@@ -1229,8 +1237,10 @@ public partial class App : System.Windows.Application
 								}
 							}
 							Logger.Log($"Watchdog: recovering shell (osHung={osConfirmsHung}, freshBeat={freshBeat}, staleMs={(long)staleMs}, wdAgeMs={(long)(nowUtc - wdStart).TotalMilliseconds}) - kill + relaunch");
+							NoticesSwitch.Back();
 							try { parent.Kill(); } catch { }
 							try { parent.WaitForExit(5000); } catch { }
+							NoticesSwitch.BackAfter();
 							break;
 							}
 					}
@@ -1258,6 +1268,7 @@ public partial class App : System.Windows.Application
 				else
 				{
 					Logger.Log("Watchdog: relaunch anti-loop tripped (>=3 in 5min) - standing down, native shell left in place");
+					DesktopFrame.PutBack();
 				}
 			}
 			catch (Exception ex)
@@ -2094,6 +2105,7 @@ public partial class App : System.Windows.Application
 					FilesOnly.Remove();
 					OwnOutside.Leave();
 					SnapNative.Follow(false);
+					try { DesktopFrame.PutBack(); } catch (Exception exFrame) { Logger.Log("frame on the desktop: " + exFrame.Message); }
 					NativeShell.ResumeAll();
 					AppBar.ShowNativeTaskbar();
 					Logger.Log("Native shell profile committed and explicitly restored by maintenance command.");
@@ -3133,6 +3145,7 @@ public partial class App : System.Windows.Application
 		}
 		BootTimeline.Mark("mutex");
 		Program.Stand(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));   // (never in the launcher's own folder)
+		NoticesSwitch.Back();   // what a launcher that died has left of Windows' notifications
 		// Lighter rendering (PC settings > Launcher > Performance): set before the shell's first window, read once.
 		ApplyProcessRenderMode(SettingsStore.FastSnapshot);
 		object obj = _003C_003Ec._003C_003E9__30_2;
@@ -3258,10 +3271,18 @@ public partial class App : System.Windows.Application
 		// UsageStore.Load() (usage.json read/deserialize) moved off the boot UI thread to the head of the apps STA
 		// thread (StartScreen.LoadAppsOnStaThread), before its first consumer UsageStore.RegisterInventory.
 		Motion.Mode = Motion.Parse(settings.MotionMode);
-		if (settings.MotionMode == "Authentic" && !SystemParameters.ClientAreaAnimation)
+		if (settings.MotionMode == "Authentic" && !SystemParameters.ClientAreaAnimation && !MacTokens.IsNew(settings))   // (that one asks Windows all the time, Motion.Mode)
 		{
 			Motion.Mode = Motion.Parse("Reduced");
 		}
+		// (what answers the mouse in the bar is another thing without motion)
+		SystemParameters.StaticPropertyChanged += delegate(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation) && MacTokens.NewNow)
+			{
+				Dispatcher.BeginInvoke((Action)MacTokens.Follow);
+			}
+		};
 		// Dark rest's calmer animations (the Motion setting itself is not changed), and its surfaces stepping aside at
 		// once when High Contrast is turned on.
 		DarkRest.Sync();
@@ -3342,6 +3363,7 @@ public partial class App : System.Windows.Application
 			DesktopComposition.Resume();
 			OtherFrames.Begin();
 			Picker.Begin();
+			DesktopFrame.Begin();
 			BootTimeline.Mark("composition applied");
 		}, (DispatcherPriority)4, Array.Empty<object>());
 		// The bars come first, synchronously and with no dispatcher turn in between: nothing queued can run until OnStartup
@@ -3740,6 +3762,7 @@ public partial class App : System.Windows.Application
 		{
 			pinSyncDelay.Stop();
 			StartNativePinSync();
+			StartProgramsWatch();
 			StartHabits();
 		};
 		pinSyncDelay.Start();
@@ -3802,6 +3825,7 @@ public partial class App : System.Windows.Application
 		{
 			TaskbarWindow.ShowMode();
 			ActionCenter.TilesChanged();
+			NoticesWatch.ModeChanged();
 		};
 		EveningLight.Told += delegate { ((DispatcherObject)this).Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)ActionCenter.TilesChanged); };
 		// (once the start is over: neither is worth making the bars wait for)
@@ -3810,6 +3834,9 @@ public partial class App : System.Windows.Application
 		{
 			modes.Stop();
 			EveningLight.Begin();
+			// Our own notifications: first the half that draws (Notices.Screen), then the one that hears. Before the focus modes, which ask who has them.
+			Notices.Screen = new NoticesSurface();
+			try { Notices.Engine = NoticesWatch.Begin(SafeMode); } catch (Exception ex) { Logger.Log("Notices: " + ex.GetType().Name + " " + ex.Message); }
 			WorkModes.Begin();
 		};
 		modes.Start();
@@ -3828,6 +3855,7 @@ public partial class App : System.Windows.Application
 			{
 				// Unlock or display-on: input typed on the lock screen or another desktop never reached the hooks.
 				_hookLiveness.Grace(Environment.TickCount64);
+				NoticesWatch.Woke();
 				_taskbar?.ClockWakeAll();
 				if (SettingsStore.FastSnapshot.SuspendNativeStart)
 				{
@@ -4206,7 +4234,7 @@ public partial class App : System.Windows.Application
 				{
 					// Aggressive (blocking + compacting) so the GC also decommits its free regions, not just the working set.
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-					NativeShell.TrimSelf();
+					NativeShell.TrimSelf(heaps: false);
 				}
 				catch
 				{
@@ -5050,6 +5078,7 @@ public partial class App : System.Windows.Application
 		try { _idleMaintenance?.Tick(now, inputIdleMs); } catch (Exception ex) { ShellClock.LogFailure("idle maintenance", ex); }
 		if (inputIdleMs > 60000L) { try { QuickSearch.Tend(); } catch (Exception ex) { ShellClock.LogFailure("file names", ex); } }
 		try { FilesOnly.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("folders from outside", ex); }
+		try { NoticesWatch.Tick(); } catch (Exception ex) { ShellClock.LogFailure("notifications", ex); }
 		try { OtherFrames.Tick(); } catch (Exception ex) { ShellClock.LogFailure("title bars of other programs", ex); }
 		try { OwnOutside.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("own programs for others", ex); }
 		try { ShowTools.Tick(SafeMode); } catch (Exception ex) { ShellClock.LogFailure("keys for presentations", ex); }
@@ -5515,6 +5544,16 @@ public partial class App : System.Windows.Application
 		}
 	}
 
+	// Programs that are installed or taken off from now on are in Start and in the search at once (see ProgramsWatch).
+	private void StartProgramsWatch()
+	{
+		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics || PerfProbe.Active || Interlocked.CompareExchange(ref _cleanupStarted, 0, 0) != 0)
+		{
+			return;
+		}
+		ProgramsWatch.Start(() => _startScreen?.AllApps.ToArray(), c => _startScreen?.TakePrograms(c) == true);
+	}
+
 	// The Win7 menu is built once and reused. A menu that was really closed (it should never be; Alt+F4 only dismisses)
 	// is rebuilt on the next use.
 	private Win7StartMenu EnsureWin7Start()
@@ -5522,11 +5561,17 @@ public partial class App : System.Windows.Application
 		Win7StartMenu existing = _win7Start;
 		if (existing != null)
 		{
-			return existing;
+			if (existing.OfThisDesign || existing.IsVisible)
+			{
+				return existing;
+			}
+			_win7Start = null;
+			existing.DisposeMenu();
 		}
 		Win7StartMenu menu = new Win7StartMenu(() => _startScreen?.AllApps, delegate(AppEntry a, bool asAdmin)
 		{
 			_startScreen?.LaunchHeadless(a, asAdmin);
+			TaskbarWindow.Started(a);
 		}, OpenPcSettings);
 		menu.StartButtonRectFor = delegate(Screen screen)
 		{
@@ -6040,9 +6085,12 @@ public partial class App : System.Windows.Application
 			}
 			return;
 		}
+		// First of all: Windows shows the notifications again, whatever happens below.
+		try { NoticesWatch.End(); } catch { }
 		string exitReason = _exitReason ?? (_sessionEnding ? "Windows session ending" : "application shutdown");
 		// Stop the native pin sync first: nothing may react to the native stores while the native shell comes back.
 		try { _pinSync?.Dispose(); } catch { }
+		try { ProgramsWatch.Stop(); } catch { }
 		// Guard the exit flush so a flush fault can NEVER skip the clean-exit marker + native restore below (that would
 		// turn a clean/panic exit into a supervisor relaunch loop with the native shell still hidden).
 		try { _startScreen?.CommitActiveGroupEditAndFlush(); } catch (Exception exFlush) { Logger.Log("exit flush failed (continuing clean exit): " + exFlush.Message); }
@@ -6093,6 +6141,7 @@ public partial class App : System.Windows.Application
 			// Guard each restore step so one failure can't skip the others — native shell must come back fully.
 			try { Picker.Stop(); } catch (Exception ex10) { Logger.Log("windows for choosing files: " + ex10.Message); }
 			try { if (!_restarting) { OtherFrames.Stop(); } } catch (Exception ex7) { Logger.Log("title bars of other programs: " + ex7.Message); }
+			try { if (!_restarting) { DesktopFrame.Stop(); } } catch (Exception ex9) { Logger.Log("frame on the desktop: " + ex9.Message); }
 			try { DesktopComposition.RevertOnExit(); } catch (Exception ex1) { Logger.Log("RevertOnExit failed: " + ex1.Message); }
 			try { if (!_restarting) { FilesOnly.Remove(); } } catch (Exception ex6) { Logger.Log("folders to Windows failed: " + ex6.Message); }
 			try { if (!_restarting) { OwnOutside.Leave(); } } catch (Exception ex8) { Logger.Log("texts to Windows failed: " + ex8.Message); }

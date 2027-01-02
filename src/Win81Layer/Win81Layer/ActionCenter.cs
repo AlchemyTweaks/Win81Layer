@@ -643,11 +643,16 @@ public sealed partial class ActionCenter : Window
 		await OpenExternal("Connect", ConnectedDevicesTarget, ProjectSettingsTarget);
 	}
 
-	// The Notifications tile: Windows' own notification center (Win+N), exactly like Connect hands over to Win+K. The
-	// launcher shows no notifications of its own.
+	// The Notifications tile: our list while ours are shown, else Windows' own notification center (Win+N), exactly like
+	// Connect hands over to Win+K.
 	private async Task OpenNotificationCenter()
 	{
 		HardHide();
+		if (Notices.Ours)
+		{
+			Notices.Screen.ToggleList(_screen);
+			return;
+		}
 		if (QaChords == null)
 		{
 			await Task.Delay(40);

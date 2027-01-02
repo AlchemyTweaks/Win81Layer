@@ -23,7 +23,9 @@ internal enum TrayEvent
 	LeftDoubleClickRelease,
 	// A second right / middle click within the double-click time: the DBLCLK message takes the place of the DOWN.
 	RightDoubleClick,
-	MiddleDoubleClick
+	MiddleDoubleClick,
+	// The icon's message (balloon) was clicked.
+	BalloonClick
 }
 
 // One message for the icon's callback: the event and how it is packed into wParam / lParam.
@@ -97,6 +99,8 @@ internal static class TrayProtocol
 	public const uint NIN_SELECT = 0x0400;
 
 	public const uint NIN_KEYSELECT = 0x0401;
+
+	public const uint NIN_BALLOONUSERCLICK = 0x0405;
 
 	public const uint NOTIFYICON_VERSION = 3;
 
@@ -196,6 +200,9 @@ internal static class TrayProtocol
 		case TrayEvent.MiddleDoubleClick:
 			list.Add(WM_MBUTTONDBLCLK);
 			list.Add(WM_MBUTTONUP);
+			break;
+		case TrayEvent.BalloonClick:
+			list.Add(NIN_BALLOONUSERCLICK);
 			break;
 		}
 		return list;

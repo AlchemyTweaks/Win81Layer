@@ -898,7 +898,14 @@ internal static class HubKnobs
 			Add(new RadioKnob("devices.bttoggle", "bluetooth"));
 			Add(new EndpointVolumeKnob());
 			Add(new EndpointMuteKnob());
-			Add(new LauncherKnob("appearance.motion", "MotionMode", delegate(string v) { Motion.Mode = Motion.Parse(v); }));
+			Add(new LauncherKnob("appearance.motion", "MotionMode", delegate(string v)
+			{
+				Motion.Mode = Motion.Parse(v);
+				if (MacTokens.NewNow)
+				{
+					MacTokens.Follow();
+				}
+			}));
 			_all = d;
 		}
 	}

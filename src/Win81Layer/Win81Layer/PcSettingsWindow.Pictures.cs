@@ -86,6 +86,7 @@ public partial class PcSettingsWindow
 		["taskbar.switchermode"] = (s, i) => s with { Panel = "switcher", Arrow = i == 1 ? "edge" : "corner" },
 		["appearance.style"] = (s, _) => s,
 		["appearance.shelllook"] = (s, i) => s with { Square = i == 1, Style = i == 1 && s.Style is StyleKind.Mac or StyleKind.Windows11 ? StyleKind.Windows81 : s.Style is StyleKind.Windows81 or StyleKind.Windows7 && i == 0 ? StyleKind.Windows11 : s.Style, Menu = s.Menu && i == 0 },
+		["appearance.design"] = (s, i) => Bare(s) with { Center = true, Panel = i == 0 ? "list" : "listbefore", PanelBody = GlassBack.GlassId, Look = Part(46.0, 56.2, 124.0) },
 		["appearance.glass"] = (s, i) => s with { HasWindow = false, Panel = "start", PanelBody = new[] { GlassBack.GlassId, GlassBack.ClearId, GlassBack.SolidId }[i], Look = s.Menu ? Part(0.0, 0.0, 120.0) : s.Look },
 		["appearance.windowglass"] = (s, i) => s with { Glass = i < 2, Behind = i == 0 ? GlassBack.GlassId : GlassBack.SolidId, BarGone = true, MenuGone = true, Look = Part(30.0, 12.0, 158.0) },
 		["appearance.frameaccent"] = (s, _) => Corner(s with { Style = StyleKind.Windows81 }),

@@ -1218,6 +1218,7 @@ internal static class SeasonalTheme
 		{
 			_busy = true;
 			_busyTarget = target;
+			PictureUse.Overtaken();
 			return RunLocked(engine => target.Length == 0 ? engine.Restore() : engine.Apply(target, keepTheme), target);
 		}
 		finally
@@ -1742,6 +1743,7 @@ internal sealed class RealSeasonalWorld : ISeasonalWorld
 		DesktopWallpaperSnapshot now = DesktopWallpaperApi.Capture(out _);
 		HashSet<string> inUse = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		List<string> noted = OwnArt.NotedFiles(out bool sure);   // (a note of an older version may name a copy of Dark rest)
+		noted.AddRange(OwnArt.OnDesktops());
 		foreach (string path in now.Monitors.Select(m => m.Path)
 			.Concat(keep?.Wallpaper?.Monitors.Select(m => m.Path) ?? Enumerable.Empty<string>())
 			.Concat(noted)

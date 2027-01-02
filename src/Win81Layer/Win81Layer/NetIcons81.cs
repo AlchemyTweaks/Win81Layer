@@ -240,7 +240,11 @@ internal static class NetIcons81
 		// 32-unit grid and filled so it pixel-snaps and composes with the status overlays like the rest of the set.
 		// Replaces the old cramped hand-drawn monitor+plug. Connection status is conveyed by tint + the corner
 		// overlay badge (as in Windows), so a single glyph serves connected / limited / unplugged.
-		AddFill(group, brush, GlyphGeometry("Segoe Fluent Icons", "", new Rect(2.5, 5.5, 21.5, 19.0)));
+		Geometry glyph = GlyphGeometry("Segoe Fluent Icons", "\uE839", new Rect(2.5, 5.5, 21.5, 19.0));
+		AddFill(group, brush, glyph);
+		// (its lines are made for a larger sign: at the size of the bar they are thinner than a point and half of them goes. Now they are as
+		// strong as the arcs of the Wi-Fi sign)
+		AddStroke(group, brush, stroke - 1.65, glyph, round: true);
 	}
 
 	// Renders a symbol-font glyph (Segoe Fluent Icons / Segoe MDL2 Assets) as a frozen, transform-flattened Geometry

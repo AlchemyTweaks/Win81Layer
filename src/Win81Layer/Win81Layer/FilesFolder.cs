@@ -326,9 +326,16 @@ internal static class FileDrives
 
 	internal static Drive[] Last => _last;
 
+	// Tests: these drives and not the real ones, whose free space is another one every time.
+	internal static Drive[]? Qa;
+
 	// Asks every drive: a sleeping disk or a lost network drive can take seconds, so never on the UI thread.
 	internal static Drive[] Read()
 	{
+		if (Qa != null)
+		{
+			return _last = Qa;
+		}
 		string system = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
 		List<Drive> all = new List<Drive>();
 		foreach (DriveInfo d in DriveInfo.GetDrives())

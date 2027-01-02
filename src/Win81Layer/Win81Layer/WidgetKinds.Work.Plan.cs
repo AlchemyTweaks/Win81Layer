@@ -660,7 +660,10 @@ internal sealed class WorkDay : Thumb
 				if (Now < 0 || Math.Abs(At(Now) - y) > 9.0)
 				{
 					FormattedText t = Write(Hour(hour), 10.0, _tone.Ink2);
-					dc.DrawText(t, new Point(Ruler - 9.0 - t.Width, y - t.Height / 2.0));
+					if (y - t.Height / 2.0 > -3.0 && y + t.Height / 2.0 < h + 3.0)   // (no sliver of a number at the edge)
+					{
+						dc.DrawText(t, new Point(Ruler - 9.0 - t.Width, y - t.Height / 2.0));
+					}
 				}
 			}
 		}
@@ -693,7 +696,13 @@ internal sealed class WorkDay : Thumb
 			Brush red = _tone.Tiles ? _tone.Ink : _tone.Hot;
 			if (Down)
 			{
-				FormattedText t = Write(WorkWords.Clock(Now), 10.0, red, FontWeights.SemiBold);
+				string clock = WorkWords.Clock(Now);
+				FormattedText t = Write(clock, 10.0, red, FontWeights.SemiBold);
+				if (t.Width > Ruler - 9.0)
+				{
+					// (the hours beside it say which half of the day it is)
+					t = Write(new string(clock.Where(static c => char.IsDigit(c) || c is ':' or '.').ToArray()).Trim('.'), 10.0, red, FontWeights.SemiBold);
+				}
 				dc.DrawText(t, new Point(Math.Max(0.0, Ruler - 9.0 - t.Width), at - t.Height / 2.0));
 				dc.DrawRectangle(red, null, new Rect(Ruler - 3.0, at - 0.75, w - Ruler + 3.0, 1.5));
 				dc.DrawEllipse(red, null, new Point(Ruler - 3.0, at), 3.0, 3.0);

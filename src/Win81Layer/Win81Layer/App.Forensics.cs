@@ -191,6 +191,7 @@ public partial class App
 	private static void OnSupervisedShellExited(ProcessExitWatch w)
 	{
 		PickerMark.PutBackSoon();   // (a program may be waiting for a dialog the shell had hidden)
+		NoticesSwitch.Back();
 		Interlocked.CompareExchange(ref _supShellWatch, null, w);
 		try
 		{

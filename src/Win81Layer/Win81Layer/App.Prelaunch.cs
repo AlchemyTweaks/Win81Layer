@@ -32,6 +32,7 @@ public partial class App
 		}
 		NoteUnhealthyBoot();
 		Logger.Log($"Supervisor: shell pid={launchedPid} did not become healthy in 45s (unhealthy boot #{UnhealthyBootCount()} in window) - force-killing by pid and retrying.");
+		NoticesSwitch.Back();
 		SupervisorKillPid(launchedPid);
 		SupervisorKillShells();
 		Thread.Sleep(3000);

@@ -413,7 +413,7 @@ internal sealed partial class SeekWindow : SmallApp
 		_help = pane;
 		_list.Visibility = Visibility.Hidden;
 		Host.Children.Add(pane);
-		if (Motion.Enabled && IsVisible)
+		if (Motion.Enabled && IsVisible && !MacTokens.NewNow)
 		{
 			// (it comes up by a few points while it appears: two values of the picture, nothing is laid out again)
 			TranslateTransform move = new TranslateTransform(0.0, 8.0);

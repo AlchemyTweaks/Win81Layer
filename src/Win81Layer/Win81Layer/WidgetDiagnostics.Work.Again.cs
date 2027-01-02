@@ -114,6 +114,7 @@ internal static partial class WorkDiagnostics
 			bool covered = !w.Seen() && !Topmost(w);
 			set(now().AddMinutes(20.0));
 			WorkClock.Look();
+			InSight(w);
 			bool comes = b.RestFrom > 0L && w.InFront && Topmost(w) && w.Seen();
 			w.Refresh(Environment.TickCount64, false);
 			long step = w.Due - Environment.TickCount64;
@@ -250,6 +251,7 @@ internal static partial class WorkDiagnostics
 				covered = !w.Seen();
 				v.Came(ClipboardView.State.Here, new List<ClipboardView.Kept> { other });
 			}
+			InSight(w);
 			Widgets.Uncovered();
 			bool asked = w.Due - Environment.TickCount64 < 1000L;
 			if (asked)

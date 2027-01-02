@@ -227,6 +227,7 @@ internal sealed class ShellClock : IDisposable
 		{
 			EveningLight.Front();
 			Veil.Look();
+			NoticesWatch.Front();
 		}
 		catch (Exception ex) { LogFailure("light and veil", ex); }
 		UiStallWatch.Mark("shell clock: minimized programs");

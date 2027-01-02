@@ -360,6 +360,8 @@ internal sealed partial class PhotosWindow : SmallApp
 		}
 	}
 
+	private bool _freshAfter;
+
 	private bool _listing, _unreached;   // the folder is being read; it could not be, the last time
 
 	private void ReadFolder()
@@ -375,6 +377,11 @@ internal sealed partial class PhotosWindow : SmallApp
 				return;
 			}
 			_listing = false;
+			if (_freshAfter)
+			{
+				_freshAfter = false;
+				Dispatcher.BeginInvoke((Action)Fresh);
+			}
 			if (!t.IsCompletedSuccessfully || t.Result is not { } read)
 			{
 				// (what is known of it stays: a drive that is away for a moment is no empty folder)
@@ -487,7 +494,7 @@ internal sealed partial class PhotosWindow : SmallApp
 	// The window is in front again: pictures may have come and gone, or been changed by another program.
 	private void Fresh()
 	{
-		if (_folder.Length == 0 || _listing)
+		if (_folder.Length == 0)
 		{
 			return;
 		}
@@ -495,6 +502,11 @@ internal sealed partial class PhotosWindow : SmallApp
 		{
 			_bad.Clear();   // (the drive may be back)
 			Ask();
+		}
+		if (_listing)
+		{
+			_freshAfter = true;   // (the folder is being read since before: what came after that is asked once it is done)
+			return;
 		}
 		string folder = _folder;
 		DateTime had = _folderAt;
@@ -1390,6 +1402,8 @@ internal sealed partial class PhotosWindow : SmallApp
 	internal bool QaPress(Key key, bool ctrl = false, bool shift = false) => Pressed(key, ctrl, shift, false);
 
 	internal bool QaBusy => _reader.Busy;
+
+	internal string QaReader => $"{_reader.QaState}; cannot be read: {string.Join(", ", _bad.Keys.Select(Path.GetFileName))}; listing {_listing}";
 
 	internal string QaState => _reader.QaState;
 

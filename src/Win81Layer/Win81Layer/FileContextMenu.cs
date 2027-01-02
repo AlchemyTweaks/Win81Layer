@@ -11,6 +11,15 @@ namespace Win81Layer;
 
 internal static class FileContextMenu
 {
+	// What went wrong is said, and what ended with it; what went well is seen.
+	private static PictureUse.Told Tell(string title) => (wrong, also, _) =>
+	{
+		if (wrong != null || also.Length > 0)
+		{
+			FileShell.Tell(title, wrong ?? also);
+		}
+	};
+
 	// What the menu acts on. All holds every selected item (one, when nothing else is selected); Shift is read at the click.
 	private sealed record MenuTarget(string Path, IReadOnlyList<string> All, Action? OpenOverride, Action? ShowNative, bool Shift = false, Here? Here = null);
 
@@ -200,7 +209,8 @@ internal static class FileContextMenu
 			menu.Items.Add(Only(t => FileVerbs.IsBatch(t.Path), Row("Run as administrator", 0xEA18, t => FileShell.RunAsAdmin(t.Path))));
 			menu.Items.Add(Only(t => FileVerbs.IsPowerShell(t.Path), Row("Run with PowerShell", 0xE756, t => FileVerbs.RunPowerShell(t.Path))));
 			menu.Items.Add(Only(t => FileVerbs.IsText(t.Path), Row(FileVerbs.EditsInNotes ? "Edit in Notes" : "Edit in Notepad", 0xE70F, t => FileVerbs.EditInNotepad(t.Path))));
-			menu.Items.Add(Only(t => FileVerbs.IsPicture(t.Path), Row("Set as wallpaper", 0xE91B, t => FileVerbs.SetWallpaper(t.Path))));
+			menu.Items.Add(Only(t => FileVerbs.IsPicture(t.Path), Row("Set as wallpaper", 0xE91B, t => PictureUse.Wallpaper(t.Path, told: Tell("Set as wallpaper")))));
+			menu.Items.Add(Only(t => FileVerbs.IsPicture(t.Path), Row("Set as lock screen", 0xE72E, t => PictureUse.LockScreen(t.Path, told: Tell("Set as lock screen")))));
 			menu.Items.Add(Only(t => FileVerbs.IsDiscImage(t.Path), Row("Mount as a drive", 0xE958, t => FileVerbs.Mount(t.Path))));
 		}
 		if (ArchiveTools.Available && isArchive)

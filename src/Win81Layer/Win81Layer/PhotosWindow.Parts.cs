@@ -931,6 +931,39 @@ internal sealed partial class PhotosWindow
 
 	// ----- the menu
 
+	// What one sees now, also when it is turned and not saved.
+	private void Use(bool wall)
+	{
+		if (_path.Length == 0)
+		{
+			return;
+		}
+		int page = _stage.Sheet?.Page ?? -1, quarters = QuartersOf(_path);
+		void Told(string? wrong, string also, Action? back)
+		{
+			if (wrong != null && back == null)
+			{
+				Say(wrong);
+			}
+			else if (back != null)
+			{
+				Note(wrong ?? "This is your wallpaper now", wrong != null ? "Try again" : "Undo", back);
+			}
+			else
+			{
+				Say((wall ? "This is your wallpaper now" : "This is your lock screen now") + (also.Length > 0 ? ". " + also : ""), also.Length > 0 ? 6.0 : 2.4);
+			}
+		}
+		if (wall)
+		{
+			PictureUse.Wallpaper(_path, page, quarters, Told);
+		}
+		else
+		{
+			PictureUse.LockScreen(_path, page, quarters, Told);
+		}
+	}
+
 	private ContextMenu More()
 	{
 		bool has = _path.Length > 0, sheet = _stage.Sheet != null;
@@ -949,6 +982,9 @@ internal sealed partial class PhotosWindow
 		{
 			rows.Add(ask);
 		}
+		rows.Add(TaskbarContextMenu.Sep());
+		Add("Set as wallpaper", 0xE91B, () => Use(wall: true), sheet);
+		Add("Set as lock screen", 0xE72E, () => Use(wall: false), sheet);
 		rows.Add(TaskbarContextMenu.Sep());
 		if (_stage.Sheet?.Jpeg == true)
 		{

@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Win81Layer;
@@ -8,7 +10,9 @@ namespace Win81Layer;
 // Renders the tray NotifyIcon's WinForms ContextMenuStrip as the Windows 8 "Content Menu" pattern, matching the
 // WPF Win81Menu palette and metrics (TaskbarContextMenu.GetThemePalette non-glass branch, Win81Menu.xaml): 14 px Segoe UI
 // in 32 px rows, a 7 px separator inset 8 px, the border 2 px in light and 1 px otherwise, #DEDEDE hover, the inverted
-// pressed row, the shortcut column in M.Gesture, and the shared stroke chevron and tick (MenuGlyphs).
+// pressed row, the shortcut column in M.Gesture, and the shared stroke chevron and tick (MenuGlyphs). That is the style of
+// Windows 8.1; in every other one the menu is soft (SoftTray): the colours of the style's windows, rounded rows, and corners
+// and edge drawn by DWM.
 internal static class TrayMetro
 {
 	// Theme-aware: read at paint time (the color table + renderer resolve these per draw) so the tray menu follows
@@ -16,21 +20,24 @@ internal static class TrayMetro
 	private static bool Dark => ShellTheme.IsDark;
 	// Dark rest mirrors TaskbarContextMenu's Dark rest M.* set (near-black, soft ink, accent keyboard row).
 	private static bool Rest => DarkRest.Visuals;
-	internal static Color Bg => Rest ? Color.FromArgb(0x0F, 0x0F, 0x0F) : Dark ? Color.FromArgb(0x2B, 0x2B, 0x2B) : Color.White;
-	internal static Color BorderC => Rest ? Color.FromArgb(0x4D, 0x4D, 0x4D) : Dark ? Color.FromArgb(0x5A, 0x5A, 0x5A) : Color.Black;
-	internal static Color SepC => Rest ? Color.FromArgb(0x3A, 0x3A, 0x3A) : Dark ? Color.FromArgb(0x3F, 0x3F, 0x3F) : Color.FromArgb(0xC8, 0xC8, 0xC8);
-	internal static Color Fg => Rest ? Color.FromArgb(0xDC, 0xDC, 0xDC) : Dark ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.Black;
-	internal static Color Dis => Rest ? Color.FromArgb(0x88, 0x88, 0x88) : Dark ? Color.FromArgb(0x8A, 0x8A, 0x8A) : Color.FromArgb(0x76, 0x76, 0x76);
-	internal static Color Arrow => Rest ? Color.FromArgb(0xDC, 0xDC, 0xDC) : Dark ? Color.FromArgb(0xDD, 0xDD, 0xDD) : Color.Black;
-	internal static Color Hover => Rest ? Color.FromArgb(0x32, 0x32, 0x32) : Dark ? Color.FromArgb(0x3F, 0x3F, 0x3F) : Color.FromArgb(0xDE, 0xDE, 0xDE);
+	internal static Color Bg => SoftTray.Now is { } s ? s.Bg : Rest ? Color.FromArgb(0x0F, 0x0F, 0x0F) : Dark ? Color.FromArgb(0x2B, 0x2B, 0x2B) : Color.White;
+	internal static Color BorderC => SoftTray.Now is { } s ? s.Edge : Rest ? Color.FromArgb(0x4D, 0x4D, 0x4D) : Dark ? Color.FromArgb(0x5A, 0x5A, 0x5A) : Color.Black;
+	internal static Color SepC => SoftTray.Now is { } s ? s.Line : Rest ? Color.FromArgb(0x3A, 0x3A, 0x3A) : Dark ? Color.FromArgb(0x3F, 0x3F, 0x3F) : Color.FromArgb(0xC8, 0xC8, 0xC8);
+	internal static Color Fg => SoftTray.Now is { } s ? s.Ink : Rest ? Color.FromArgb(0xDC, 0xDC, 0xDC) : Dark ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.Black;
+	internal static Color Dis => SoftTray.Now is { } s ? s.Weak : Rest ? Color.FromArgb(0x88, 0x88, 0x88) : Dark ? Color.FromArgb(0x8A, 0x8A, 0x8A) : Color.FromArgb(0x76, 0x76, 0x76);
+	internal static Color Arrow => SoftTray.Now is { } s ? s.Ink2 : Rest ? Color.FromArgb(0xDC, 0xDC, 0xDC) : Dark ? Color.FromArgb(0xDD, 0xDD, 0xDD) : Color.Black;
+	internal static Color Hover => SoftTray.Now is { } s ? s.Over : Rest ? Color.FromArgb(0x32, 0x32, 0x32) : Dark ? Color.FromArgb(0x3F, 0x3F, 0x3F) : Color.FromArgb(0xDE, 0xDE, 0xDE);
 	// Keyboard/pressed-highlight row inverts in both themes: black bar + white text in light, white bar + black text in dark.
-	internal static Color KbBg => Rest ? Color.FromArgb(0x4E, 0x71, 0x79) : Dark ? Color.White : Color.Black;
-	internal static Color KbFg => Rest ? Color.FromArgb(0xEE, 0xEE, 0xEE) : Dark ? Color.Black : Color.White;
+	internal static Color KbBg => SoftTray.Now is { } s ? s.Over : Rest ? Color.FromArgb(0x4E, 0x71, 0x79) : Dark ? Color.White : Color.Black;
+	internal static Color KbFg => SoftTray.Now is { } s ? s.OverInk : Rest ? Color.FromArgb(0xEE, 0xEE, 0xEE) : Dark ? Color.Black : Color.White;
 	// The shortcut column (M.Gesture) and its colour on the pressed row (M.KbGesture).
-	internal static Color Gesture => Rest ? Color.FromArgb(0xAA, 0xAA, 0xAA) : Dark ? Color.FromArgb(0xAA, 0xAA, 0xAA) : Color.FromArgb(0x61, 0x61, 0x61);
-	internal static Color KbGesture => Rest ? Color.FromArgb(0xEE, 0xEE, 0xEE) : Dark ? Color.FromArgb(0x3A, 0x3A, 0x3A) : Color.FromArgb(0xC8, 0xC8, 0xC8);
+	internal static Color Gesture => SoftTray.Now is { } s ? s.Ink2 : Rest ? Color.FromArgb(0xAA, 0xAA, 0xAA) : Dark ? Color.FromArgb(0xAA, 0xAA, 0xAA) : Color.FromArgb(0x61, 0x61, 0x61);
+	internal static Color KbGesture => SoftTray.Now is { } s ? s.OverInk : Rest ? Color.FromArgb(0xEE, 0xEE, 0xEE) : Dark ? Color.FromArgb(0x3A, 0x3A, 0x3A) : Color.FromArgb(0xC8, 0xC8, 0xC8);
 	// The border rule of M.BorderThickness: 2 only for the light Content Menu.
-	internal static int BorderWidth => (Rest || Dark) ? 1 : 2;
+	internal static int BorderWidth => SoftTray.Now != null ? CompositionCapabilities.SupportsCornerPreference ? 0 : 1 : (Rest || Dark) ? 1 : 2;
+
+	// The row under the pointer is written in the ink of its fill, where that is a strong one (a Mac's).
+	internal static bool Lit(ToolStripItem? item) => item is { Enabled: true } && (item.Pressed || item.Selected && SoftTray.Now != null);
 
 	internal static Color Accent()
 	{
@@ -44,6 +51,103 @@ internal static class TrayMetro
 			return Color.FromArgb(0x2A, 0x7D, 0xE1);
 		}
 	}
+}
+
+// The soft look of the tray menu, for one style in light or dark. Made once and kept until one of these changes.
+internal sealed class SoftTray
+{
+	internal Color Bg, Edge, Line, Ink, Ink2, Weak, Over, OverInk;
+
+	private static (StyleKind, bool, bool) _for;
+
+	private static SoftTray? _made;
+
+	internal static SoftTray? Now
+	{
+		get
+		{
+			StyleKind kind = ShellStyle.Now;
+			if (!Look.Premium || kind == StyleKind.Windows81 || System.Windows.SystemParameters.HighContrast)
+			{
+				return null;
+			}
+			(StyleKind, bool, bool) want = (kind, ShellTheme.IsDark, DarkRest.Visuals);
+			if (_made == null || _for != want)
+			{
+				(_made, _for) = (Make(kind), want);
+			}
+			return _made;
+		}
+	}
+
+	// The menu is about to open: an accent that was chosen since counts too.
+	internal static void Anew() => _made = null;
+
+	private static SoftTray Make(StyleKind kind)
+	{
+		HubPalette p = new FilesLook(kind, glass: false).Pal;
+		Color ink = Of(p.InkColor), bg = Mix(Of(p.PageColor), Color.White, p.Dark ? 0.05 : 0.7);
+		SoftTray t = new SoftTray { Bg = bg, Ink = ink, Ink2 = Mix(bg, ink, 0.68), Weak = Mix(bg, ink, 0.48), Edge = Mix(bg, ink, 0.2), Line = Mix(bg, ink, 0.14), Over = Mix(bg, ink, 0.09), OverInk = ink };
+		if (kind == StyleKind.Mac)
+		{
+			(t.Over, t.OverInk) = (Of(HubPalette.UntilContrast(p.ToggleOnColor, System.Windows.Media.Colors.White, 4.6, darker: true)), Color.White);
+		}
+		return t;
+	}
+
+	private static Color Of(System.Windows.Media.Color c) => Color.FromArgb(c.R, c.G, c.B);
+
+	private static Color Mix(Color a, Color b, double t) => Color.FromArgb((int)Math.Round(a.R + (b.R - a.R) * t), (int)Math.Round(a.G + (b.G - a.G) * t), (int)Math.Round(a.B + (b.B - a.B) * t));
+
+	// Corners, edge and the room around the rows, before the menu is seen; and as Windows has it where the style is the square one.
+	internal static void Dress(ToolStrip strip)
+	{
+		if (strip is not ToolStripDropDownMenu menu)
+		{
+			return;
+		}
+		SoftTray? now = Now;
+		// (a little room above the first row and below the last: the menu sets its own padding back at every layout, the rows keep theirs)
+		int room = now == null ? 0 : TrayMenuMetrics.Scale(3, TrayMenuMetrics.DpiOf(strip));
+		ToolStripItem[] rows = menu.Items.Cast<ToolStripItem>().Where(static i => i.Available).ToArray();
+		for (int i = 0; i < rows.Length; i++)
+		{
+			if (rows[i] is ToolStripMenuItem row)
+			{
+				Padding around = new Padding(row.Margin.Left, i == 0 ? room : 0, row.Margin.Right, i == rows.Length - 1 ? room : 0);
+				if (row.Margin != around)
+				{
+					row.Margin = around;
+				}
+			}
+		}
+		bool shade = now == null || !CompositionCapabilities.SupportsCornerPreference;   // (a rounded window has the shadow of DWM)
+		if (menu.DropShadowEnabled != shade)
+		{
+			menu.DropShadowEnabled = shade;
+		}
+		menu.HandleCreated -= Shape;
+		menu.HandleCreated += Shape;
+		if (menu.IsHandleCreated)
+		{
+			Shape(menu, EventArgs.Empty);
+		}
+	}
+
+	private static void Shape(object? sender, EventArgs e)
+	{
+		if (sender is not ToolStrip { IsHandleCreated: true } strip || !CompositionCapabilities.SupportsCornerPreference)
+		{
+			return;
+		}
+		SoftTray? now = Now;
+		int corners = now == null ? 1 : 2, edge = now == null ? -1 : now.Edge.R | now.Edge.G << 8 | now.Edge.B << 16;   // (not rounded, and the edge Windows gives; or rounded)
+		DwmSetWindowAttribute(strip.Handle, 33, ref corners, 4);
+		DwmSetWindowAttribute(strip.Handle, 34, ref edge, 4);
+	}
+
+	[DllImport("dwmapi.dll")]
+	private static extern int DwmSetWindowAttribute(IntPtr window, int which, ref int value, int size);
 }
 
 // The production metrics of the tray menu: one place for the font, the 32 px rows and the 7 px separators, used by the
@@ -76,6 +180,8 @@ internal static class TrayMenuMetrics
 			strip.Font = CreateFont();
 		}
 		int dpi = DpiOf(strip);
+		SoftTray.Anew();
+		SoftTray.Dress(strip);
 		foreach (ToolStripItem item in strip.Items)
 		{
 			ApplyItem(item, strip.Font, dpi);
@@ -128,6 +234,7 @@ internal static class TrayMenuMetrics
 				{
 					mi.DropDown.Font = font;
 				}
+				SoftTray.Dress(mi.DropDown);
 				foreach (ToolStripItem child in mi.DropDownItems)
 				{
 					ApplyItem(child, font, dpi);
@@ -196,12 +303,32 @@ internal sealed class Win81TrayMenuRenderer : ToolStripProfessionalRenderer
 		bool pressed = e.Item.Pressed && e.Item.Enabled;   // pattern 7: the pressed Content-Menu row inverts (theme-aware)
 		bool sel = e.Item.Selected && e.Item.Enabled;
 		using SolidBrush b = new SolidBrush(pressed ? TrayMetro.KbBg : sel ? TrayMetro.Hover : TrayMetro.Bg);
-		e.Graphics.FillRectangle(b, rect);
+		if (SoftTray.Now == null)
+		{
+			e.Graphics.FillRectangle(b, rect);
+			return;
+		}
+		if (pressed || sel)
+		{
+			// (a rounded row that stands a little inside the edges, on the ground that is already there)
+			float k = Dpi(e.Graphics) / 96f, d = 10f * k;
+			RectangleF r = new RectangleF(4f * k, 0.5f * k, rect.Width - 8f * k, rect.Height - 1f * k);
+			SmoothingMode was = e.Graphics.SmoothingMode;
+			e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+			using GraphicsPath round = new GraphicsPath();
+			round.AddArc(r.Left, r.Top, d, d, 180f, 90f);
+			round.AddArc(r.Right - d, r.Top, d, d, 270f, 90f);
+			round.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+			round.AddArc(r.Left, r.Bottom - d, d, d, 90f, 90f);
+			round.CloseFigure();
+			e.Graphics.FillPath(b, round);
+			e.Graphics.SmoothingMode = was;
+		}
 	}
 
 	protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
 	{
-		bool pressed = e.Item.Pressed && e.Item.Enabled;
+		bool pressed = TrayMetro.Lit(e.Item);
 		bool shortcut = e.Item is ToolStripMenuItem mi && !string.IsNullOrEmpty(mi.ShortcutKeyDisplayString) && e.Text == mi.ShortcutKeyDisplayString;
 		if (shortcut)
 		{
@@ -259,6 +386,10 @@ internal sealed class Win81TrayMenuRenderer : ToolStripProfessionalRenderer
 	{
 		Rectangle r = e.AffectedBounds;
 		int w = TrayMetro.BorderWidth;
+		if (w == 0)
+		{
+			return;   // (DWM draws it, around its own corners)
+		}
 		using SolidBrush b = new SolidBrush(TrayMetro.BorderC);
 		Graphics g = e.Graphics;
 		g.FillRectangle(b, r.Left, r.Top, r.Width, w);
@@ -272,7 +403,7 @@ internal sealed class Win81TrayMenuRenderer : ToolStripProfessionalRenderer
 		// The shared tick (MenuGlyphs.Tick, 12x10, 1.5 stroke, round caps) in the row ink, no fill; a radio item gets a
 		// 6 px bullet instead.
 		Graphics g = e.Graphics;
-		bool pressed = e.Item.Pressed && e.Item.Enabled;
+		bool pressed = TrayMetro.Lit(e.Item);
 		Color c = !e.Item.Enabled ? TrayMetro.Dis : (pressed ? TrayMetro.KbFg : TrayMetro.Fg);
 		float k = Dpi(g) / 96f;
 		Rectangle r = e.ImageRectangle;
@@ -317,7 +448,7 @@ internal sealed class Win81TrayMenuRenderer : ToolStripProfessionalRenderer
 		float k = Dpi(g) / 96f;
 		Rectangle r = e.ArrowRectangle;
 		bool enabled = e.Item == null || e.Item.Enabled;
-		Color c = !enabled ? TrayMetro.Dis : ((e.Item != null && e.Item.Pressed) ? TrayMetro.KbFg : TrayMetro.Arrow);
+		Color c = !enabled ? TrayMetro.Dis : (TrayMetro.Lit(e.Item) ? TrayMetro.KbFg : TrayMetro.Arrow);
 		// the arrow area ends short of the row's edge, so the row width puts the ink 10 px inside it as in the WPF menus
 		float right = e.Item != null ? Math.Max(r.Right, e.Item.Width) : r.Right;
 		float cx = (float)Math.Round(right - 12f * k);

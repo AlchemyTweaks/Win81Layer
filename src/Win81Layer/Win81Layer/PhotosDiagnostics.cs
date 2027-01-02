@@ -197,6 +197,14 @@ internal static class PhotosDiagnostics
 		return Put(name, s.ToArray());
 	}
 
+	// What the colour profile inside a JPEG is for (newer versions of Windows put one for the usual colours into each one they write).
+	private static string Profile(string path)
+	{
+		byte[] all = File.ReadAllBytes(path);
+		int at = all.AsSpan().IndexOf("ICC_PROFILE\0"u8);
+		return at < 0 || at + 14 + 20 > all.Length ? "none" : System.Text.Encoding.ASCII.GetString(all, at + 14 + 12, 8).Trim();
+	}
+
 	// The colours a picture is meant in, put into the file as a camera does it: in a piece of its own after the first one.
 	private static byte[] Coloured(byte[] jpeg, byte[] profile)
 	{
@@ -1149,7 +1157,13 @@ internal static class PhotosDiagnostics
 		Directory.Move(dir + " away", dir);
 		w.QaFresh();
 		bool back = T.Until(() => st.Sheet?.Path == far && w.QaTrouble.Length == 0, 6000);
-		T.Check("a folder that is away for a moment: nothing is forgotten, and it comes back", told && kept && lost && back, $"said {told}, kept {kept}, not there {lost}, back {back}; {w.QaCard}; {w.QaTrouble}");
+		string how = back ? "" : $"; {Path.GetFileName(far)} there {File.Exists(far)}, on the stage {Path.GetFileName(st.Sheet?.Path)}, {w.QaReader}";
+		if (!back)
+		{
+			w.QaFresh();
+			how += $"; asked once more: {T.Until(() => st.Sheet?.Path == far && w.QaTrouble.Length == 0, 3000)}";
+		}
+		T.Check("a folder that is away for a moment: nothing is forgotten, and it comes back", told && kept && lost && back, $"said {told}, kept {kept}, not there {lost}, back {back}; {w.QaCard}; {w.QaTrouble}{how}");
 		Goes(p[1]);
 		Other(p[2], "no picture"u8.ToArray());
 		w.QaFresh();
@@ -1291,7 +1305,7 @@ internal static class PhotosDiagnostics
 		w.Close();
 		string toned = Write("loses\\toned.jpg", Coloured(Jpeg(new FormatConvertedBitmap(Scene(400, 300), PixelFormats.Gray8, null, 0.0), 96), Named("Grey test", grey: true)));
 		r = Over(toned);
-		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && Frame(toned).ColorContexts is null or { Count: 0 }, r.Said);
+		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && !Profile(toned).Contains("GRAY"), $"done {r.Done}; {r.Said} [{Profile(toned)}]");
 		w.Close();
 		T.Rest(100);
 		Drop(dir);
@@ -1331,12 +1345,13 @@ internal static class PhotosDiagnostics
 		string? second = st.StandsFor;
 		T.Rest(400);
 		bool keeps = st.StandsFor == quick[2];
-		w.QaPress(Key.Right);   // (this one has no small picture)
-		T.Rest(450);
-		bool gone = st.Empty && !st.Stands;
+		w.QaPress(Key.Right);   // (nobody gave this one a small picture; Windows may have made one by now)
+		long since = Environment.TickCount64;
+		bool gone = T.Until(() => st.Empty && (!st.Stands || st.StandsFor == quick[3]), 2500);
+		since = Environment.TickCount64 - since;
 		go.Set();
 		T.Until(() => st.Sheet?.Path == w.Shown && !st.Moving);
-		T.Check("a small picture stands only for its own file", first == quick[1] && second == quick[2] && keeps && gone && st.Sheet?.Path == quick[3] && st.QaOthers == 0, $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {keeps}, cleared {gone}, then {Path.GetFileName(st.Sheet?.Path)}");
+		T.Check("a small picture stands only for its own file", first == quick[1] && second == quick[2] && keeps && gone && st.Sheet?.Path == quick[3] && st.QaOthers == 0, $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {keeps}, cleared {gone} after {since} ms, then {Path.GetFileName(st.Sheet?.Path)}");
 		_reads = null;
 		w.Strips();
 		AppsKept.Set("photos.strip", null);

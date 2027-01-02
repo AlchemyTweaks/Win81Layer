@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 
 namespace Win81Layer;
 
@@ -406,22 +407,23 @@ internal static class OwnArt
 
 	internal static bool CanPutBack => File.Exists(BeforeFile) || File.Exists(EightNote);
 
-	private static readonly object s_gate = new object();
+	internal static readonly object Turn = new object();
 
 	// One change of the picture at a time: a way back while another picture is being made would leave that one without a note.
 	private static string One(Func<string> what)
 	{
-		if (!System.Threading.Monitor.TryEnter(s_gate))
+		if (!System.Threading.Monitor.TryEnter(Turn))
 		{
 			return "Another change of the picture is still running. Try again in a moment.";
 		}
 		try
 		{
+			PictureUse.Overtaken();
 			return what();
 		}
 		finally
 		{
-			System.Threading.Monitor.Exit(s_gate);
+			System.Threading.Monitor.Exit(Turn);
 		}
 	}
 
@@ -645,6 +647,51 @@ internal static class OwnArt
 		File.Delete(EightNote);
 	}
 
+	// Every picture file somebody still counts on, besides what the screens show now: the notes, the way back of Dark rest and of "Set as
+	// wallpaper", and the other desktops of Windows. "sure" is false when one of them cannot be read: then nothing is cleared away.
+	internal static HashSet<string> Needed(out bool sure)
+	{
+		HashSet<string> all = new HashSet<string>(NotedFiles(out sure), StringComparer.OrdinalIgnoreCase);
+		DesktopWallpaperSnapshot? rest = SeasonalTheme.CachedOriginal?.Wallpaper;
+		if (rest == null && SeasonalTheme.OwnsDesktopWallpaper)
+		{
+			sure = false;
+		}
+		all.UnionWith(Files(rest));
+		all.UnionWith(PictureUse.Counted);
+		try
+		{
+			all.UnionWith(OnDesktops());
+		}
+		catch (Exception ex)
+		{
+			Logger.Log("Desktop picture: the other desktops could not be read: " + ex.Message);
+			sure = false;
+		}
+		all.Remove("");
+		return all;
+	}
+
+	internal static IEnumerable<string> Files(DesktopWallpaperSnapshot? of) => of?.Monitors.SelectMany(static m => new[] { m.Path ?? "", m.Spare ?? "", m.From ?? "" }) ?? Enumerable.Empty<string>();
+
+	// The pictures of the desktops between which one goes with Win+Ctrl and the arrows: only the one in front is in what Windows tells.
+	internal static List<string> OnDesktops()
+	{
+		List<string> all = DesktopsForTest?.ToList() ?? new List<string>();
+		using RegistryKey? k = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops\\Desktops");
+		foreach (string name in k?.GetSubKeyNames() ?? Array.Empty<string>())
+		{
+			using RegistryKey? one = k!.OpenSubKey(name);
+			if (one?.GetValue("Wallpaper") is string { Length: > 0 } path)
+			{
+				all.Add(path);
+			}
+		}
+		return all;
+	}
+
+	internal static string[]? DesktopsForTest;
+
 	// The files the notes name, for whoever clears copies away. "sure" is false when a note is there that cannot be read.
 	internal static List<string> NotedFiles(out bool sure)
 	{
@@ -719,7 +766,12 @@ internal static class OwnArt
 			{
 				return;
 			}
-			HashSet<string> needed = new HashSet<string>(note.Monitors.Concat(now.Monitors).SelectMany(m => new[] { m.Path, m.Spare ?? "" }), StringComparer.OrdinalIgnoreCase);
+			HashSet<string> needed = Needed(out bool sure);
+			if (!sure)
+			{
+				return;
+			}
+			needed.UnionWith(Files(note).Concat(Files(now)));
 			foreach (string file in Directory.GetFiles(UserFolder).Where(f => !needed.Contains(f)))
 			{
 				File.Delete(file);

@@ -119,6 +119,8 @@ internal static class ShellStyle
 		case "frames.buttonsize":
 		case "files.signs":
 			return dock;
+		case "appearance.design":
+			return dock && Look.Premium;
 		case "taskbar.combine":
 			return !dock || s.TaskbarCombine != "Always";
 		case "taskbar.lock":
@@ -349,15 +351,16 @@ internal sealed class WindowButtons : StackPanel
 			}
 		}
 
-		// Three lights; grey while another window is in front, their signs only while the pointer is near them.
+		// Three lights; grey while another window is in front (a share of white or black and no fixed grey: behind it may be glass over any
+		// picture), their signs only while the pointer is near them.
 		private void Lights(DrawingContext dc, double w, double h)
 		{
 			bool near = _all.IsMouseOver, front = _all._w.IsActive;
-			Color c = !front && !near ? (_all.Dark ? Color.FromRgb(0x4D, 0x4D, 0x4D) : Color.FromRgb(0xD2, 0xD2, 0xD2))
+			Color c = !front && !near ? (_all.Dark ? Color.FromArgb(0x48, 255, 255, 255) : Color.FromArgb(0x2C, 0, 0, 0))
 				: _what switch { 'x' => Color.FromRgb(0xFF, 0x5F, 0x57), '-' => Color.FromRgb(0xFE, 0xBC, 0x2E), _ => Color.FromRgb(0x28, 0xC8, 0x40) };
 			if (IsPressed)
 			{
-				c = Color.FromRgb((byte)(c.R * 0.78), (byte)(c.G * 0.78), (byte)(c.B * 0.78));
+				c = Color.FromArgb(c.A, (byte)(c.R * 0.78), (byte)(c.G * 0.78), (byte)(c.B * 0.78));
 			}
 			Point m = new Point(w / 2.0, h / 2.0);
 			double r = _all._size.Light / 2.0 + (IsMouseOver ? 0.75 : 0.0), k = _all._size.Light / 12.0;   // (the one that a click would press is a little larger)

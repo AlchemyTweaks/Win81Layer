@@ -50,8 +50,15 @@ internal static class PutAllBack
 		Step("colours of windows", () => DesktopComposition.PutColoursBack() ? "Windows' own" : "never changed");
 		Step("title bars of other programs", () => OtherFrames.PutBack() is int n and > 0 ? n + " windows as Windows has them" : "never changed");
 		Step("file dialogs of other programs", () => PickerMark.PutBack(all: true) is int n and > 0 ? n + " seen again" : "none was hidden");
+		Step("frame on the desktop", () => DesktopFrame.PutBack() ? "as it was" : "never changed");
 		Step("bar of arrangements at the top", () => { bool had = SnapNative.Changed; SnapNative.Follow(false); return SnapNative.Changed ? throw new InvalidOperationException("the setting of Windows could not be written") : had ? "Windows' own" : "never changed"; });
-		Step("notifications", () => { NativeBanner.RestoreLegacySuppression(); return ""; });
+		Step("notifications", () =>
+		{
+			int n = NoticesSwitch.Back();
+			NativeBanner.RestoreLegacySuppression();
+			NoticesSwitch.Forget();
+			return n > 0 ? n + " programs as Windows had them" : "Windows' own";
+		});
 		Step("light of the screens", () => { ScreenLight.Recover(on: false); return ""; });
 		Step("Windows' own parts", () => { NativeShell.ResumeAll(); return ""; });
 		Step("rescue shortcut", () => { bool had = File.Exists(Rescue.ShortcutPath); Rescue.KeepShortcut(false); return had ? "gone" : "never made"; });

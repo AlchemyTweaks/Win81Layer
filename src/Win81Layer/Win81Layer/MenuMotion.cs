@@ -38,6 +38,12 @@ internal static class MenuMotion
 		d.SetValue(KindProperty, kind);
 	}
 
+	// A button of ours this menu belongs to: in the new design of the macOS style it grows out of it. Every other menu stands
+	// there complete in its first picture, as on a Mac.
+	public static readonly DependencyProperty FromProperty = DependencyProperty.RegisterAttached("From", typeof(FrameworkElement), typeof(MenuMotion), new PropertyMetadata(null));
+
+	public static void SetFrom(DependencyObject d, FrameworkElement? button) => d.SetValue(FromProperty, button);
+
 	private static bool _hooked;
 
 	// Registers the class handlers once, next to App.HookSecondaryMonitorPopupRendering, and keeps WPF's own popup
@@ -76,6 +82,21 @@ internal static class MenuMotion
 		try
 		{
 			MotionKind kind = GetKind(menu);
+			if (MacTokens.NewNow)
+			{
+				Settle(menu);
+				if (Motion.AllowScale && menu.GetValue(FromProperty) is FrameworkElement button && PresentationSource.FromVisual(button) != null)
+				{
+					Rect shape = new Rect(menu.PointFromScreen(button.PointToScreen(default)), menu.PointFromScreen(button.PointToScreen(new Point(button.ActualWidth, button.ActualHeight))));
+					MacSprings s = MacTokens.Now.Springs;
+					Bloom.Open(menu, default, how: s.Control, light: 0.06, inner: Inside(menu) is FrameworkElement lines ? new[] { lines } : null, shape: shape);
+				}
+				if (Motion.AllowScale)   // (with less motion it goes at once)
+				{
+					Bloom.FadeAway(menu);
+				}
+				return;
+			}
 			if (kind == MotionKind.None || !Motion.Enabled)
 			{
 				Settle(menu);
@@ -95,6 +116,24 @@ internal static class MenuMotion
 			Logger.Log("MenuMotion: menu entrance: " + ex.Message);
 			Settle(menu);
 		}
+	}
+
+	// What is written in a menu, without its body.
+	private static FrameworkElement? Inside(DependencyObject of)
+	{
+		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(of); i++)
+		{
+			DependencyObject c = VisualTreeHelper.GetChild(of, i);
+			if (c is ItemsPresenter p)
+			{
+				return p;
+			}
+			if (Inside(c) is FrameworkElement found)
+			{
+				return found;
+			}
+		}
+		return null;
 	}
 
 	internal const double MenuSmall = 0.93, MenuTime = 0.22;
@@ -145,7 +184,7 @@ internal static class MenuMotion
 			}
 			MotionKind kind = GetKind(item);
 			// an opaque popup window would show black through a fading child: no entrance there
-			if (kind == MotionKind.None || !Motion.Enabled || !popup.AllowsTransparency)
+			if (MacTokens.NewNow || kind == MotionKind.None || !Motion.Enabled || !popup.AllowsTransparency)
 			{
 				Settle(child);
 				return;
@@ -226,7 +265,7 @@ internal static class MenuMotion
 		}
 		try
 		{
-			if (!Motion.Enabled)
+			if (!Motion.Enabled || MacTokens.NewNow)   // (there: complete in the first picture)
 			{
 				Settle(child);
 				return;
@@ -283,8 +322,8 @@ internal static class MenuMotion
 	private static void Settle(UIElement target)
 	{
 		Bloom.Rest(target as FrameworkElement);
+		Springs.Set(target, UIElement.OpacityProperty, 1.0);
 		target.BeginAnimation(UIElement.OpacityProperty, null);
-		target.Opacity = 1.0;
 		TranslateTransform? tt = ExistingTranslate(target);
 		if (tt != null)
 		{

@@ -74,6 +74,8 @@ public sealed class AnimatedBar : Panel
 		return finalSize;
 	}
 
+	internal static (FrameworkElement El, double Speed)? Thrown;
+
 	private static void Glide(UIElement child, double dx)
 	{
 		if (child is FrameworkElement fe)
@@ -87,6 +89,15 @@ public sealed class AnimatedBar : Panel
 			// newBase, so its current on-screen position is newBase + tt.X. If a previous glide is still in
 			// flight, tt.X is non-zero — start the new glide from (dx + tt.X) so newBase + from lands exactly
 			// on that current position instead of snapping back to the old slot and jumping.
+			if (MacTokens.NewNow)
+			{
+				// (the one the hand let go arrives with the speed it had there)
+				(FrameworkElement El, double Speed)? thrown = Thrown is { } t && ReferenceEquals(t.El, fe) ? t : null;
+				Springs.Shift(tt, TranslateTransform.XProperty, dx);
+				Springs.To(tt, TranslateTransform.XProperty, 0.0, thrown != null ? MacTokens.Now.Springs.Settle : MacTokens.Now.Springs.Move, 0.1, speed: thrown?.Speed);
+				Thrown = thrown != null ? null : Thrown;
+				return;
+			}
 			double from = dx + tt.X;
 			tt.BeginAnimation(TranslateTransform.XProperty, Motion.Glide(from));
 		}

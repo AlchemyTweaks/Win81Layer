@@ -1471,6 +1471,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		root.Measure(new System.Windows.Size(width, height));
 		root.Arrange(new Rect(0.0, 0.0, width, height));
 		root.UpdateLayout();
+		bool taken = QaShot.Taken(root, width, height);
 		RenderTargetBitmap bitmap = new RenderTargetBitmap((int)width, (int)height, 96.0, 96.0, PixelFormats.Pbgra32);
 		bitmap.Render(root);
 		if (allApps)
@@ -1478,6 +1479,10 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 			// the search field without its button, for the colour checks
 			QaLastSearchField = SearchGroup.TransformToAncestor(root).TransformBounds(new Rect(0.0, 0.0, Math.Max(0.0, SearchGroup.ActualWidth - 38.0), SearchGroup.ActualHeight));
 			SwitchView(showAllApps: false, animate: false);
+		}
+		if (taken)
+		{
+			return;
 		}
 		PngBitmapEncoder encoder = new PngBitmapEncoder();
 		encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -2387,6 +2392,7 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 		SettingsStore.Save(settings);
 		RefreshBackground();
 		RefreshPersonalizeSelection(settings);
+		DesktopFrame.Follow();
 		sw.Stop();
 		Logger.Log($"Personalize {source} applied on UI in {sw.ElapsedMilliseconds} ms; full image decode and DWM accent refresh continue asynchronously");
 	}
@@ -3488,6 +3494,55 @@ public partial class StartScreen : Window, IComponentConnector, IStyleConnector
 
 	// The loaded app inventory (used by the Windows 7 Start menu to populate its program list).
 	public System.Collections.Generic.IReadOnlyList<AppEntry> AllApps => _apps;
+
+	// Programs came or went while the shell runs (see ProgramsWatch; on its thread). Entries that stay are the same objects, so tiles,
+	// pictures and the search keep what they have. False while this screen is open: it is not built anew under the pointer.
+	internal bool TakePrograms(ProgramsWatch.Change c)
+	{
+		StartMenuIndex.Invalidate();
+		IReadOnlyDictionary<string, StartMenuIndex.Info> index = StartMenuIndex.Get();
+		foreach (AppEntry a in c.Came)
+		{
+			if (index.TryGetValue(a.Name, out StartMenuIndex.Info? info))
+			{
+				a.Category = info.Category;
+				if (info.Installed != DateTime.MinValue)
+				{
+					a.InstallDate = info.Installed;
+				}
+			}
+		}
+		UsageStore.RegisterInventory(c.Came, DateTime.UtcNow.Ticks);
+		AppLauncher.ForgetIdentities();
+		return ((DispatcherObject)this).Dispatcher.Invoke(delegate
+		{
+			if (base.IsVisible)
+			{
+				return false;
+			}
+			HashSet<AppEntry> gone = new HashSet<AppEntry>(c.Gone), listed = new HashSet<AppEntry>(c.List);
+			_apps = c.List.Concat(_apps.Where(a => !listed.Contains(a) && !gone.Contains(a))).ToList();   // (one pinned by its file since the reading stays too)
+			_appsView = CollectionViewSource.GetDefaultView(_apps);
+			ApplyAppsSort(_appsSort, rebuild: false);
+			if (_appsViewBuilt)
+			{
+				AppsHost.Children.Clear();
+				_appButtons.Clear();
+				_appsViewBuilt = false;
+				ScheduleAppsViewWarmup();
+			}
+			List<AppEntry> waiting;
+			lock (_deferredIconGate)
+			{
+				_deferredTileIconApps?.RemoveAll(gone.Contains);
+				waiting = (_deferredIconApps ?? new List<AppEntry>()).Where(a => !gone.Contains(a)).Concat(c.Came).ToList();
+			}
+			SetDeferredIconApps(waiting);
+			RaiseAppsReloaded();
+			Logger.Log($"Programs: {c.Came.Count} came, {c.Gone.Count} went, {_apps.Count} in the list");
+			return true;
+		}, DispatcherPriority.Background);
+	}
 
 	// Raised on the UI thread when the inventory AllApps returns was replaced or grew. The Windows 7 Start menu refreshes
 	// an open view in place, or marks its All Programs tree stale while hidden.

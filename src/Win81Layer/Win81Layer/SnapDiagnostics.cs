@@ -65,6 +65,27 @@ internal static class SnapDiagnostics
 					}
 				}
 			}
+			// a pointer that trembles on the border of two places, and on the lower edge of the bar: the lit one changes once at most
+			foreach (System.Windows.Point on in new[] { new System.Windows.Point(SnapStrip.CellW / 2.0, 20.0), new System.Windows.Point(SnapStrip.CellW + SnapStrip.Gap / 2.0, 20.0), new System.Windows.Point(20.0, SnapStrip.CellH + SnapStrip.Gap), new System.Windows.Point(SnapStrip.CellW / 2.0, SnapStrip.CellH + 6.0) })
+			{
+				strip.Hot = (-1, -1);
+				int changes = -1;
+				for (int i = 0; i < 12; i++)
+				{
+					(int, int) was = strip.Hot;
+					strip.Hot = strip.HitAt(new System.Windows.Point(on.X + (i % 2 == 0 ? -1.0 : 1.0), on.Y + (i % 2 == 0 ? -1.0 : 1.0)), holds: true);
+					changes += strip.Hot == was ? 0 : 1;
+				}
+				if (changes > 1 || strip.Hot.Layout < 0)
+				{
+					bad.Add("trembles at " + on + ": " + (changes + 1));
+				}
+			}
+			strip.Hot = (0, 0);
+			if (strip.HitAt(strip.CentreOf(1, 0), holds: true) != (1, 0) || strip.HitAt(new System.Windows.Point(20.0, 200.0), holds: true).Layout >= 0)
+			{
+				bad.Add("it holds too long");
+			}
 		}
 		(SnapPlaces.Place[] Layout, int Index)? left = SnapPlaces.Begun(SnapPlaces.On(Area, SnapPlaces.LeftHalf), Area), corner = SnapPlaces.Begun(new Rectangle(Area.Left + 961, Area.Top + 507, 958, 509), Area);
 		if (left is not { Index: 0, Layout.Length: 2 } || corner is not { Index: 0, Layout.Length: 3 } || corner.Value.Layout[1] != new SnapPlaces.Place(6, 0, 6, 6) || corner.Value.Layout[2] != SnapPlaces.LeftHalf

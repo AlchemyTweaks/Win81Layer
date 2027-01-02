@@ -17,7 +17,10 @@ internal sealed partial class FileList
 
 	private bool Grid => _view is FileView.Icons or FileView.Tiles;
 
-	internal bool Glides => Alive && Look.Kind is StyleKind.Mac or StyleKind.Windows11;
+	internal bool Glides => Alive && Look.Kind is StyleKind.Mac or StyleKind.Windows11 || Fades;
+
+	// With reduced motion, in the new design: everything is in its new place at once, and only what is new or gone fades.
+	private bool Fades => Motion.Still && Motion.Enabled && IsVisible && !Look.Pal.HighContrast && _body.ActualHeight > 40.0;
 
 	// ----- pressed, aimed at with something that is dragged, just chosen
 
@@ -41,7 +44,7 @@ internal sealed partial class FileList
 		{
 			_sizes[i] = s = new Spring(1.0, 0.22, 0.58, 0.002);
 		}
-		s.Target = to;
+		s.Go(to, to < 1.0 ? MacSprings.Of27.Press : MacSprings.Of27.Release);
 		Frames.Run(Sizes);
 	}
 
@@ -66,7 +69,7 @@ internal sealed partial class FileList
 	private void Press(int i)
 	{
 		Size(_held, 1.0);
-		Size(_held = i, 0.90);
+		Size(_held = i, MacTokens.NewNow ? 0.96 : 0.90);
 	}
 
 	private void Pop(int i)
@@ -74,8 +77,8 @@ internal sealed partial class FileList
 		if (Look.Mac && _view == FileView.Icons && Alive)
 		{
 			_popped = i;
-			_pop.Jump(0.35);
-			_pop.Target = 1.0;
+			_pop.Jump(MacTokens.NewNow ? 0.0 : 0.35);
+			_pop.Go(1.0, MacSprings.Of27.Control);
 			Frames.Run(Sizes);
 		}
 	}
@@ -88,6 +91,7 @@ internal sealed partial class FileList
 	{
 		if (Look.Mac && Alive && Most > 0.0)
 		{
+			_give.Go(0.0, MacSprings.Of27.Settle);
 			_give.Speed = Math.Clamp(_give.Speed - by * 5.0, -520.0, 520.0);
 			Frames.Run(Gives);
 		}
@@ -106,7 +110,8 @@ internal sealed partial class FileList
 
 	// ----- from one place in the list to another
 
-	private readonly record struct Was(FileEntry File, Rect At);
+	// Speed: of one that is on its way already, in dots a second; Seen: how much there is of one that has only just come.
+	private readonly record struct Was(FileEntry File, Rect At, Vector Speed = default, double Seen = 1.0);
 
 	private sealed class Flyer : DrawingVisual
 	{
@@ -117,11 +122,21 @@ internal sealed partial class FileList
 		internal Rect From, To;
 
 		internal int Way;   // 1 has just come, -1 goes away, 0 has only moved
+
+		internal Vector Speed;   // it had already when it got this place to go to
+
+		internal double Seen;    // and how much was to be seen of it
 	}
 
 	private readonly List<Flyer> _air = new List<Flyer>();
 
 	private readonly Spring _fly = new Spring(1.0, 0.30, 0.88, 0.002);
+
+	// In the new design one that gets another place while it is on its way goes on from where it is and as fast as it goes. All
+	// share one spring, so what each has of its own, its speed, is carried by a second one: what becomes of a speed of 1.
+	private readonly Spring _carry = new Spring(0.0, 0.30, 1.0, 0.0002);
+
+	private readonly Spring _born = new Spring(1.0, 0.30, 1.0, 0.004);   // what has just come, or goes
 
 	private bool _quiet;   // whoever measures now sees to the movement itself
 
@@ -135,11 +150,12 @@ internal sealed partial class FileList
 		Dictionary<string, Was> now = new Dictionary<string, Was>(StringComparer.OrdinalIgnoreCase);
 		if (_air.Count > 0)
 		{
+			bool carries = MacTokens.NewNow;
 			foreach (Flyer f in _air.Where(f => f.Way >= 0))
 			{
-				Rect r = Between(f, _fly.Value);
+				Rect r = Flown(f);
 				r.Y -= _top;
-				now[f.Key] = new Was(f.File, r);
+				now[f.Key] = carries ? new Was(f.File, r, (f.To.TopLeft - f.From.TopLeft) * _fly.Speed + f.Speed * _carry.Speed, f.Way == 0 ? 1.0 : Shown(f)) : new Was(f.File, r);
 			}
 			return now;
 		}
@@ -179,6 +195,15 @@ internal sealed partial class FileList
 		return new Rect(f.From.X + (f.To.X - f.From.X) * t, f.From.Y + (f.To.Y - f.From.Y) * t, Math.Max(1.0, f.From.Width + (f.To.Width - f.From.Width) * t), h);
 	}
 
+	private Rect Flown(Flyer f)
+	{
+		Rect r = Between(f, _fly.Value);
+		r.Offset(f.Speed * _carry.Value);
+		return r;
+	}
+
+	private double Shown(Flyer f) => Math.Clamp(f.Seen + (1.0 - f.Seen) * _born.Value, 0.0, 1.0);
+
 	private void Fly(Dictionary<string, Was>? was)
 	{
 		if (was == null || !Glides || Count > 0 && _bands.Length == 0)
@@ -197,7 +222,8 @@ internal sealed partial class FileList
 			if (was.Remove(key, out Was old))
 			{
 				f.From = new Rect(old.At.X, old.At.Y + _top, old.At.Width, old.At.Height);
-				other |= Math.Abs(f.From.X - f.To.X) > 1.0 || Math.Abs(f.From.Y - f.To.Y) > 1.0;
+				(f.Speed, f.Seen, f.Way) = (old.Speed, old.Seen, old.Seen < 1.0 ? 1 : 0);
+				other |= Math.Abs(f.From.X - f.To.X) > 1.0 || Math.Abs(f.From.Y - f.To.Y) > 1.0 || f.Way == 1;
 			}
 			else
 			{
@@ -248,7 +274,26 @@ internal sealed partial class FileList
 		_air.AddRange(air);
 		_body.Up(true);
 		_fly.Jump(0.0);
-		_fly.Target = 1.0;
+		_fly.Go(1.0, MacSprings.Of27.Move);
+		if (MacTokens.NewNow)
+		{
+			_carry.Jump(0.0);
+			_born.Jump(air.Exists(f => f.Way != 0) ? 0.0 : 1.0);
+			if (Motion.Still)
+			{
+				_fly.Jump(1.0);
+				_born.Fade(1.0, MacSprings.Of27.FadeIn);
+			}
+			else
+			{
+				_born.To(1.0, MacSprings.Of27.Control);
+				if (air.Exists(f => f.Speed != default))
+				{
+					_carry.To(0.0, MacSprings.Of27.Move);
+					_carry.Speed = 1.0;
+				}
+			}
+		}
 		Air();
 		Frames.Run(Flies);
 	}
@@ -272,7 +317,7 @@ internal sealed partial class FileList
 		{
 			return false;
 		}
-		if (!_fly.Step(dt) || !IsVisible)
+		if (!(_fly.Step(dt) | _carry.Step(dt) | _born.Step(dt)) || !IsVisible)
 		{
 			Land();
 			return false;
@@ -284,11 +329,18 @@ internal sealed partial class FileList
 	private void Air()
 	{
 		double t = _fly.Value, shown = Math.Clamp(t, 0.0, 1.0);
+		bool fresh = MacTokens.NewNow;
 		foreach (Flyer f in _air)
 		{
-			Rect r = Between(f, t);
+			Rect r = Flown(f);
 			double k = f.Way == 0 ? r.Height / _cellH : f.Way > 0 ? 0.7 + 0.3 * t : 1.0 - 0.35 * t;
 			f.Opacity = f.Way == 0 ? 1.0 : f.Way > 0 ? shown : Math.Max(0.0, 1.0 - 1.6 * shown);
+			if (fresh && f.Way != 0)
+			{
+				double come = f.Seen + (1.0 - f.Seen) * _born.Value;
+				k = Motion.Still ? 1.0 : f.Way > 0 ? 0.80 + 0.20 * come : 1.0 - 0.20 * Math.Min(1.0, _born.Value);
+				f.Opacity = f.Way > 0 ? Shown(f) : Math.Clamp(1.0 - 1.6 * _born.Value, 0.0, 1.0);
+			}
 			if (Math.Abs(k - 1.0) < 0.001)
 			{
 				f.Transform = null;
@@ -311,18 +363,22 @@ internal sealed partial class FileList
 		{
 			_air.Clear();
 			_fly.Jump(1.0);
+			_carry.Jump(0.0);
+			_born.Jump(1.0);
 			_body.Up(false);
 		}
 	}
 
 	internal int QaInAir => _air.Count;
 
-	internal IEnumerable<(string Key, Rect From, Rect To, int Way, Rect Now)> QaAir() => _air.Select(f => (f.Key, f.From, f.To, f.Way, Between(f, _fly.Value)));
+	internal IEnumerable<(string Key, Rect From, Rect To, int Way, Rect Now)> QaAir() => _air.Select(f => (f.Key, f.From, f.To, f.Way, Flown(f)));
+
+	internal double QaPlace(FileEntry e) => _air.Find(f => ReferenceEquals(f.File, e)) is Flyer f ? Flown(f).Y : RectOf(Array.IndexOf(Data.All, e)).Y;
 
 	internal void QaFlight(double t)
 	{
 		Frames.Stop(Flies);
-		_fly.Value = t;
+		_fly.Value = _born.Value = t;
 		Air();
 	}
 
@@ -379,9 +435,27 @@ internal sealed partial class FileList
 			}
 		}
 		_hitAt = long.MinValue / 2;
+		if (MacTokens.NewNow)
+		{
+			if (Motion.Still)
+			{
+				_comeFrom = 0.0;
+				_body.RenderTransform = _move ??= new TranslateTransform();
+				_come.Jump(1.0);
+				_come.Fade(0.0, MacSprings.Of27.FadeIn);
+				Coming();
+				Frames.Run(Comes);
+				return;
+			}
+			if (!(ReferenceEquals(_body.RenderTransform, _zoom) && _zoom != null ? _open : _come).Resting)
+			{
+				return;   // (one that is still coming is taken over by the next: it goes on from where it is)
+			}
+		}
 		_come.Jump(1.0);
 		_open.Jump(1.0);
-		_come.Target = _open.Target = 0.0;
+		_come.Go(0.0, MacSprings.Of27.Move);
+		_open.Go(0.0, MacSprings.Of27.Move);
 		if (middle is Point p)
 		{
 			_zoom ??= new ScaleTransform();

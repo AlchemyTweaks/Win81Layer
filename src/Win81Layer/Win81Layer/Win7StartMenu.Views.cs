@@ -254,8 +254,26 @@ public sealed partial class Win7StartMenu
     }
 
     // View swap: the outgoing rows are already gone, the incoming list fades in over Cat.Hover.
+    // (the new design of the macOS style: a little from the side the step goes to, and a second step takes it over on its way)
     private void FadeInView()
     {
+        if (Sprung && !MotionOff)
+        {
+            Springs.Fade(_progScroll, 1.0, from: 0.0);
+            if (_progScroll.RenderTransform is not TranslateTransform { IsFrozen: false } t)
+            {
+                _progScroll.RenderTransform = t = new TranslateTransform();
+            }
+            if (Motion.AllowScale)
+            {
+                Springs.To(t, TranslateTransform.XProperty, 0.0, MacTokens.Now.Springs.Move, 0.05, from: _view == View.Main ? -8.0 : 8.0);
+            }
+            else
+            {
+                Springs.Set(t, TranslateTransform.XProperty, 0.0);
+            }
+            return;
+        }
         _progScroll.BeginAnimation(OpacityProperty, null);
         _progScroll.Opacity = 1.0;
         Duration? d = FadeDur(Motion.Cat.Hover);

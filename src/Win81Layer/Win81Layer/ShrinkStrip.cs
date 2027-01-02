@@ -124,6 +124,12 @@ public sealed class ShrinkStrip : Panel
 			{
 				tt = (TranslateTransform)(fe.RenderTransform = new TranslateTransform());
 			}
+			if (MacTokens.NewNow)
+			{
+				Springs.Shift(tt, TranslateTransform.XProperty, dx);
+				Springs.To(tt, TranslateTransform.XProperty, 0.0, MacTokens.Now.Springs.Move, 0.1);
+				return;
+			}
 			tt.BeginAnimation(TranslateTransform.XProperty, Motion.Glide(dx));
 		}
 	}

@@ -180,7 +180,7 @@ internal sealed class TimersView : WorkView
 		if (Watches)
 		{
 			bool on = watch.Since > 0L;
-			Aside(running > 0 ? running == 1 ? "1 timer runs" : running + " timers run" : "");
+			Aside(running > 0 ? running == 1 ? "1 timer running" : running + " timers running" : "");
 			_time!.Text = Clock(ran, !on && ran > 0L && ran < 3600000L);
 			_go!.Glyph = on ? 0xE769 : 0xE768;
 			_go.Called(on ? "Pause" : "Start");
@@ -190,7 +190,7 @@ internal sealed class TimersView : WorkView
 			_laps?.Set(Enumerable.Range(0, watch.Laps.Count).Reverse().Select(i => new WorkLine("l" + i, watch.Laps[i].ToString(CultureInfo.InvariantCulture), 26.0, () => Entry("l" + i, 26.0, null, "Lap " + (i + 1), end: Clock(watch.Laps[i] - (i > 0 ? watch.Laps[i - 1] : 0L), true) + "    " + Clock(watch.Laps[i], true)))));
 			return;
 		}
-		Aside(running > 0 ? running == 1 ? "1 runs" : running + " run" : "");
+		Aside(running > 0 ? running + " running" : "");
 		_none!.Visibility = Book.Timers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 		List!.Set(Book.Timers.Select(t => new WorkLine(t.Id, t.Name + t.Length, 36.0, () => Line(t), r => Update(r, t, utc))));
 	}

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -423,34 +424,38 @@ public static class TaskbarContextMenu
 		{
 			return cached;
 		}
-		ImageSource img = null;
-		nint hIcon = IntPtr.Zero;
-		try
-		{
-			SHFILEINFO info = default(SHFILEINFO);
-			// SHGFI_ICON(0x100) | SHGFI_SMALLICON(0x1) | SHGFI_USEFILEATTRIBUTES(0x10); FILE_ATTRIBUTE_NORMAL(0x80)
-			SHGetFileInfo("file" + ext, 128u, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf<SHFILEINFO>(), 273u);
-			hIcon = info.hIcon;
-			if (hIcon != IntPtr.Zero)
-			{
-				BitmapSource bs = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-				((Freezable)bs).Freeze();
-				img = bs;
-			}
-		}
-		catch
-		{
-		}
-		finally
-		{
-			if (hIcon != IntPtr.Zero)
-			{
-				DestroyIcon(hIcon);
-			}
-		}
+		ImageSource? img = ShellIcon("file" + ext, 128u);   // FILE_ATTRIBUTE_NORMAL
 		if (_extIconCache.Count >= 256) { _extIconCache.Clear(); }
 		_extIconCache[ext] = img;
 		return img;
+	}
+
+	// The small icon the shell has for a name of this kind; no such file has to be there. On any thread.
+	private static ImageSource? ShellIcon(string name, uint attributes)
+	{
+		SHFILEINFO info = default(SHFILEINFO);
+		try
+		{
+			SHGetFileInfo(name, attributes, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf<SHFILEINFO>(), 273u);   // SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES
+			if (info.hIcon == IntPtr.Zero)
+			{
+				return null;
+			}
+			BitmapSource bs = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(info.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+			((Freezable)bs).Freeze();
+			return bs;
+		}
+		catch
+		{
+			return null;
+		}
+		finally
+		{
+			if (info.hIcon != IntPtr.Zero)
+			{
+				DestroyIcon(info.hIcon);
+			}
+		}
 	}
 
 	// Authentic folder icon via the shell (SHGFI_USEFILEATTRIBUTES + FILE_ATTRIBUTE_DIRECTORY => no real dir needed).
@@ -460,31 +465,7 @@ public static class TaskbarContextMenu
 		{
 			return cached;
 		}
-		ImageSource img = null;
-		nint hIcon = IntPtr.Zero;
-		try
-		{
-			SHFILEINFO info = default(SHFILEINFO);
-			// FILE_ATTRIBUTE_DIRECTORY(0x10); SHGFI_ICON|SHGFI_SMALLICON|SHGFI_USEFILEATTRIBUTES(0x111)
-			SHGetFileInfo("folder", 16u, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf<SHFILEINFO>(), 273u);
-			hIcon = info.hIcon;
-			if (hIcon != IntPtr.Zero)
-			{
-				BitmapSource bs = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-				((Freezable)bs).Freeze();
-				img = bs;
-			}
-		}
-		catch
-		{
-		}
-		finally
-		{
-			if (hIcon != IntPtr.Zero)
-			{
-				DestroyIcon(hIcon);
-			}
-		}
+		ImageSource? img = ShellIcon("folder", 16u);   // FILE_ATTRIBUTE_DIRECTORY
 		_extIconCache["<dir>"] = img;
 		return img;
 	}
@@ -527,8 +508,7 @@ public static class TaskbarContextMenu
 			}
 			ExeIcon("explorer.exe");
 			ShellFolderIcon();
-			string[] ext = new string[7] { ".txt", ".bmp", ".rtf", ".docx", ".xlsx", ".pptx", ".zip" };
-			foreach (string item in ext)
+			foreach (string item in WarmExtensions)
 			{
 				ShellExtIcon(item);
 			}
@@ -540,9 +520,52 @@ public static class TaskbarContextMenu
 		}
 	}
 
+	private static readonly string[] WarmExtensions = { ".txt", ".bmp", ".rtf", ".docx", ".xlsx", ".pptx", ".zip" };
+
 	// Builds the desktop and file menus before the first right-click. One small step per idle moment, so a click in between
 	// is never kept waiting; now = all at once (the tests).
 	internal static void Warm(bool now = false)
+	{
+		Dispatcher? dispatcher = Application.Current?.Dispatcher;
+		if (now || dispatcher == null)
+		{
+			foreach (Action step in WarmSteps())
+			{
+				Safe(step);
+			}
+			return;
+		}
+		// The shell is asked for the pictures on a thread of its own first: while Windows signs in its own parts may stand still, and the
+		// shell with them (seen once in a test machine, for over 30 seconds). Then this thread waits, not the bars.
+		Thread ask = new Thread(delegate()
+		{
+			Dictionary<string, ImageSource?> icons = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase) { ["<dir>"] = ShellIcon("folder", 16u) };
+			foreach (string ext in WarmExtensions)
+			{
+				icons[ext] = ShellIcon("file" + ext, 128u);
+			}
+			dispatcher.BeginInvoke((Action)delegate
+			{
+				foreach ((string ext, ImageSource? icon) in icons)
+				{
+					_extIconCache.TryAdd(ext, icon);
+				}
+				foreach (Action step in WarmSteps())
+				{
+					dispatcher.BeginInvoke((Action)delegate { Safe(step); }, DispatcherPriority.ApplicationIdle);
+				}
+			}, DispatcherPriority.ApplicationIdle);
+		})
+		{
+			IsBackground = true,
+			Name = "MenuIconsWarm",
+			Priority = ThreadPriority.BelowNormal
+		};
+		ask.SetApartmentState(ApartmentState.STA);
+		ask.Start();
+	}
+
+	private static List<Action> WarmSteps()
 	{
 		List<Action> steps = new List<Action> { WarmCaches, DesktopContextMenu.Warm };
 		for (int kind = 0; kind < FileContextMenu.Kinds; kind++)
@@ -550,18 +573,7 @@ public static class TaskbarContextMenu
 			int k = kind;
 			steps.Add(() => FileContextMenu.WarmKind(k));
 		}
-		Dispatcher? dispatcher = Application.Current?.Dispatcher;
-		foreach (Action step in steps)
-		{
-			if (now || dispatcher == null)
-			{
-				Safe(step);
-			}
-			else
-			{
-				dispatcher.BeginInvoke((Action)delegate { Safe(step); }, DispatcherPriority.ApplicationIdle);
-			}
-		}
+		return steps;
 	}
 
 	private static Image MenuImage(ImageSource src)

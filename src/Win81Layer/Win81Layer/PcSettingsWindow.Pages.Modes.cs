@@ -80,7 +80,7 @@ public partial class PcSettingsWindow
 		{
 			pg.Add(ToggleRow("modes.all", w.AllScreens, v => PutOn("all", v)));
 		}
-		pg.Add(ToggleRow("modes.quiet", w.Quiet, v => PutOn("quiet", v), "Windows' own Do not disturb goes on with the mode, and off again after it if it was off before.", secondary: "Notifications wait in the notification centre"));
+		pg.Add(ToggleRow("modes.quiet", w.Quiet, v => PutOn("quiet", v), "Windows' own Do not disturb goes on with the mode, and off again after it if it was off before.", secondary: Notices.Ours ? "Notifications wait in the list" : "Notifications wait in the notification centre"));
 		pg.Add(ToggleRow("modes.nocards", w.NoCards, v => PutOn("nocards", v)));
 		pg.Add(ChoiceRow("modes.warm", ModeWarm.Select(x => x.Name).ToArray(), Math.Max(0, Array.FindIndex(ModeWarm, x => x.Kelvin == w.Warm)), i => Put("warm", ModeWarm[i].Kelvin.ToString(System.Globalization.CultureInfo.InvariantCulture))));
 		pg.Add(ToggleRow("modes.pause", w.Pause, v => PutOn("pause", v)));

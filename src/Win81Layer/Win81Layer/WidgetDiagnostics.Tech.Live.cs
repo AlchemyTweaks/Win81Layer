@@ -915,6 +915,7 @@ internal static class WidgetTechLive
 			w.Glass(null);   // (it is made: now the card comes)
 			long soon = w.Due - Environment.TickCount64;
 			over.Leave(false);
+			Rest((int)Math.Max(0L, soon));   // (it is looked at then and not before: in the first moment the card is still clear)
 			Turn();
 			Until(() => asked == 1, 1000);
 			bool came = asked == 1;

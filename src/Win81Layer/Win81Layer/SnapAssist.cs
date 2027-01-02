@@ -233,6 +233,14 @@ public sealed class SnapAssist : Window
 		}
 		UpdateLayout();
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)new Action(Register), (DispatcherPriority)6, Array.Empty<object>());
+		if (MacTokens.NewNow)
+		{
+			if (Motion.Enabled)
+			{
+				Springs.Fade((UIElement)base.Content, 1.0, from: 0.0);   // (the live pictures of the windows cannot grow along with it)
+			}
+			return;
+		}
 		TranslateTransform t = new TranslateTransform(0.0, 24.0);
 		((UIElement)base.Content).RenderTransform = t;
 		((UIElement)base.Content).Opacity = 0.0;

@@ -164,7 +164,7 @@ internal static partial class BootCoverDiagnostics
 		LogonRowChecks();
 		TickChecks(app);
 		Check("click-through-layer-is-not-fullscreen", TaskbarWindow.IsClickThrough(0x08280028) && !TaskbarWindow.IsClickThrough(0x00080008) && !TaskbarWindow.IsClickThrough(0x00000028) && !TaskbarWindow.IsClickThrough(0));
-		Check("fullscreen-class", TaskbarWindow.NeverFullscreenClass(BootCover.CoverWindowClass) && TaskbarWindow.NeverFullscreenClass("Progman") && !TaskbarWindow.NeverFullscreenClass("Chrome_WidgetWin_1"), "the bar's class filter holds the cover class and not an ordinary app");
+		Check("fullscreen-class", TaskbarWindow.NeverFullscreenClass(BootCover.CoverWindowClass) && TaskbarWindow.NeverFullscreenClass("Progman") && TaskbarWindow.NeverFullscreenClass("Windows.UI.Core.CoreWindow") && !TaskbarWindow.NeverFullscreenClass("Chrome_WidgetWin_1"), "the bar's class filter holds the cover class and not an ordinary app");
 		PreloadTextCheck();
 		WarmChecks();
 		if (stubPresent)

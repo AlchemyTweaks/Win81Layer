@@ -80,6 +80,7 @@ internal static class OtherFrames
 	// The setting, the style, its colours, light or dark, the glass: whatever changed, the open windows follow. UI thread.
 	internal static void Follow()
 	{
+		DesktopFrame.Follow();   // (it goes by the same things)
 		if (_stopped || !_begun || SettingsStore.ReadOnlyDiagnostics || Application.Current is not App { IsRunningShell: true })
 		{
 			return;

@@ -569,7 +569,7 @@ internal sealed partial class FileList : Grid
 		y = Math.Clamp(y, 0.0, Most);
 		if (gently && Motion.Enabled)
 		{
-			_slide.Target = y;
+			_slide.Go(y, MacSprings.Of27.Scroll);
 			Frames.Run(Step);
 			return;
 		}

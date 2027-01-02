@@ -91,7 +91,8 @@ internal sealed class CalcSwitch : Panel
 				(double x, double w) = (_x?.Value ?? _at[_on].X, _w?.Value ?? _at[_on].Width);
 				_x ??= new Spring(x, 0.27, 0.80, 0.15);
 				_w ??= new Spring(w, 0.27, 0.95, 0.15);
-				(_x.Target, _w.Target) = (_at[_on].X, _at[_on].Width);
+				_x.Go(_at[_on].X, MacSprings.Of27.Control);
+				_w.Go(_at[_on].Width, MacSprings.Of27.Control);
 				Frames.Run(Slides);
 			}
 			else

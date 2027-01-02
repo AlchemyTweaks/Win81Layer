@@ -346,6 +346,7 @@ internal static partial class WorkDiagnostics
 				after.Add(w.Due - t);
 			}
 			over.Dispose();
+			InSight(w);
 			(t, w.Late) = (w.Due, false);
 			w.Refresh(t, false);
 			bool back = !w.Late && !Offers() && (kind != "timers" || w.Due - t < 1100L);
@@ -404,6 +405,7 @@ internal static partial class WorkDiagnostics
 			Put(-8700, -9050, wide, high);
 			pass(5.0);
 			Tick("dragged away", front.Handle, true);
+			InSight(w);
 			long t = w.Due;
 			w.Late = false;
 			w.Refresh(t, false);                            // as Widgets.Tick does it then

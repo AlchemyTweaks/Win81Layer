@@ -15,7 +15,7 @@ public partial class TaskbarWindow
 	// The colour of the bar's body from the theme, before the surface makes the window itself see-through.
 	private Color _barBody = TaskbarTheme.Fallback;
 
-	private string BodyKind => HasIslands || _role == BarRole.Menu ? BarBody(SettingsStore.Current.TaskbarBody) : GlassBack.SolidId;
+	private string BodyKind => HasIslands || _role == BarRole.Menu ? BarBody(SettingsStore.Current.TaskbarBody) is var kind && kind == GlassBack.GlassId && GlassBack.BarsPlain ? GlassBack.SolidId : kind : GlassBack.SolidId;
 
 	// The picture behind a bar without a body is a light one.
 	private bool _onBright;

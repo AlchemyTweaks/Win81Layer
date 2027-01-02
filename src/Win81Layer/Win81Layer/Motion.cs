@@ -86,9 +86,23 @@ public static class Motion
 
 	public static MotionMode Mode
 	{
-		get => CalmOverride && _userMode is MotionMode.Authentic or MotionMode.Fast ? MotionMode.Reduced : _userMode;
+		get => _userMode is MotionMode.Authentic or MotionMode.Fast && (CalmOverride || WindowsStill && MacTokens.NewNow) ? MotionMode.Reduced : _userMode;
 		set => _userMode = value;
 	}
+
+	// Windows' own switch (Accessibility, Visual effects, Animation effects) is off. Windows tells a running program when it
+	// changes, so the new design of the macOS style follows it from the next picture on, in every mode. The other styles look at
+	// it once, at the start (App).
+	internal static bool WindowsStill => !(QaWindows ?? SystemParameters.ClientAreaAnimation);
+
+	internal static bool? QaWindows;
+
+	// Nothing moves, grows or swings any more, only fades remain (the new design with reduced motion).
+	internal static bool Still => !AllowScale && MacTokens.NewNow;
+
+	// What the settings ask for. "Optimize for performance" takes the other styles to Reduced whenever their settings are read
+	// again; in the new design of the macOS style that setting says nothing about motion, which has one of its own.
+	internal static MotionMode For(AppSettings s) => s.DeskCompOptimizePerf && !MacTokens.IsNew(s) ? MotionMode.Reduced : Parse(s.MotionMode);
 
 	// The mode as the user (or the startup policy) set it, without the Dark rest override.
 	internal static MotionMode UserMode => _userMode;
@@ -103,7 +117,8 @@ public static class Motion
 	public static bool AllowScale => Mode is MotionMode.Authentic or MotionMode.Fast;
 
 	// A tile giving way under a click is feedback, not decoration: the Premium look keeps it in calm motion too.
-	public static bool AllowPress => AllowScale || (Look.Premium && Mode == MotionMode.Reduced);
+	// (the new design of the macOS style shows it with light alone then)
+	public static bool AllowPress => AllowScale || (Look.Premium && Mode == MotionMode.Reduced && !MacTokens.NewNow);
 
 	public static bool AllowStagger => Mode is MotionMode.Authentic or MotionMode.Fast;
 
