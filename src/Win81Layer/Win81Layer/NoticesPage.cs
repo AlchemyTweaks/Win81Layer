@@ -21,6 +21,8 @@ public sealed partial class PcSettingsWindow
 
 	internal static bool NoticesOurs => Say.State != NoticesState.Windows;
 
+	private ScrollViewer? _noticesPage;
+
 	private static string NoticesSignature() => Say.State + "|" + Say.Quiet.Why + "|" + Say.Quiet.Until + "|" + string.Join("|", Say.Muted.Select(static m => m.Key));
 
 	// The page follows what happens elsewhere: the switch in the list, an hour that is over, a service that stopped.
@@ -34,8 +36,16 @@ public sealed partial class PcSettingsWindow
 				RebuildCurrentPage();
 			}
 		}
-		sv.Loaded += delegate { Notices.Changed -= Changed; Notices.Changed += Changed; };
-		sv.Unloaded += delegate { Notices.Changed -= Changed; };
+		// (the page before may leave later than this one comes, while it fades away: then it must not take this one's ear with it)
+		sv.Loaded += delegate { _noticesPage = sv; Notices.Changed -= Changed; Notices.Changed += Changed; };
+		sv.Unloaded += delegate
+		{
+			if (ReferenceEquals(_noticesPage, sv))
+			{
+				_noticesPage = null;
+				Notices.Changed -= Changed;
+			}
+		};
 		return sv;
 	}
 
