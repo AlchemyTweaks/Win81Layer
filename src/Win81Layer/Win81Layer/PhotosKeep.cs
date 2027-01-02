@@ -437,9 +437,19 @@ internal static class PhotosKeep
 		{
 			throw new NotSupportedException("a test");
 		}
-		BitmapMetadata? notes = (d.Frames[0].Metadata as BitmapMetadata)?.Clone();
-		if (notes != null)
+		BitmapMetadata? notes = null;
+		if (d.Frames[0].Metadata is BitmapMetadata all)
 		{
+			// (piece by piece: Windows keeps the old colour profile among those it does not know, and there it cannot be taken out. Written along
+			// it would be there twice, or a grey one on a picture with colours; the index of further pictures in the file is not right any more either)
+			notes = new BitmapMetadata("jpg");
+			foreach (string piece in all)
+			{
+				if (!(piece.EndsWith("unknown") || piece.EndsWith("app0") || piece.EndsWith("chrominance") || piece.EndsWith("luminance")) && all.GetQuery(piece) is { } what)
+				{
+					notes.SetQuery(piece, what);
+				}
+			}
 			notes.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
 			foreach (string gone in new[] { "/app1/thumb", "/xmp/tiff:Orientation" })
 			{

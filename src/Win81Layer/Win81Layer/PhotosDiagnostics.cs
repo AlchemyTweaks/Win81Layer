@@ -205,6 +205,25 @@ internal static class PhotosDiagnostics
 		return at < 0 || at + 14 + 20 > all.Length ? "none" : System.Text.Encoding.ASCII.GetString(all, at + 14 + 12, 8).Trim();
 	}
 
+	// How many pieces of a colour profile the file has.
+	private static int Profiles(string path)
+	{
+		byte[] all = File.ReadAllBytes(path);
+		int n = 0, at = 0;
+		while (all.AsSpan(at).IndexOf("ICC_PROFILE\0"u8) is int i and >= 0)
+		{
+			(n, at) = (n + 1, at + i + 12);
+		}
+		return n;
+	}
+
+	private static BitmapMetadata Told()
+	{
+		BitmapMetadata m = new BitmapMetadata("jpg") { CameraManufacturer = "Maker", Title = "By the sea" };
+		m.SetQuery("/xmp/dc:source", "a test");
+		return m;
+	}
+
 	// The colours a picture is meant in, put into the file as a camera does it: in a piece of its own after the first one.
 	private static byte[] Coloured(byte[] jpeg, byte[] profile)
 	{
@@ -1303,6 +1322,10 @@ internal static class PhotosDiagnostics
 			PhotosKeep.QaNoNotes = false;
 		}
 		w.Close();
+		string tinted = Write("loses\\wide.jpg", Coloured(Jpeg(PhotosKeep.Dense(Scene(400, 300), 96.0, 96.0), 92, Told()), Wide()));
+		PhotosKeep.Copy(tinted, 0, Path.Combine(Here, "loses", "wide small.jpg"), 0, null, 200, 150, CancellationToken.None);
+		BitmapFrame went = Frame(Path.Combine(Here, "loses", "wide small.jpg"));
+		T.Check("a colour profile goes along once, and so do the notes and the words of the picture", Profiles(tinted) == 1 && Profiles(Path.Combine(Here, "loses", "wide small.jpg")) == 1 && (went.Metadata as BitmapMetadata) is { } words && words.CameraManufacturer == "Maker" && words.Title == "By the sea" && words.ContainsQuery("/xmp"), $"{Profiles(tinted)} before, {Profiles(Path.Combine(Here, "loses", "wide small.jpg"))} after; {(went.Metadata as BitmapMetadata)?.CameraManufacturer}, {(went.Metadata as BitmapMetadata)?.Title}: {string.Join(" ", went.Metadata as BitmapMetadata ?? Enumerable.Empty<string>())}");
 		string toned = Write("loses\\toned.jpg", Coloured(Jpeg(new FormatConvertedBitmap(Scene(400, 300), PixelFormats.Gray8, null, 0.0), 96), Named("Grey test", grey: true)));
 		r = Over(toned);
 		T.Check("a grey profile is not put on a picture with three colours, and it is said", r.Done && r.Said.EndsWith(" Its colour profile is lost too.") && !Profile(toned).Contains("GRAY"), $"done {r.Done}; {r.Said} [{Profile(toned)}]");

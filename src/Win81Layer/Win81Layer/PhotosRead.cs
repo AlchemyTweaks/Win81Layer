@@ -228,7 +228,7 @@ internal sealed class PhotosReader
 
 	private void Tell(Job j, PhotosSheet? sheet, string? trouble)
 	{
-		bool early = j.Early;
+		bool early = j.Early && trouble == null;   // (why there is none is the last word: kept as "being read", the file would never be read again when it is back)
 		_ui.BeginInvoke(DispatcherPriority.Render, (Action)delegate
 		{
 			if (!early)
