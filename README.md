@@ -1,313 +1,342 @@
-# Alchemy Launcher
+<h1 align="center">Alchemy Launcher</h1>
 
-A light desktop shell for Windows 11 in one program: a menu bar and a dock or a
-taskbar, Start, search, widgets, an action center and a full task manager. It is
-made to be quick, to use little, and to look the way you like: Windows 11, macOS,
-Windows 8.1, Windows 7 or Windows' own style, with one click and back.
+<p align="center"><b>A new desktop for Windows 11: bar, dock, Start, search, widgets and files in the look you choose.<br>Free, open source, and easy to take away again.</b></p>
 
-It runs as a normal user program on top of the current desktop. It does not
-replace Windows' files and does not modify the operating system.
+<p align="center">
+  <img src="docs/images/styles-all.webp" alt="The same desktop in one style after the other: macOS, Windows 11, Windows 8.1 and Windows 7" width="100%">
+</p>
 
-Built with C# and WPF on .NET 10. The program is `AlchemyLauncher.exe`. A build also
-holds it as `Win81Layer.exe`, its first name, so that older shortcuts and updates find
-it, and the settings folder keeps the name `%LOCALAPPDATA%\Win81Layer`.
+<p align="center">
+  <a href="https://github.com/AlchemyTweaks/alchemy-shell/releases/latest"><img src="docs/images/download-windows11.webp" alt="Download for Windows 11" width="340"></a><br>
+  <sub>Free. Windows 11, 64 bit.</sub>
+</p>
 
-## Screenshots
+<p align="center">
+  <a href="MANUAL.md#the-first-five-minutes">First five minutes</a> &nbsp;|&nbsp;
+  <a href="MANUAL.md">Manual</a> &nbsp;|&nbsp;
+  <a href="MANUAL.md#all-keys">All keys</a> &nbsp;|&nbsp;
+  <a href="#safety-and-the-way-back">Is it safe?</a> &nbsp;|&nbsp;
+  <a href="#questions">Questions</a>
+</p>
 
-The app UI only. These are synthetic renders with sample data, not real content.
+<table>
+<tr>
+<th width="55%">Install it</th>
+<th width="45%">Take it away</th>
+</tr>
+<tr>
+<td valign="top">
 
-![About This PC, the level card and Quick Look](docs/images/details.png)
+1. **Download** `AlchemyLauncher.zip` from the [latest release](https://github.com/AlchemyTweaks/alchemy-shell/releases/latest). It is under "Assets". You do not need the files named "Source code".
+2. **Unpack** it: right-click the file, then "Extract All".
+3. **Run** `Install.cmd` in the new folder, say yes to administrator rights, then press `Y` and Enter.
 
-![Start screen](docs/images/start.png)
+</td>
+<td valign="top">
 
-![Search](docs/images/search.png)
+1. Open Windows' **Settings > Apps > Installed apps**.
+2. Choose **Alchemy Launcher**, then "Uninstall".
 
-![Settings](docs/images/settings.png)
+Or run `Uninstall.cmd` from the folder you unpacked.
 
-## Features
+It puts Windows back as it was and tells you if something could not be put back. Please do not delete its folder by hand.
 
-- Five styles: Windows 11 with one bar and a small Start menu, macOS with a menu bar
-  and a dock, Windows 8.1 with the Start screen, Windows 7 with its Start menu, and
-  Windows itself. Each comes back as you left it
-- Taskbar or dock with pinned apps, running windows and tray icons
-- Alt+Tab as a row of app icons, the last used first
-- Windows go into the icon of their app when you minimize them
-- Quick Look: Space on a file shows it (pictures, text, code, PDF, folders, zip)
-- Task manager in one window (Ctrl+Shift+Esc): processes as a tree, performance,
-  what starts with Windows, services, connections, open files and modules, and a
-  recording of what a program does with files, the registry and the network
-- "Starts by itself" in the same window: every place Windows starts things from (sign-in
-  entries, tasks, services, drivers, add-ins of the file window and more), who signed each
-  one, and a switch that keeps what was there so that it can be put back
-- Action center with quick toggles, sound outputs with an icon for each kind of
-  device, and two one-click sound profiles for speakers with their own controls
-- Search for apps, settings, a calculator and place cards, and a Run window of its own
-  (Win+R) in the same look
-- Small programs that open at once: notes, calculator, photos and a media player. Notes
-  knows what you paste (registry, batch, PowerShell, JSON, XML, tables), colours it and
-  offers to tidy, check and save it as what it is
-- Tools for the PC with a way back for each change: registry, policies, services and
-  scheduled tasks
-- Find files: every file of the PC by its name while you type, with size and date. Nothing
-  runs while its window is closed. It is off until you choose it
-- Ask an assistant: one row in the menu of files, pictures and picked words, for the one you
-  choose in the settings (Claude, ChatGPT, Gemini, Perplexity or Copilot). You see what goes
-  along first. The launcher needs no account or key and sends nothing by itself
-- Microsoft Defender exclusions from the menu of a file or folder, only where Defender is the
-  antivirus that works, always after a question, and never for whole drives or Windows itself
-- Tools for presentations: zoom, live zoom, drawing on the screen, a board and a break
-  timer, each with a key you choose and a card for the desktop. They are off, and nothing
-  of them is there, until you switch them on
-- Title bars of other programs in the look of the style, by Windows' own documented
-  settings for windows. Nothing is put into other programs
-- A file window of its own with tabs, columns and previews, in the look you chose
-- Settings that show a small picture of what each choice changes
-- Desktop pictures of its own, sorted by what goes with the style, and twelve more that
-  are worked out for the size of the screen. Nothing is set until you choose one, and your
-  own picture can be put back, screen by screen
-- Widgets on the desktop: clock, calendar, weather, music, system, notes and more, with a
-  group for people who look after PCs (services, event log, open ports, hosts and their
-  certificates, disk health, file hashes, the tools of Sysinternals and the Windows ADK).
-  Each style has its own frame, clock, dials and lists for them, in light and dark
-- Desktop and file menus that open at once, act on every selected icon, work with
-  7-Zip, and can still open the full Windows menu (or hold Shift)
-- Arranging windows by dragging them to an edge, or with Win+Z
-- Per user settings, applied without a restart where possible
-- Multi monitor support
-- Slipstream: while a game is in front the shell rests (no hook on the mouse, no
-  refreshing, its memory given back) and the programs in the background step back
-  with Windows' own efficiency mode. All of it is put back when the game ends
-- Programs you minimized take less until they come back: efficiency mode for their
-  helpers and memory that goes first, except for what plays sound or is at work
-- Light mode, by itself on battery and on a small PC
-- Optional sign-in cover: a small native program shows the desktop and the bar
-  until the shell is ready, then fades away
-- Ready sooner after a restart: a task reads the shell's files into memory while
-  Windows is still starting, then ends, and a second processor core prepares the code
-  the start is about to need
-- How long the PC took to start and where the time went, compared with the starts before
-- Watched over by a native program of about 1 MB that starts the shell again if it
-  crashes or hangs
-- A rescue page (Ctrl+Alt+Shift+R) for a screen that shows nothing useful: it restarts
-  the picture, goes to a safe resolution, starts the shell again, gives the desktop
-  back to Windows or starts Windows' recovery. It reads its choices aloud and works
-  with the number keys alone. It opens by itself when every screen stays black
-- Reversible by design. It changes per user settings and its own files only.
+</td>
+</tr>
+</table>
 
-## Requirements
+> [!IMPORTANT]
+> **Windows will ask once if you trust it.** Alchemy Launcher is not signed, so Windows does not know who made it. On the blue window "Windows protected your PC" press **More info**, then **Run anyway**. On the smaller window "Open File" press **Run**. Some antivirus programs may ask too. Please download it only from this page.
 
-- Windows 11, 64 bit
-- .NET 10 SDK to build, or the .NET 10 Desktop Runtime to run a build
+You need Windows 11 (64 bit) and 1.5 GB of free space. Nothing else has to be installed, and the installation downloads nothing. What you see on each step is in the [manual](MANUAL.md#the-first-five-minutes).
 
-## Build
+## Five styles, one click
+
+A style changes the bars, Start, menus, windows and movement together. If it has icons, sounds or pointers of its own, they come with it. Each style comes back the way you left it. Your wallpaper, your pins and your dark mode stay.
+
+<table>
+<tr>
+<td width="50%" align="center"><a href="docs/images/desktop-windows11.webp"><img src="docs/images/desktop-windows11.webp" alt="Windows 11 style: one bar with icons in the middle"></a><br><b>Windows 11 style</b><br><sub>One bar, icons in the middle, a small Start menu. You begin here.</sub></td>
+<td width="50%" align="center"><a href="docs/images/desktop-macos.webp"><img src="docs/images/desktop-macos.webp" alt="macOS style: a slim menu bar at the top and a dock below"></a><br><b>macOS style</b><br><sub>A menu bar at the top and a dock whose icons grow under the mouse.</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><a href="docs/images/desktop-windows81.webp"><img src="docs/images/desktop-windows81.webp" alt="Windows 8.1 style: the Start screen with flat tiles"></a><br><b>Windows 8.1 style</b><br><sub>The Start screen with flat tiles.</sub></td>
+<td width="50%" align="center"><a href="docs/images/desktop-windows7.webp"><img src="docs/images/desktop-windows7.webp" alt="Windows 7 style: the Start menu with two columns"></a><br><b>Windows 7 style</b><br><sub>The Start menu with two columns.</sub></td>
+</tr>
+</table>
+
+The fifth is **Windows itself**: the launcher steps back, and Windows' own bar and Start are there.
+
+Change what you like and keep it as your own setup. Right-click the desktop and choose **Style** to switch. [More about styles](MANUAL.md#3-choose-a-style)
+
+## What is in it
+
+Each picture leads to its chapter in the manual.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Bar and dock
+
+[![The dock: icons grow under the mouse and a minimized window goes into its icon](docs/images/dock-macos-loop.webp)](MANUAL.md#bar-and-dock)
+
+Your pins, your open windows, the clock and the icons beside it. At the bottom, the top or a side, as glass, as a plain colour or as icons only.
+
+</td>
+<td width="50%" valign="top">
+
+### Start
+
+[![Start opens in the macOS style, and a program is found while you type](docs/images/start-macos-loop.webp)](MANUAL.md#start)
+
+A menu or a full screen of tiles. Press the Windows key and type: programs and settings come up as you write.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Search and Run
+
+[![Quick Search finds programs, files and settings](docs/images/search-windows11-loop.webp)](MANUAL.md#search-and-run)
+
+`Win+S` opens one field for programs, files and settings. It also does sums. In the Windows 8.1 and Windows 7 styles it is a pane at the side, until you choose otherwise. `Win+R` opens a Run window that knows your programs, folders and the small tools of Windows.
+
+</td>
+<td valign="top">
+
+### Files
+
+[![A file window with tabs, columns and the details of a picture](docs/images/files-macos.webp)](MANUAL.md#files)
+
+File windows with tabs, columns and previews, if you want them.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Windows side by side
+
+[![A window is dragged to the top edge and dropped into an arrangement](docs/images/arrange-windows11-loop.webp)](MANUAL.md#windows-side-by-side)
+
+Drag a window to the top edge and drop it into a place, or press `Win+Z`. The launcher then offers your other windows for the room that is left.
+
+</td>
+<td valign="top">
+
+### Widgets
+
+[![Widgets on the desktop](docs/images/widgets-macos.webp)](MANUAL.md#widgets)
+
+Cards for the desktop: clock, calendar, weather, music, notes, tasks, timers and many more. There is a group for people who look after PCs.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Quick Look
+
+[![Quick Look shows a picture without opening it](docs/images/quick-look-macos.webp)](MANUAL.md#quick-look)
+
+Choose a file and press Space: pictures, text, code, PDF, folders and zip files, without opening a program. The arrows go to the next one.
+
+</td>
+<td valign="top">
+
+### Small programs
+
+[![Photos shows a picture, with the others of its folder below](docs/images/photos-windows11.webp)](MANUAL.md#notes-calculator-photos-and-player)
+
+Notes, a calculator, photos and a player for films and music. They are part of the launcher, so there is no big program to start. Each has a switch.
+
+Right-click a picture to make it your **wallpaper** or your **lock screen**.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Task manager
+
+[![Task manager with the performance page](docs/images/task-manager-macos.webp)](MANUAL.md#task-manager-and-what-starts-by-itself)
+
+`Ctrl+Shift+Esc` shows what runs and what it takes. It also lists everything that starts by itself, with a switch for each and a way back.
+
+</td>
+<td valign="top">
+
+### For presentations
+
+[![The screen is larger, with a ring and an arrow drawn on it](docs/images/zoom-draw-windows11.webp)](MANUAL.md#for-presentations)
+
+Zoom in, draw on the screen, show a board or a break timer. Off until you switch it on.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Focus and evening light
+
+[![Focus: everything but the window in use gets darker](docs/images/focus-windows11.webp)](MANUAL.md#focus-modes-and-evening-light)
+
+Modes for work, study, the evening and recording. They can dim the rest of the screen, keep messages quiet and pause your music. Evening light makes the screen warmer after sunset.
+
+</td>
+<td valign="top">
+
+### Settings
+
+[![PC settings with the pages at the side](docs/images/settings-windows11.webp)](MANUAL.md#settings)
+
+`Win+I` opens one window for the launcher and for Windows. Type what you look for. Most changes are listed for 14 days, and you can undo them there.
+
+</td>
+</tr>
+</table>
+
+There is more in the manual: [tools for the PC](MANUAL.md#tools-for-the-pc) (registry, policies, services and tasks, with a way back), [sound](MANUAL.md#sound), and what happens [while you play](MANUAL.md#games-and-small-pcs).
+
+## What it costs
+
+A desktop runs all day, so it has to be light. These numbers were measured, not guessed. Your PC will give others.
+
+| | Measured |
+|---|---|
+| Memory on a clean Windows 11, 30 seconds after the start | 52 MB, and 12 MB for the helper that watches over it |
+| The same, about two minutes after signing in | 57 MB, and 1 MB, because a small guard has taken the helper's place |
+| Memory on a PC in daily use | 61 to 68 MB after the start, 102 to 148 MB after hours of use |
+| Processor while nobody touches it | 31 ms of work in 5 seconds |
+| Start, from the key to the first picture | 23 ms |
+| Quick Search, from the key to the first picture | 32 ms |
+
+While a game fills the screen, the launcher rests: it does not watch the mouse and it does not refresh.
+
+<details>
+<summary><b>How this was measured</b></summary>
+
+<br>
+
+- **Clean Windows 11**: a virtual machine without a graphics card, on 1 January 2027. Private memory. The two lines come from two runs: one 30 seconds after a cold start, the other about two minutes after signing in. The processor time is from the first run.
+- **The helper** starts the launcher again if it stops. On Intel and AMD a small native guard takes its place after two minutes. On ARM the helper stays.
+- **PC in daily use**: Windows 11 build 26200, 6 processor cores, a 144 Hz screen, on 1 January 2027. Private memory. Less memory after hours of use is being worked on.
+- **In a full-screen game**: 1.2 to 1.7 ms of processor time in each second, on the same PC.
+- **Times**: from the launcher's own log on that PC, 1 January 2027. The number in the table above is the middle one of all openings.
+
+| | Middle | 95 of 100 were faster than |
+|---|---|---|
+| Start | 23 ms | 41 ms |
+| Quick Search | 32 ms | 60 ms |
+| A file window | 64 ms | 165 ms |
+| The menu of the desktop | 49 ms | 430 ms |
+
+The desktop menu is slow now and then. That is known.
+
+</details>
+
+## Safety and the way back
+
+**What it is.** A program that runs on top of Windows. It does not replace or change Windows' files. All of our code is on this page. It also uses AvalonEdit and .NET, and both are open source.
+
+**What it changes.**
+
+- **Files.** The program is in your user folder, under `Win81Layer`, an older name of the project. Its settings are in your `AppData\Local` folder, its desktop pictures in `C:\Windows\Web\Alchemy`. It has an entry in Installed apps.
+- **Start of Windows.** Three tasks in Windows' Task Scheduler start it with Windows.
+- **Bar and Start.** Its own take the place of Windows' own while it runs. While it helps you arrange windows, Windows' own row at the top edge is off.
+- **Small programs.** Texts, pictures, music and films that you open from the desktop, from its file windows, its search or its Start open in Notes, Photos or Player. If you chose another program for them yourself, that one stays. Other programs open files as before. Notes, Photos and Player each have a switch.
+- **Icons, sounds, pointers and colours.** They change when you choose others, or when you choose a style that has its own.
+- **Folders.** They open in the launcher's windows only if you switch that on. The same goes for Open and Save in other programs.
+
+**Administrator rights.** The installation has them, and so does the part that starts the launcher and watches over it. The desktop itself runs with your normal rights, unless you have switched off Windows' question for administrator rights. You should know what that means: other programs you run can write into the launcher's folder, and a part of it starts from there with administrator rights. A harmful program that is already on your PC could use that.
+
+**How it goes back.** Before anything changes, the installation writes down what Windows had. Uninstalling puts that back, checks it, and tells you if something is still different. If the launcher does not come up well on your PC within 90 seconds, the installation takes itself back.
+
+**When something is wrong right now.**
+
+| Keys | What happens |
+|---|---|
+| `Ctrl+Alt+Shift+Backspace` | The launcher closes. Windows' own bar and Start are back. |
+| `Ctrl+Alt+Shift+R` | The rescue page opens, also when the screen is black. It reads its choices aloud. |
+
+**Antivirus.** If Microsoft Defender protects your PC, the installation asks whether Defender should leave the launcher's folder out of its checks. Press Enter for no. The launcher works without it. Other antivirus programs are never changed.
+
+**Internet.** No account, no ads, no usage data. It goes online only for things you can see: weather, news, a map, facts about a place, your public address in the network panel, and the services whose cards you add. [The whole list](MANUAL.md#what-does-it-send-to-the-internet)
+
+## Questions
+
+<details>
+<summary><b>Windows does not let me run it at all</b></summary>
+
+<br>
+
+Then **Smart App Control** is probably on. It blocks programs that are not signed and has no "Run anyway". You find it in Windows Security, under "App & browser control". The launcher does not run on such a PC today. Please do not weaken your PC only for this program.
+
+</details>
+
+<details>
+<summary><b>Will my programs, files and wallpaper stay?</b></summary>
+
+<br>
+
+Yes. It does not touch your files or your programs. Your wallpaper stays until you choose another one. What you pinned to Windows' taskbar is there from the start.
+
+</details>
+
+<details>
+<summary><b>Can I use only a part of it?</b></summary>
+
+<br>
+
+Yes. File windows, presentation tools and evening light are off until you want them. Notes, photos, the player, the calculator and the task manager each have a switch. You can also keep Windows' own bar and Start: choose the style "Windows itself".
+
+</details>
+
+<details>
+<summary><b>How do I update it?</b></summary>
+
+<br>
+
+Download the newer zip, unpack it and run `Install.cmd`. Your settings stay. If the new version does not come up well, the one before runs again. It does not look for updates by itself.
+
+</details>
+
+<details>
+<summary><b>Why does the Windows 8.1 style have no Windows 8.1 icons?</b></summary>
+
+<br>
+
+Those icons, sounds and pointers belong to Microsoft, so they are not in the download. The style works without them. If you build the project yourself, you can [add your own files](docs/BUILDING.md#pictures-and-sounds-that-are-not-here).
+
+</details>
+
+<details>
+<summary><b>Does it run on a PC with an ARM processor?</b></summary>
+
+<br>
+
+There is a build for ARM in the same download, and the installation picks the right one. It has not been tried on a real ARM PC yet. If you try it, please [tell us](https://github.com/AlchemyTweaks/alchemy-shell/issues) how it went.
+
+</details>
+
+More answers are in the [manual](MANUAL.md#questions). Something does not work? [Open an issue](https://github.com/AlchemyTweaks/alchemy-shell/issues).
+
+## Build it yourself
+
+You need Windows 11, 64 bit, and the .NET 10 SDK.
 
 ```
+git clone https://github.com/AlchemyTweaks/alchemy-shell.git
+cd alchemy-shell
 dotnet build src/Win81Layer/Win81Layer.csproj -c Release
 ```
 
-The sign-in cover is optional and builds on its own with the Visual C++ tools.
-Put the resulting `Win81Boot.exe` next to `AlchemyLauncher.exe`. The shell works
-without it.
+The optional native parts, the package for other PCs, your own icons, menus and colours are in [docs/BUILDING.md](docs/BUILDING.md). Bug reports and changes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). For a security problem, please use [SECURITY.md](SECURITY.md) and not a public issue.
 
-```
-powershell -ExecutionPolicy Bypass -File src/Win81Boot/build.ps1
-```
+## Licence
 
-The small guard is built the same way. Without it the shell's own supervisor, which
-needs about 20 MB, stays and does the same work.
+[MIT](LICENSE). Use it, change it, share it. The parts made by others, and their licences, are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-```powershell
-powershell -ExecutionPolicy Bypass -File src/Win81Watch/build.ps1
-```
-
-## Run
-
-```
-dotnet run --project src/Win81Layer/Win81Layer.csproj -c Release
-```
-
-A plain build gives `Win81Layer.exe` in its output folder, which you can also run. `dotnet publish`
-adds `AlchemyLauncher.exe`.
-
-To close the shell overlay and return to the normal desktop, press
-`Ctrl + Alt + Shift + Backspace`.
-
-## Install on a PC, and take it away again
-
-`src/Setup/pack.ps1` puts published builds into a folder that can be copied to another PC:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File src/Setup/pack.ps1 -out C:\AlchemyShell -x64 <publish folder> -arm64 <publish folder>
-```
-
-`Install.cmd` in that folder chooses the build for the processor (Intel and AMD, or ARM),
-checks that the files are whole, writes down what Windows has now, and starts the shell. When
-the shell does not come up well within 90 seconds, everything goes back by itself. Run it again
-with a newer folder to update; a version that does not come up well makes room for the one before.
-
-`Uninstall.cmd`, or "Alchemy Launcher" under Installed apps in Windows' settings, ends the shell,
-lets it put back what it changed (icons, sounds, pointers, colours, the free area of the screens),
-takes away its tasks and files, and compares Windows with what was written down. What still differs
-and is not the shell's is listed and left alone.
-
-Where Microsoft Defender is the antivirus, the installation asks one question: whether Defender
-should leave the launcher's own folder out of its checks. It says what that is for and what the
-risk is. The launcher works without it, a no is not asked again, and it can be taken back at any time
-in the settings (Privacy & security, Defender), in Windows Security, or by uninstalling. Without
-questions (`-Quiet`) it only happens with `-DefenderExclusion`. Other antivirus programs are never
-changed: the installation only names the folder to allow by hand, should one complain.
-
-A folder named `look` beside `Install.cmd`, with a `settings.json` and a `mods` folder, brings a
-look of your own along to a PC that has none yet. Without it a new user starts in the Windows 11 style.
-
-The ARM build has no sign-in cover and no native guard, because those two are built for x64;
-the shell's own supervisor does the guard's work there.
-
-## Customize
-
-The shell has two looks: Premium (floating, rounded, warm dark) and Classic
-(flat, with sharp corners). Switch between them in PC settings, "Appearance",
-"Shapes and corners". The change applies after the shell restarts.
-
-In the Premium look the panels and the taskbar are frosted glass. "Appearance"
-and "Desktop & taskbar" in PC settings also offer light glass, a solid colour,
-and a taskbar that is only its icons on the wallpaper.
-
-Each app's tray icon can stay on the taskbar or wait behind the arrow: drag it
-there, right-click the arrow for a list, or use the switches in PC settings.
-
-Right-click the desktop and choose "Widgets" to put cards on it: clock, calendar,
-weather, music, your usual apps, system, drives, notes, a photo, GitHub, Linear,
-Slack, notifications, a map, web search. Each card comes in up to three sizes. Drag a card to
-move it, right-click it for its choices, and press the cross on it to close it. The cards
-take the body of the style you chose: glass and round dials in macOS, plates with a title in
-Windows 11, flat coloured tiles in Windows 8.1, gadgets in Windows 7.
-
-The GitHub card uses GitHub's own command line program if you are signed in there, or
-a key of yours. The Linear card needs a key of yours. Keys are kept encrypted for your
-Windows account and go only to their own service. The Slack and notifications cards
-show what apps have told Windows; that is read on your PC and never leaves it. The map
-comes from OpenStreetMap and is asked for only while there is a map card. The search
-card opens what you type in the browser you choose on it; nothing is sent while you type.
-
-"Start logo" in PC settings changes the sign on the Start button. For one of your
-own, put a one-colour svg or png into the `mods\logos` folder. "Pointers" there
-also has a set in the macOS style, drawn by the shell. For a pointer set of your
-own, put its folder with the .cur and .ani files into `mods\pointers`; it is then
-offered by its name. "Pointer size" goes by the resolution and scaling of the main
-screen, or stays at the size you choose.
-
-"Icons" in PC settings, under Appearance, goes with one click between the original icons,
-the Windows 8.1 ones and sets of your own, and back. For a set, put a folder with .png
-(square, 256 or larger) or .ico files into `mods\icons`. Names it knows are folder,
-folder-open, documents, downloads, music, pictures, videos, this-pc, bin-empty, bin-full,
-network, user-folder, control-panel, explorer, settings, store, photos, calculator, mail,
-calendar, weather, clock, notepad, terminal, task-manager, remote-desktop, paint, drive,
-drive-system, drive-usb, drive-optical and drive-network. Any other picture stands for the
-program of that name (chrome.png, spotify.png). What a set does not have keeps its original
-icon. With a set for the Mac (its name starts with Mac or Apple), "Same shape for all programs"
-puts every other program's own logo on the same rounded shape, on the taskbar and in Start.
-With a set there, the desktop's right-click menu has "Icons" too. `AlchemyLauncher.exe --icon-set <name>` does the same
-from a command, with "original" and "81" for the other two. Windows 11 has one icon for plain folders for
-the whole PC, so with a set these change for every account on it. That needs the shell
-to run as administrator; without it plain folders keep their icon.
-With "Original" that value stays and names Windows' own folder picture. The first time, plain folders and shortcuts to
-folders may show the change only after the next sign-in. Where Windows draws a preview of the contents into
-a folder (the desktop, medium icons and larger), that picture is its own and stays yellow.
-For the folders on the desktop, and those its shortcuts lead to, "Icons on desktop folders" shows the set's icon instead: each gets a small
-hidden desktop.ini, which goes away again with the switch or with "Original" (`--desktop-folders on` after
-`--icon-set <name>` does it from a command).
-
-"Sounds" next to it goes between your own Windows sounds, the Windows 8.1 ones and sets of
-your own: a folder with .wav files in `mods\sounds`. Names it knows are beep, information,
-warning, error, notification, message, mail, permission, empty-bin, battery-low and the like;
-"Open folder" shows the place. Your own sound scheme is never written over.
-`AlchemyLauncher.exe --sound-set <name>` does it from a command, with "original" and "81" for the
-other two.
-
-Your desktop wallpaper stays yours. No look or profile changes it, unless you turn on
-"desktop wallpaper" for Dark rest.
-
-"Style" changes all of this together, with one click: Windows 11, macOS, Windows 8.1, Windows 7
-or Windows itself. It is in PC settings under "Launcher", on the shell's tray icon and in the desktop's
-right-click menu. Each style comes back the way you left it, and a setup of your own waits
-under "My own setup". A style with other shapes starts the shell again by itself.
-
-The macOS style has a slim bar at the top with Start, the name of the app in front, the
-tray and the clock, and a dock below whose icon grows under the mouse. It follows light
-and dark mode. The two bars and the growing icon are also switches of their
-own on the taskbar page.
-
-With it come some more of the details of a Mac, each with a switch of its own:
-
-- Space on a chosen file on the desktop or in File Explorer shows what is in it. The
-  arrows go on to the next file, Space or Esc closes it. Files that are only in the
-  cloud are not fetched for it.
-- Alt+Tab shows the open apps. Tab and the arrows left and right choose the app, up and
-  down one of its windows. Over a fullscreen game it stays Windows' own.
-- A minimized window pours into its icon in the dock. "Minimizing a window" on the
-  taskbar page also has Windows' own movement, aimed at the icon, which costs nothing;
-  on battery that one is used by itself.
-- The volume and brightness keys show a small card with the device that is playing.
-- An icon in the dock hops while its program starts.
-- A right-click on the sign at the left end of the menu bar has About This PC, settings,
-  sleep, restart and shut down.
-
-A maximized window gets the whole screen: the two bars step aside for it, so its own
-title bar is the only one left. They come back when the mouse rests on the top or the
-bottom edge, when Start opens, and when no window is maximized on that screen any more.
-While the top bar is there the window under it gets smaller by its height, so that
-nothing of it is covered, and fills the screen again when the bar goes.
-"Maximized windows get the whole screen" there turns this off.
-
-Each small program and tool can stand in for the one of Windows, or stay away: "Built-in programs" in
-PC settings has a switch for each. With Notes on, programs that start Notepad by its name get
-Notes too. That is one entry in the registry of this PC; the switch, the uninstaller and
-`AlchemyLauncher.exe --own-notepad off` take it away again. What you do not choose is not started.
-
-Open "Launcher settings", then "Launcher", then "Customize menus and colours".
-This opens `%LOCALAPPDATA%\Win81Layer\mods` and writes two example files there:
-
-- `menus.json` hides rows of the context menus and adds your own. Changes apply
-  the next time a menu opens.
-- `theme.json` sets the colours of the dark look. Changes apply after the
-  shell restarts.
-
-Delete a file to go back to the normal menus or colours.
-
-## Assets
-
-This repository contains source code only. The icons of the Windows 8.1 style, cursors,
-themes and wallpapers are not included, because they are Microsoft material and
-cannot be redistributed. Without them the app runs but looks plain.
-
-To get that style in full, put your own Windows 8.1 asset files under
-`src/Win81Layer/assets` before you build. The project reads any files placed
-there. The layout the code expects is:
-
-- `assets/Cursors81` for `.cur` and `.ani` cursors
-- `assets/Windows81` for the icon library and its `.json` manifests
-- `assets/Win81Icons`, `assets/Wallpapers`, `assets/Weather` for the rest
-
-## Contributing
-
-Bug reports and pull requests are welcome. Please read
-[CONTRIBUTING.md](CONTRIBUTING.md) first. It covers how to report a bug, how to
-build for development, and how to send a change safely.
-
-## Security
-
-Please do not open a public issue for a security problem. See
-[SECURITY.md](SECURITY.md) for how to report it privately.
-
-## Notes
-
-- This code was produced by decompiling and cleaning an earlier build, so some
-  compiler generated names and comments are still present.
-- The Google Calendar and Gmail tiles are optional. They use your own Google
-  OAuth client id and secret, which you enter at runtime. No credentials are
-  stored in this repository.
-
-## License
-
-MIT. See the [LICENSE](LICENSE) file.
+Alchemy Launcher is made by AlchemyTweaks. It does not come from Microsoft or Apple and is not supported by them. Windows is a trademark of Microsoft, macOS is a trademark of Apple. The styles are named after the systems whose habits they follow. Other names belong to their owners. They are named only because the launcher works with them.
