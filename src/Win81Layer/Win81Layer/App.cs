@@ -1021,6 +1021,8 @@ public partial class App : System.Windows.Application
 		}
 	}
 
+	private static readonly Heartbeat.Pulse _pulse = new Heartbeat.Pulse();
+
 	// Healthy = wall-clock heartbeat recent (advancing) AND at least one shell process alive. 30s tolerance so a
 	// briefly-busy UI (Background-priority heartbeat momentarily starved) is never mistaken for a wedge.
 	private static bool SupervisorShellHealthy()
@@ -1028,11 +1030,7 @@ public partial class App : System.Windows.Application
 		try
 		{
 			long beat = ReadHeartbeat();
-			if (beat <= 0L) { return false; }
-			System.DateTime b;
-			try { b = new System.DateTime(beat, System.DateTimeKind.Utc); } catch { return false; }
-			double staleMs = (System.DateTime.UtcNow - b).TotalMilliseconds;
-			if (staleMs < 0.0 || staleMs > 30000.0) { return false; }
+			if (!_pulse.Beats(beat, System.DateTime.UtcNow.Ticks, Environment.TickCount64)) { return false; }
 			// Tracked pid alive short-circuits (fast + hang-proof). Only if it is genuinely dead do we fall back to the
 			// bounded name count — which also covers a legit --healed self-relaunch that changed the pid out from under us.
 			int tracked = _supManagedPid;
@@ -1043,22 +1041,24 @@ public partial class App : System.Windows.Application
 
 	private static bool SupervisorWaitHealthy(System.DateTime launchUtc, int pid, System.TimeSpan timeout)
 	{
-		System.DateTime deadline = System.DateTime.UtcNow + timeout;
-		while (System.DateTime.UtcNow < deadline)
+		System.DateTime began = System.DateTime.UtcNow;
+		long tick = Environment.TickCount64;
+		while (Environment.TickCount64 - tick < (long)timeout.TotalMilliseconds)
 		{
 			try
 			{
+				System.DateTime launched = launchUtc + Heartbeat.Moved(began, tick);   // (the clock may be set while this waits)
 				long beat = ReadHeartbeat();
 				if (beat > 0L)
 				{
 					System.DateTime b;
 					try { b = new System.DateTime(beat, System.DateTimeKind.Utc); } catch { b = System.DateTime.MinValue; }
-					if (b >= launchUtc && (System.DateTime.UtcNow - b).TotalMilliseconds < 12000.0)
+					if (b >= launched && (System.DateTime.UtcNow - b).TotalMilliseconds is > -2000.0 and < 12000.0)
 					{
 						return true;   // stamped a fresh beat AFTER we launched Ã¢â€ â€™ it came up
 					}
 				}
-				if (pid > 0 && !SupervisorPidAlive(pid) && SupervisorShellCount() == 0 && System.DateTime.UtcNow > launchUtc.AddSeconds(8.0))
+				if (pid > 0 && !SupervisorPidAlive(pid) && SupervisorShellCount() == 0 && System.DateTime.UtcNow > launched.AddSeconds(8.0))
 				{
 					return false;   // crashed out entirely Ã¢â‚¬â€ retry sooner
 				}
@@ -1173,12 +1173,17 @@ public partial class App : System.Windows.Application
 	// A clean-exit marker is only honored if written DURING this watchdog session (mtime >= wdStart). A marker left
 	// from a PREVIOUS boot's shutdown (a user Restart whose next-boot shell wedged before deleting it) is STALE:
 	// ignore + delete it, so it can never make the watchdog stand down and abandon a wedged boot shell.
+	private static readonly System.DateTime ClockAtStart = System.DateTime.UtcNow;
+
+	private static readonly long TickAtStart = Environment.TickCount64;
+
 	private static bool CleanExitInProgress(System.DateTime wdStart)
 	{
 		try
 		{
 			if (!File.Exists(CleanExitMarkerPath)) { return false; }
-			if (File.GetLastWriteTimeUtc(CleanExitMarkerPath) >= wdStart) { return true; }
+			System.TimeSpan moved = Heartbeat.Moved(ClockAtStart, TickAtStart);
+			if (File.GetLastWriteTimeUtc(CleanExitMarkerPath) >= (moved < System.TimeSpan.Zero ? wdStart + moved : wdStart)) { return true; }   // (the clock was set back: later is earlier)
 			try { File.Delete(CleanExitMarkerPath); } catch { }
 			return false;
 		}

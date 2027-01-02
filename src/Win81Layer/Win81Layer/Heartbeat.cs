@@ -121,7 +121,47 @@ internal static class Heartbeat
 	{
 		long section = ReadSection(sectionName ?? SectionName);
 		long file = ReadFile(filePath ?? DefaultFilePath);
-		return Math.Max(section, file);
+		return Fresher(section, file, DateTime.UtcNow.Ticks);
+	}
+
+	// The later of the two, but none that lies in the future while the other does not: it was written before the clock was set back, and the
+	// file keeps such a time for up to 15 s.
+	internal static long Fresher(long section, long file, long now)
+	{
+		long ahead = now + 2L * TimeSpan.TicksPerSecond;
+		return Math.Min(section, file) > 0L && section > ahead != file > ahead ? Math.Min(section, file) : Math.Max(section, file);
+	}
+
+	// Windows' clock can be set while the launcher runs: by hand, or by itself a moment after signing in (a PC with another system beside
+	// Windows is hours wrong until it has asked for the time). What was noted before cannot be compared with what comes after. This is how far
+	// the clock moved since (then, tick), measured by the count of milliseconds that nobody can set; small corrections are nought.
+	internal static TimeSpan Moved(DateTime then, long tick) => Moved(then, tick, DateTime.UtcNow, Environment.TickCount64);
+
+	internal static TimeSpan Moved(DateTime then, long tick, DateTime now, long tickNow)
+	{
+		TimeSpan by = now - then - TimeSpan.FromMilliseconds(tickNow - tick);
+		return by.Duration() < TimeSpan.FromSeconds(5.0) ? TimeSpan.Zero : by;
+	}
+
+	// Is there life? The time that is written is of the last 30 s, or it was seen to change in the last 30 s, whatever the clock says.
+	internal sealed class Pulse
+	{
+		private long _last, _changed = long.MinValue / 2;
+
+		internal bool Beats(long beat, long now, long tick)
+		{
+			if (beat <= 0L)
+			{
+				return false;
+			}
+			if (_last != 0L && beat != _last)
+			{
+				_changed = tick;
+			}
+			_last = beat;
+			long age = (now - beat) / TimeSpan.TicksPerMillisecond;
+			return age is >= -2000L and <= 30000L || tick - _changed <= 30000L;
+		}
 	}
 
 	internal static long ReadSection(string name)

@@ -1990,6 +1990,28 @@ internal static partial class PerfProbeDiagnostics
 		UnitCheck("heartbeat-missing-section", missing == 0, "a section nobody holds reads 0 (the file decides)");
 		bool fileOk = File.Exists(Heartbeat.FilePath) && Heartbeat.ReadFile(Heartbeat.FilePath) > 0;
 		UnitCheck("heartbeat-file-fallback", fileOk, "first beat also wrote the probe's own heartbeat file");
+
+		// the clock is set while the launcher runs: three hours back, three hours on. The guard looks every 4 s, the shell writes every 5 s,
+		// its file every 15 s
+		foreach (int hours in new[] { -3, 3, 0 })
+		{
+			Heartbeat.Pulse pulse = new Heartbeat.Pulse();
+			DateTime zero = new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+			long Clock(long ms) => zero.AddMilliseconds(ms).AddHours(ms >= 61000L ? hours : 0).Ticks;
+			List<long> dead = new List<long>();
+			long stops = 120000L, noticed = 0L;
+			for (long ms = 0L; ms < 200000L; ms += 1500L)
+			{
+				long lived = Math.Min(ms, stops);
+				bool well = pulse.Beats(Heartbeat.Fresher(Clock(lived / 5000L * 5000L), Clock(lived / 15000L * 15000L), Clock(ms)), Clock(ms), ms);
+				if (!well && ms <= stops) dead.Add(ms);
+				if (!well && ms > stops && noticed == 0L) noticed = ms - stops;
+			}
+			UnitCheck($"heartbeat-clock-set-{hours}", dead.Count == 0 && noticed is > 25000L and < 40000L, $"taken for dead {dead.Count} times{(dead.Count > 0 ? ", first after " + dead[0] + " ms" : "")}; a real standstill is noticed after {noticed} ms");
+		}
+		DateTime then = new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+		UnitCheck("heartbeat-clock-moved", Heartbeat.Moved(then, 1000L, then.AddHours(-2.0).AddSeconds(9.0), 10000L) == TimeSpan.FromHours(-2.0)
+			&& Heartbeat.Moved(then, 1000L, then.AddSeconds(11.0), 10000L) == TimeSpan.Zero, "two hours back are two hours, two seconds are nothing");
 	}
 
 	private static void UnitWardenDryRun()
