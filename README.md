@@ -19,20 +19,18 @@
   <a href="#questions">Questions</a>
 </p>
 
-<table>
-<tr>
-<th width="55%">Install it</th>
-<th width="45%">Take it away</th>
-</tr>
-<tr>
-<td valign="top">
+## Install it
 
 1. **Download** `AlchemyLauncher.zip` from the [latest release](https://github.com/AlchemyTweaks/alchemy-shell/releases/latest). It is under "Assets". You do not need the files named "Source code".
 2. **Unpack** it: right-click the file, then "Extract All".
 3. **Run** `Install.cmd` in the new folder, say yes to administrator rights, then press `Y` and Enter.
 
-</td>
-<td valign="top">
+> [!IMPORTANT]
+> **Windows will ask once if you trust it.** Alchemy Launcher is not signed, so Windows does not know who made it. On the blue window "Windows protected your PC" press **More info**, then **Run anyway**. On the smaller window "Open File" press **Run**. Some antivirus programs may ask too. Please download it only from this page.
+
+You need Windows 11 (64 bit) and 1.5 GB of free space. Nothing else has to be installed, and the installation downloads nothing. What you see on each step is in the [manual](MANUAL.md#the-first-five-minutes).
+
+### Take it away
 
 1. Open Windows' **Settings > Apps > Installed apps**.
 2. Choose **Alchemy Launcher**, then "Uninstall".
@@ -40,15 +38,6 @@
 Or run `Uninstall.cmd` from the folder you unpacked.
 
 It puts Windows back as it was and tells you if something could not be put back. Please do not delete its folder by hand.
-
-</td>
-</tr>
-</table>
-
-> [!IMPORTANT]
-> **Windows will ask once if you trust it.** Alchemy Launcher is not signed, so Windows does not know who made it. On the blue window "Windows protected your PC" press **More info**, then **Run anyway**. On the smaller window "Open File" press **Run**. Some antivirus programs may ask too. Please download it only from this page.
-
-You need Windows 11 (64 bit) and 1.5 GB of free space. Nothing else has to be installed, and the installation downloads nothing. What you see on each step is in the [manual](MANUAL.md#the-first-five-minutes).
 
 ## Five styles, one click
 
