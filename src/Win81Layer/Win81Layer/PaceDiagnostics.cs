@@ -361,7 +361,16 @@ public sealed partial class Win7StartMenu
 		HardHide(cleanFrame: false);
 	}
 
-	internal void QaPaceOpen() => ShowMenu("qa");
+	// (the glass of its place first, as the shell does it: without it the body would be one colour, and cheaper than it is)
+	internal void QaPaceOpen()
+	{
+		if (!IsVisible)
+		{
+			RimBorder.QaNoneOpen();
+			((RimBorder)_glassOuter).TakeGlass(new System.Drawing.Rectangle((int)Band, (int)Band, (int)_layout.Gw, (int)_layout.Gh));
+		}
+		ShowMenu("qa");
+	}
 }
 
 public partial class TaskbarWindow
