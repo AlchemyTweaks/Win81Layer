@@ -3748,6 +3748,7 @@ public partial class App : System.Windows.Application
 		{
 			pinSyncDelay.Stop();
 			StartNativePinSync();
+			StartProgramsWatch();
 			StartHabits();
 		};
 		pinSyncDelay.Start();
@@ -5523,6 +5524,16 @@ public partial class App : System.Windows.Application
 		}
 	}
 
+	// Programs that are installed or taken off from now on are in Start and in the search at once (see ProgramsWatch).
+	private void StartProgramsWatch()
+	{
+		if (!_isPrimary || _safeMode || SettingsStore.ReadOnlyDiagnostics || PerfProbe.Active || Interlocked.CompareExchange(ref _cleanupStarted, 0, 0) != 0)
+		{
+			return;
+		}
+		ProgramsWatch.Start(() => _startScreen?.AllApps.ToArray(), c => _startScreen?.TakePrograms(c) == true);
+	}
+
 	// The Win7 menu is built once and reused. A menu that was really closed (it should never be; Alt+F4 only dismisses)
 	// is rebuilt on the next use.
 	private Win7StartMenu EnsureWin7Start()
@@ -6057,6 +6068,7 @@ public partial class App : System.Windows.Application
 		string exitReason = _exitReason ?? (_sessionEnding ? "Windows session ending" : "application shutdown");
 		// Stop the native pin sync first: nothing may react to the native stores while the native shell comes back.
 		try { _pinSync?.Dispose(); } catch { }
+		try { ProgramsWatch.Stop(); } catch { }
 		// Guard the exit flush so a flush fault can NEVER skip the clean-exit marker + native restore below (that would
 		// turn a clean/panic exit into a supervisor relaunch loop with the native shell still hidden).
 		try { _startScreen?.CommitActiveGroupEditAndFlush(); } catch (Exception exFlush) { Logger.Log("exit flush failed (continuing clean exit): " + exFlush.Message); }

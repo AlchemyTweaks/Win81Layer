@@ -257,6 +257,11 @@ public static class AppLauncher
 				{
 					return true;
 				}
+				if (NotHereAnyMore(appsFolderItem))
+				{
+					error = GoneText;
+					return false;
+				}
 				Logger.Log($"AppLauncher: ShellExecuteEx failed for '{appsFolderItem}' ({shellError}); Explorer fallback");
 				if (TryLaunchViaExplorer(appsFolderItem, out string? explorerError))
 				{
@@ -280,6 +285,11 @@ public static class AppLauncher
 				if (TryShellExecute(launchPath, null, asAdmin ? "runas" : null, out string? shellError))
 				{
 					return true;
+				}
+				if (NotHereAnyMore(launchPath))
+				{
+					error = GoneText;
+					return false;
 				}
 				Logger.Log($"AppLauncher: ShellExecuteEx failed for '{launchPath}' ({shellError}); Explorer fallback");
 				if (TryLaunchViaExplorer(launchPath, out string? explorerError))
@@ -630,6 +640,30 @@ public static class AppLauncher
 		{
 			error = ex.Message;
 			return false;
+		}
+	}
+
+	internal const string GoneText = "It is not on this PC any more.";
+
+	// A program that was taken off while the list still shows it: Explorer could only answer with another window. (Not in the first
+	// minutes after a start of the PC, while Windows itself does not know all of them yet.)
+	private static bool NotHereAnyMore(string appsFolderItem)
+	{
+		if (AppInventory.ColdBoot() || AppInventory.Exists(appsFolderItem))
+		{
+			return false;
+		}
+		Logger.Log($"AppLauncher: '{appsFolderItem}' is not on this PC any more");
+		ProgramsWatch.Current?.Ask();
+		return true;
+	}
+
+	// The list of programs is another one: what was remembered of it is asked again.
+	internal static void ForgetIdentities()
+	{
+		lock (IdentityGate)
+		{
+			_packagedIdentities = null;
 		}
 	}
 
