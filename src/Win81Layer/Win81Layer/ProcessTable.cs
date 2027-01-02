@@ -107,7 +107,7 @@ internal static class ProcessPaths
 
 	private static long _drivesAt;
 
-	private static unsafe string? Told(uint pid)
+	internal static unsafe string? Told(uint pid)
 	{
 		const int room = 2048;
 		byte* b = stackalloc byte[24 + room];

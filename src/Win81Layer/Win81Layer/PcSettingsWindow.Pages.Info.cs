@@ -17,43 +17,10 @@ using Microsoft.Win32;
 
 namespace Win81Layer;
 
-// Notifications, Accessibility, Time & language, Apps, Privacy & security, About this PC and Control Panel & tools.
-// Notifications, privacy, security and Windows Update are never written: their rows show the state and open Windows.
+// Accessibility, Time & language, Apps, Privacy & security, About this PC and Control Panel & tools.
+// Privacy, security and Windows Update are never written: their rows show the state and open Windows.
 public sealed partial class PcSettingsWindow
 {
-	// ===== Notifications =====
-
-	private ScrollViewer NotificationsPage()
-	{
-		Pg pg = new Pg(this, "notifications");
-		ISettingsWorld w = SettingsWorld.Current;
-		pg.Header("Windows notifications");
-		FrameworkElement state = InfoRow("notifications.state", null);
-		pg.Add(state);
-		ReadAsync(w.ReadToastsEnabled, delegate(bool on) { SetInfo(state, on ? "On" : "Off"); });
-		pg.Add(ButtonRow("notifications.center", "Open", delegate
-		{
-			bool sent = false;
-			try
-			{
-				sent = w.SendChord(91, 78);
-			}
-			catch (Exception ex)
-			{
-				Logger.Log("PC settings: Win+N: " + ex.Message);
-			}
-			if (!sent)
-			{
-				SettingsLink.Open(LinkSpec.Page("ms-settings:notifications"), _caps);
-			}
-		}, "Win+N"));
-		pg.Add(LinkRow("notifications.settings", "Apps, senders and Do not disturb"));
-		int? seconds = w.SpiGet(0x2016);
-		pg.Add(DrillRow("notifications.duration", seconds == null ? null : seconds.Value + " seconds", delegate { Navigate("accessibility", "access.duration", push: true); }));
-		pg.Footnote("Notifications are Windows' own: the launcher shows the state and opens Windows, it never changes these settings.");
-		return pg.Done();
-	}
-
 	// ===== Accessibility =====
 
 	private ScrollViewer AccessibilityPage()

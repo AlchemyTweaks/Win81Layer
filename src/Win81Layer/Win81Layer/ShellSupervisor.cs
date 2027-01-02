@@ -86,6 +86,7 @@ internal static class ShellSupervisor
 
 	internal static void RecoverAfterOurExit()
 	{
+		NoticesSwitch.Back();
 		try
 		{
 			NativeShell.ResumeShellHosts();

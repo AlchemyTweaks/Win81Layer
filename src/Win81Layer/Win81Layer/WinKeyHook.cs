@@ -254,6 +254,8 @@ public sealed class WinKeyHook : IDisposable
 
 	private bool _swallowZUp;
 
+	private bool _swallowNUp, _swallowVUp;
+
 	private bool _swallowAUp;
 
 	private bool _swallowLeftUp;
@@ -597,7 +599,7 @@ public sealed class WinKeyHook : IDisposable
 					_swallowEUp = _swallowRKeyUp = false;
 					_swallowTabUp = false;
 					_swallowSUp = false;
-					_swallowZUp = false;
+					_swallowZUp = _swallowNUp = _swallowVUp = false;
 					_swallowAUp = false;
 					_swallowLeftUp = false;
 					_swallowRightUp = false;
@@ -692,7 +694,7 @@ public sealed class WinKeyHook : IDisposable
 						_otherKeyWhileWin = false;
 						_swallowCUp = (_swallowIUp = (_swallowEUp = (_swallowRKeyUp = (_swallowTabUp = (_swallowSUp = (_swallowLeftUp = (_swallowRightUp = false)))))));
 						_swallowAUp = false;
-						_swallowZUp = false;
+						_swallowZUp = _swallowNUp = _swallowVUp = false;
 					}
 					else if (isUp && _winDown)
 					{
@@ -809,6 +811,28 @@ public sealed class WinKeyHook : IDisposable
 							_swallowZUp = true;
 							return 1;
 						}
+						// Win+N: our list of notifications, and Win+Shift+V: the keyboard to our newest card. While Windows shows them, or
+						// no card of ours is up, both keys are Windows'.
+						if (info.vkCode == 78 && Notices.Ours && !OtherModifierHeld())
+						{
+							if (!_swallowNUp)
+							{
+								_comboConsumed = true;
+								Raise(static () => System.Windows.Application.Current?.Dispatcher.BeginInvoke(static () => Notices.Screen.ToggleList()));
+							}
+							_swallowNUp = true;
+							return 1;
+						}
+						if (info.vkCode == 86 && Notices.CardsUp && ShiftOnlyHeld())
+						{
+							if (!_swallowVUp)
+							{
+								_comboConsumed = true;
+								Raise(static () => System.Windows.Application.Current?.Dispatcher.BeginInvoke(static () => Notices.Screen.NextCard()));
+							}
+							_swallowVUp = true;
+							return 1;
+						}
 						// Win+A → our Action Center (suppress the native one). Gated on DominantMode like Win+S.
 						if (info.vkCode == 65 && DominantMode && !OtherModifierHeld())
 						{
@@ -921,6 +945,16 @@ public sealed class WinKeyHook : IDisposable
 						if (isUp && _swallowSUp && info.vkCode == 83)
 						{
 							_swallowSUp = false;
+							return 1;
+						}
+						if (isUp && _swallowNUp && info.vkCode == 78)
+						{
+							_swallowNUp = false;
+							return 1;
+						}
+						if (isUp && _swallowVUp && info.vkCode == 86)
+						{
+							_swallowVUp = false;
 							return 1;
 						}
 						if (isUp && _swallowZUp && info.vkCode == 90)

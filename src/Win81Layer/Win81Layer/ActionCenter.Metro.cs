@@ -899,8 +899,8 @@ public sealed partial class ActionCenter
 		AddMetroTile("brightness", "Brightness", System.Windows.Media.Color.FromRgb(0, 126, 229), CycleMetroBrightness, () => _brightnessAvailable ? $"{Math.Round(_brightness?.Value ?? 0.0)}%" : "Unavailable", null, () => _brightnessAvailable && !Look.Premium, laptopOnly: true);   // (the slider below does the same)
 		// "Airplane mode" does not fit the 73 DIP label width at 12 px SemiBold; the full name is the tooltip and automation name
 		AddMetroTile("airplane", "Airplane", System.Windows.Media.Color.FromRgb(207, 32, 86), ToggleAirplane, () => _airplaneStatus, () => _airplaneOn, () => _qaRadios ?? NetCaps.RadiosPresent, fullName: "Airplane mode");
-		// Windows' own notification center (Win+N); the launcher shows no notifications of its own
-		AddMetroTile("notifications", "Notifications", System.Windows.Media.Color.FromRgb(0, 174, 184), OpenNotificationCenter, () => Look.Premium ? NoticesOn() ? "On" : "Off" : string.Empty);
+		// our list, or Windows' own notification center (Win+N) while Windows shows them
+		AddMetroTile("notifications", "Notifications", System.Windows.Media.Color.FromRgb(0, 174, 184), OpenNotificationCenter, () => !Look.Premium ? string.Empty : Notices.Ours ? Notices.Engine.Quiet.On ? "Quiet" : "On" : NoticesOn() ? "On" : "Off");
 		// tiles without a state show no status line
 		AddMetroTile("theme", "Theme", System.Windows.Media.Color.FromRgb(199, 35, 130), OpenMetroPersonalize, () => Look.Premium ? ShellTheme.IsLight ? "Light" : DarkRest.IsOn ? "Dark rest" : "Dark" : string.Empty);
 		AddMetroTile("maps", "Maps", System.Windows.Media.Color.FromRgb(45, 183, 44), OpenMetroMaps, () => string.Empty, null, () => _extraTiles);

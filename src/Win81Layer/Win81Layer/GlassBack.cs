@@ -55,7 +55,7 @@ internal static partial class GlassBack
 	// in small pixels; Tint: the share of the panel's own colour; Read: the contrast the soft text keeps at the very least; Frost: the
 	// light the pane itself holds. A Mac's glass takes less colour of its own and more light: over a black desktop a pane that only
 	// tints is black too, and nobody sees that it is glass.
-	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true, double Frost = 0.0);
+	private readonly record struct Material(int Step, int Radius, double Tint, double Colour, double Read, bool Shine = true, double Frost = 0.0, double Hold = 1.0);
 
 	private static Material Of(string kind) => Of(kind, ShellStyle.Mac && !DarkRest.Visuals);
 
@@ -64,7 +64,9 @@ internal static partial class GlassBack
 		: kind == ClearId ? new Material(4, 3, 0.22, 1.35, 3.7) : new Material(8, 3, 0.36, 1.7, 4.5);
 
 	// The body for a panel at this place of the screen (device pixels); null keeps the plain body.
-	internal static ImageSource? Behind(Rectangle at, Brush? body)
+	// pieces: several cards are cut out of it (notifications). Then it has no light of its own from above, and is held back a little
+	// more, so that each card can have its own and is still read well.
+	internal static ImageSource? Behind(Rectangle at, Brush? body, bool pieces = false)
 	{
 		string kind = Kind;
 		if (kind == SolidId || at.Width < 8 || at.Height < 8 || Tone(body) is not Color tint || Environment.TickCount64 < _restUntil)
@@ -74,7 +76,7 @@ internal static partial class GlassBack
 		long start = Stopwatch.GetTimestamp();
 		try
 		{
-			Material m = Of(kind);
+			Material m = pieces ? Of(kind) with { Shine = false, Hold = 0.80 } : Of(kind);
 			Small? copy = QaScreen != null ? FromPicture(QaScreen(at), m.Step) : Grab(at, m.Step);
 			if (copy == null)
 			{
@@ -285,7 +287,7 @@ internal static partial class GlassBack
 	private static void Dress(Small s, Color body, Material m)
 	{
 		bool dark = Light(body.R, body.G, body.B) < 0.3;
-		double limit = dark ? Darkest(m.Read) : Lightest(m.Read);
+		double limit = dark ? Darkest(m.Read) * m.Hold : 1.0 - (1.0 - Lightest(m.Read)) * m.Hold;
 		double r0 = body.R, g0 = body.G, b0 = body.B;
 		// Light falls on the pane from above and is caught along its edge; below, a white window behind it is held back a little
 		// more than the text needs, so the pane has a top and a foot there too and is not one flat grey.

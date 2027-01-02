@@ -500,8 +500,8 @@ internal static class WorkDesk
 	}
 }
 
-// What a card says when its time has come, in one place. Today: our own sound, if one is chosen; the card shows the rest itself.
-// (Our own notifications are to be tied in here.)
+// What a card says when its time has come, in one place: our own sound, if one is chosen, and while our own notifications are on one of them, for
+// the desktop may be covered. The card shows the rest itself.
 internal static class WorkBell
 {
 	internal static Action<string, string>? ForTest;
@@ -515,6 +515,7 @@ internal static class WorkBell
 		}
 		if (!SettingsStore.ReadOnlyDiagnostics)
 		{
+			NoticesWatch.Bell(title, text);
 			SoundSets.Ring();
 		}
 	}

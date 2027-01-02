@@ -603,7 +603,7 @@ internal static class WidgetNotes
 		return last.Length == 0 ? app : char.ToUpperInvariant(last[0]) + last.Substring(1);
 	}
 
-	private static string? NameFromShell(string app)
+	internal static string? NameFromShell(string app)
 	{
 		if (SHParseDisplayName("shell:AppsFolder\\" + app, 0, out nint item, 0u, out _) != 0)
 		{
@@ -623,43 +623,8 @@ internal static class WidgetNotes
 
 	private static Note[] Load(string path)
 	{
-		List<Note> list = new List<Note>();
-		nint db = 0, ask = 0;
-		try
-		{
-			if (sqlite3_open_v2(Encoding.UTF8.GetBytes(path + "\0"), out db, 0x8001, 0) != 0)   // read only, one thread
-			{
-				throw new IOException();
-			}
-			sqlite3_busy_timeout(db, 400);
-			const string sql = "select h.PrimaryId, n.Payload, n.ArrivalTime from Notification n join NotificationHandler h on h.RecordId = n.HandlerId where n.Type = 'toast' order by n.ArrivalTime desc limit 120\0";
-			if (sqlite3_prepare_v2(db, Encoding.UTF8.GetBytes(sql), -1, out ask, 0) != 0)
-			{
-				throw new InvalidDataException();
-			}
-			while (sqlite3_step(ask) == 100)
-			{
-				string app = Marshal.PtrToStringUTF8(sqlite3_column_text(ask, 0)) ?? "";
-				nint body = sqlite3_column_blob(ask, 1);
-				int length = sqlite3_column_bytes(ask, 1);
-				if (app.Length == 0 || body == 0 || length <= 0 || length > 1 << 20)
-				{
-					continue;
-				}
-				byte[] xml = new byte[length];
-				Marshal.Copy(body, xml, 0, length);
-				if (Read(app, Encoding.UTF8.GetString(xml), DateTime.FromFileTimeUtc(Math.Max(0L, sqlite3_column_int64(ask, 2))).ToLocalTime()) is Note n)
-				{
-					list.Add(n);
-				}
-			}
-		}
-		finally
-		{
-			sqlite3_finalize(ask);
-			sqlite3_close(db);
-		}
-		return list.ToArray();
+		using NoticesBook book = NoticesBook.Open(path, out NoticesBook.Found found) ?? throw new IOException(found.ToString());
+		return book.All(300).Where(static r => !r.Condensed && r.Program.Length > 0 && r.Xml.Length > 0).Take(120).Select(static r => Read(r.Program, r.Xml, NoticesStore.At(r.Arrival).LocalDateTime)).OfType<Note>().ToArray();
 	}
 
 	// The texts of one notification: a title, the rest, and the site a browser names under it.
@@ -684,16 +649,6 @@ internal static class WidgetNotes
 		}
 	}
 
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_open_v2(byte[] path, out nint db, int flags, nint vfs);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_busy_timeout(nint db, int ms);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_prepare_v2(nint db, byte[] sql, int length, out nint ask, nint tail);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_step(nint ask);
-	[DllImport("winsqlite3.dll")] private static extern nint sqlite3_column_text(nint ask, int column);
-	[DllImport("winsqlite3.dll")] private static extern nint sqlite3_column_blob(nint ask, int column);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_column_bytes(nint ask, int column);
-	[DllImport("winsqlite3.dll")] private static extern long sqlite3_column_int64(nint ask, int column);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_finalize(nint ask);
-	[DllImport("winsqlite3.dll")] private static extern int sqlite3_close(nint db);
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHParseDisplayName(string name, nint context, out nint item, uint ask, out uint got);
 	[DllImport("shell32.dll")] private static extern int SHGetNameFromIDList(nint item, int form, out nint name);
 }

@@ -160,6 +160,11 @@ internal sealed class AskCard : Window
 		{
 			(System.Drawing.Rectangle s, k) = SmallApp.UnderPointer;
 			(Left, Top) = Place(s, k, Width, Height);
+			System.Drawing.Rectangle cards = NoticesSurface.Taken(System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position));
+			if (!cards.IsEmpty && cards.Bottom > Top * k)
+			{
+				Left = Math.Round(cards.Left / k - Width - 10.0);   // (beside the notifications that stand there already)
+			}
 		}
 		bool moves = Motion.Enabled;
 		if (moves)

@@ -30,7 +30,8 @@ namespace Win81Layer;
 // as an orphan (so the icon still shows), NIM_MODIFY answers FALSE as Explorer does, and the owner window gets a
 // targeted, throttled TaskbarCreated, which every common framework answers by adding its icons again.
 //
-// Notifications stay entirely Windows' own. A legacy balloon (NIF_INFO: WinForms ShowBalloonTip and many tray apps) is
+// The messages of icons go Windows' way, and what our own notifications (Notices) show of them they read from Windows' book: all that this class
+// does for them is to say which icon has just sent one, so that a click can be told to it. A legacy balloon (NIF_INFO: WinForms ShowBalloonTip and many tray apps) is
 // turned into a native toast by Explorer's tray, so while this window hosts the tray every icon's add / delete / version
 // and every MODIFY that carries a balloon is also handed, asynchronously and bounded, to Explorer's own (hidden)
 // Shell_TrayWnd (QueueBalloonMirror / DrainBalloonMirror). Icon and tooltip churn is never mirrored, and the app's call
@@ -1149,6 +1150,15 @@ public static class TrayHostService
 			{
 				changed = true;   // a folded icon is back on the bar
 			}
+			if ((nid.uFlags & NIF_INFO) != 0 && dwMessage is NIM_ADD or NIM_MODIFY && !string.IsNullOrEmpty(nid.szInfo) && Find(nid, hasGuid, out _) is Entry spoke)
+			{
+				_spoke.Remove(spoke);
+				_spoke.Insert(0, spoke);
+				if (_spoke.Count > 8)
+				{
+					_spoke.RemoveAt(8);
+				}
+			}
 		}
 		if (notes != null)
 		{
@@ -1166,6 +1176,36 @@ public static class TrayHostService
 			SignalChanged();
 		}
 		return result;
+	}
+
+	// The icons that have sent a message (balloon), the newest first: a click on our card for it goes back to them.
+	private static readonly List<Entry> _spoke = new List<Entry>();
+
+	// The newest of them that belongs to this program. By the names of Windows' own list of processes: none is opened.
+	internal static TrayBalloon? BalloonOf(string process)
+	{
+		Entry[] all;
+		lock (_gate)
+		{
+			all = _spoke.FindAll(static e => !e.Dead).ToArray();
+		}
+		foreach (Entry e in all)
+		{
+			try
+			{
+				uint pid = PidOf(e.HWnd);
+				using System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById((int)pid);
+				if (pid != 0 && p.ProcessName.Equals(process, StringComparison.OrdinalIgnoreCase))
+				{
+					return new TrayBalloon(WireHandle(e.HWnd), e.UID, e.Callback, e.Version);
+				}
+			}
+			catch (Exception)
+			{
+				// (it has ended)
+			}
+		}
+		return null;
 	}
 
 	// Explorer's identity: the guid when NIF_GUID is set, else (hWnd, uID). viaAlias: the message is for a phantom that

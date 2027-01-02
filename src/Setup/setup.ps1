@@ -138,13 +138,23 @@ function Test-Asks { return ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows
 
 # --- the shell's own programs, found by where they run from -------------------------------------------------------------------
 function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.exe' OR Name='AlchemyGuard.exe' OR Name='Win81Layer.exe' OR Name='Win81Watch.exe' OR Name='Win81Boot.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$homeDir\",'OrdinalIgnoreCase') }) }
-function Stop-Shell {
+# Windows shows its notifications again, by the notes the launcher made. Only files that know this word are called with it: older ones would
+# start a second shell. Before the first is stopped (then nobody is left who would do it) and once more when all are gone.
+function Give-Back([string]$from){
+  $exe=Join-Path $from 'AlchemyLauncher.exe'; $dll=Join-Path $from 'Win81Layer.dll'
+  if(-not (Test-Path 'HKCU:\Software\Win81Layer\Notices\Was') -or -not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $dll)){ return }
+  $word=-join('--notices-back'.ToCharArray() | ForEach-Object { "$_`0" })
+  if(-not [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll)).Contains($word)){ return }
+  try { $p=Start-Process -FilePath $exe -ArgumentList '--notices-back' -PassThru -WorkingDirectory ([Environment]::SystemDirectory); $null=$p.Handle; if(-not $p.WaitForExit(5000)){ Stop-Process -Id $p.Id -Force } } catch { } }
+function Stop-Shell([string]$from=$live) {
   # (no Ctrl+C in the middle. No question either from here on: the console gives Enter without its line feed then, and ReadLine waits for another)
   $script:away=$true; $script:begun=$true; try { [Console]::TreatControlCAsInput=$true } catch { }
+  Give-Back $from
   # the small guard first, then the supervisor: each would start the shell again
   $rank={ if($_.Name -in 'Win81Watch.exe','AlchemyGuard.exe'){0} elseif($_.CommandLine -match '--supervisor'){1} else {2} }
   Get-ScheduledTask -TaskName 'Win81Layer Logon' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
-  for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ return $true }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
+  for($i=0;$i -lt 5;$i++){ $l=Ours | Sort-Object $rank; if(-not $l){ break }; foreach($p in $l){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400 }
+  Give-Back $from
   return -not (Ours) }
 # (never with the shell's own folder as the current one: a program that stands in a folder keeps Windows from renaming it)
 function Invoke-Shell([string[]]$with,[int]$ms=60000){
@@ -362,7 +372,7 @@ if($Do -eq 'install'){
   $no=''; $old=''
   try {
     $runs=[bool](Ours | Where-Object { $_.CommandLine -match '--managed' })   # (then the one in the live folder is good, whatever the note says)
-    if(-not (Stop-Shell)){ throw 'The running shell could not be stopped.' }
+    if(-not (Stop-Shell $new)){ throw 'The running shell could not be stopped.' }
     if(-not $runs){ $script:aside=Get-Waiting; if($script:aside){ $script:placed=Test-Path -LiteralPath $live; Restore-Before } }
     if($update){ foreach($keep in 'boot','golden'){ if(Test-Path -LiteralPath "$live\$keep"){ Copy-Item -LiteralPath "$live\$keep" -Destination "$new\$keep" -Recurse -Force } } }
     if(Test-Path -LiteralPath $live){ $old=Get-Aside 'prev'; Write-Note 'aside' $old; Move-Folder $live $old; $script:aside=$old }
@@ -477,6 +487,7 @@ if($Do -eq 'uninstall'){
   foreach($n in @($desk.GetValueNames() | Where-Object { $_ -like 'TranscodedImageCache*' })){ $b=$desk.GetValue($n); if($b -is [byte[]] -and $b.Length -gt 26){ $shown+=([Text.Encoding]::Unicode.GetString($b,24,$b.Length-24) -split "`0")[0] } }
   # the pictures: only those on our own list, never one that is on a screen, and not while another user of this PC has the shell
   $others=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\*' -ErrorAction SilentlyContinue | Where-Object { $_.ProfileImagePath -and $_.ProfileImagePath -ne $env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $_.ProfileImagePath 'Win81Layer\before.json')) }).Count
+  if($others){ Say '  other users of this PC have the launcher too. If Windows shows one of them no notifications, AlchemyLauncher.exe --notices-back, started by that user, brings them back' }
   if($others -and -not $gaveUp -and (Test-Path "$web\pictures.json")){ Say "  the desktop pictures stay for the other users: $web" }
   if(-not $gaveUp -and -not $others -and (Test-Path "$web\pictures.json")){
     try { $stays=$false
