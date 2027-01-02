@@ -374,7 +374,8 @@ internal static class PhotosKeep
 		{
 			try
 			{
-				notes = Notes(d);
+				byte[]? bare = Bare(s);
+				notes = Notes(bare == null ? d : BitmapDecoder.Create(new MemoryStream(bare), BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None));
 			}
 			catch (Exception ex) when (ex is not OutOfMemoryException)
 			{
@@ -430,6 +431,61 @@ internal static class PhotosKeep
 		}
 	}
 
+	// The JPEG without its colour profile and without the index of further pictures in it; null when it has neither. Windows counts both to the
+	// notes and gives no way to take them out there: the profile would be in the new file twice (then many programs use none), or a grey one
+	// would be on a picture with colours, and the index would lead nowhere.
+	internal static byte[]? Bare(Stream s)
+	{
+		long back = s.Position;
+		try
+		{
+			s.Position = 0;
+			List<(long At, int Long)> gone = new List<(long, int)>();
+			byte[] head = new byte[18];
+			long at = 2;
+			while (at + 4 <= s.Length)
+			{
+				s.Position = at;
+				int n = s.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+				if (n < 4 || head[0] != 0xFF || head[1] is 0xDA or 0xD9)
+				{
+					break;
+				}
+				if (head[1] == 0xFF)
+				{
+					at++;   // (they may be filled up)
+					continue;
+				}
+				int all = (head[2] << 8 | head[3]) + 2;
+				if (head[1] == 0xE2 && n == head.Length && (head.AsSpan(4).StartsWith("ICC_PROFILE\0"u8) || head.AsSpan(4).StartsWith("MPF\0"u8)))
+				{
+					gone.Add((at, all));
+				}
+				at += all;
+			}
+			if (gone.Count == 0 || s.Length > int.MaxValue / 2)
+			{
+				return null;
+			}
+			s.Position = 0;
+			byte[] whole = new byte[s.Length];
+			s.ReadExactly(whole);
+			MemoryStream rest = new MemoryStream(whole.Length);
+			int from = 0;
+			foreach ((long start, int size) in gone)
+			{
+				rest.Write(whole, from, (int)start - from);
+				from = (int)Math.Min(whole.Length, start + size);
+			}
+			rest.Write(whole, from, whole.Length - from);
+			return rest.ToArray();
+		}
+		finally
+		{
+			s.Position = back;
+		}
+	}
+
 	// What a camera wrote into a JPEG, for the one that is made from it: all of it but how it was held and the small picture.
 	internal static BitmapMetadata? Notes(BitmapDecoder d)
 	{
@@ -437,19 +493,9 @@ internal static class PhotosKeep
 		{
 			throw new NotSupportedException("a test");
 		}
-		BitmapMetadata? notes = null;
-		if (d.Frames[0].Metadata is BitmapMetadata all)
+		BitmapMetadata? notes = (d.Frames[0].Metadata as BitmapMetadata)?.Clone();
+		if (notes != null)
 		{
-			// (piece by piece: Windows keeps the old colour profile among those it does not know, and there it cannot be taken out. Written along
-			// it would be there twice, or a grey one on a picture with colours; the index of further pictures in the file is not right any more either)
-			notes = new BitmapMetadata("jpg");
-			foreach (string piece in all)
-			{
-				if (!(piece.EndsWith("unknown") || piece.EndsWith("app0") || piece.EndsWith("chrominance") || piece.EndsWith("luminance")) && all.GetQuery(piece) is { } what)
-				{
-					notes.SetQuery(piece, what);
-				}
-			}
 			notes.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
 			foreach (string gone in new[] { "/app1/thumb", "/xmp/tiff:Orientation" })
 			{

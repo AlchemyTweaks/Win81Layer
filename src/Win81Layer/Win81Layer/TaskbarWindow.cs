@@ -1380,8 +1380,12 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return (pressed || open) ? DarkRestPalette.AccentLineColor : DarkRestPalette.InkColor;
 		}
-		return (pressed || open) ? accent : Colors.White;
+		// (over glass or a dark bar a dark accent would leave an empty place: the same tone, light enough to be seen)
+		return !(pressed || open) ? Colors.White : Look.Premium ? HubPalette.UntilContrast(accent, OpenSignGround, 5.5, darker: false) : accent;
 	}
+
+	// The lightest the place behind the open sign gets on a dark bar: the bar with the field of an open item on it.
+	internal static readonly System.Windows.Media.Color OpenSignGround = System.Windows.Media.Color.FromRgb(0x46, 0x46, 0x50);
 
 	internal void PrepareStartButtonForDiagnostics(string state = "idle")
 	{

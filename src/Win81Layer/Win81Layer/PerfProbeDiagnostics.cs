@@ -1913,6 +1913,11 @@ internal static partial class PerfProbeDiagnostics
 			ours += NativeShell.OfThisUser(found[i].Session) ? 1 : 0;
 		}
 		UnitCheck("hosts-of-one-user", n >= 2 && same == n && ours == 1 && NativeShell.OfThisUser(own) && !NativeShell.OfThisUser(own + 1u), $"{n} looked at, {same} in the session Windows names, {ours} in ours");
+		if (Look.Premium && !DarkRest.Visuals)
+		{
+			System.Windows.Media.Color[] tones = { System.Windows.Media.Color.FromRgb(0x2D, 0x32, 0x6E), System.Windows.Media.Color.FromRgb(0x10, 0x10, 0x12), System.Windows.Media.Color.FromRgb(0xAC, 0x59, 0x59), System.Windows.Media.Color.FromRgb(0xF2, 0xC8, 0x40), System.Windows.Media.Colors.White };
+			UnitCheck("open-start-sign-is-seen", tones.All(static t => FlyoutPalette.Contrast(TaskbarWindow.StartGlyphTone("native", t, open: true, hover: false, pressed: false), TaskbarWindow.OpenSignGround) >= 5.5), string.Join(" ", tones.Select(static t => TaskbarWindow.StartGlyphTone("native", t, open: true, hover: false, pressed: false))));
+		}
 	}
 
 	// A resume racing a warden pass must never end with the host suspended (fake host, private lock, fake claim).
