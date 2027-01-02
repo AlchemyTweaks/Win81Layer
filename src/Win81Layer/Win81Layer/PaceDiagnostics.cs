@@ -139,7 +139,7 @@ internal static class PaceDiagnostics
 		s.Of.Close();
 		t.Rest(60);
 		double[] g = gaps.OrderBy(x => x).ToArray();
-		t.Check(s.Name + " moved", g.Length > 40 && shown == Rounds, $"{g.Length} pictures, there {shown} of {Rounds} times");
+		t.Check(s.Name + " moved", g.Length > 12 && g.Sum() > 275.0 && shown == Rounds, $"{g.Length} pictures in {g.Sum():0} ms, there {shown} of {Rounds} times");   // (by the time: with the screens off Windows draws 57 pictures a second, not 144)
 		if (g.Length == 0)
 		{
 			return;
