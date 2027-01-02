@@ -892,12 +892,12 @@ internal static partial class ShowDiagnostics
 	}
 
 	// Opened again and again: what is lost would be lost in every round. (The driver of the graphics card alone takes and gives back
-	// 10 MB as it likes, so one difference says nothing: the lowest of the last three rounds
-	// is held against the lowest of the first three.)
+	// 16 MB as it likes, so one difference says nothing, and six rounds said too little: the lowest of the last six rounds
+	// is held against the lowest of the first six.)
 	private static void Memory()
 	{
 		List<long> after = new List<long>();
-		for (int round = 0; round < 6; round++)
+		for (int round = 0; round < 12; round++)
 		{
 			for (int i = 0; i < 5; i++)
 			{
@@ -915,7 +915,7 @@ internal static partial class ShowDiagnostics
 			after.Add(Bytes());
 		}
 		double[] more = after.Zip(after.Skip(1), (a, b) => (b - a) / 1048576.0).ToArray();
-		T.Check("memory: the pictures are given back", more.Skip(1).Order().ElementAt(1) < 2.0 && (after.Skip(3).Min() - after.Take(3).Min()) / 1048576.0 < 6.0, $"{after[0] / 1048576.0:0} MB after the first five, then with five more each time {string.Join(" ", more.Select(m => m.ToString("+0.0;-0.0", CultureInfo.InvariantCulture)))} MB (one picture of the screen is 8 MB)");
+		T.Check("memory: the pictures are given back", more.Skip(1).Order().ElementAt(4) < 2.0 && (after.Skip(6).Min() - after.Take(6).Min()) / 1048576.0 < 6.0, $"{after[0] / 1048576.0:0} MB after the first five, then with five more each time {string.Join(" ", more.Select(m => m.ToString("+0.0;-0.0", CultureInfo.InvariantCulture)))} MB (one picture of the screen is 8 MB)");
 	}
 
 	// What the processor needs to paint the first picture of each, as it does before the graphics card has the window. On a bitmap, as
