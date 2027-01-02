@@ -37,6 +37,8 @@ internal static class ProgramsWatchDiagnostics
 			Directory.Delete(root, true);
 		}
 		Directory.CreateDirectory(Path.Combine(root, "Group"));
+		string data = Path.Combine(t.Out, "packages of apps");
+		Directory.CreateDirectory(Path.Combine(data, "Never opened", "LocalState"));
 		using Microsoft.Win32.RegistryKey packages = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key);
 		int reads = 0, asked = 0;
 		bool open = false;
@@ -45,7 +47,7 @@ internal static class ProgramsWatchDiagnostics
 		List<AppEntry> Read()
 		{
 			System.Threading.Interlocked.Increment(ref reads);
-			return Now(_ => true, Directory.GetFiles(root, "*.lnk", SearchOption.AllDirectories).Select(f => A(Path.GetFileNameWithoutExtension(f))).Concat(packages.GetSubKeyNames().Select(n => A(n))).ToArray());
+			return Now(_ => true, Directory.GetFiles(root, "*.lnk", SearchOption.AllDirectories).Select(f => A(Path.GetFileNameWithoutExtension(f))).Concat(packages.GetSubKeyNames().Select(n => A(n))).Concat(Directory.GetDirectories(data).Skip(1).Select(d => A(Path.GetFileName(d)))).ToArray());
 		}
 		bool Take(ProgramsWatch.Change x)
 		{
@@ -61,7 +63,7 @@ internal static class ProgramsWatchDiagnostics
 		string Heard() { lock (heard) { string s = string.Join(" ", heard); heard.Clear(); return s; } }
 		try
 		{
-			using (ProgramsWatch w = new ProgramsWatch(new[] { root, Path.Combine(t.Out, "no such folder") }, key, () => live, Read, _ => false, Take, quietMs: 300, lateMs: 600, longestMs: 1500))
+			using (ProgramsWatch w = new ProgramsWatch(new[] { root, Path.Combine(t.Out, "no such folder") }, key, () => live, Read, _ => false, Take, quietMs: 300, lateMs: 600, longestMs: 1500, packageFolders: data))
 			{
 				t.Rest(900);
 				t.Check("nothing changes: nothing is read", reads == 0);
@@ -88,6 +90,21 @@ internal static class ProgramsWatchDiagnostics
 				t.Until(() => heard.Count > 0);
 				string three = Heard();
 				t.Check("an app package is heard too", three == "+Package one", three);
+
+				t.Rest(1300);
+				int quiet = reads;
+				Directory.CreateDirectory(Path.Combine(data, "Never opened", "LocalState", "Cache"));
+				Directory.CreateDirectory(Path.Combine(data, "Never opened", "TempState"));
+				t.Rest(900);
+				t.Check("what an app writes in its own folder rings nothing", reads == quiet, reads - quiet + " readings");
+				Directory.CreateDirectory(Path.Combine(data, "Second app"));
+				t.Until(() => heard.Count > 0);
+				string came = Heard();
+				t.Rest(1300);
+				Directory.Delete(Path.Combine(data, "Second app"));
+				t.Until(() => heard.Count > 0);
+				string went = Heard();
+				t.Check("an app that is not in the registry comes and goes too", came == "+Second app" && went == "-Second app", came + " " + went);
 
 				t.Rest(1300);
 				open = true;

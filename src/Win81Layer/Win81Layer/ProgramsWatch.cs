@@ -35,11 +35,13 @@ internal sealed class ProgramsWatch : IDisposable
 	internal int Readings { get; private set; }
 
 	internal ProgramsWatch(IEnumerable<string> folders, string? packages, Func<IReadOnlyList<AppEntry>?> had, Func<List<AppEntry>?> read,
-		Func<string, bool> exists, Func<Change, bool> take, int quietMs = 3000, int lateMs = 12000, int longestMs = 30000)
+		Func<string, bool> exists, Func<Change, bool> take, int quietMs = 3000, int lateMs = 12000, int longestMs = 30000, string? packageFolders = null)
 	{
 		(_had, _read, _exists, _take, _quiet, _late, _longest) = (had, read, exists, take, quietMs, lateMs, longestMs);
 		_timer = new Timer(_ => Look(), null, Timeout.Infinite, Timeout.Infinite);
-		foreach (string folder in folders)
+		// (every app package has one folder there. An app that came with Windows and was never opened is not in the registry's list, and
+		// taking it off rings nowhere else. Only the names of these folders are looked at, not what is in them)
+		foreach ((string folder, bool deep) in folders.Select(static f => (f, true)).Concat(packageFolders == null ? Array.Empty<(string, bool)>() : new[] { (packageFolders, false) }))
 		{
 			try
 			{
@@ -47,7 +49,7 @@ internal sealed class ProgramsWatch : IDisposable
 				{
 					continue;
 				}
-				FileSystemWatcher w = new FileSystemWatcher(folder) { IncludeSubdirectories = true, InternalBufferSize = 4096, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
+				FileSystemWatcher w = new FileSystemWatcher(folder) { IncludeSubdirectories = deep, InternalBufferSize = 4096, NotifyFilter = deep ? NotifyFilters.FileName | NotifyFilters.DirectoryName : NotifyFilters.DirectoryName };
 				w.Created += (_, _) => Ring();
 				w.Deleted += (_, _) => Ring();
 				w.Renamed += (_, _) => Ring();
@@ -81,7 +83,8 @@ internal sealed class ProgramsWatch : IDisposable
 			return;
 		}
 		string[] folders = { Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Environment.GetFolderPath(Environment.SpecialFolder.Programs) };
-		Current = new ProgramsWatch(folders.Where(f => f.Length > 0), PackagesKey, had, ReadNow, AppInventory.Exists, take);
+		Current = new ProgramsWatch(folders.Where(f => f.Length > 0), PackagesKey, had, ReadNow, AppInventory.Exists, take,
+			packageFolders: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"));
 		// One reading when the sign-in is long over: it finds what came while the shell was not there, and it tells the next sign-in how
 		// many programs there are to wait for.
 		Current.Ask(Math.Max(20000, 240000 - (int)Math.Min(240000, Environment.TickCount64)));
