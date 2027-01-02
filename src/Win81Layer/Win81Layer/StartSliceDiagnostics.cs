@@ -52,6 +52,7 @@ internal static class StartSliceDiagnostics
 			Frames.QaHeld = true;
 			Motion.QaWindows = true;
 			Path(t, screen.Bounds);
+			Turns(t, screen.Bounds);
 			Films(t, screen.Bounds);
 			States(t, screen.Bounds);
 			Frames.QaHeld = false;
@@ -201,6 +202,8 @@ internal static class StartSliceDiagnostics
 		double fades = Finish();
 		m.QaHit(Key.Right);
 		t.Check("select: and a key goes on from there", m.QaMarks() is [{ Strong: true }] && fades is > 100.0 and < 400.0, string.Join(", ", m.QaMarks()) + $"; the old mark was gone after {fades:0} ms");
+		Brush? power = m.QaPower(byKey: true), passed = m.QaPower(byKey: false);
+		t.Check("select: the power button has the same two marks", power == MacTokens.Now.Wash2 && passed == MacTokens.Now.Wash1, $"{power} by key, {passed} under the mouse");
 
 		// close
 		m.QaHit(Key.Escape);
@@ -233,6 +236,48 @@ internal static class StartSliceDiagnostics
 		m.QaHit(Key.Escape);
 		t.Check("without motion: closed", !m.IsVisible);
 		Motion.Mode = MotionMode.Fast;
+		m.AllowClose = true;
+		m.Close();
+	}
+
+	// What a quick hand does in between: another view while it grows, a folder, the mouse that is off a row that blinks, Start called again
+	// while it blinks.
+	private static void Turns(AppsDiagnostics.Test t, System.Drawing.Rectangle screen)
+	{
+		List<string> started = new List<string>();
+		Win7StartMenu m = Made(screen, a => started.Add(a.Name));
+		m.QaPaceOpen();
+		Turn(17.0);
+		m.QaAll();
+		Turn(8.0);
+		m.QaAll();
+		Turn(8.0);
+		m.QaAll();
+		m.UpdateLayout();
+		Finish();
+		(double list, double aside, double page) = m.QaStands();
+		t.Check("all apps: called while it grows, and back, and again, it stands whole", m.QaRows >= 10 && (list, aside, page) == (1.0, 0.0, 1.0) && Bloom.Around(m.QaRoot, null) is { Wide: 1.0, Seen: 1.0 }, $"{m.QaRows} rows, list {list:0.00}, {aside:0.0} aside, page {page:0.00}");
+		(int before, int open, int after) = m.QaFolder();
+		t.Check("all apps: a folder opens in its place, and closes", open > before && after == before && m.IsOpen && started.Count == 0, $"{before}, {open}, {after} rows");
+		m.QaPoint(1);
+		m.QaTake(1);
+		Turn(20.0);
+		m.QaAway(1);   // (from that moment the mouse is on what lies behind)
+		double gone = Until(() => !m.IsVisible);
+		m.QaPaceOpen();
+		Finish();
+		m.QaAll();
+		Finish();
+		t.Check("all apps: what was started is not marked any more the next time", started.Count == 1 && gone < 260.0 && m.QaMarks().Length == 0, $"{started.Count} started; marked: {string.Join(", ", m.QaMarks())}");
+		m.QaPoint(1);
+		m.QaTake(1);
+		Turn(20.0);
+		m.QaPaceOpen();
+		(double wide, _, _, double seen) = Bloom.Around(m.QaRoot, null) ?? (1.0, 1.0, default, 1.0);
+		t.Check("launch: called again while the row blinks it is still there", m.IsOpen && wide == 1.0 && seen == 1.0 && m.QaRoot.IsHitTestVisible && !Bloom.QaPasses(m.QaRoot), $"size {wide:0.000}, seen {seen:0.00}");
+		Finish();
+		t.Check("close: a press outside soon after it was called is not lost", Win7StartMenu.Grace == 120, $"{Win7StartMenu.Grace} ms");
+		t.Check("launch: and stays, and nothing in it is marked", m.IsOpen && m.QaMarks().Length == 0 && m.QaPage.Opacity == 1.0, string.Join(", ", m.QaMarks()));
 		m.AllowClose = true;
 		m.Close();
 	}
@@ -495,6 +540,32 @@ public sealed partial class Win7StartMenu
 
 	// As the mouse does it, without a mouse.
 	internal void QaPoint(int row) => Select(Zone.Left, ListRows()[row], byKeyboard: false);
+
+	// What marks the power button, chosen by key or under the mouse.
+	internal Brush? QaPower(bool byKey)
+	{
+		Select(Zone.PowerArrow, _powerArrow, byKey);
+		return (_powerArrow.Template?.FindName("HotLayer", _powerArrow) as Border)?.Background;
+	}
+
+	internal void QaTake(int row) => ActivateRow(ListRows()[row]);
+
+	internal void QaAway(int row) => ListRows()[row].RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent });
+
+	internal void QaAll() => ToggleAllPrograms();
+
+	internal (double List, double Aside, double Page) QaStands() => (_progScroll.Opacity, Math.Abs(Bloom.Aside(_progScroll.RenderTransform).X), _page!.Opacity);
+
+	// The rows before a folder is opened, with it open, and after.
+	internal (int Before, int Open, int After) QaFolder()
+	{
+		int before = ListRows().Count;
+		TreeNode folder = _allNodes.First(n => n.Folder != null && n.Children is { Count: > 0 });
+		ToggleFolder(folder, expand: null, bringIntoView: false);
+		int open = ListRows().Count;
+		ToggleFolder(folder, expand: null, bringIntoView: false);
+		return (before, open, ListRows().Count);
+	}
 
 	// One more that looks as if the mouse were over it (-1: none), for a picture of both marks.
 	internal void QaLight(int row)

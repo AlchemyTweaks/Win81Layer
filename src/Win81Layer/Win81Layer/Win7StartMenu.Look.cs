@@ -533,6 +533,7 @@ public sealed partial class Win7StartMenu
             return;
         }
         Bloom.LetThrough(_root);
+        _blinked = row;
         row.SetChosen(false);
         double left = BlinkTime;
         Frames.Run(_blink = dt =>
@@ -553,8 +554,14 @@ public sealed partial class Win7StartMenu
 
     private Func<double, bool>? _blink;
 
+    // The row that was chosen last. It has its light again after the blink, and nobody else puts that out: the mouse was off it by
+    // then, and the rows of All apps are kept for the next time.
+    private W7Row? _blinked;
+
     private void StopBlink()
     {
+        _blinked?.SetChosen(false);
+        _blinked = null;
         if (_blink != null)
         {
             Frames.Stop(_blink);

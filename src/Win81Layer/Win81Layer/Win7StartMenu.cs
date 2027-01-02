@@ -181,6 +181,7 @@ public sealed partial class Win7StartMenu : Window
         double reopenFrom = (IsVisible && _dismissing && !_hidePending) ? _root.Opacity : 0.0;
         _shownTick = Environment.TickCount64;
         ++_gen;
+        bool stands = _blink != null;   // (called again while what was chosen still blinks: it has not begun to go)
         StopBlink();
         if (_hidePending)
         {
@@ -232,7 +233,11 @@ public sealed partial class Win7StartMenu : Window
         string? placedDevice = _openDevice;
 
         // 4b. The open fade starts before Show(), so the first composed frame is already transparent.
-        if (!MotionOff)
+        if (stands)
+        {
+            Bloom.Rest(_root);
+        }
+        else if (!MotionOff)
         {
             BeginOpenFade(reopenFrom);
         }
@@ -822,6 +827,10 @@ public sealed partial class Win7StartMenu : Window
         });
     }
 
+    // How long after it was called a press outside does not close it. In the new design of the macOS style a press is never lost
+    // on it: only the second one of a button that chatters is left out, as the Start button itself does.
+    internal static int Grace => Sprung ? 120 : 350;
+
     // Light dismiss from the global mouse hook (App marshals it to this thread). x,y are physical pixels; downTime is
     // the hook event's own timestamp (GetTickCount clock), so a press that happened before this show never closes it.
     internal void CloseOnOutsideClick(int x, int y, int downTime, bool leftButton)
@@ -834,7 +843,7 @@ public sealed partial class Win7StartMenu : Window
         {
             return;
         }
-        if (Environment.TickCount64 - _shownTick < 350)
+        if (Environment.TickCount64 - _shownTick < Grace)
         {
             return;   // backstop grace; the timestamp check above is the deterministic guard
         }
