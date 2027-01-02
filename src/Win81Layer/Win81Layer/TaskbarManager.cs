@@ -362,8 +362,8 @@ public sealed class TaskbarManager
 		return false;
 	}
 
-	// The edge and the on-screen rect (physical px; null while an auto-hidden bar is away) of the bar on the given monitor,
-	// for anchoring the Action Center opened with Win+A.
+	// The edge and the rect (physical px; of one that has stepped aside the place it comes back to) of the bar on the given
+	// monitor, for anchoring the Action Center opened with Win+A.
 	public bool TryGetBarPlacement(Screen screen, out string edge, out System.Drawing.Rectangle? barPx)
 	{
 		foreach (TaskbarWindow b in _bars)
@@ -371,7 +371,7 @@ public sealed class TaskbarManager
 			if (screen != null && string.Equals(b.ScreenDeviceName, screen.DeviceName, StringComparison.OrdinalIgnoreCase))
 			{
 				edge = b.BarEdge;
-				barPx = b.TryGetBodyRect(out System.Drawing.Rectangle px) ? px : null;
+				barPx = b.TryGetBodyPlace(out System.Drawing.Rectangle px) ? px : null;
 				return true;
 			}
 		}

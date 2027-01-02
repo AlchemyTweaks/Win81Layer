@@ -579,7 +579,10 @@ public partial class TaskbarWindow
 		static bool Same(string? x, string? y) => !string.IsNullOrEmpty(x) && string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
 		PinnedTile? pin = _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.LaunchPath, a.LaunchPath) || Same(p.ExePath, a.LaunchPath) || Same(p.Aumid, a.AppId))
 			?? _visiblePinItems.OfType<PinnedTile>().FirstOrDefault(p => Same(p.Name, a.Name));
-		return pin is { RunningHwnds.Count: 0 } && PinnedHost.ItemContainerGenerator.ContainerFromItem(pin) is FrameworkElement button && Hop(button, () => pin.RunningHwnds.Count > 0);
+		// (the bar of each screen may show only its own windows: every bar is asked. Two pins can be one program started in two ways)
+		bool Open() => Standing.Any(b => !b._stopped && b._allTiles.Any(t => t.RunningHwnds.Count > 0
+			&& (ReferenceEquals(t, pin) || Same(t.LaunchPath, pin!.LaunchPath) && string.Equals(t.Args ?? "", pin.Args ?? "", StringComparison.OrdinalIgnoreCase))));
+		return pin != null && !Open() && PinnedHost.ItemContainerGenerator.ContainerFromItem(pin) is FrameworkElement button && Hop(button, Open);
 	}
 
 	private bool Hop(FrameworkElement button, Func<bool> there)

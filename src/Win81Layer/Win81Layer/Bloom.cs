@@ -30,6 +30,8 @@ internal static class Bloom
 
 		internal bool Going;
 
+		internal bool Unseen;   // gone, and its window goes in a moment: what goes along stays away as well
+
 		internal Func<double, bool> Turn = null!;
 
 		internal DispatcherTimer? Late;
@@ -136,7 +138,7 @@ internal static class Bloom
 		m.Late?.Stop();
 		m.Done = null;
 		bool turned = m.Going;   // (closed and opened again before it was gone)
-		m.Going = false;
+		m.Going = m.Unseen = false;
 		Pass(root, m, false);
 		root.BeginAnimation(UIElement.OpacityProperty, null);
 		if (!On)
@@ -194,6 +196,7 @@ internal static class Bloom
 		Move m = Of(root);
 		m.Done = done;
 		m.Going = true;
+		m.Unseen = false;
 		root.BeginAnimation(UIElement.OpacityProperty, null);
 		if (MacTokens.NewNow)
 		{
@@ -273,20 +276,35 @@ internal static class Bloom
 
 	internal static bool Going(FrameworkElement root) => root.GetValue(MoveProperty) is Move { Going: true };
 
-	// Whole and still.
-	internal static void Rest(FrameworkElement? root)
+	// Whether this thing, or what it lies in, is on its way out, or is gone and only its window is still there.
+	internal static bool Leaving(FrameworkElement of)
+	{
+		for (DependencyObject? d = of; d != null; d = VisualTreeHelper.GetParent(d))
+		{
+			if (d is FrameworkElement root && root.GetValue(MoveProperty) is Move m)
+			{
+				return m.Going || m.Unseen;
+			}
+		}
+		return false;
+	}
+
+	// Whole and still. unseen: as it will be the next time, but nothing of it is to be seen before that (its shadow would stand
+	// there alone until the window is hidden).
+	internal static void Rest(FrameworkElement? root, bool unseen = false)
 	{
 		if (root?.GetValue(MoveProperty) is Move m)
 		{
 			Frames.Stop(m.Turn);
 			m.Late?.Stop();
 			m.Going = false;
+			m.Unseen = unseen;
 			m.Done = null;
 			Pass(root, m, false);
 			m.K.Jump(1.0);
 			m.See.Jump(1.0);
 			m.Size.ScaleX = m.Size.ScaleY = 1.0;
-			root.Opacity = 1.0;
+			root.Opacity = unseen ? 0.0 : 1.0;
 			Shape(root, m);
 			if (m.Inner != null)
 			{
@@ -312,7 +330,7 @@ internal static class Bloom
 					m.With = with;
 				}
 				Point at = ReferenceEquals(root, of) ? default : of.TranslatePoint(default, root);
-				return (m.Size.ScaleX, m.Size.ScaleY, new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y), m.Moving || m.Going ? (m.Body != null ? root.Opacity * Math.Clamp(m.See.Value, 0.0, 1.0) : root.Opacity) : 1.0);
+				return (m.Size.ScaleX, m.Size.ScaleY, new Point(m.Size.CenterX - at.X, m.Size.CenterY - at.Y), m.Unseen ? 0.0 : m.Moving || m.Going ? (m.Body != null ? root.Opacity * Math.Clamp(m.See.Value, 0.0, 1.0) : root.Opacity) : 1.0);
 			}
 		}
 		return null;

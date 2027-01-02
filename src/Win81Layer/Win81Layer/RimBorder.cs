@@ -414,7 +414,7 @@ public class RimBorder : Border
 		foreach (RimBorder b in Up)
 		{
 			System.Drawing.Rectangle both = System.Drawing.Rectangle.Intersect(b._place, place);
-			if (b != this && b.IsVisible && !Bloom.Going(b) && PresentationSource.FromVisual(b) is System.Windows.Interop.HwndSource source && IsWindowVisible(source.Handle) && 2L * both.Width * both.Height > (long)place.Width * place.Height)
+			if (b != this && b.IsVisible && !Bloom.Leaving(b) && PresentationSource.FromVisual(b) is System.Windows.Interop.HwndSource source && IsWindowVisible(source.Handle) && 2L * both.Width * both.Height > (long)place.Width * place.Height)
 			{
 				return true;
 			}

@@ -205,14 +205,26 @@ internal static class StartSliceDiagnostics
 		Brush? power = m.QaPower(byKey: true), passed = m.QaPower(byKey: false);
 		t.Check("select: the power button has the same two marks", power == MacTokens.Now.Wash2 && passed == MacTokens.Now.Wash1, $"{power} by key, {passed} under the mouse");
 
-		// close
+		// close (what goes along with it, its shadow, is told the same as here)
+		List<double> light = new List<double>();
+		Bloom.Around(m.QaRoot, () =>
+		{
+			if (m.IsVisible)
+			{
+				light.Add(Bloom.Around(m.QaRoot, null)?.Seen ?? -1.0);
+			}
+		});
+		bool leaves = Bloom.Leaving((FrameworkElement)m.QaBody);
 		m.QaHit(Key.Escape);
 		t.Check("close: the next click goes through at once", Bloom.QaPasses(m.QaRoot) && Bloom.Going(m.QaRoot));
+		t.Check("close: for what opens over it, it is on its way out", !leaves && Bloom.Leaving((FrameworkElement)m.QaBody));
 		gone = Until(() => !m.IsVisible);
 		t.Check("close: it is gone in time", !m.IsVisible && gone < 260.0, $"{gone:0} ms");
+		t.Check("close: its shadow does not come back before its window goes", light.Count > 2 && light[^1] == 0.0 && light.Zip(light.Skip(1), (a, b) => b - a).Max() <= 0.0, string.Join(" ", light.Select(l => l.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))));
 		m.QaPaceOpen();
-		t.Check("close: opened again it takes clicks", !Bloom.QaPasses(m.QaRoot) && m.QaRoot.IsHitTestVisible && m.QaTyped.Length == 0);
+		t.Check("close: opened again it takes clicks", !Bloom.QaPasses(m.QaRoot) && m.QaRoot.IsHitTestVisible && m.QaTyped.Length == 0 && !Bloom.Leaving((FrameworkElement)m.QaBody));
 		Finish();
+		t.Check("close: and it stands there whole", Bloom.Around(m.QaRoot, null) is { Seen: 1.0 } && m.QaRoot.Opacity == 1.0);
 
 		// with less motion: the same, without a place that changes
 		Motion.QaWindows = false;

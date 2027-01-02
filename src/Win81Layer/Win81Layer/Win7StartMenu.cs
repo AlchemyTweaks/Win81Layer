@@ -233,11 +233,11 @@ public sealed partial class Win7StartMenu : Window
         string? placedDevice = _openDevice;
 
         // 4b. The open fade starts before Show(), so the first composed frame is already transparent.
-        if (stands)
+        if (stands || MotionOff)
         {
             Bloom.Rest(_root);
         }
-        else if (!MotionOff)
+        else
         {
             BeginOpenFade(reopenFrom);
         }
@@ -332,7 +332,11 @@ public sealed partial class Win7StartMenu : Window
         _root.IsHitTestVisible = true;
         _dismissing = false;
         ++_gen;
-        if (!MotionOff)
+        if (MotionOff)
+        {
+            Bloom.Rest(_root);
+        }
+        else
         {
             BeginOpenFade(from);
         }
@@ -708,7 +712,7 @@ public sealed partial class Win7StartMenu : Window
         _menuRowMenu = null;
         Topmost = true;
         _root.BeginAnimation(OpacityProperty, null);
-        Bloom.Rest(_root);
+        Bloom.Rest(_root, unseen: true);
         _root.Opacity = 0.0;
         _root.IsHitTestVisible = true;
         _dismissing = false;
@@ -746,6 +750,7 @@ public sealed partial class Win7StartMenu : Window
             {
                 Hide();
             }
+            Bloom.Rest(_root);
             _root.Opacity = 1.0;
         }
         RaiseOpen(false);
@@ -763,6 +768,7 @@ public sealed partial class Win7StartMenu : Window
             {
                 Hide();
             }
+            Bloom.Rest(_root);
             _root.Opacity = 1.0;
             if (by != "frame")
             {

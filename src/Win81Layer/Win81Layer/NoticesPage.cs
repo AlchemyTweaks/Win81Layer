@@ -31,19 +31,20 @@ public sealed partial class PcSettingsWindow
 		_noticesSeen = NoticesSignature();
 		void Changed()
 		{
-			if (!_noticesBusy && _noticesSeen != NoticesSignature() && _current.StartsWith("notifications", StringComparison.Ordinal))
+			if (!_closed && ReferenceEquals(_noticesPage, sv) && !_noticesBusy && _noticesSeen != NoticesSignature() && _current.StartsWith("notifications", StringComparison.Ordinal))
 			{
 				RebuildCurrentPage();
 			}
 		}
-		// (the page before may leave later than this one comes, while it fades away: then it must not take this one's ear with it)
+		// (the page before leaves later than this one comes, while it fades away. Each has an ear of its own, as Changed knows its page:
+		// it takes away its own and not this one's)
 		sv.Loaded += delegate { _noticesPage = sv; Notices.Changed -= Changed; Notices.Changed += Changed; };
 		sv.Unloaded += delegate
 		{
+			Notices.Changed -= Changed;
 			if (ReferenceEquals(_noticesPage, sv))
 			{
 				_noticesPage = null;
-				Notices.Changed -= Changed;
 			}
 		};
 		return sv;
@@ -215,7 +216,7 @@ public sealed partial class PcSettingsWindow
 			done = false;
 		}
 		_noticesBusy = false;
-		_noticesNote = done ? ours ? "" : "Windows shows your notifications again." : ours ? "That did not work. Windows goes on showing them, and nothing was changed." : "";
+		_noticesNote = done ? ours ? "" : "Windows shows your notifications again." : ours && Say.State == NoticesState.Windows ? "That did not work. Windows goes on showing them, and nothing was changed." : "";   // (else the page says itself why they wait)
 		if (_current.StartsWith("notifications", StringComparison.Ordinal))
 		{
 			RebuildCurrentPage();
@@ -227,6 +228,9 @@ public sealed partial class PcSettingsWindow
 	private string _noticesProgram = "";   // the one that is unfolded
 
 	private static readonly string[] NoticePlaces = { "Banner and list", "Banner stays until you close it", "Only the list", "Off" };
+
+	// Ours, or it would be if Windows had not all of them at the moment.
+	private static bool ByUs(NoticeWho who) => who.By == NoticeOwner.Ours || who.Why == NoticeWhy.NotNow;
 
 	// Why a program is left to Windows, in words.
 	internal static string NoticesWhy(NoticeWho who) => who.By switch
@@ -296,7 +300,7 @@ public sealed partial class PcSettingsWindow
 			pg.Add(NoticesNote("No program has sent a notification yet."));
 			return;
 		}
-		foreach (NoticeProgram one in all.Where(x => !through || x.Who.By == NoticeOwner.Ours).OrderByDescending(static x => x.Last ?? DateTimeOffset.MinValue).ThenBy(static x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+		foreach (NoticeProgram one in all.Where(x => !through || ByUs(x.Who)).OrderByDescending(static x => x.Last ?? DateTimeOffset.MinValue).ThenBy(static x => x.Name, StringComparer.CurrentCultureIgnoreCase))
 		{
 			if (through)
 			{
@@ -336,7 +340,7 @@ public sealed partial class PcSettingsWindow
 			{
 				continue;
 			}
-			pg.Add(SegmentedRow("notifications.by:" + one.Id, new[] { "Ours", "Windows" }, one.Who.By == NoticeOwner.Ours ? 0 : 1, i => Rule(one.Rule with { By = i == 0 ? NoticeOwner.Ours : NoticeOwner.Windows }), title: "Shown by"));
+			pg.Add(SegmentedRow("notifications.by:" + one.Id, new[] { "Ours", "Windows" }, ByUs(one.Who) ? 0 : 1, i => Rule(one.Rule with { By = i == 0 ? NoticeOwner.Ours : NoticeOwner.Windows }), title: "Shown by"));
 			if (one.Who.By != NoticeOwner.Ours)
 			{
 				continue;

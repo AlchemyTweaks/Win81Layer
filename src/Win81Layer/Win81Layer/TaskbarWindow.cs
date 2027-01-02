@@ -6917,7 +6917,8 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		return InScreenRect(StartButton, sx, sy);
 	}
 
-	// This bar's Start button in physical screen pixels (for the Windows 7 Start menu placement).
+	// This bar's Start button in physical screen pixels (for the Windows 7 Start menu placement). Where it stands when the bar is
+	// there: one that has stepped aside comes back for Start, and would come in over a menu that took the place of the moved button.
 	internal bool TryGetStartButtonRect(out System.Drawing.Rectangle px)
 	{
 		px = System.Drawing.Rectangle.Empty;
@@ -6927,6 +6928,14 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 			if (fe == null || !fe.IsVisible || fe.ActualWidth <= 0.0 || fe.ActualHeight <= 0.0)
 			{
 				return false;
+			}
+			if (_tbTargetValid && RootLayout.IsAncestorOf(fe))
+			{
+				Rect at = fe.TransformToAncestor(RootLayout).TransformBounds(new Rect(fe.RenderSize));   // (without the slide of the bar)
+				double k = DpiScale();
+				px = System.Drawing.Rectangle.FromLTRB((int)Math.Round(at.Left * k), (int)Math.Round(at.Top * k), (int)Math.Round(at.Right * k), (int)Math.Round(at.Bottom * k));
+				px.Offset(_tbTargetX, _tbTargetY);
+				return px.Width > 0 && px.Height > 0;
 			}
 			System.Windows.Point tl = fe.PointToScreen(new System.Windows.Point(0.0, 0.0));
 			System.Windows.Point br = fe.PointToScreen(new System.Windows.Point(fe.ActualWidth, fe.ActualHeight));
@@ -12455,13 +12464,35 @@ public partial class TaskbarWindow : Window, IComponentConnector, IStyleConnecto
 		{
 			return false;
 		}
+		px = BodyOn(px);
+		return true;
+	}
+
+	// The same for a bar that has stepped aside as well: it comes back for the panel that is called by a key, and the panel opens
+	// beside the place where it will stand, not in it.
+	internal bool TryGetBodyPlace(out System.Drawing.Rectangle px)
+	{
+		if (TryGetBodyRect(out px))
+		{
+			return true;
+		}
+		if (!SteppedAside)
+		{
+			return false;
+		}
+		px = BodyOn(new System.Drawing.Rectangle(_tbTargetX, _tbTargetY, _tbTargetW, _tbTargetH));
+		return true;
+	}
+
+	private System.Drawing.Rectangle BodyOn(System.Drawing.Rectangle px)
+	{
 		if (_role == BarRole.One && AppIsland.IsVisible && AppIsland.ActualWidth > 1.0 && RootLayout.IsAncestorOf(AppIsland))
 		{
 			Rect at = AppIsland.TransformToAncestor(RootLayout).TransformBounds(new Rect(AppIsland.RenderSize));
 			double k = DpiScale();
 			px = new System.Drawing.Rectangle(px.X + (int)Math.Round(at.X * k), px.Y + (int)Math.Round(at.Y * k), (int)Math.Round(at.Width * k), (int)Math.Round(at.Height * k));
 		}
-		return true;
+		return px;
 	}
 
 	// The edge this bar sits on ("Bottom", "Top", "Left", "Right").

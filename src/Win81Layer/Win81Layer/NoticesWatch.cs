@@ -126,8 +126,12 @@ internal sealed partial class NoticesWatch : NoticesEngine
 			}
 			if (Leaves != _leaves)
 			{
+				bool first = _leaves == null;
 				_leaves = Leaves;
-				_w.Quiets(Leaves);
+				if (!first || _c.On)
+				{
+					_w.Quiets(Leaves);   // (while Windows has them nothing has moved by our start: what the user did with Windows' quiet since stays)
+				}
 			}
 		}
 	}
@@ -252,7 +256,7 @@ internal sealed partial class NoticesWatch : NoticesEngine
 	// A focus mode asks us for quiet, and not Windows.
 	private bool Leaves => _c.On && _state is NoticesState.Ours or NoticesState.Late or NoticesState.Waiting && !_w.Settings.NoticesQuietWindows;
 
-	private bool? _leaves;
+	private bool? _leaves;   // nothing: not told yet
 
 	private bool _failed, _late, _alive, _asked, _locked;
 

@@ -1403,6 +1403,8 @@ internal sealed partial class PhotosWindow : SmallApp
 
 	internal bool QaBusy => _reader.Busy;
 
+	internal string QaReader => $"{_reader.QaState}; cannot be read: {string.Join(", ", _bad.Keys.Select(Path.GetFileName))}; listing {_listing}";
+
 	internal string QaState => _reader.QaState;
 
 	internal bool QaFull => _full.On;
