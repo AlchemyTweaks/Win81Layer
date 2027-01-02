@@ -79,11 +79,11 @@ internal sealed class PickWish
 		{
 			return name;
 		}
-		string full = Path.IsPathRooted(name) ? name : Path.Combine(place, name);
-		return Path.IsPathRooted(full) && (File.Exists(full) || Directory.Exists(full)) ? name : Environment.ExpandEnvironmentVariables(name);
+		string full = Path.IsPathFullyQualified(name) || !Path.IsPathFullyQualified(place) ? name : Path.GetFullPath(name, place);
+		return Path.IsPathFullyQualified(full) && (File.Exists(full) || Directory.Exists(full)) ? name : Environment.ExpandEnvironmentVariables(name);
 	}
 
-	// (throws for what can be no path)
+	// (throws for what can be no path) "C:name" and "\name" begin where the window is, never where this process happens to stand.
 	internal static string FullOf(string name, string place)
 	{
 		string n = Expanded(name.Trim().Trim('"'), place);
@@ -91,7 +91,11 @@ internal sealed class PickWish
 		{
 			throw new ArgumentException("no name");
 		}
-		return Path.GetFullPath(Path.IsPathRooted(n) ? n : Path.Combine(place, n));
+		if (n.LastIndexOf(':') > 1 && !n.StartsWith(@"\\?\", StringComparison.Ordinal))
+		{
+			throw new ArgumentException("no name");   // (an address of the web, a part of a file)
+		}
+		return Path.IsPathFullyQualified(n) ? Path.GetFullPath(n) : Path.GetFullPath(n, place);
 	}
 
 	// What goes into the field of the real dialog.

@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -50,55 +51,111 @@ internal static unsafe class PickerMark
 
 	internal static bool Has(nint h) => GetPropW(h, Name) != 0;
 
+	// In the place of the mark while a dialog is being given back: no process has this number. Who finds it finishes the work.
+	private const nint Back = 1;
+
+	private static readonly HashSet<nint> Hiding = new HashSet<nint>();
+
 	// Marked first, hidden then: should this process end in between, the mark alone does no harm. May wait for the other program
-	// (Windows tells it that its style changes), so never from the UI thread. False: nothing was changed.
+	// (Windows tells it that its style changes), so never from the UI thread. False: it is seen.
 	internal static bool Hide(nint h)
 	{
-		if (Me == 0L || (GetWindowLongW(h, Style2) & Layered) != 0 || !SetPropW(h, Name, (nint)Me))
+		lock (Hiding)
+		{
+			if (Me == 0L || (GetWindowLongW(h, Style2) & Layered) != 0 || !SetPropW(h, Name, (nint)Me))
+			{
+				return false;
+			}
+			Hiding.Add(h);
+		}
+		try
+		{
+			SetWindowLongW(h, Style2, GetWindowLongW(h, Style2) | Layered);
+			if (SetLayeredWindowAttributes(h, 0, 0, 2u) && GetPropW(h, Name) == (nint)Me)
+			{
+				return true;
+			}
+		}
+		finally
+		{
+			lock (Hiding)
+			{
+				Hiding.Remove(h);
+			}
+		}
+		// The other program kept this waiting, and meanwhile somebody gave the dialog back: it may not go away after all.
+		SetPropW(h, Name, Back);
+		Show(h);
+		return false;
+	}
+
+	// Seen again, as it was. In this order: the first half asks the other program nothing, so it helps also when that one hangs.
+	internal static void Show(nint h)
+	{
+		if (Seen(h))
+		{
+			Tidy(h);
+		}
+	}
+
+	// The half that counts: seen from now on, at once. True: the rest (Tidy) is still to be done.
+	internal static bool Seen(nint h)
+	{
+		if (GetPropW(h, Name) == 0)
 		{
 			return false;
 		}
-		SetWindowLongW(h, Style2, GetWindowLongW(h, Style2) | Layered);
-		if (!SetLayeredWindowAttributes(h, 0, 0, 2u))
+		SetPropW(h, Name, Back);   // (before it is looked at: who is hiding it at this moment looks at this afterwards)
+		if ((GetWindowLongW(h, Style2) & Layered) != 0)
 		{
-			Show(h);
-			return false;
+			SetLayeredWindowAttributes(h, 0, 255, 2u);
 		}
 		return true;
 	}
 
-	// Seen again, as it was. In this order: the first call asks the other program nothing, so it helps also when that one hangs.
-	internal static void Show(nint h)
+	// The style it had, and no mark. Waits for the other program.
+	internal static void Tidy(nint h)
 	{
-		if (GetPropW(h, Name) == 0)
-		{
-			return;
-		}
 		if ((GetWindowLongW(h, Style2) & Layered) != 0)
 		{
-			SetLayeredWindowAttributes(h, 0, 255, 2u);
 			SetWindowLongW(h, Style2, GetWindowLongW(h, Style2) & ~Layered);
 			RedrawWindow(h, 0, 0, 0x0485u);   // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME
 		}
-		RemovePropW(h, Name);
-	}
-
-	private static int _found;
-
-	private static bool _all;
-
-	// Every dialog with the mark of a process that is gone, or (all) every one with a mark. Any process.
-	internal static int PutBack(bool all = false)
-	{
-		lock (Name)
+		lock (Hiding)
 		{
-			(_found, _all) = (0, all);
-			EnumWindows(&Each, 0);
-			return _found;
+			if (!Hiding.Contains(h))   // (the mark stays until whoever hides it has looked: should this process end now, the next one finds it)
+			{
+				RemovePropW(h, Name);
+			}
 		}
 	}
 
-	// The same where nobody may wait: a program that hangs would hold up the one who asks it.
+	private static List<nint> _found = new List<nint>();
+
+	private static bool _all;
+
+	// Every dialog with the mark of a process that is gone, or (all) every one with a mark. Any process. First all of them are seen, and
+	// only then each gets its style back: a program that hangs holds up neither the dialogs of others nor, for long, the one who asks.
+	internal static int PutBack(bool all = false)
+	{
+		List<nint> found;
+		lock (Name)
+		{
+			(_found, _all) = (new List<nint>(), all);
+			EnumWindows(&Each, 0);
+			found = _found;
+		}
+		found.RemoveAll(h => !Seen(h));
+		if (found.Count > 0)
+		{
+			Thread rest = new Thread(() => found.ForEach(Tidy)) { IsBackground = true };
+			rest.Start();
+			rest.Join(1500);
+		}
+		return found.Count;
+	}
+
+	// The same where nobody may wait at all.
 	internal static void PutBackSoon()
 	{
 		try
@@ -117,8 +174,7 @@ internal static unsafe class PickerMark
 		long by = GetPropW(h, Name);
 		if (by != 0L && (_all || Stamp((uint)by) != by))
 		{
-			Show(h);
-			_found++;
+			_found.Add(h);
 		}
 		return 1;
 	}

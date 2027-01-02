@@ -303,7 +303,7 @@ internal sealed partial class FilesWindow : Window
 		string[] size = (FilesKept.Get(Choosing ? "pick size" : "size") ?? "").Split('x');
 		Width = size.Length == 2 && double.TryParse(size[0], out double wide) && double.IsFinite(wide) ? Math.Clamp(wide, 520.0, 4000.0) : Choosing ? 880.0 : Kind == StyleKind.Mac ? 960.0 : 1020.0;
 		Height = size.Length == 2 && double.TryParse(size[1], out double high) && double.IsFinite(high) ? Math.Clamp(high, 340.0, 4000.0) : Choosing ? 560.0 : 620.0;
-		MinWidth = Choosing ? 620.0 : 520.0;
+		MinWidth = Choosing ? Kind == StyleKind.Mac ? 740.0 : 620.0 : 520.0;
 		MinHeight = 340.0;
 		UseLayoutRounding = true;
 		FontFamily = _look.Face.FontFamily;
@@ -1095,11 +1095,7 @@ internal sealed partial class FilesWindow : Window
 		{
 			b.On = on();
 		}
-		if (_go != null)
-		{
-			_go.IsEnabled = CanGo;
-			_go.Opacity = CanGo ? 1.0 : 0.45;
-		}
+		ButtonNow();
 	}
 
 	private void Picked(FileList l)

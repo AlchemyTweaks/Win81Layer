@@ -42,6 +42,14 @@ internal sealed partial class FilesWindow
 
 	private bool _typedName, _writesName, _answered;
 
+	private bool _looking;             // what was typed or brought is looked up, perhaps on a far drive: only Cancel and Windows' window go on
+
+	private bool _onFolder;            // saving, and a folder is what was chosen last
+
+	private bool OpensFolder => _onFolder && _front.PickedCount == 1 && _front.Picked[0].Folder;   // so the button opens it
+
+	private AskWindow.Key_? _into;
+
 	// The answer; the user wants Windows' own window; nothing was chosen. Each at most once until Again_ is called.
 	internal Action<PickAnswer>? Chose;
 
@@ -136,6 +144,8 @@ internal sealed partial class FilesWindow
 	{
 		double edge = _look.Mac ? 14.0 : 12.0, tall = _look.Kind switch { StyleKind.Mac => 30.0, StyleKind.Windows11 => 32.0, _ => 26.0 };
 		Grid foot = Columns(-1.0, double.NaN, -1.0, -1.0);
+		foot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		foot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		foot.Margin = _look.Mac ? new Thickness(edge, 6.0, edge, edge) : new Thickness(edge, 10.0, edge, 12.0);
 		if (Saves || !_look.Mac)
 		{
@@ -153,16 +163,72 @@ internal sealed partial class FilesWindow
 			_kindButton.Margin = new Thickness(alone ? -6.0 : 8.0, 0.0, 0.0, 0.0);
 			foot.Children.Add(At(_kindButton, 0, alone ? 0 : 2, alone ? 2 : 1));
 		}
-		FilesButton windows = new FilesButton(_look, 0, "Windows' window", "Show Windows' own window for this instead", delegate { Once(WantsWindows); }) { Height = tall, VerticalAlignment = VerticalAlignment.Center, WordSize = 12.0 };
+		else
+		{
+			_kindButton = null;
+		}
+		FilesButton windows = new FilesButton(_look, 0, "Windows' window", "Show Windows' own window for this instead", delegate { Once(WantsWindows); }) { Height = tall, VerticalAlignment = VerticalAlignment.Center };
 		AskWindow.Key_ no = new AskWindow.Key_(_look, "Cancel", main: false, delegate { Once(GaveUp); });
-		_go = new AskWindow.Key_(_look, _wish.Button, main: true, Accept);
-		(no.ToolTip, _go.ToolTip) = ("Cancel (Esc)", _wish.Button + " (Enter)");
-		StackPanel keys = Row(windows, _look.Mac ? no : _go, _look.Mac ? _go : no);
+		_go = new AskWindow.Key_(_look, Short(_wish.Button, 28), main: true, Accept);
+		_into = new AskWindow.Key_(_look, "Open", main: true, Accept) { Visibility = Visibility.Collapsed };
+		(no.ToolTip, _go.ToolTip, _into.ToolTip) = ("Cancel (Esc)", _wish.Button + " (Enter)", "Open the folder that is chosen (Enter)");
+		StackPanel keys = _look.Mac ? Row(windows, no, _go, _into) : Row(windows, _go, _into, no);
+		keys.HorizontalAlignment = HorizontalAlignment.Right;
 		foreach (FrameworkElement k in keys.Children)
 		{
 			k.Margin = new Thickness(8.0, 0.0, 0.0, 0.0);
 		}
 		foot.Children.Add(At(keys, 0, 3));
+		foot.SizeChanged += delegate(object _, SizeChangedEventArgs e)
+		{
+			if (e.WidthChanged)
+			{
+				Fit(e.NewSize.Width);
+			}
+		};
+		Fit(Math.Max(MinWidth, ActualWidth > 0.0 ? ActualWidth : Width) - 2.0 * edge);
+
+		// The buttons are always whole and the name has room: when one row is too narrow for that, the buttons take a second one. Then the
+		// word for the kinds of files is cut, and last that of Windows' window.
+		void Fit(double wide)
+		{
+			Size any = new Size(double.PositiveInfinity, double.PositiveInfinity);
+			double name = 0.0, kind = 0.0;
+			windows.Shows(0, "Windows' window");
+			keys.Measure(any);
+			if (_nameBox != null)
+			{
+				foot.Children[0].Measure(any);
+				name = foot.Children[0].DesiredSize.Width + (Saves ? 220.0 : 180.0);
+			}
+			if (_kindButton != null)
+			{
+				Letters(34);
+				kind = Math.Min(_kindButton.DesiredSize.Width, 170.0);
+			}
+			bool two = name + kind > 0.0 && name + kind + keys.DesiredSize.Width > wide;
+			Grid.SetRow(keys, two ? 1 : 0);
+			Grid.SetColumn(keys, two ? 0 : 3);
+			Grid.SetColumnSpan(keys, two ? 4 : 1);
+			keys.Margin = new Thickness(0.0, two ? 8.0 : 0.0, 0.0, 0.0);
+			if (keys.DesiredSize.Width > wide)
+			{
+				windows.Shows(0xEC50, "");
+			}
+			double rest = wide - name - (two ? 0.0 : keys.DesiredSize.Width);
+			for (int most = 32; _kindButton != null && _kindButton.DesiredSize.Width > rest && most > 4; most -= 2)
+			{
+				Letters(most);
+			}
+			foot.InvalidateMeasure();
+
+			void Letters(int most)
+			{
+				_kindMost = most;
+				_kindButton!.Shows(0, KindWord);
+				_kindButton.Measure(any);
+			}
+		}
 		if (_look.Mac)
 		{
 			return foot;
@@ -202,7 +268,14 @@ internal sealed partial class FilesWindow
 		_nameBox.TextChanged += delegate
 		{
 			_typedName |= !_writesName;
+			_onFolder &= _writesName;
+			ButtonNow();
 			Marks();
+		};
+		_nameBox.GotKeyboardFocus += delegate
+		{
+			_onFolder = false;   // (back at the name: the button saves again)
+			ButtonNow();
 		};
 		_nameBox.PreviewKeyDown += delegate(object _, KeyEventArgs e)
 		{
@@ -232,14 +305,11 @@ internal sealed partial class FilesWindow
 		_nameBox.Select(0, dot > 0 ? dot : _nameBox.Text.Length);
 	}
 
-	private string KindWord
-	{
-		get
-		{
-			string t = _wish!.Types.ElementAtOrDefault(_kindNow) ?? "";
-			return t.Length > 34 ? t.Substring(0, 33).TrimEnd() + "\u2026" : t;
-		}
-	}
+	private int _kindMost = 34;        // how many letters of it there is room for
+
+	private string KindWord => Short(_wish!.Types.ElementAtOrDefault(_kindNow) ?? "", _kindMost);
+
+	private static string Short(string t, int most) => t.Length > most ? t.Substring(0, most - 1).TrimEnd() + "\u2026" : t;
 
 	// When saving, another kind is chosen in Windows' own: it gives the name a new ending and puts its own folder back, so it cannot be
 	// told from here.
@@ -276,6 +346,7 @@ internal sealed partial class FilesWindow
 		{
 			return;
 		}
+		_onFolder = Saves && _front.PickedCount == 1 && _front.Picked[0] is { Folder: true, Was: null } && !_columns.Contains(_front);   // (a column beside it shows that folder already)
 		FileEntry[] p = _front.Picked.Where(e => (!e.Drive || PicksFolders) && e.Was == null && e.Folder == PicksFolders).ToArray();
 		if (p.Length > 0 && (!Saves || p.Length == 1))
 		{
@@ -286,16 +357,23 @@ internal sealed partial class FilesWindow
 		{
 			Write("");
 		}
-		if (_go == null)
+		ButtonNow();
+	}
+
+	// The button as it is now.
+	private void ButtonNow()
+	{
+		if (_go == null || _into == null)
 		{
 			return;
 		}
 		_go.IsEnabled = CanGo;
 		_go.Opacity = CanGo ? 1.0 : 0.45;
+		(_go.Visibility, _into.Visibility) = OpensFolder ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
 	}
 
-	private bool CanGo => _wish is { Known: true } && !_answered && (PicksFolders ? _front.PickedCount > 0 || !FilePlace.IsMade(_tab.Place) || _typedName && _nameBox?.Text.Trim().Length > 0
-		: Saves ? _nameBox!.Text.Trim().Length > 0 : _front.PickedCount > 0 || _nameBox?.Text.Trim().Length > 0);
+	private bool CanGo => _wish is { Known: true } && !_answered && !_looking && (OpensFolder || (PicksFolders ? _front.PickedCount > 0 || !FilePlace.IsMade(_tab.Place) || _typedName && _nameBox?.Text.Trim().Length > 0
+		: Saves ? _nameBox!.Text.Trim().Length > 0 : _front.PickedCount > 0 || _nameBox?.Text.Trim().Length > 0));
 
 	// ----- the answer
 
@@ -304,6 +382,11 @@ internal sealed partial class FilesWindow
 	{
 		if (_wish == null || _answered || !CanGo)
 		{
+			return;
+		}
+		if (OpensFolder)
+		{
+			Go(_front.Picked[0].Path);   // (Windows does the same: nothing is ever saved beside the folder that was meant)
 			return;
 		}
 		FileEntry[] p = _front.Picked.Where(e => e.Was == null).ToArray();
@@ -354,25 +437,26 @@ internal sealed partial class FilesWindow
 			Say("Only one can be chosen here");
 			return;
 		}
-		if (FilePlace.IsMade(place) && names.Any(n => !Path.IsPathRooted(PickWish.Expanded(n, place))))
+		if (FilePlace.IsMade(place) && names.Any(n => !Path.IsPathFullyQualified(PickWish.Expanded(n, place))))
 		{
 			Say("Choose a folder first");
 			return;
 		}
 		// (a far drive may take its time to say what is there: the window does not wait for it)
-		_answered = true;
+		_looking = true;
 		Marks();
 		Task<(string[] Paths, string? Folder)> look = Task.Run(() =>
 		{
+			Thread.Sleep(QaFarMs);
 			string[] all = names.Select(n => PickWish.FullOf(n, place)).ToArray();
 			return (all, all.Length == 1 && Directory.Exists(all[0]) ? all[0] : null);
 		});
 		look.ContinueWith(r => Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
 		{
-			_answered = false;
-			if (_over)
+			_looking = false;
+			if (_over || _answered)
 			{
-				return;
+				return;   // (Cancel was quicker)
 			}
 			if (!r.IsCompletedSuccessfully)
 			{
@@ -419,7 +503,7 @@ internal sealed partial class FilesWindow
 	{
 		if (!_over)
 		{
-			_answered = false;
+			_answered = _looking = false;
 			Marks();
 			if (!Saves && _typedName && _nameBox != null)
 			{
@@ -463,7 +547,7 @@ internal sealed partial class FilesWindow
 		{
 			return false;
 		}
-		if (_answered || !_wish.Known)
+		if (_answered || !_wish.Known || _looking && k != Key.Escape)
 		{
 			return true;   // (the answer is on its way)
 		}
@@ -490,7 +574,7 @@ internal sealed partial class FilesWindow
 		{
 			return false;
 		}
-		if (ctrl && !shift && !alt && k == Key.V)
+		if (ctrl && !alt && k == Key.V)   // (with Shift as well: in the window of files that copies or moves what is on the clipboard)
 		{
 			PastePath();
 			return true;
@@ -501,6 +585,11 @@ internal sealed partial class FilesWindow
 	// A path on the clipboard, or files that were copied: chosen at once when they are there.
 	private void PastePath()
 	{
+		if (QaPaste != null)
+		{
+			QaPaste();   // (a test never looks at the clipboard of who works here)
+			return;
+		}
 		string[] files = Array.Empty<string>();
 		string? text = null;
 		try
@@ -510,13 +599,13 @@ internal sealed partial class FilesWindow
 		}
 		catch (Exception ex)
 		{
-			Logger.Log("Choosing: the clipboard: " + ex.Message);
+			Logger.Log("Choosing: the clipboard: " + Picker.Why(ex));
 		}
 		if (files.Length > 0)
 		{
 			Brought(files);
 		}
-		else if (text is { Length: > 2 and < 30000 } && PickWish.Names(text) is { Length: > 0 } names && names.All(Path.IsPathRooted))
+		else if (text is { Length: > 2 and < 30000 } && PickWish.Names(text) is { Length: > 0 } names && names.All(Path.IsPathFullyQualified))
 		{
 			Brought(names);
 		}
@@ -525,24 +614,39 @@ internal sealed partial class FilesWindow
 	// Files that were dropped on it or pasted: shown and chosen in their folder. Nothing is copied or moved.
 	private void Brought(string[] files)
 	{
-		if (_wish == null || _answered || files.Length == 0)
+		if (_wish == null || _answered || _looking || files.Length == 0)
 		{
 			return;
 		}
 		if (Saves || files.Length == 1)
 		{
-			if (FilePlace.Of(files[0], out string? pick) is string place)
+			_looking = true;   // (it may lie on a drive of the network that does not answer)
+			Marks();
+			Task.Run(() =>
 			{
-				if (pick != null && !PicksFolders && !FileReader.Fits(Path.GetFileName(pick), OnlyNow))
+				Thread.Sleep(QaFarMs);
+				return (Place: FilePlace.Of(files[0], out string? pick), Pick: pick);
+			}).ContinueWith(r => Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate
+			{
+				_looking = false;
+				if (_over || _answered)
 				{
-					_mask = "*";   // (somebody brought just this one: it is shown whatever its kind)
+					return;
 				}
-				Go(place, pick);
-			}
-			else
-			{
-				Say("There is no \u201C" + files[0] + "\u201D");
-			}
+				if (r.IsCompletedSuccessfully && r.Result.Place is string place)
+				{
+					if (r.Result.Pick is string pick && !PicksFolders && !FileReader.Fits(Path.GetFileName(pick), OnlyNow))
+					{
+						_mask = "*";   // (somebody brought just this one: it is shown whatever its kind)
+					}
+					Go(place, r.Result.Pick);
+				}
+				else
+				{
+					Say("There is no \u201C" + files[0] + "\u201D");
+				}
+				Marks();
+			}));
 			return;
 		}
 		if (OneOnly && !_knowsSeveral)
@@ -564,7 +668,7 @@ internal sealed partial class FilesWindow
 		}
 		Task.Run(() => files.Where(f => PicksFolders ? Directory.Exists(f) : File.Exists(f)).ToArray()).ContinueWith(r => Dispatcher.BeginInvoke((Action)delegate
 		{
-			if (r.IsCompletedSuccessfully && r.Result.Length > 0 && !_over)
+			if (r.IsCompletedSuccessfully && r.Result.Length > 0 && !_over && !_looking)
 			{
 				Answer(r.Result);
 			}
@@ -623,6 +727,14 @@ internal sealed partial class FilesWindow
 
 	internal void QaAccept() => Accept();
 
+	internal static int QaFarMs;       // as if the drive were far away
+
+	internal static Action? QaPaste;
+
+	internal bool QaLooking => _looking;
+
+	internal bool QaOpensFolder => _into?.Visibility == Visibility.Visible;
+
 	internal string QaPickSaid => _count.Text;
 
 	internal void QaKind(int i) => KindOf(i);
@@ -634,6 +746,33 @@ internal sealed partial class FilesWindow
 	internal bool QaPickKey(Key k, bool ctrl = false, bool shift = false) => OnPickKey(k, ctrl, shift, false);
 
 	internal void QaBrought(string[] files) => Brought(files);
+
+	// What does not fit at the foot, or has too little room; "" is as it should be.
+	internal string QaFoot()
+	{
+		FrameworkElement[] all = new FrameworkElement?[] { _nameBox, _kindButton, _go!.Visibility == Visibility.Visible ? _go : _into }.OfType<FrameworkElement>().Concat(((Panel)_go.Parent).Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible)).Distinct().ToArray();
+		Rect[] at = all.Select(e => e.TransformToAncestor((Visual)Content).TransformBounds(new Rect(e.RenderSize))).ToArray();
+		List<string> bad = new List<string>();
+		for (int i = 0; i < all.Length; i++)
+		{
+			if (at[i].Left < 0.0 || at[i].Right > ((FrameworkElement)Content).ActualWidth - 6.0 || at[i].Bottom > ((FrameworkElement)Content).ActualHeight - 4.0)
+			{
+				bad.Add($"{AutomationProperties.GetName(all[i])} goes over the edge, {at[i].Left:0} to {at[i].Right:0}");
+			}
+			for (int k = i + 1; k < all.Length; k++)
+			{
+				if (Rect.Intersect(at[i], at[k]) is { IsEmpty: false, Width: > 0.5, Height: > 0.5 })
+				{
+					bad.Add($"{AutomationProperties.GetName(all[i])} lies over {AutomationProperties.GetName(all[k])}");
+				}
+			}
+		}
+		if (_nameBox != null && _nameBox.ActualWidth < (Saves ? 180.0 : 140.0))
+		{
+			bad.Add($"the name has {_nameBox.ActualWidth:0}");
+		}
+		return string.Join("; ", bad);
+	}
 
 	internal FrameworkElement? QaPickRow => _footOfPick;
 

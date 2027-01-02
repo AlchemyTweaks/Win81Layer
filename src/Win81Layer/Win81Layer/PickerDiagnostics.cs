@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -39,6 +40,7 @@ internal static class PickerDiagnostics
 		{
 			Words(t, folder);
 			Dialogs(t, folder);
+			Held(t, folder);
 			Windows(t, folder);
 			Pictures(t, folder);
 		}
@@ -66,6 +68,13 @@ internal static class PickerDiagnostics
 		bool throws = false;
 		try { PickWish.FullOf("a|b<c", folder); } catch (ArgumentException) { throws = true; }
 		t.Check("full paths", PickWish.FullOf("x.txt", folder) == Path.Combine(folder, "x.txt") && PickWish.FullOf(@"..\y.txt", Path.Combine(folder, "inner")) == Path.Combine(folder, "y.txt") && PickWish.FullOf("\"" + @"C:\z.txt" + "\"", folder) == @"C:\z.txt" && PickWish.FullOf("%SystemRoot%", folder) == Environment.GetFolderPath(Environment.SpecialFolder.Windows) && throws);
+		string root = Path.GetPathRoot(folder)!, here = Path.Combine(folder, "inner");
+		bool web = false;
+		try { PickWish.FullOf("https://a.b/c.png", folder); } catch (ArgumentException) { web = true; }
+		t.Check("a path without its beginning starts where the window is, not where this process stands", PickWish.FullOf(root.Substring(0, 2) + "x.txt", here) == Path.Combine(here, "x.txt") && PickWish.FullOf(@"\x.txt", here) == root + "x.txt" && web, $"{PickWish.FullOf(root.Substring(0, 2) + "x.txt", here) == Path.Combine(here, "x.txt")} {PickWish.FullOf(@"\x.txt", here) == root + "x.txt"} {web}");
+		string why = "";
+		try { File.ReadAllText(Path.Combine(folder, "a secret name.txt")); } catch (IOException ex) { why = Picker.Why(ex); }
+		t.Check("the log says what went wrong and names no file", why.Contains("FileNotFoundException") && !why.Contains("secret") && !why.Contains('\\'), why);
 		string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 		(string Said, string? To)[] places = { ("Address: " + folder, folder), ("\u0394\u03B9\u03B5\u03CD\u03B8\u03C5\u03BD\u03C3\u03B7: " + folder, folder), ("Address: Documents", documents), ("Address: " + Path.GetFileName(home), home), ("Address: Local Disk (C:)", "C:\\"), ("Address: C:\\", "C:\\"), ("Address: This PC", FilePlace.Computer), ("Address: Nowhere at all", null), ("Address: C:\\not\\there", null), ("", null) };
 		string wrong = string.Join(", ", places.Where(p => Picker.PlaceOf(p.Said) != p.To).Select(p => p.Said.Length + " letters -> " + (Picker.PlaceOf(p.Said) == null ? "nothing" : "something else")));
@@ -177,6 +186,86 @@ internal static class PickerDiagnostics
 			}
 			DestroyWindow(h);
 		}
+	}
+
+	// A program that is busy or hangs while its dialog is hidden or given back: made up on a thread of its own, which then stands still.
+	private sealed class Busy
+	{
+		internal nint Dialog;
+
+		internal int Style;
+
+		private readonly Thread _thread;
+
+		private uint _id;
+
+		internal Busy(string folder)
+		{
+			ManualResetEventSlim made = new ManualResetEventSlim();
+			_thread = new Thread(() =>
+			{
+				Dialog = Make(OpenOne, folder);
+				Style = GetWindowLongW(Dialog, -20);
+				_id = GetCurrentThreadId();
+				made.Set();
+				while (GetMessageW(out Message m, 0, 0u, 0u) > 0)
+				{
+					if (m.What == 0x8001u)
+					{
+						Thread.Sleep((int)m.W);
+						continue;
+					}
+					DispatchMessageW(ref m);
+				}
+				DestroyWindow(Dialog);
+			}) { IsBackground = true };
+			_thread.Start();
+			made.Wait(5000);
+		}
+
+		internal void Stand(int ms)
+		{
+			PostThreadMessageW(_id, 0x8001u, ms, 0);
+			Thread.Sleep(60);
+		}
+
+		internal bool SeenNow => (GetWindowLongW(Dialog, -20) & 0x80000) == 0 || GetLayeredWindowAttributes(Dialog, out _, out byte alpha, out _) && alpha == 255;
+
+		internal bool AsBefore => GetWindowLongW(Dialog, -20) == Style && !PickerMark.Has(Dialog);
+
+		internal void End()
+		{
+			PostThreadMessageW(_id, 0x0012u, 0, 0);
+			_thread.Join(3000);
+		}
+	}
+
+	private static void Held(AppsDiagnostics.Test t, string folder)
+	{
+		Busy one = new Busy(folder), two = new Busy(folder);
+		// the program stands still while its dialog is being hidden, and somebody gives the dialog back in the meantime
+		one.Stand(700);
+		Task<bool> hide = Task.Run(() => PickerMark.Hide(one.Dialog));
+		t.Rest(150);
+		bool waited = !hide.IsCompleted;
+		Task give = Task.Run(() => PickerMark.Show(one.Dialog));
+		t.Until(() => hide.IsCompleted && give.IsCompleted, 5000);
+		t.Rest(50);
+		t.Check("given back while it was still being hidden: it is seen, for good", waited && hide.IsCompletedSuccessfully && !hide.Result && one.SeenNow && one.AsBefore, $"it had to wait {waited}, seen {one.SeenNow}, as before {one.AsBefore}, mark {PickerMark.Has(one.Dialog)}");
+		// one program hangs: the dialogs of the others are seen at once, its own as well, and who asked goes on
+		bool both = PickerMark.Hide(one.Dialog) && PickerMark.Hide(two.Dialog);
+		one.Stand(3500);
+		two.Stand(3500);
+		long at = Stopwatch.GetTimestamp();
+		Task<int> back = Task.Run(() => PickerMark.PutBack(all: true));
+		bool soon = t.Until(() => one.SeenNow && two.SeenNow, 1000);
+		double seen = Stopwatch.GetElapsedTime(at).TotalMilliseconds;
+		t.Until(() => back.IsCompleted, 6000);
+		double done = Stopwatch.GetElapsedTime(at).TotalMilliseconds;
+		t.Check("two programs hang: both dialogs are seen at once, and putting everything back goes on", both && soon && back.IsCompletedSuccessfully && back.Result == 2 && done < 2500.0, $"hidden {both}, seen after {seen:0} ms, went on after {done:0} ms");
+		t.Check("and when they answer again, all is as it was", t.Until(() => one.AsBefore && two.AsBefore, 6000));
+		one.End();
+		two.End();
 	}
 
 	private static WndProc? _dialog;
@@ -376,6 +465,7 @@ internal static class PickerDiagnostics
 		t.Check("closed by its cross: Cancel", got.SequenceEqual(new[] { "gave up" }), string.Join("; ", got));
 		string[] bare = Parts(x).Where(e => e is Button && (AutomationProperties.GetName(e) is not { Length: > 0 })).Select(e => e.GetType().Name).ToArray();
 		t.Check("every button has a name", bare.Length == 0, string.Join(", ", bare));
+		Repaired(t, folder);
 		// made while Windows' dialog is still being built, and told a moment later what is asked for: then like one that knew it from the start
 		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
 		{
@@ -414,6 +504,86 @@ internal static class PickerDiagnostics
 		FilesLook.ForTest = ShellStyle.ForTest = null;
 	}
 
+	private static void Repaired(AppsDiagnostics.Test t, string folder)
+	{
+		List<string> got = new List<string>();
+		// a name on a drive that takes its time
+		FilesWindow x = Opened(t, Wish(folder, PickKind.Open), StyleKind.Windows11, got);
+		FilesWindow.QaFarMs = 500;
+		x.QaName = "one.txt";
+		x.QaAccept();
+		bool looks = x.QaLooking && !x.QaCanGo;
+		x.QaPickKey(Key.Escape);
+		bool quick = got.SequenceEqual(new[] { "gave up" });
+		t.Rest(700);
+		t.Check("Cancel while a name is still looked up", looks && quick && got.Count == 1, $"{looks}; {string.Join("; ", got)}");
+		x.Close();
+		got.Clear();
+		x = Opened(t, Wish(folder, PickKind.Open), StyleKind.Windows11, got);
+		x.QaName = "one.txt";
+		x.QaAccept();
+		x.Close();
+		t.Rest(700);
+		t.Check("closed while a name is still looked up: Cancel, and no answer after it", got.SequenceEqual(new[] { "gave up" }), string.Join("; ", got));
+		x = Opened(t, Wish(folder, PickKind.Open), StyleKind.Windows11, got);
+		long at = Stopwatch.GetTimestamp();
+		x.QaBrought(new[] { Path.Combine(folder, "inner", "..", "numbers.csv") });
+		double held = Stopwatch.GetElapsedTime(at).TotalMilliseconds;
+		t.Check("a file that is brought from a far drive does not hold up the window", held < 120.0 && t.Until(() => x.QaList.PickedCount == 1, 3000), $"{held:0} ms");
+		FilesWindow.QaFarMs = 0;
+		int pasted = 0;
+		FilesWindow.QaPaste = () => pasted++;
+		bool plain = x.QaPickKey(Key.V, ctrl: true), shifted = x.QaPickKey(Key.V, ctrl: true, shift: true);
+		FilesWindow.QaPaste = null;
+		t.Check("Ctrl+Shift+V is no other than Ctrl+V: nothing is copied or moved here", plain && shifted && pasted == 2, $"{plain} {shifted} {pasted}");
+		x.Close();
+
+		// saving, and a folder is chosen
+		foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11 })
+		{
+			FilesLook.ForTest = ShellStyle.ForTest = kind;
+			got.Clear();
+			string inner = Path.Combine(folder, "inner");
+			x = new FilesWindow(folder, null, 0, kind, false, Wish(folder, PickKind.Save, name: "report.txt")) { Chose = a => got.Add(a.Paths[0]), GaveUp = () => got.Add("gave up") };
+			t.Show(x);
+			t.Until(() => x.QaList.Count > 0);
+			bool saves = !x.QaOpensFolder && x.QaCanGo;
+			x.QaList.Pick("inner", show: true);
+			t.Rest(20);
+			bool opens = x.QaOpensFolder && x.QaName == "report.txt";
+			x.QaAccept();
+			bool inside = t.Until(() => x.QaList.Data.Place == inner, 2000);
+			t.Rest(40);
+			bool nothing = got.Count == 0, again = !x.QaOpensFolder;
+			x.QaAccept();
+			t.Until(() => got.Count > 0);
+			t.Check($"{kind}: saving with a folder chosen: into it first, then saved there", saves && opens && inside && nothing && again && got.SequenceEqual(new[] { Path.Combine(inner, "report.txt") }), $"{saves} {opens} {inside} {nothing} {again} {got.Count}");
+			x.Close();
+			got.Clear();
+			x = new FilesWindow(folder, null, 0, kind, false, Wish(folder, PickKind.Save, name: "report.txt")) { Chose = a => got.Add(a.Paths[0]) };
+			t.Show(x);
+			t.Until(() => x.QaList.Count > 0);
+			x.QaList.Pick("inner", show: true);
+			t.Rest(20);
+			x.QaName = "other.txt";
+			bool back = !x.QaOpensFolder;
+			x.QaAccept();
+			t.Until(() => got.Count > 0);
+			t.Check($"{kind}: but a name that is written after that is saved where it is", back && got.SequenceEqual(new[] { Path.Combine(folder, "other.txt") }));
+			x.Close();
+		}
+		FilesLook.ForTest = ShellStyle.ForTest = StyleKind.Windows11;
+	}
+
+	// What a program may say, however long: the row at the foot holds it at every width.
+	private static readonly string[] LongTypes = { "All pictures and drawings of every kind (*.jfif;*.pjpeg;*.jpeg;*.pjp;*.jpg;*.png;*.webp;*.gif)", "All files (*.*)" };
+
+	private static PickWish LongWish(string folder, PickKind what) => new PickWish
+	{
+		Kind = what, Place = folder, Name = what == PickKind.Save ? "a report with a rather long name for the year.txt" : "", Program = "Editor", Title = what == PickKind.Folder ? "Choose the folder for everything" : "Upload an image to the album",
+		Button = what == PickKind.Folder ? "Select this folder" : what == PickKind.Save ? "Save" : "Upload these pictures to the album", Types = what == PickKind.Folder ? Array.Empty<string>() : LongTypes
+	};
+
 	private static IEnumerable<FrameworkElement> Parts(DependencyObject o)
 	{
 		for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
@@ -430,49 +600,89 @@ internal static class PickerDiagnostics
 		}
 	}
 
-	// One sheet dark, one light: the four styles; open above, save below.
+	// Three sheets dark, three light: the four styles, open above, save below; then long words and narrow windows, and folders.
 	private static void Pictures(AppsDiagnostics.Test t, string folder)
 	{
+		List<string> tight = new List<string>();
+		int seen = 0;
 		foreach (bool dark in new[] { true, false })
 		{
 			ShellTheme.ForceForTest(dark);
-			List<BitmapSource> all = new List<BitmapSource>();
-			foreach (PickKind what in new[] { PickKind.Open, PickKind.Save })
+			Sheet("sheet-", new[] { PickKind.Open, PickKind.Save }, 880.0, what => Wish(folder, what, name: what == PickKind.Save ? "report.txt" : ""));
+			Sheet("narrow-", new[] { PickKind.Open, PickKind.Save }, 620.0, what => LongWish(folder, what));
+			Sheet("long-", new[] { PickKind.Folder, PickKind.Save }, 880.0, what => LongWish(folder, what));
+
+			void Sheet(string name, PickKind[] kinds, double wide, Func<PickKind, PickWish> wish)
 			{
-				foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
+				List<BitmapSource> all = new List<BitmapSource>();
+				foreach (PickKind what in kinds)
 				{
-					WindowGlass.Qa = kind == StyleKind.Mac;
-					ShellStyle.ForTest = FilesLook.ForTest = kind;
-					FilesWindow w = new FilesWindow(folder, null, 0, kind, kind != StyleKind.Windows81, Wish(folder, what, name: what == PickKind.Save ? "report.txt" : ""));
-					t.Show(w, 880.0, 560.0);
-					t.Until(() => w.QaList.Count > 0);
-					t.Rest(600);   // (on a Mac they come flying)
-					if (what == PickKind.Open)
+					foreach (StyleKind kind in new[] { StyleKind.Mac, StyleKind.Windows11, StyleKind.Windows81, StyleKind.Windows7 })
 					{
-						w.QaList.Pick("two words.txt", show: true);
+						WindowGlass.Qa = kind == StyleKind.Mac;
+						ShellStyle.ForTest = FilesLook.ForTest = kind;
+						FilesWindow w = new FilesWindow(folder, null, 0, kind, kind != StyleKind.Windows81, wish(what));
+						t.Show(w, wide, 560.0);
+						t.Until(() => w.QaList.Count > 0);
+						t.Rest(600);   // (on a Mac they come flying)
+						if (what == PickKind.Open)
+						{
+							w.QaList.Pick("two words.txt", show: true);
+						}
+						else if (wide < 800.0)
+						{
+							w.QaList.Pick("inner", show: true);
+						}
+						t.Rest(200);
+						all.Add(t.Shot(w));
+						foreach (double at in new[] { 620.0, 700.0, 780.0, 880.0, 1200.0 })
+						{
+							w.Width = at;
+							w.UpdateLayout();
+							w.UpdateLayout();
+							seen++;
+							if (w.QaFoot() is { Length: > 0 } bad)
+							{
+								tight.Add($"{kind} {what} at {at:0}: {bad}");
+							}
+						}
+						w.Close();
+						(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (false, null, null);
 					}
-					t.Rest(200);
-					all.Add(t.Shot(w));
-					w.Close();
-					(WindowGlass.Qa, ShellStyle.ForTest, FilesLook.ForTest) = (false, null, null);
 				}
-			}
-			DrawingVisual v = new DrawingVisual();
-			using (DrawingContext d = v.RenderOpen())
-			{
-				for (int i = 0; i < all.Count; i++)
+				DrawingVisual v = new DrawingVisual();
+				using (DrawingContext d = v.RenderOpen())
 				{
-					d.DrawImage(all[i], new Rect(i % 2 * 890.0, i / 2 * 570.0, 880.0, 560.0));
+					for (int i = 0; i < all.Count; i++)
+					{
+						d.DrawImage(all[i], new Rect(i % 2 * (wide + 10.0), i / 2 * 570.0, wide, 560.0));
+					}
 				}
+				RenderTargetBitmap sheet = new RenderTargetBitmap((int)wide * 2 + 10, 2270, 96.0, 96.0, PixelFormats.Pbgra32);
+				sheet.Render(v);
+				t.Save(sheet, name + (dark ? "dark" : "light"));
 			}
-			RenderTargetBitmap sheet = new RenderTargetBitmap(1770, 2270, 96.0, 96.0, PixelFormats.Pbgra32);
-			sheet.Render(v);
-			t.Save(sheet, "sheet-" + (dark ? "dark" : "light"));
 		}
 		ShellTheme.ForceForTest(true);
+		t.Check("the row at the foot holds every word at every width", tight.Count == 0, $"{seen} windows; {string.Join(" | ", tight.Take(12))}");
 	}
 
 	// ----- Windows
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct Message { public nint Window; public uint What; public nint W, L; public uint Time; public int X, Y; }
+
+	[DllImport("user32.dll")]
+	private static extern int GetMessageW(out Message m, nint h, uint from, uint to);
+
+	[DllImport("user32.dll")]
+	private static extern nint DispatchMessageW(ref Message m);
+
+	[DllImport("user32.dll")]
+	private static extern bool PostThreadMessageW(uint thread, uint what, nint w, nint l);
+
+	[DllImport("kernel32.dll")]
+	private static extern uint GetCurrentThreadId();
 
 	[UnmanagedFunctionPointer(CallingConvention.Winapi)]
 	private delegate nint WndProc(nint h, uint what, nint w, nint l);

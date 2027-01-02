@@ -45,11 +45,9 @@ internal static class Picker
 
 	private static bool _begun, _stopped, _rehearsed;
 
-	private static Thread? _ear;
+	private static Ear? _ear;
 
-	private static uint _earId;
-
-	private static HookProc? _proc;   // (kept, or it would be collected)
+	private static readonly HookProc Heard = Front;   // (kept for good: Windows may still call it a moment after the last word)
 
 	// ----- on and off
 
@@ -63,7 +61,17 @@ internal static class Picker
 			return;
 		}
 		PickerMark.PutBackSoon();
-		_begun = true;
+		if (!_begun)
+		{
+			_begun = true;
+			SystemParameters.StaticPropertyChanged += delegate(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+			{
+				if (e.PropertyName == nameof(SystemParameters.HighContrast))
+				{
+					Application.Current?.Dispatcher.BeginInvoke(Follow);
+				}
+			};
+		}
 		Follow();
 	}
 
@@ -84,8 +92,8 @@ internal static class Picker
 		_on = on;
 		if (on)
 		{
-			_ear = new Thread(Listen) { IsBackground = true, Name = "File dialogs", Priority = ThreadPriority.AboveNormal };
-			_ear.Start();
+			_ear = new Ear();
+			new Thread(_ear.Listen) { IsBackground = true, Name = "File dialogs", Priority = ThreadPriority.AboveNormal }.Start();
 			// The first time takes three times as long as any other, and the real one would be seen then: once beforehand, when the start is over.
 			DispatcherTimer once = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(6.0) };
 			once.Tick += delegate
@@ -123,6 +131,10 @@ internal static class Picker
 		{
 			x.End("the shell ends");
 		}
+		foreach (Session x in all)
+		{
+			PickerMark.Seen(x.Dialog);   // (asks no other program anything)
+		}
 		if (all.Length > 0)
 		{
 			Task.Run(delegate
@@ -137,11 +149,8 @@ internal static class Picker
 
 	private static void Deaf()
 	{
-		if (_ear != null)
-		{
-			PostThreadMessageW(_earId, 0x0012u, 0, 0);   // WM_QUIT
-			_ear = null;
-		}
+		_ear?.Stop();
+		_ear = null;
 	}
 
 	private static Session[] All()
@@ -164,20 +173,52 @@ internal static class Picker
 	// ----- a dialog comes
 
 	// A thread that only waits: at rest it takes nothing, and it is never held up by the shell's own windows.
-	private static void Listen()
+	private sealed class Ear
 	{
-		_earId = GetCurrentThreadId();
-		_proc = Front;
-		nint hook = SetWinEventHook(3u, 3u, 0, _proc, 0u, 0u, 2u);   // EVENT_SYSTEM_FOREGROUND, out of context, not for our own windows
-		if (hook == 0)
+		private uint _id;      // nought: not listening yet, or not any more
+
+		private bool _over;
+
+		internal void Listen()
 		{
-			Logger.Log("Choosing files of other programs: Windows gives no word of its dialogs");
-			return;
+			PeekMessageW(out Msg _, 0, 0u, 0u, 0u);   // (from here on a word to this thread is kept)
+			lock (this)
+			{
+				if (_over)
+				{
+					return;   // (switched off again before it began)
+				}
+				_id = GetCurrentThreadId();
+			}
+			nint hook = SetWinEventHook(3u, 3u, 0, Heard, 0u, 0u, 2u);   // EVENT_SYSTEM_FOREGROUND, out of context, not for our own windows
+			if (hook == 0)
+			{
+				Logger.Log("Choosing files of other programs: Windows gives no word of its dialogs");
+			}
+			else
+			{
+				while (GetMessageW(out Msg _, 0, 0u, 0u) > 0)
+				{
+				}
+				UnhookWinEvent(hook);
+			}
+			lock (this)
+			{
+				_id = 0u;   // (Windows gives the number to another thread one day)
+			}
 		}
-		while (GetMessageW(out Msg _, 0, 0u, 0u) > 0)
+
+		internal void Stop()
 		{
+			lock (this)
+			{
+				_over = true;
+				if (_id != 0u)
+				{
+					PostThreadMessageW(_id, 0x0012u, 0, 0);   // WM_QUIT
+				}
+			}
 		}
-		UnhookWinEvent(hook);
 	}
 
 	private static void Front(nint hook, uint what, nint h, int item, int child, uint thread, uint time)
@@ -210,7 +251,7 @@ internal static class Picker
 				{
 					Asked_.Add(program);
 				}
-				if (program.Length == 0 || _not.Contains(program) || Open.Count >= 6)
+				if (program.Length == 0 || _not.Contains(program) || Open.Count >= 6 || Open.ContainsKey(h))
 				{
 					return;
 				}
@@ -220,9 +261,12 @@ internal static class Picker
 		}
 		catch (Exception ex)
 		{
-			Logger.Log("Choosing files: " + ex.Message);
+			Logger.Log("Choosing files: " + Why(ex));
 		}
 	}
+
+	// What went wrong, for the log: its kind and where. Never its words, they may name a file.
+	internal static string Why(Exception ex) => $"{ex.GetType().Name} {ex.HResult:X8} in {ex.TargetSite?.DeclaringType?.Name}.{ex.TargetSite?.Name}";
 
 	// Surely one of Windows' dialogs for files, and not seen yet: made from the template only those have. (A message, a dialog for
 	// colours or printing has the same class.)
@@ -356,6 +400,8 @@ internal static class Picker
 
 		private volatile bool _gaveUp, _windows, _drawn, _shown, _over, _asks;
 
+		private volatile bool _left;         // ours is closed, whatever it has said before: nobody can answer there any more
+
 		private readonly uint _pid;
 
 		private HashSet<nint>? _had;         // the windows its program had before the button was pressed
@@ -384,7 +430,7 @@ internal static class Picker
 		// The program, or its dialog that is not seen, came to the front: ours goes with it.
 		internal void Forward()
 		{
-			if (_shown && !_over && !_asks)
+			if (_shown && !_over && !_asks && !_left)
 			{
 				Ui(DispatcherPriority.Input, w =>
 				{
@@ -398,9 +444,18 @@ internal static class Picker
 
 		private void Ui(DispatcherPriority when, Action<FilesWindow> what) => Application.Current?.Dispatcher.BeginInvoke(when, (Action)delegate
 		{
-			if (!_over && _ours is { } w)
+			if (_over || _left || _ours is not { } w)
+			{
+				return;
+			}
+			try
 			{
 				what(w);
+			}
+			catch (Exception ex)
+			{
+				Logger.Log("Choosing files: " + Why(ex));
+				End("ours has a fault");
 			}
 		});
 
@@ -413,14 +468,27 @@ internal static class Picker
 			}
 			catch (Exception ex)
 			{
-				how = "given back: " + ex.Message;
+				how = "given back: " + Why(ex);
 			}
 			finally
 			{
 				_over = true;
 				bool left = IsWindow(Dialog);
-				PickerMark.Show(Dialog);
+				bool tidy = PickerMark.Seen(Dialog);
+				if (left && _handle != 0)
+				{
+					// (from here, and before anything that may wait: the shell or the other program may be standing still, and ours lies over it)
+					if (GetForegroundWindow() == _handle)
+					{
+						SetForegroundWindow(Dialog);
+					}
+					Look.Cloak(_handle, true);
+				}
 				Close(left);
+				if (tidy)
+				{
+					PickerMark.Tidy(Dialog);
+				}
 				lock (Gate)
 				{
 					Open.Remove(Dialog);
@@ -441,8 +509,8 @@ internal static class Picker
 		// Beside the work, which may have to wait for the other program: when would the real one be seen, and is ours there in time?
 		private void Watch()
 		{
-			long until = Environment.TickCount64 + 2L * ReadyMs;
-			while (!_over && _due == 0L && Environment.TickCount64 < until && IsWindow(Dialog))
+			long calm = Environment.TickCount64 + ReadyMs;
+			while (!_over && _due == 0L && IsWindow(Dialog))   // (to the end: a program may take very long until its dialog is seen)
 			{
 				if (Seen)
 				{
@@ -450,7 +518,7 @@ internal static class Picker
 					_wake.Set();
 					break;
 				}
-				Thread.Sleep(5);
+				Thread.Sleep(Environment.TickCount64 < calm ? 5 : 30);
 			}
 			while (!_over && !_shown && _due != 0L)
 			{
@@ -479,7 +547,7 @@ internal static class Picker
 			// Its program is busy building it and answers only in between: this may take a while, and is why it has a thread of its own.
 			if (!PickerMark.Hide(Dialog))
 			{
-				return "";   // (more rights than ours, or transparent by itself)
+				return _ends != null ? "given back: " + _ends : "";   // (more rights than ours, or transparent by itself)
 			}
 			_hidAt = Stopwatch.GetTimestamp();
 			if (folder)
@@ -540,6 +608,10 @@ internal static class Picker
 				if (_ends != null)
 				{
 					return "given back: " + _ends;
+				}
+				if (_left && !_shown)
+				{
+					return "given back: ours is gone";
 				}
 				if (_drawn && !_shown && (_due != 0L ? Ms(_due, Stopwatch.GetTimestamp()) >= CalmMs : Environment.TickCount64 - asked > 800))
 				{
@@ -607,7 +679,7 @@ internal static class Picker
 				{
 					return "Windows' own was wanted";
 				}
-				if (_gaveUp)
+				if (_gaveUp || _left && _answer == null)
 				{
 					PostMessageW(Dialog, 0x0111u, 2, 0);   // WM_COMMAND, Cancel
 					return Gone(3000) ? "nothing chosen" : "given back: it does not close";
@@ -636,6 +708,10 @@ internal static class Picker
 					if (!_heard)
 					{
 						return "given back: it does not take the name" + _pressing;   // (it stands in its field)
+					}
+					if (_left)
+					{
+						continue;   // (closed while Windows asked, and the answer was no: nothing is chosen)
 					}
 					Ui(DispatcherPriority.Input, w =>
 					{
@@ -731,6 +807,13 @@ internal static class Picker
 				FilesWindow.ForChoice(_early, _began, w =>
 				{
 					_ours = w;
+					// (over a program that stays on top ours would otherwise open behind it, and the program would look as if it hung)
+					w.Topmost = Above(Owner) || Above(Dialog);
+					w.Closed += delegate
+					{
+						_left = true;
+						_wake.Set();
+					};
 					w.Chose = a =>
 					{
 						LastPlace = a.Paths.Length > 0 ? Path.GetDirectoryName(a.Paths[0]) ?? LastPlace : LastPlace;
@@ -753,7 +836,7 @@ internal static class Picker
 			}
 			catch (Exception ex)
 			{
-				Logger.Log("Choosing files: " + ex);
+				Logger.Log("Choosing files: " + Why(ex));
 				End("ours could not be made");
 			}
 		}
@@ -772,10 +855,12 @@ internal static class Picker
 			}
 			catch (Exception ex)
 			{
-				Logger.Log("Choosing files: " + ex);
+				Logger.Log("Choosing files: " + Why(ex));
 				End("ours could not be filled");
 			}
 		}
+
+		private static bool Above(nint h) => h != 0 && (GetWindowLongW(h, -20) & 8) != 0;   // WS_EX_TOPMOST
 
 		// left: the real one is still there and is seen now: it gets the keyboard. Otherwise the program does.
 		private void Close(bool left)
@@ -927,6 +1012,10 @@ internal static class Picker
 		if (!SetForegroundWindow(h) || GetForegroundWindow() != h)
 		{
 			WindowUtil.ToFront(w);
+			if (w.Topmost)
+			{
+				SetWindowPos(h, -1, 0, 0, 0, 0, 0x0013u);   // (the line above may have taken that from it)
+			}
 		}
 	}
 
@@ -1173,7 +1262,7 @@ internal static class Picker
 		}
 		catch (Exception ex)
 		{
-			Logger.Log("Choosing files, one or several: " + ex.Message);
+			Logger.Log("Choosing files, one or several: " + Why(ex));
 			return false;
 		}
 		finally
@@ -1246,6 +1335,9 @@ internal static class Picker
 
 	[DllImport("user32.dll")]
 	private static extern int GetMessageW(out Msg m, nint h, uint from, uint to);
+
+	[DllImport("user32.dll")]
+	private static extern bool PeekMessageW(out Msg m, nint h, uint from, uint to, uint how);
 
 	[DllImport("user32.dll")]
 	private static extern bool PostThreadMessageW(uint thread, uint what, nint w, nint l);
