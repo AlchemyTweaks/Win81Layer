@@ -35,14 +35,26 @@ function Done($code){
   try { [Console]::TreatControlCAsInput=$false } catch { }
   if($Log){ try { [IO.File]::WriteAllLines($Log,$said) } catch { } }
   if($Sign){ try { [IO.File]::WriteAllText($Sign,"$code") } catch { } }
+  if($script:one){ try { $script:one.ReleaseMutex() } catch { } }
   if(-not $Quiet){ Write-Host ''; Write-Host 'Press Enter to close.'; [void][Console]::ReadLine() }
   if($Sign){ try { [IO.File]::Delete($Sign) } catch { } }
   exit $code }
-function Ask($t){ if($Quiet){ return $true }; Write-Host ''; Write-Host "$t (Y/N) " -NoNewline; return ([Console]::ReadLine() -match '^\s*[yY]') }
+# Y or N, also with the Greek keyboard on (the same two keys, and "nai", which is yes). Whatever else is typed is asked again: a slip, or Enter alone, must
+# not take anybody's settings away. $else: what counts when no answer comes at all, and with -enter for Enter alone.
+function Ask($t,[bool]$else=$false,[switch]$enter){
+  if($Quiet){ return $true }
+  Write-Host ''
+  foreach($try in 1..5){
+    Write-Host "$t (Y/N) " -NoNewline; $a=[Console]::ReadLine(); if($null -eq $a){ break }
+    $a=$a.Trim(); if(-not $a -and $enter){ break }
+    if(@('y','yes','nai',[string][char]0x3C5,(-join [char[]](0x3BD,0x3B1,0x3B9))) -contains $a){ return $true }
+    if(@('n','no',[string][char]0x3BD) -contains $a){ return $false }
+    Write-Host 'Please type Y or N and press Enter. If that does not help: Windows key + Space gives another keyboard.' }
+  return $else }
 function Why($e){ $x=$e.Exception; while($x.InnerException){ $x=$x.InnerException }; return $x.Message.Trim() }
 # What nobody thought of. The window must not close without a word, and the PC must not stay without a bar: $away is true from the moment
 # the shell is stopped (Stop-Shell) until one runs (Start-Shell) or Windows' own bar is back (Show-WindowsBar). $begun: it was stopped once.
-$script:away=$false; $script:begun=$false
+$script:away=$false; $script:begun=$false; $script:one=$null
 trap {
   Say "This was not expected: $(Why $_) (line $($_.InvocationInfo.ScriptLineNumber))"
   if($script:away){ try { Show-WindowsBar; Say "Windows' own bar and Start menu are back." } catch { Say "If there is no bar: press Ctrl+Shift+Esc, choose Run new task and type explorer." } }
@@ -131,8 +143,15 @@ function Read-Note { if(Test-Path -LiteralPath $before){
   try { return (Get-Content -LiteralPath $before -Raw -Encoding UTF8 | ConvertFrom-Json) }
   catch { throw "$before cannot be read: $((Why $_) -replace '(?s)(\s*\(\d+\): |[\r\n]).*','')" } } }
 function Write-Note([string]$name,$what){
-  $j=Read-Note; if($null -eq $j){ return }; $j | Add-Member -NotePropertyName $name -NotePropertyValue $what -Force
-  [IO.File]::WriteAllText("$before.part",($j | ConvertTo-Json -Depth 4)); Move-Item -LiteralPath "$before.part" -Destination $before -Force }
+  $j=Read-Note; if($null -eq $j){ return }; $j | Add-Member -NotePropertyName $name -NotePropertyValue $what -Force; Save-Note $j }
+# (to the disk itself before it takes the other one's place. It is written a moment before the folders move: after a power cut there, a file that
+# only Windows' memory had would be full of zeros, and then neither an update nor the uninstaller could do its work any more)
+function Save-Note($j){
+  $b=(New-Object Text.UTF8Encoding $false).GetBytes(($j | ConvertTo-Json -Depth 4)); $f=[IO.File]::Create("$before.part")
+  try { $f.Write($b,0,$b.Length); $f.Flush($true) } finally { $f.Dispose() }
+  for($i=0;;$i++){
+    try { if(Test-Path -LiteralPath $before){ [IO.File]::Replace("$before.part",$before,[NullString]::Value) } else { [IO.File]::Move("$before.part",$before) }; return }
+    catch { if($i -ge 9){ throw }; Start-Sleep -Milliseconds 200 } } }   # (a scanner has it open)
 function Get-DefenderNote { return [string](Read-Note).defender }
 function Set-DefenderNote([string]$what){ Write-Note 'defender' $what }
 # Windows asks before a program gets administrator rights. The launcher is started with them, from a folder that every program of this
@@ -145,10 +164,12 @@ function Ours { @(Get-CimInstance Win32_Process -Filter "Name='AlchemyLauncher.e
 # start a second shell. Before the first is stopped (then nobody is left who would do it) and once more when all are gone.
 function Give-Back([string]$from){
   $exe=Join-Path $from 'AlchemyLauncher.exe'; $dll=Join-Path $from 'Win81Layer.dll'
-  if(-not (Test-Path 'HKCU:\Software\Win81Layer\Notices\Was') -or -not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $dll)){ return }
-  $word=-join('--notices-back'.ToCharArray() | ForEach-Object { "$_`0" })
-  if(-not [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll)).Contains($word)){ return }
-  try { $p=Start-Process -FilePath $exe -ArgumentList '--notices-back' -PassThru -WorkingDirectory ([Environment]::SystemDirectory); $null=$p.Handle; if(-not $p.WaitForExit(5000)){ Stop-Process -Id $p.Id -Force } } catch { } }
+  try {   # (it must never keep the launcher from being stopped)
+    if(-not (Test-Path 'HKCU:\Software\Win81Layer\Notices\Was') -or -not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $dll)){ return }
+    $word=-join('--notices-back'.ToCharArray() | ForEach-Object { "$_`0" })
+    if(-not [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll)).Contains($word)){ return }
+    $p=Start-Process -FilePath $exe -ArgumentList '--notices-back' -PassThru -WorkingDirectory ([Environment]::SystemDirectory); $null=$p.Handle
+    if(-not $p.WaitForExit(5000)){ Stop-Process -Id $p.Id -Force; $null=$p.WaitForExit(2000) } } catch { } }
 function Stop-Shell([string]$from=$live) {
   # (no Ctrl+C in the middle. No question either from here on: the console gives Enter without its line feed then, and ReadLine waits for another)
   $script:away=$true; $script:begun=$true; try { [Console]::TreatControlCAsInput=$true } catch { }
@@ -301,6 +322,11 @@ if($Do -ne 'check' -and -not $For -and -not ($isAdmin -and $Quiet)){
     for($i=0;$i -lt 20 -and -not (Ours);$i++){ Start-Sleep -Seconds 1 }
     if(Ours){ Say 'The launcher runs.' } else { Show-WindowsBar; Say "The launcher does not run now. Windows' own bar and Start menu are back." } }
   Say 'Run it again, and leave that window open until it says how it went.'; Done 8 }
+# One at a time: two of them (Install.cmd double-clicked twice) would clear away each other's folders while they work.
+if($Do -ne 'check'){
+  $turn=New-Object Threading.Mutex($false,'Local\AlchemyLauncherSetup')
+  try { if($turn.WaitOne(0)){ $script:one=$turn } } catch [Threading.AbandonedMutexException] { $script:one=$turn }   # (that one was closed in the middle)
+  if(-not $script:one){ Say 'Another window of this is at work already. Nothing was changed by this one.'; Done 2 } }
 
 # ==============================================================================================================================
 if($Do -eq 'check'){
@@ -315,10 +341,10 @@ if($Do -eq 'check'){
 if($Do -eq 'install'){
   $zip=Join-Path (Split-Path $PSScriptRoot) "$kind.zip"
   if($build -lt 22000){ Say 'This shell is made for Windows 11. Nothing was changed.'; Done 2 }
-  if(-not $kind -or -not (Test-Path $zip)){ Say "There is no build for this processor ($machine) in this package. Nothing was changed."; Done 2 }
+  if(-not $kind -or -not (Test-Path -LiteralPath $zip)){ Say "There is no build for this processor ($machine) in this package. Nothing was changed."; Done 2 }
   $sum=Join-Path (Split-Path $PSScriptRoot) 'sums.txt'
-  $want=(Get-Content $sum | Where-Object { $_ -match "\s$kind\.zip$" }) -split '\s+' | Select-Object -First 1
-  if((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want){ Say "$kind.zip is not whole (its check number differs). Copy the package again. Nothing was changed."; Done 2 }
+  $want=(Get-Content -LiteralPath $sum | Where-Object { $_ -match "\s$kind\.zip$" }) -split '\s+' | Select-Object -First 1
+  if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $want){ Say "$kind.zip is not whole (its check number differs). Copy the package again. Nothing was changed."; Done 2 }
   $free=(New-Object IO.DriveInfo ($homeDir.Substring(0,1))).AvailableFreeSpace/1GB
   if($free -lt 1.5){ Say ('Only {0:0.0} GB are free; 1.5 GB are needed. Nothing was changed.' -f $free); Done 2 }
   $null=Read-Note   # (a note that is broken ends it here: nothing was asked yet, and the launcher runs on)
@@ -331,7 +357,7 @@ if($Do -eq 'install'){
     Write-Host "  - its files go to $live"
     Write-Host "  - three tasks start it with Windows"
     Write-Host "  - its bar and Start menu take the place of Windows' own while it runs"
-    if(Test-Path "$look\settings.json"){ Write-Host "  - your own look comes along: icons, sounds, pointers, and Fast Startup as it is on your other PC" }
+    if(Test-Path -LiteralPath "$look\settings.json"){ Write-Host "  - your own look comes along: icons, sounds, pointers, and Fast Startup as it is on your other PC" }
     else { Write-Host "  - icons, sounds, pointers and colours of Windows stay as they are until you choose others" }
     Write-Host "What was there before is noted in $before, and Uninstall puts it back."
     if(-not (Ask $(if($update){ 'Update it now?' } else { 'Install it now?' }))){ Say 'Nothing was changed.'; Done 0 } }
@@ -354,13 +380,12 @@ if($Do -eq 'install'){
         Write-Host '    so such a file could get them too, without the question Windows asks otherwise. Not sure? Then no.' }
       Write-Host "The launcher works without it too. You can change it at any time in the launcher's PC settings"
       Write-Host '(Privacy & security, Defender) or in Windows Security, and Uninstall takes it back.'
-      $leaveOut=Ask 'Leave this folder out of the checks? Enter alone means no.'
+      $leaveOut=Ask 'Leave this folder out of the checks? Enter alone means no.' -enter
       $refused=-not $leaveOut } }
   else { Say "Microsoft Defender is not the antivirus that works here. If yours complains about the launcher, allow this folder in it by hand: $live" }
   New-Item -ItemType Directory -Force $homeDir | Out-Null
-  if(-not (Test-Path $before)){
-    $note=[ordered]@{ made=(Get-Date).ToString('o'); windows="$build.$($os.UBR)"; places=Read-Places }
-    [IO.File]::WriteAllText($before,($note | ConvertTo-Json -Depth 4)); Say 'Noted what Windows has now.' }
+  $made=$false
+  if(-not (Test-Path $before)){ Save-Note ([ordered]@{ made=(Get-Date).ToString('o'); windows="$build.$($os.UBR)"; places=Read-Places }); $made=$true; Say 'Noted what Windows has now.' }
   if($refused){ Set-DefenderNote 'no' }
   # beside the old one first: a copy that fails halfway leaves everything as it was
   $new=''
@@ -372,7 +397,9 @@ if($Do -eq 'install'){
     [IO.Compression.ZipFile]::ExtractToDirectory($zip,$new)
     Get-ChildItem -LiteralPath $new -Recurse -File | Unblock-File
     if(-not (Test-Path (Join-Path $new 'AlchemyLauncher.exe'))){ throw 'The package has no shell in it.' } }
-  catch { Say "The files could not be unpacked: $(Why $_)"; Say 'Nothing was changed.'; if($new){ $null=Remove-Folder $new }; Done 2 }
+  catch { Say "The files could not be unpacked: $(Why $_)"; Say 'Nothing was changed.'; if($new){ $null=Remove-Folder $new }
+    if($made){ try { [IO.File]::Delete($before); [IO.Directory]::Delete($homeDir) } catch { } }   # (the next time notes anew what Windows has then)
+    Done 2 }
   # From here on the launcher is away, until one runs. Every step can be taken back, and whatever goes wrong ends in Undo-Install.
   # (the note says where the version before stands: should this end in the middle, by a power cut or a closed window, the next run knows)
   Write-Host 'The launcher goes away for a moment now. Please leave this window open until it says how it went.'
@@ -385,7 +412,7 @@ if($Do -eq 'install'){
     if(Test-Path -LiteralPath $live){ $old=Get-Aside 'prev'; Write-Note 'aside' $old; Move-Folder $live $old; $script:aside=$old }
     Move-Folder $new $live; $script:placed=$true }
   catch { $no=Why $_ }
-  $tried=$script:placed; $ok=$false
+  $tried=-not $no; $ok=$false
   if($no){ Say "The new files could not be put in their place: $no" }
   else {
     Say 'The files are in their place.'
@@ -396,8 +423,8 @@ if($Do -eq 'install'){
       else { $null=Set-LeftOut 'Remove'; Set-DefenderNote ''; Say "Microsoft Defender did not take it: its tamper protection or the rules of an organisation may not allow it. The launcher works without it." } }
       catch { Say "Microsoft Defender was not asked: $(Why $_)" } }
     # a look that came with the package, only where there is none yet
-    try { if((Test-Path "$look\settings.json") -and -not (Test-Path "$data\settings.json")){
-      New-Item -ItemType Directory -Force $data | Out-Null; Copy-Item "$look\*" $data -Recurse -Force; Say 'Your look came along.' } }
+    try { if((Test-Path -LiteralPath "$look\settings.json") -and -not (Test-Path "$data\settings.json")){
+      New-Item -ItemType Directory -Force $data | Out-Null; Get-ChildItem -LiteralPath $look -Force | Copy-Item -Destination $data -Recurse -Force; Say 'Your look came along.' } }
     catch { Say "Your look could not be copied: $(Why $_)" }
     try { New-Item -ItemType Directory -Force $keptSetup | Out-Null
       if($PSScriptRoot -ne $keptSetup){ Copy-Item -LiteralPath $PSCommandPath -Destination "$keptSetup\setup.ps1" -Force } }
@@ -416,11 +443,11 @@ if($Do -eq 'install'){
     foreach($x in Get-Beside 'new|prev|bad'){ if($x -ne $old){ $null=Remove-Folder $x } }
     try {
       New-Item $listed -Force | Out-Null
-      $run='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Do uninstall' -f "$keptSetup\setup.ps1"
+      $run='{0}\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{1}" -Do uninstall' -f $env:windir,"$keptSetup\setup.ps1"
       foreach($v in @('DisplayName','Alchemy Launcher'),@('DisplayVersion',(Get-Item (Exe)).VersionInfo.ProductVersion.Split('+')[0]),@('Publisher','AlchemyTweaks'),@('DisplayIcon',"$(Exe),0"),@('InstallLocation',$live),@('UninstallString',$run),@('QuietUninstallString',"$run -Quiet")){ Set-ItemProperty $listed $v[0] $v[1] }
       Set-ItemProperty $listed NoModify 1 -Type DWord; Set-ItemProperty $listed NoRepair 1 -Type DWord }
     catch { Say "The entry in Installed apps could not be made, so keep this package for its Uninstall.cmd: $(Why $_)" }
-    if(Test-Path "$pictures\pictures.json"){ try { New-Item -ItemType Directory -Force $web | Out-Null; Copy-Item "$pictures\*" $web -Force; Say 'The desktop pictures are in their place too. Yours stays until you choose another.' } catch { Say "The desktop pictures could not be copied: $($_.Exception.Message)" } }
+    if(Test-Path -LiteralPath "$pictures\pictures.json"){ try { New-Item -ItemType Directory -Force $web | Out-Null; Get-ChildItem -LiteralPath $pictures -File | Copy-Item -Destination $web -Force; Say 'The desktop pictures are in their place too. Yours stays until you choose another.' } catch { Say "The desktop pictures could not be copied: $($_.Exception.Message)" } }
     Say 'Alchemy Launcher runs. To take it away: Settings > Apps > Installed apps > Alchemy Launcher, or Uninstall.cmd.'; Done 0 } }
 
 # ==============================================================================================================================
@@ -429,7 +456,7 @@ if($Do -eq 'uninstall'){
   if(-not $gaveUp){
     if(-not (Test-Path (Exe)) -and -not (Test-Path $before)){ Remove-Tasks -here; Remove-Item $listed -Recurse -Force -ErrorAction SilentlyContinue; Say 'Alchemy Launcher is not installed for this user.'; Done 0 }
     if(-not (Ask "Take Alchemy Launcher away and put Windows back as it was? Your open windows stay open; the desktop is drawn again.")){ Say 'Nothing was changed.'; Done 0 }
-    if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?') }
+    if(-not $Quiet -and -not $RemoveSettings){ $RemoveSettings=-not (Ask 'Keep your settings of the shell, for another time?' $true) }
     # no version is left that could put Windows back: an earlier run took the files, and noted what was not done
     try { if(-not $Quiet -and -not (Test-Path (Exe)) -and -not (Get-Waiting)){
       $no=@((Read-Note).notBack | Where-Object { $_ })
@@ -460,6 +487,7 @@ if($Do -eq 'uninstall'){
   catch { $good=$false; $blocked=Why $_ }
   # (a first installation whose program does not even run: it changed nothing, so its no to this says nothing either)
   if($gaveUp -and -not $script:ran -and -not $lines.Count){ $code=$null }
+  $undone=$true
   try {
     $lines | ForEach-Object { Say "  $_" }
     if($code){ Say "  (the shell's own part ended with $code)" }
@@ -467,10 +495,13 @@ if($Do -eq 'uninstall'){
     # (not its word about its tasks: those are seen to right below, every time, and what stays of them is said there)
     $all=@($lines | Where-Object { $_ -like 'ERROR *' }); $no=@($all | Where-Object { $_ -notlike 'ERROR start with Windows:*' })
     if($blocked){ $no+="the shell's own part was not done: $blocked"; Say "  NOT done: the shell's own part. $blocked" }
-    elseif($code -and -not $all.Count){ $no=@("the shell's own part ended with $code") }
+    elseif(($code -and -not $all.Count) -or ($code -eq 0 -and -not $lines.Count -and -not $gaveUp)){   # (no report: a program that is broken, whatever it ends with)
+      $no=@("the shell's own part, because its program does not work (it ended with $code)"); Say "  NOT done: $($no[0])."
+      Say '  A whole version can do it: run Install.cmd once more, and then take the launcher away again.' }
     elseif($null -eq $code -and -not $byHand){
       $no=@((Read-Note).notBack | Where-Object { $_ })
       if($no.Count){ Say '  What the shell itself could not put back the last time:'; $no | ForEach-Object { Say "  $_" } } }
+    $undone=[bool]$no.Count
     if($no.Count){ $good=$false; Write-Note 'notBack' ([string[]]$no) } else { Write-Note 'notBack' $null } }
   catch { $good=$false; Say "  NOT sure what the shell itself put back: $(Why $_)" }
   Remove-Tasks
@@ -507,7 +538,9 @@ if($Do -eq 'uninstall'){
         Remove-Item -LiteralPath $f -Force }
       Remove-Item -LiteralPath "$web\pictures.json" -Force
       if(-not $stays -and -not (Get-ChildItem -LiteralPath $web -Force)){ Remove-Item -LiteralPath $web -Force } } catch { $good=$false; Say "  NOT taken away: $web ($($_.Exception.Message))" } }
-  if($RemoveSettings -and (Test-Path $data)){
+  # (among them are the shell's own notes of what it has changed: as long as some of that is not put back, they are needed)
+  if($RemoveSettings -and $undone -and (Test-Path $data)){ Say '  your settings of the shell stay until that is done: it has noted there what it changed' }
+  elseif($RemoveSettings -and (Test-Path $data)){
     # what is not a setting stays: copies of your own desktop pictures, and of scheduled tasks you deleted
     $keep=@{}
     foreach($k in @('pictures-own','*','copies of your own desktop pictures'),@('seasonal-backup','original-*','copies of your own desktop pictures'),@('tasks','*.xml','copies of tasks you deleted (Task Scheduler can import them)')){
