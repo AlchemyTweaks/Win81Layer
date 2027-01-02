@@ -87,20 +87,32 @@ public static class NativeShell
 	// flyout surfaces, GC segments freed after heavy UI — is returned to the OS, cutting the Task-Manager footprint.
 	// Cheap; only call at natural idle points (Start/flyout close, slow idle tick), never per-frame.
 	// pages: the pages in memory too, not only what is free in the heaps. They come back one by one as they are used again.
-	public static void TrimSelf(bool pages = true)
+	// heaps: what is free in Windows' heaps (HeapOptimizeResources, 0.5 to 1.5 MB). It takes half a millisecond, but 12 s after the
+	// sign-in of a small PC it took 4.0 to 4.7 s in 10 of 12 starts, and whoever wants memory meanwhile stands still. So not at the
+	// start, and where it was slow once it is left alone.
+	public static void TrimSelf(bool pages = true, bool heaps = true)
 	{
-		try
+		if (heaps && !_heapsSlow)
 		{
-			// HeapOptimizeResources (Win 8.1+): decommit free pages in every process heap, lowering Private Bytes.
-			HeapOptimizeResourcesInformation info = new HeapOptimizeResourcesInformation
+			long began = Environment.TickCount64;
+			try
 			{
-				Version = 1u,
-				Flags = 0u
-			};
-			HeapSetInformation(IntPtr.Zero, HeapOptimizeResources, ref info, (nuint)Marshal.SizeOf<HeapOptimizeResourcesInformation>());
-		}
-		catch
-		{
+				HeapOptimizeResourcesInformation info = new HeapOptimizeResourcesInformation
+				{
+					Version = 1u,
+					Flags = 0u
+				};
+				HeapSetInformation(IntPtr.Zero, HeapOptimizeResources, ref info, (nuint)Marshal.SizeOf<HeapOptimizeResourcesInformation>());
+			}
+			catch
+			{
+			}
+			long took = Environment.TickCount64 - began;
+			if (took > 300L)
+			{
+				_heapsSlow = true;
+				Logger.Log($"[idle] what is free in the heaps took {took} ms to give back: not done again in this run");
+			}
 		}
 		if (!pages)
 		{
@@ -429,6 +441,8 @@ public static class NativeShell
 	}
 
 	private const int HeapOptimizeResources = 3;
+
+	private static volatile bool _heapsSlow;
 
 	[StructLayout(LayoutKind.Sequential)]
 	private struct HeapOptimizeResourcesInformation

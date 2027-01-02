@@ -4231,7 +4231,7 @@ public partial class App : System.Windows.Application
 				{
 					// Aggressive (blocking + compacting) so the GC also decommits its free regions, not just the working set.
 					GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-					NativeShell.TrimSelf();
+					NativeShell.TrimSelf(heaps: false);
 				}
 				catch
 				{
